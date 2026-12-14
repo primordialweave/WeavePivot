@@ -687,6 +687,12 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let legacySpringRegex = try NSRegularExpression(pattern: #"\.spring\s*\(\s*response\s*:"#)
         let nsAnimContextRegex = try NSRegularExpression(pattern: #"\bNSAnimationContext\.(?:runAnimationGroup|animate)\b"#)
         let displayLinkRegex = try NSRegularExpression(pattern: #"\bCADisplayLink\b"#)
+        let innerShadowRegex = try NSRegularExpression(pattern: #"\.shadow\s*\(\s*\.inner\b"#)
+        let matchedGeometryRegex = try NSRegularExpression(pattern: #"\.matchedGeometryEffect\s*\("#)
+        let easeInCallRegex = try NSRegularExpression(pattern: #"(?:\bAnimation|(?<!\w))\.easeIn\s*\("#)
+        let viewThatFitsRegex = try NSRegularExpression(pattern: #"\bViewThatFits\s*\("#)
+        let glassContainerRegex = try NSRegularExpression(pattern: #"\bGlassEffectContainer\b"#)
+        let animatableTypeRegex = try NSRegularExpression(pattern: #"\b(?:struct|class)\s+[A-Za-z_][A-Za-z0-9_]*[^;{]*:\s*[^;{]*\bAnimatable\b"#)
         let hardcodedZhTextRegex = try NSRegularExpression(pattern: #"\bText\s*\(\s*"([^"]*[\u4e00-\u9fff][^"]*)"\s*\)"#)
         let generalPBRegex = try NSRegularExpression(pattern: #"\bNSPasteboard\.general\b"#)
         let winInitRegex = try NSRegularExpression(
@@ -718,7 +724,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             pattern: #"^\s*(?:self\.)?"# + fdIdentPattern + #"\s*=\s*(?:Darwin\.)?(?:open|openat|kqueue|socket|pipe)\s*\("#
         )
         let l10nKeyRegex = try NSRegularExpression(
-            pattern: #"\b(?:controller\.text|host\.text|localize|text)\s*\(\s*"([a-zA-Z0-9_.-]+)"\s*\)"#
+            pattern: #"\b(?:(?:localize|text|resolveText|localizedPluginText)\s*\(|(?:displayNameKey|titleKey|summaryKey)\s*:)"#
+                + #"\s*"([a-zA-Z0-9_.-]+)"(?=\s*[,)]|\s*$)"#
         )
         let flowImportRegex = try NSRegularExpression(pattern: #"^\s*import\s+WeaveFlowEngine\b"#)
 
@@ -998,6 +1005,10 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             var resDepth = 0
             var resStack: [(depth: Int, kind: String, qual: String, simple: String, startLine: Int, hasDeinit: Bool, resources: [(String, Int, String)], isFileScoped: Bool)] = []
             var pendingResHdr: (kind: String, qual: String, simple: String, startLine: Int, isFileScoped: Bool)?
+            var animatableDepthStack: [Int] = []
+            var animatablePending = false
+            var animatableBraceDepth = 0
+            let isStageHost = relPath.hasPrefix("WeavePivot/WeaveKernel/StageHosts/")
 
             for (idx, callLine) in callLines.enumerated() {
                 let lineNo = idx + 1
@@ -1150,6 +1161,23 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 }
 
                 if nsCall.length > 0 {
+                    if animatableTypeRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        animatablePending = true
+                    }
+                    for ch in callLine {
+                        if ch == "{" {
+                            animatableBraceDepth += 1
+                            if animatablePending {
+                                animatableDepthStack.append(animatableBraceDepth)
+                                animatablePending = false
+                            }
+                        } else if ch == "}" {
+                            while let last = animatableDepthStack.last, last == animatableBraceDepth {
+                                animatableDepthStack.removeLast()
+                            }
+                            animatableBraceDepth = max(0, animatableBraceDepth - 1)
+                        }
+                    }
                     if isPluginKit && uiImportRegex.firstMatch(in: callLine, range: callRange) != nil {
                         violations.append("[BKD-01] \(relPath):\(lineNo) UI/AppKit import in WeavePluginKit")
                     }
@@ -1195,6 +1223,21 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                     }
                     if !displayLinkAllowlist.contains(relPath) && displayLinkRegex.firstMatch(in: callLine, range: callRange) != nil {
                         violations.append("[MOT-07] \(relPath):\(lineNo) Unapproved CADisplayLink outside auto-sleeping physics allowlist")
+                    }
+                    if innerShadowRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-08] \(relPath):\(lineNo) .shadow(.inner) forbidden (MOTION_STANDARD V3.0)")
+                    }
+                    if !animatableDepthStack.isEmpty && glassContainerRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-09] \(relPath):\(lineNo) Animatable GlassEffectContainer host forbidden (MOTION_STANDARD V3.0)")
+                    }
+                    if matchedGeometryRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-10] \(relPath):\(lineNo) .matchedGeometryEffect forbidden (MOTION_STANDARD V3.0)")
+                    }
+                    if easeInCallRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-11] \(relPath):\(lineNo) SwiftUI .easeIn(...) forbidden (MOTION_STANDARD V3.0)")
+                    }
+                    if isStageHost && viewThatFitsRegex.firstMatch(in: callLine, range: callRange) != nil {
+                        violations.append("[MOT-12] \(relPath):\(lineNo) ViewThatFits forbidden in StageHosts (MOTION_STANDARD V3.0)")
                     }
                 }
 
@@ -1447,7 +1490,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             }
         }
 
-        // 6. PRJ-01: SwiftPM 14-module linkage (6 core + 8 isolated plugins) + Xcode 16+ synchronized-group / source sync in project.pbxproj
+        // 6. PRJ-01: SwiftPM 15-module linkage (6 core + 9 isolated plugins) + Xcode 16+ synchronized-group / source sync in project.pbxproj
         let canonicalPluginSPMProducts = [
             "WeaveArchiveConvertPlugin",
             "WeaveCalendarPlugin",
@@ -1456,7 +1499,9 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             "WeaveDeskPlugin",
             "WeaveFlowPlugin",
             "WeaveMediaControlPlugin",
+            "WeaveMenuBarPlugin",
             "WeaveQuickNotePlugin",
+            "WeaveZhiweiPlugin",
         ]
         let canonicalSPMProducts = [
             "WeavePluginKit",
@@ -1480,7 +1525,9 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             ("WeaveDeskPlugin", "WeavePivot/Plugins/DeskPlugin"),
             ("WeaveFlowPlugin", "WeavePivot/Plugins/FlowPlugin"),
             ("WeaveMediaControlPlugin", "WeavePivot/Plugins/MediaControlPlugin"),
+            ("WeaveMenuBarPlugin", "WeavePivot/Plugins/MenuBarPlugin"),
             ("WeaveQuickNotePlugin", "WeavePivot/Plugins/QuickNotePlugin"),
+            ("WeaveZhiweiPlugin", "WeavePivot/Plugins/ZhiweiPlugin"),
         ]
         let spmPathPrefixes = canonicalSPMTargetDirs.map { $0.1 + "/" }
         func isSPMOwnedPath(_ relPath: String) -> Bool {

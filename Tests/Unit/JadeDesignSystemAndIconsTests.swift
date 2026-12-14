@@ -18,11 +18,11 @@ import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 213-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 218-Icon Geometry, Centering, Keyframes & Atlas Verification
 
     func testJadeIconSystemCoversAllCatalogIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 213)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 213)
+        XCTAssertEqual(JadeIconName.allCases.count, 242)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 242)
 
         let realTimeKeyframes: [CGFloat] = [0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
@@ -280,7 +280,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertTrue(motionFilter.isActive)
         XCTAssertTrue(motionFilter.hasStructuredFilter)
         let oscillating = JadeIconName.allCases.filter { motionFilter.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }
-        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github]))
+        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github, .headphones]))
         XCTAssertFalse(motionFilter.matchesAuxiliary(key: "designSystem.brand.AppIcon", identifier: "AppIcon", localizedTitle: "应用图标"))
 
         let populatedEmerald = JadeIconFilter.populatedStones(accentMaterial: .imperialEmerald)
@@ -1260,5 +1260,166 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertEqual(captionBtn.isAccessibilitySelected?(), true)
         XCTAssertEqual(captionBtn.accessibilityPerformPress?(), true)
         XCTAssertTrue(captionTapped)
+
+        var circularTapped = false
+        let dockWindow = makeHostWindow(
+            content: JadeInspectorActionDock {
+                JadeCaptionAction(
+                    icon: .pinFilled,
+                    title: "固定",
+                    height: 36,
+                    selected: true,
+                    showsTitle: false,
+                    circular: true
+                ) {
+                    circularTapped = true
+                }
+            }.padding(12),
+            size: NSSize(width: 240, height: 80)
+        )
+        defer { dockWindow.orderOut(nil) }
+        let circularBtn = try XCTUnwrap(
+            elements(in: try XCTUnwrap(dockWindow.contentView)).first { $0.accessibilityRole?() == .button }
+        )
+        XCTAssertEqual(circularBtn.isAccessibilitySelected?(), true)
+        XCTAssertEqual(circularBtn.accessibilityPerformPress?(), true)
+        XCTAssertTrue(circularTapped)
+    }
+
+    func testJadeFileDialogTriggeredFromSwiftUIButtonStaysClickableAndCleansUp() async throws {
+        func pumpMainRunLoop(seconds: TimeInterval) {
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        }
+
+        func clickCenter(of element: AnyObject, in window: NSWindow) throws {
+            let screenFrame = try XCTUnwrap(element.accessibilityFrame?())
+            XCTAssertGreaterThan(screenFrame.width, 1)
+            XCTAssertGreaterThan(screenFrame.height, 1)
+            let screenCenter = NSPoint(x: screenFrame.midX, y: screenFrame.midY)
+            let windowPoint = window.convertPoint(fromScreen: screenCenter)
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 1,
+                    clickCount: 1,
+                    pressure: 1
+                )
+            )
+            let up = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now + 0.01,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 2,
+                    clickCount: 1,
+                    pressure: 0
+                )
+            )
+            window.sendEvent(down)
+            window.sendEvent(up)
+        }
+
+        // 1. Triggering JadeFileDialog synchronously from a real SwiftUI Button mouseUp must NOT freeze
+        //    AppKit event processing or starve @MainActor tasks, and must present a native NSOpenPanel.
+        @MainActor
+        final class DialogTestState {
+            weak var hostWindow: NSWindow?
+            var activeDialog: JadeFileDialog?
+            var syncCompletionURLs: [URL]?
+        }
+        let state = DialogTestState()
+        let triggerHost = makeHostWindow(
+            content: JadeButton("选择插件包", variant: .primary) {
+                state.activeDialog = JadeFileDialog.beginOpen(
+                    selection: .folders,
+                    treatsPackagesAsFolders: true,
+                    prompt: "选择",
+                    message: "请选择插件目录",
+                    relativeTo: state.hostWindow
+                ) { urls in
+                    state.syncCompletionURLs = urls
+                }
+            }
+            .accessibilityIdentifier("test.openDialog.trigger")
+            .padding(24),
+            size: NSSize(width: 420, height: 180)
+        )
+        state.hostWindow = triggerHost
+        defer {
+            state.activeDialog?.cancel()
+            triggerHost.orderOut(nil)
+            pumpMainRunLoop(seconds: 0.05)
+        }
+        triggerHost.makeKeyAndOrderFront(nil)
+        pumpMainRunLoop(seconds: 0.05)
+
+        let triggerButton = try XCTUnwrap(
+            elements(in: try XCTUnwrap(triggerHost.contentView)).first {
+                $0.accessibilityIdentifier?() == "test.openDialog.trigger"
+            }
+        )
+        try clickCenter(of: triggerButton, in: triggerHost)
+        pumpMainRunLoop(seconds: 0.12)
+
+        let presented = try XCTUnwrap(state.activeDialog, "Clicking SwiftUI button should present JadeFileDialog")
+        XCTAssertTrue(presented.isPresentedAsSheet, "Visible normal host window should host native NSOpenPanel as a sheet")
+        let openPanel = try XCTUnwrap(presented.testingPanel as? NSOpenPanel)
+        XCTAssertTrue(openPanel.canChooseDirectories)
+        XCTAssertFalse(openPanel.canChooseFiles)
+        XCTAssertTrue(openPanel.treatsFilePackagesAsDirectories)
+        XCTAssertEqual(openPanel.prompt, "选择")
+        XCTAssertEqual(openPanel.message, "请选择插件目录")
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 1)
+
+        // Verify MainActor async work is NOT starved while the native panel sheet is active.
+        var asyncTickedWhileOpen = false
+        let tickTask = Task { @MainActor in
+            asyncTickedWhileOpen = true
+        }
+        await tickTask.value
+        XCTAssertTrue(asyncTickedWhileOpen)
+
+        presented.cancel()
+        pumpMainRunLoop(seconds: 0.05)
+        XCTAssertEqual(state.syncCompletionURLs, [], "Cancelling native JadeFileDialog must deliver [] and clean up")
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 0)
+        state.activeDialog = nil
+
+        // 2. Verify native NSSavePanel factory configuration.
+        let savePanel = JadeFileDialog.makeNativePanel(
+            for: .save(suggestedName: "Export.png", types: [.png])
+        )
+        XCTAssertFalse(savePanel is NSOpenPanel)
+        XCTAssertEqual(savePanel.nameFieldStringValue, "Export.png")
+        XCTAssertEqual(savePanel.allowedContentTypes, [.png])
+        XCTAssertTrue(savePanel.canCreateDirectories)
+
+        // 3. Cancelling the awaiting Task dismisses the native panel and cleans up activeDialogs cleanly.
+        let cancelableTask = Task { @MainActor in
+            await JadeFileDialog.open(
+                selection: .folders,
+                treatsPackagesAsFolders: true,
+                relativeTo: triggerHost
+            )
+        }
+        defer { cancelableTask.cancel() }
+        for _ in 0..<80 where JadeFileDialog.testingActiveDialogCount == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 1)
+        cancelableTask.cancel()
+        let cancelledURLs = await cancelableTask.value
+        pumpMainRunLoop(seconds: 0.05)
+        XCTAssertEqual(cancelledURLs, [])
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 0)
     }
 }

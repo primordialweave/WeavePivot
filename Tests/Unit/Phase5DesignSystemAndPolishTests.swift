@@ -97,6 +97,14 @@ final class Phase5DesignSystemAndPolishTests: XCTestCase {
         XCTAssertTrue(hcFocused.usesSystemFocusIndicator)
         XCTAssertEqual(hcFocused.lineWidth, 2.5, accuracy: 0.001)
         XCTAssertEqual(hcFocused.shadowRadius, 0.0, accuracy: 0.001)
+
+        // ScrollView bleed around JadeTextField (outset = 1.5) must accommodate both the outset stroke
+        // and the standard soft halo so focused inputs are never clipped by enclosing ScrollViews.
+        let textFieldOutset: CGFloat = 1.5
+        let bleed = JadeFocusRingModifier<RoundedRectangle>.scrollViewportBleed(outset: textFieldOutset)
+        XCTAssertGreaterThanOrEqual(bleed, textFieldOutset + standardFocused.shadowRadius)
+        XCTAssertGreaterThanOrEqual(bleed, textFieldOutset + hcFocused.lineWidth)
+        XCTAssertEqual(bleed, 6.0, accuracy: 0.001)
     }
 
     // MARK: - 3. Batch 5A (`P2-21`): `JadeTypographyScale` & `@Environment(\.jadeTypography)`

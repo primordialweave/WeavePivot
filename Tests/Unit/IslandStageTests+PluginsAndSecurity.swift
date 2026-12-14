@@ -7,6 +7,7 @@ import XCTest
 @testable import WeavePluginKit
 @testable import WeaveKernelCore
 @testable import WeaveServices
+@testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
 @testable import WeaveCalendarPlugin
@@ -212,6 +213,124 @@ extension IslandStageTests {
         await reloadedPlugin.deactivate()
     }
 
+    func testYujianNoteDeckLayoutsPinTagParsingAndDelete() async throws {
+        struct TestDataDirectoryBroker: PluginDataDirectoryBroker {
+            let store: PluginDataStore
+            let pluginID: String
+            func readFile(relativePath: String) async throws -> Data {
+                try await store.readFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func writeFile(_ data: Data, relativePath: String) async throws {
+                try await store.writeFile(data, pluginID: pluginID, relativePath: relativePath)
+            }
+            func deleteFile(relativePath: String) async throws {
+                try await store.deleteFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func listFiles() async throws -> [String] {
+                try await store.listFiles(pluginID: pluginID)
+            }
+            func removeAllData() async throws {
+                try await store.removeAllData(for: pluginID)
+            }
+        }
+
+        let dataStore = PluginDataStore(mode: .ephemeral)
+        let plugin = QuickNotePlugin()
+        let services = PluginContextServices(
+            dataDirectory: TestDataDirectoryBroker(store: dataStore, pluginID: QuickNotePlugin.pluginID)
+        )
+        let ctx = PluginContext(
+            pluginID: QuickNotePlugin.pluginID,
+            grantedCapabilities: [.assetStoreReadWrite, .pasteboardWrite],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: services
+        )
+        try await plugin.activate(context: ctx)
+
+        // 1. Preview mode returns rich sample noteDeck when empty
+        let previewSnap = await plugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        guard case .noteDeck(_, let previewModel) = previewSnap.nodes.first else {
+            return XCTFail("Expected .noteDeck node for Yujian preview")
+        }
+        XCTAssertEqual(previewModel.layout, .wide2x1)
+        XCTAssertEqual(previewModel.status, .active)
+        XCTAssertTrue(previewModel.isPreviewMode)
+        XCTAssertEqual(previewModel.items.first?.isPinned, true)
+
+        // 2. Add notes with inline #tags
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("Refine Yujian deck #UI #Jade")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("Ship DMG release #v1")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+
+        let itemsBeforePin = await plugin.currentItems()
+        XCTAssertEqual(itemsBeforePin.count, 2)
+        // Pin the older note so it rises to the top
+        let olderID = itemsBeforePin[1].id
+        let pinnedSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.pin.\(olderID.uuidString)"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        guard case .noteDeck(_, let pinnedModel) = pinnedSnap?.nodes.first else {
+            return XCTFail("Expected .noteDeck after pinning")
+        }
+        XCTAssertEqual(pinnedModel.pinnedCount, 1)
+        XCTAssertEqual(pinnedModel.items.first?.id, olderID.uuidString)
+        XCTAssertEqual(pinnedModel.items.first?.isPinned, true)
+        XCTAssertEqual(pinnedModel.items.first?.text, "Refine Yujian deck")
+        XCTAssertEqual(pinnedModel.items.first?.tags, ["UI", "Jade"])
+
+        // 3. Delete single note
+        let deletedSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.delete.\(olderID.uuidString)"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .small1x1,
+            isCompartment: false
+        )
+        guard case .noteDeck(_, let compactModel) = deletedSnap?.nodes.first else {
+            return XCTFail("Expected .noteDeck after deletion")
+        }
+        XCTAssertEqual(compactModel.layout, .compact1x1)
+        XCTAssertEqual(compactModel.totalCount, 1)
+        XCTAssertEqual(compactModel.pinnedCount, 0)
+
+        await plugin.deactivate()
+    }
+
     func testIsland3Step2CalendarPluginAuthorizationCountdownMistShieldAndStudioBento() async throws {
         final class TestMistBox: @unchecked Sendable {
             private let lock = NSLock()
@@ -362,6 +481,286 @@ extension IslandStageTests {
         XCTAssertEqual(studioSolution.occupiedCells, 5)
         XCTAssertTrue(studioSolution.overflowWidgetIDs.isEmpty)
         XCTAssertLessThanOrEqual(studioSolution.suggestedBodyWidth, 604)
+
+        await plugin.deactivate()
+    }
+
+    func testYuelingCalendarAlmanacAdaptiveLayoutsAndInteractiveNavigation() async throws {
+        final class ActionRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var openedURLs: [URL] = []
+            private var openedCalendarCount = 0
+            func recordURL(_ url: URL) { lock.withLock { openedURLs.append(url) } }
+            func recordOpenCalendar() { lock.withLock { openedCalendarCount += 1 } }
+            var urls: [URL] { lock.withLock { openedURLs } }
+            var calendarOpens: Int { lock.withLock { openedCalendarCount } }
+        }
+        final class PasteboardCapture: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var copied: [String] = []
+            var lastCopied: String? { lock.withLock { copied.last } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { copied.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
+        }
+
+        // Fixed UTC calendar on 2026-12-12 10:15 UTC
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+        utcCal.firstWeekday = 2
+        let fixedNow = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 10, minute: 15)))
+        let dec15Start = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 14, minute: 0)))
+        let jan05Start = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 9, minute: 30)))
+
+        // 1. CalendarAlmanac pure-Foundation math checks
+        let decGrid = CalendarAlmanac.monthGrid(containing: fixedNow, calendar: utcCal)
+        XCTAssertTrue(decGrid.dayStarts.count == 35 || decGrid.dayStarts.count == 42)
+        XCTAssertEqual(CalendarAlmanac.dayKey(for: fixedNow, calendar: utcCal), "2026-12-12")
+        XCTAssertNotNil(CalendarAlmanac.date(fromDayKey: "2026-12-15", calendar: utcCal))
+        XCTAssertNil(CalendarAlmanac.date(fromDayKey: "2026-02-31", calendar: utcCal))
+        let lunarTitle = CalendarAlmanac.lunarMonthDay(for: fixedNow, timeZone: utcCal.timeZone, includeGanZhiYear: true)
+        XCTAssertTrue(lunarTitle.contains("年 · "))
+
+        let events = [
+            CalendarAgendaItem(
+                id: "ev-ongoing",
+                title: "Ongoing Sync",
+                startDate: fixedNow.addingTimeInterval(-15 * 60),
+                endDate: fixedNow.addingTimeInterval(30 * 60),
+                isAllDay: false,
+                calendarTitle: "Studio",
+                location: "Room B",
+                meetingURLString: "https://meet.example.com/ongoing",
+                calendarColorHex: "#57B89A"
+            ),
+            CalendarAgendaItem(
+                id: "ev-later",
+                title: "Architecture Review",
+                startDate: fixedNow.addingTimeInterval(2 * 3600),
+                endDate: fixedNow.addingTimeInterval(3 * 3600),
+                isAllDay: false,
+                calendarTitle: "Eng",
+                meetingURLString: "https://meet.example.com/arch",
+                calendarColorHex: "#6FA3D8"
+            ),
+            CalendarAgendaItem(
+                id: "ev-dec15",
+                title: "Design Critique",
+                startDate: dec15Start,
+                endDate: dec15Start.addingTimeInterval(3600),
+                isAllDay: false,
+                calendarTitle: "Design",
+                meetingURLString: "https://meet.example.com/dec15",
+                calendarColorHex: "#E2BC72"
+            ),
+            CalendarAgendaItem(
+                id: "ev-jan05",
+                title: "New Year Kickoff",
+                startDate: jan05Start,
+                endDate: jan05Start.addingTimeInterval(3600),
+                isAllDay: false,
+                calendarTitle: "Company",
+                calendarColorHex: "#D97B72"
+            )
+        ]
+
+        let provider = MockCalendarEventProvider(state: .authorized, events: events)
+        let recorder = ActionRecorder()
+        let pasteboard = PasteboardCapture()
+        let frozenCal = utcCal
+        let plugin = CalendarPlugin(
+            provider: provider,
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { false },
+                localize: { key in
+                    switch key {
+                    case "calendar.widget.title": return "月令"
+                    case "calendar.action.today": return "今天"
+                    case "calendar.badge.now": return "进行中"
+                    default: return key
+                    }
+                },
+                openURL: { recorder.recordURL($0) },
+                openCalendarApp: { recorder.recordOpenCalendar() }
+            ),
+            nowProvider: { fixedNow },
+            calendarProvider: { frozenCal }
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // 2. Five adaptive footprints map to 5 distinct JadeCalendarDeckLayout values with tailored payloads
+        let snap1x1 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .small1x1, isCompartment: false, fieldValues: [:])
+        let snap2x1 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
+        let snap1x2 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .tall1x2, isCompartment: false, fieldValues: [:])
+        let snap2x2 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: false, fieldValues: [:])
+        let snapComp = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+
+        guard case .calendarDeck(_, let m1x1) = snap1x1.nodes.first,
+              case .calendarDeck(_, let m2x1) = snap2x1.nodes.first,
+              case .calendarDeck(_, let m1x2) = snap1x2.nodes.first,
+              case .calendarDeck(_, let m2x2) = snap2x2.nodes.first,
+              case .calendarDeck(_, let mComp) = snapComp.nodes.first else {
+            return XCTFail("Expected single .calendarDeck node across all 5 Yueling footprints")
+        }
+
+        XCTAssertEqual(m1x1.layout, .compact1x1)
+        XCTAssertEqual(m2x1.layout, .wide2x1)
+        XCTAssertEqual(m1x2.layout, .tall1x2)
+        XCTAssertEqual(m2x2.layout, .canvas2x2)
+        XCTAssertEqual(mComp.layout, .compartment)
+
+        XCTAssertTrue(m1x1.dayCells.isEmpty)
+        XCTAssertTrue(m2x1.dayCells.isEmpty)
+        XCTAssertFalse(m1x2.dayCells.isEmpty)
+        XCTAssertFalse(m2x2.dayCells.isEmpty)
+        XCTAssertFalse(mComp.dayCells.isEmpty)
+        XCTAssertEqual(mComp.spotlightEvent?.id, "ev-ongoing")
+        XCTAssertEqual(mComp.spotlightEvent?.isOngoing, true)
+        XCTAssertNotNil(mComp.spotlightEvent?.progress)
+        XCTAssertNotNil(mComp.lunarSubtitle)
+        XCTAssertEqual(mComp.dayCells.first(where: { $0.id == "2026-12-15" })?.dotHexes, ["#E2BC72"])
+
+        // 3. Clicking Dec 15 selects that day and scopes events to Dec 15
+        let dec15Snap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.selectDay.2026-12-15"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        guard case .calendarDeck(_, let dec15Model) = dec15Snap?.nodes.first else {
+            return XCTFail("Expected .calendarDeck after selecting Dec 15")
+        }
+        XCTAssertFalse(dec15Model.isViewingToday)
+        XCTAssertEqual(dec15Model.events.map(\.id), ["ev-dec15"])
+
+        // 4. Per-event joinMeeting + copyMeetingLink + openCalendarApp host actions
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting.ev-dec15"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(recorder.urls.last?.absoluteString, "https://meet.example.com/dec15")
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-later"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.lastCopied, "https://meet.example.com/arch")
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.openCalendarApp"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(recorder.calendarOpens, 1)
+
+        // 5. Next month shifts to Jan 2027 (dots on Jan 5), goToday snaps back to Dec 12
+        let janSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.nextMonth"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        guard case .calendarDeck(_, let janModel) = janSnap?.nodes.first else {
+            return XCTFail("Expected .calendarDeck for Jan 2027")
+        }
+        XCTAssertTrue(janModel.monthTitle.contains("2027"))
+        XCTAssertEqual(janModel.dayCells.first(where: { $0.id == "2027-01-05" })?.dotHexes, ["#D97B72"])
+
+        let backTodaySnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.goToday"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        guard case .calendarDeck(_, let backTodayModel) = backTodaySnap?.nodes.first else {
+            return XCTFail("Expected .calendarDeck after goToday")
+        }
+        XCTAssertTrue(backTodayModel.isViewingToday)
+
+        // 6. Toggle showLunarDate hides lunar subtitle cleanly
+        await plugin.handleSettingChanged(key: "showLunarDate", value: .bool(false))
+        let noLunarSnap = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+        guard case .calendarDeck(_, let noLunarModel) = noLunarSnap.nodes.first else {
+            return XCTFail("Expected .calendarDeck with lunar off")
+        }
+        XCTAssertNil(noLunarModel.lunarSubtitle)
+
+        await plugin.deactivate()
+    }
+
+    func testYuelingAuthorizeActionFallsBackToSystemSettingsWhenTCCRemainsNotDetermined() async throws {
+        final class StalledNotDeterminedCalendarProvider: CalendarEventProviding {
+            func authorizationState() async -> CalendarAuthorizationState { .notDetermined }
+            func requestAccess() async -> CalendarAuthorizationState { .notDetermined }
+            func fetchEvents(from startDate: Date, to endDate: Date, includeAllDay: Bool) async -> [CalendarAgendaItem] { [] }
+        }
+        final class SpyPermissionBroker: @unchecked Sendable, PluginPermissionBroker {
+            private let lock = NSLock()
+            private var opened: [OSPermissionKind] = []
+            var openedPermissions: [OSPermissionKind] { lock.withLock { opened } }
+
+            func status(for permission: OSPermissionKind) async -> PermissionState { .notDetermined }
+            func requestExplicitAccess(for permission: OSPermissionKind) async -> Bool { false }
+            func openSystemSettings(for permission: OSPermissionKind) async {
+                lock.withLock { opened.append(permission) }
+            }
+        }
+
+        let permissions = SpyPermissionBroker()
+        let plugin = CalendarPlugin(
+            provider: StalledNotDeterminedCalendarProvider(),
+            hostActions: CalendarPluginHostActions(localize: { $0 })
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(permissions: permissions)
+        )
+        try await plugin.activate(context: ctx)
+
+        // Dispatch through protocol existential to guarantee signature fidelity (see HANDOFF).
+        let contributor: any IslandWidgetContributing = plugin
+        let snap = await contributor.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: CalendarPlugin.pluginID,
+                surfaceID: CalendarPlugin.widgetID,
+                actionID: "calendar.authorize"
+            ),
+            widgetID: CalendarPlugin.widgetID,
+            size: .small1x1,
+            isCompartment: false
+        )
+        XCTAssertNotNil(snap)
+        XCTAssertEqual(permissions.openedPermissions, [.calendars])
+
+        // Verify Hardened Runtime entitlements plist includes the Calendar TCC entitlement.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let entitlementsURL = repoRoot.appendingPathComponent("WeavePivot/Resources/WeavePivot.entitlements")
+        let plistData = try Data(contentsOf: entitlementsURL)
+        let plist = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(plist["com.apple.security.personal-information.calendars"] as? Bool, true)
 
         await plugin.deactivate()
     }
@@ -607,6 +1006,11 @@ extension IslandStageTests {
         let mistSnap = await mediaPlugin.renderIslandWidget(widgetID: MediaControlPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
         let mistJSON = try String(data: JSONEncoder().encode(mistSnap), encoding: .utf8) ?? ""
         XCTAssertFalse(mistJSON.contains("Obsidian Moon"))
+        XCTAssertEqual(mistSnap.subtitle, "island.action.mist")
+        guard case .mediaDeck(_, let maskedModel) = mistSnap.nodes.first else {
+            return XCTFail("Expected a redacted media deck")
+        }
+        XCTAssertEqual(maskedModel.subtitle, mistSnap.subtitle)
         let mistWing = await mediaPlugin.islandLiveWingSnapshot(widgetID: MediaControlPlugin.widgetID)
         XCTAssertNil(mistWing)
 
@@ -1280,5 +1684,664 @@ extension IslandStageTests {
             return XCTFail("Expected PathSafetyGuard to resolve safe TS symlink")
         }
         XCTAssertTrue(SourceFileReader.isMPEGTransportStream(at: resolvedTS))
+    }
+
+    @MainActor
+    func testBelowIslandWidgetGalleryDetachedGeometryAndHitZones() throws {
+        let screen = IslandScreenTop(
+            displayID: 1,
+            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+            safeAreaTop: 38,
+            auxLeft: CGRect(x: 0, y: 944, width: 646, height: 38),
+            auxRight: CGRect(x: 866, y: 944, width: 646, height: 38)
+        )
+        let gridSolution = IslandBentoGridSolution(
+            placements: [],
+            usedColumns: 4,
+            usedRows: 2,
+            columnBudget: 4,
+            occupiedCells: 8,
+            suggestedBodyWidth: 628,
+            gridHeight: 200
+        )
+        let normalLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(
+                state: .expanded,
+                on: screen,
+                expandedContent: .modularBento(solution: gridSolution, hasWidgetDrawer: false)
+            )
+        )
+        let editingLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(
+                state: .expanded,
+                on: screen,
+                expandedContent: .modularBento(solution: gridSolution, hasWidgetDrawer: true)
+            )
+        )
+
+        // Editing mode must NOT inflate the main Island notch shell height; it mounts a detached belowAccessoryRect.
+        XCTAssertEqual(editingLayout.islandRect.height, normalLayout.islandRect.height, accuracy: 0.5)
+        XCTAssertNil(normalLayout.belowAccessoryRect)
+        guard let accessoryRect = editingLayout.belowAccessoryRect,
+              let accessoryScreenRect = editingLayout.belowAccessoryScreenRect else {
+            return XCTFail("Expected detached belowAccessoryRect in Bento edit mode")
+        }
+        XCTAssertEqual(
+            accessoryRect.minY,
+            editingLayout.islandRect.maxY + IslandExpandedContentMetrics.widgetDrawerGap,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            accessoryRect.height,
+            IslandExpandedContentMetrics.widgetDrawerHeight,
+            accuracy: 0.5
+        )
+        // Panel frame grows downward to host the detached card inside the same transparent NSPanel.
+        XCTAssertGreaterThan(editingLayout.panelFrame.height, normalLayout.panelFrame.height)
+
+        let accessoryCenter = CGPoint(x: accessoryScreenRect.midX, y: accessoryScreenRect.midY)
+        XCTAssertTrue(editingLayout.containsInteractivePoint(accessoryCenter))
+        XCTAssertTrue(editingLayout.containsInHoverZone(accessoryCenter, currentlyInside: true))
+    }
+
+    @MainActor
+    func testMultiSizePreviewRenderingAndHostPluginGalleryGroupingAndCacheIsolation() async throws {
+        // 1. Built-in plugins differentiate across all 4 sizes in .preview mode even with zero live data.
+        final class EmptyCalendarProvider: CalendarEventProviding {
+            func authorizationState() async -> CalendarAuthorizationState { .notDetermined }
+            func requestAccess() async -> CalendarAuthorizationState { .notDetermined }
+            func fetchEvents(from startDate: Date, to endDate: Date, includeAllDay: Bool) async -> [CalendarAgendaItem] { [] }
+        }
+        final class IdleMediaProvider: MediaControlProviding {
+            func startObserving(onChange: @escaping @Sendable (MediaPlaybackSnapshot) -> Void) async {}
+            func stopObserving() async {}
+            func passiveAutomationState(preferredPlayer: MediaPlayerTarget?) async -> MediaAutomationState { .playerNotRunning }
+            func currentSnapshot(preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot { .idle }
+            func perform(_ command: MediaTransportCommand, preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot { .idle }
+            func openPlayer(_ preferredPlayer: MediaPlayerTarget?) async {}
+        }
+        let calPlugin = CalendarPlugin(provider: EmptyCalendarProvider())
+        let mediaPlugin = MediaControlPlugin(provider: IdleMediaProvider())
+        let notePlugin = QuickNotePlugin()
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let flowRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let flowTasks = TaskEngine()
+        let flowPlugin = FlowPlugin(
+            runner: FlowPresetRunner(repository: flowRepo, taskEngine: flowTasks),
+            orchestrator: WorkflowOrchestrator(
+                repository: flowRepo,
+                store: WorkflowPersistenceStore(mode: .ephemeral),
+                taskEngine: flowTasks
+            )
+        )
+
+        let cases: [(String, @Sendable (IslandWidgetSize) async -> JadeDeclarativeViewSnapshot)] = [
+            ("calendar", { sz in
+                await calPlugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: sz, mode: .preview, isCompartment: false, fieldValues: [:])
+            }),
+            ("media", { sz in
+                await mediaPlugin.renderIslandWidget(widgetID: MediaControlPlugin.widgetID, size: sz, mode: .preview, isCompartment: false, fieldValues: [:])
+            }),
+            ("quicknote", { sz in
+                await notePlugin.renderIslandWidget(widgetID: QuickNotePlugin.widgetID, size: sz, mode: .preview, isCompartment: false, fieldValues: [:])
+            }),
+            ("flow", { sz in
+                await flowPlugin.renderIslandWidget(widgetID: "builtin.flow.quickRuns", size: sz, mode: .preview, isCompartment: false, fieldValues: [:])
+            }),
+        ]
+        for (name, renderer) in cases {
+            var encodedBySize: Set<String> = []
+            for size in IslandWidgetSize.allCases {
+                let snap = await renderer(size)
+                XCTAssertFalse(snap.nodes.isEmpty, "\(name) \(size.rawValue) preview should not be empty")
+                let json = String(decoding: try JSONEncoder().encode(snap), as: UTF8.self)
+                encodedBySize.insert(json)
+            }
+            XCTAssertEqual(encodedBySize.count, 4, "\(name) should render distinct layouts for all 4 size families")
+        }
+
+        // QuickNote small1x1 must preserve ShellSmokeHarness contract (no quicknote.composer in 1x1).
+        let noteSmall = await notePlugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .small1x1,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let noteSmallJSON = String(decoding: try JSONEncoder().encode(noteSmall), as: UTF8.self)
+        XCTAssertFalse(noteSmallJSON.contains("quicknote.composer"))
+
+        // 2. Host plugin grouping puts builtin.system first, auto-selects it on edit entry,
+        //    and isolates live vs preview + per-size snapshot cache keys.
+        let host = IslandStageHost(
+            haptics: SilentTestHaptics(),
+            localize: { key in
+                key == "island.widget.plugin.system" ? "System" : key
+            },
+            onOpenHub: {},
+            onOpenSettings: {}
+        )
+        defer { host.shutDown() }
+
+        host.resolvePluginDisplayName = { pluginID in
+            switch pluginID {
+            case "builtin.system": return "System"
+            case "builtin.calendar": return "Calendar"
+            default: return pluginID
+            }
+        }
+        host.onRenderIslandWidget = { _, widgetID, size, mode, isCompartment in
+            JadeDeclarativeViewSnapshot(
+                title: widgetID,
+                subtitle: "\(size.rawValue)-\(mode.rawValue)-\(isCompartment)",
+                iconName: "calendar",
+                nodes: [.text(id: "t", content: "\(size.rawValue):\(mode.rawValue)", style: .caption)],
+                revision: 1
+            )
+        }
+        host.updateRegisteredIslandWidgets([
+            IslandWidgetDescriptor(
+                id: CalendarPlugin.widgetID,
+                pluginID: CalendarPlugin.pluginID,
+                displayNameKey: "calendar.widget.title",
+                iconName: "calendar",
+                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
+                defaultSize: .wide2x1
+            )
+        ])
+
+        let groups = host.islandWidgetPluginGroups
+        XCTAssertEqual(groups.map(\.id), ["builtin.system", CalendarPlugin.pluginID])
+        XCTAssertEqual(groups.first?.displayName, "System")
+        XCTAssertEqual(groups.first?.widgets.count, IslandSystemWidgetID.allCases.count)
+
+        host.setBentoEditing(true)
+        XCTAssertEqual(host.selectedGalleryPluginID, "builtin.system")
+
+        host.selectGalleryPlugin(CalendarPlugin.pluginID)
+        XCTAssertEqual(host.selectedGalleryPluginID, CalendarPlugin.pluginID)
+
+        // Trigger both preview and live snapshot caches for distinct sizes and verify zero collision.
+        host.refreshSingleGalleryPreviewSnapshot(
+            descriptor: groups[1].widgets[0],
+            size: .tall1x2
+        )
+        host.refreshSingleGalleryPreviewSnapshot(
+            descriptor: groups[1].widgets[0],
+            size: .small1x1
+        )
+        try await Task.sleep(for: .milliseconds(80))
+
+        let previewTall = host.widgetSnapshot(
+            widgetID: CalendarPlugin.widgetID,
+            size: .tall1x2,
+            mode: .preview,
+            isCompartment: false
+        )
+        let previewSmall = host.widgetSnapshot(
+            widgetID: CalendarPlugin.widgetID,
+            size: .small1x1,
+            mode: .preview,
+            isCompartment: false
+        )
+        let liveTall = host.widgetSnapshot(
+            widgetID: CalendarPlugin.widgetID,
+            size: .tall1x2,
+            mode: .live,
+            isCompartment: false
+        )
+        XCTAssertEqual(previewTall?.subtitle, "tall1x2-preview-false")
+        XCTAssertEqual(previewSmall?.subtitle, "small1x1-preview-false")
+        XCTAssertNil(liveTall, "Preview snapshot cache must not leak into live cache key")
+    }
+
+    func testMediaRemoteBridgeSnapshotDecodingLiveElapsedAndFiltering() throws {
+        // 1. Valid NetEase Cloud Music NDJSON snapshot decodes every field accurately.
+        let baseEpoch: Double = 1_765_000_000.0
+        let payload: [String: Any] = [
+            "type": "snapshot",
+            "ok": true,
+            "hasInfo": true,
+            "isPlaying": true,
+            "bundleIdentifier": "com.netease.163music",
+            "appName": "网易云音乐",
+            "title": "兰亭序",
+            "artist": "周杰伦",
+            "album": "魔杰座",
+            "duration": 253.5,
+            "elapsedTime": 40.0,
+            "playbackRate": 1.0,
+            "timestampEpoch": baseEpoch,
+            "emittedAtEpoch": baseEpoch + 0.1,
+            "artworkByteCount": 128,
+            "artworkHash": "fnv1a64:0123456789abcdef:128",
+            "artworkBase64": "AAAA"
+        ]
+        let lineData = try JSONSerialization.data(withJSONObject: payload)
+        let decoded = try XCTUnwrap(MediaRemoteBridgeSnapshot.decode(jsonLine: lineData))
+        XCTAssertTrue(decoded.hasUsableTrackMetadata)
+        XCTAssertTrue(decoded.isPlaying)
+        XCTAssertEqual(decoded.bundleIdentifier, "com.netease.163music")
+        XCTAssertEqual(decoded.title, "兰亭序")
+        XCTAssertEqual(decoded.artist, "周杰伦")
+        XCTAssertEqual(decoded.album, "魔杰座")
+        XCTAssertEqual(decoded.duration ?? 0, 253.5, accuracy: 0.01)
+        XCTAssertEqual(decoded.artworkHash, "fnv1a64:0123456789abcdef:128")
+        XCTAssertEqual(decoded.artworkBase64, "AAAA")
+
+        // Playing wall-clock progression advances elapsed time and clamps at duration.
+        let atPlus12 = Date(timeIntervalSince1970: baseEpoch + 12.5)
+        XCTAssertEqual(decoded.liveElapsedSeconds(at: atPlus12) ?? -1, 52.5, accuracy: 0.01)
+        let pastEnd = Date(timeIntervalSince1970: baseEpoch + 999.0)
+        XCTAssertEqual(decoded.liveElapsedSeconds(at: pastEnd) ?? -1, 253.5, accuracy: 0.01)
+
+        // Paused track freezes elapsed time instead of advancing with wall clock.
+        let paused = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: false,
+            bundleIdentifier: "com.netease.163music",
+            appName: "网易云音乐",
+            title: "兰亭序",
+            artist: "周杰伦",
+            duration: 253.5,
+            elapsedTime: 40.0,
+            playbackRate: 0.0,
+            timestampEpoch: baseEpoch
+        )
+        XCTAssertEqual(paused.liveElapsedSeconds(at: atPlus12) ?? -1, 40.0, accuracy: 0.01)
+
+        // 2. Non-snapshot lines (`ack`, `error`) and malformed payloads are ignored.
+        let ackData = Data(#"{"type":"ack","ok":true,"action":"send","accepted":true}"#.utf8)
+        let errData = Data(#"{"type":"error","ok":false,"error":"mediaremote_unavailable"}"#.utf8)
+        XCTAssertNil(MediaRemoteBridgeSnapshot.decode(jsonLine: ackData))
+        XCTAssertNil(MediaRemoteBridgeSnapshot.decode(jsonLine: errData))
+        XCTAssertNil(MediaRemoteBridgeSnapshot.decode(jsonLine: Data("not-json".utf8)))
+    }
+
+    func testQingyinSystemProviderUsesIsolatedMediaRemoteBridgeAndGracefullyFallsBack() async throws {
+        actor MockMediaRemoteBridge: MediaRemoteBridgeServing {
+            var snapshot: MediaRemoteBridgeSnapshot?
+            var isAvailable = true
+            var sentCommands: [MediaTransportCommand] = []
+            var soughtSeconds: [Double] = []
+            var stopCount = 0
+            private var handler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?
+
+            func setSnapshot(_ next: MediaRemoteBridgeSnapshot?) {
+                snapshot = next
+            }
+            func setAvailable(_ next: Bool) {
+                isAvailable = next
+            }
+            func setSnapshotHandler(_ handler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?) async {
+                self.handler = handler
+            }
+            func ensureActive() async -> Bool { isAvailable }
+            func latestSnapshot(requestIfCold: Bool) async -> MediaRemoteBridgeSnapshot? {
+                isAvailable ? snapshot : nil
+            }
+            func sendTransport(_ command: MediaTransportCommand) async -> Bool {
+                guard isAvailable else { return false }
+                sentCommands.append(command)
+                return true
+            }
+            func seek(toSeconds seconds: Double) async -> Bool {
+                guard isAvailable else { return false }
+                soughtSeconds.append(seconds)
+                return true
+            }
+            func scheduleIdleTeardown(afterSeconds: TimeInterval) async {}
+            func cancelIdleTeardown() async {}
+            func stop() async { stopCount += 1 }
+            func emitPush(_ snap: MediaRemoteBridgeSnapshot) {
+                snapshot = snap
+                handler?(snap)
+            }
+        }
+
+        // Generate a valid tiny PNG artwork payload in memory to verify native artwork thumbnail pipeline.
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16 * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0.12, green: 0.62, blue: 0.50, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        let cgImg = try XCTUnwrap(ctx.makeImage())
+        let pngOut = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(pngOut, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, cgImg, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let pngBase64 = (pngOut as Data).base64EncodedString()
+
+        let mockBridge = MockMediaRemoteBridge()
+        let nowEpoch = Date().timeIntervalSince1970
+        let netEaseSnap = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: true,
+            bundleIdentifier: "com.netease.163music",
+            appName: "网易云音乐",
+            title: "青花瓷",
+            artist: "周杰伦",
+            album: "我很忙",
+            duration: 239.0,
+            elapsedTime: 60.0,
+            playbackRate: 1.0,
+            timestampEpoch: nowEpoch,
+            emittedAtEpoch: nowEpoch,
+            artworkByteCount: pngOut.length,
+            artworkHash: "fnv1a64:test-qinghuaci:\(pngOut.length)",
+            artworkBase64: pngBase64
+        )
+        await mockBridge.setSnapshot(netEaseSnap)
+
+        let provider = SystemMediaControlProvider(
+            mediaRemoteBridge: mockBridge,
+            runningBundleChecker: { $0 == "com.netease.163music" },
+            activeCoreSourcesProvider: { [] }
+        )
+
+        // 1. Live snapshot resolves full metadata, native artwork thumbnail, exact duration & seek support.
+        let snap = await provider.currentSnapshot(preferredPlayer: nil)
+        XCTAssertEqual(snap.state, .playing)
+        XCTAssertEqual(snap.trackTitle, "青花瓷")
+        XCTAssertEqual(snap.artist, "周杰伦")
+        XCTAssertEqual(snap.album, "我很忙")
+        XCTAssertEqual(snap.sourceBundleID, "com.netease.163music")
+        XCTAssertEqual(snap.duration ?? 0, 239.0, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(snap.position ?? 0, 59.5)
+        XCTAssertTrue(snap.supportsSeek)
+        XCTAssertTrue(snap.supportsTransport)
+        XCTAssertNotNil(snap.artworkBase64, "Native MediaRemote artwork must be thumbnailed and surfaced")
+        XCTAssertNotNil(snap.artworkDominantHex, "Artwork accent hex should be extracted from native cover")
+
+        // 2. Transport & seek commands route directly to the isolated MediaRemote bridge.
+        _ = await provider.perform(.nextTrack, preferredPlayer: nil)
+        _ = await provider.seek(toFraction: 0.5, preferredPlayer: nil)
+        let commands = await mockBridge.sentCommands
+        let seeks = await mockBridge.soughtSeconds
+        XCTAssertEqual(commands, [.nextTrack])
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertEqual(seeks[0], 119.5, accuracy: 0.5)
+
+        // 3. Graceful fallback when bridge becomes unavailable (e.g., future macOS restriction).
+        await mockBridge.setAvailable(false)
+        await mockBridge.setSnapshot(nil)
+        await provider.stopObserving()
+        let stops = await mockBridge.stopCount
+        XCTAssertEqual(stops, 1)
+    }
+
+    func testQingyinSystemProviderClearsStalePlaybackWhenPlayerTerminates() async throws {
+        actor StaleBridgeMock: MediaRemoteBridgeServing {
+            var snapshot: MediaRemoteBridgeSnapshot?
+            var invalidatedBundles: [String] = []
+            func setSnapshot(_ next: MediaRemoteBridgeSnapshot?) { snapshot = next }
+            func setSnapshotHandler(_ handler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?) async {}
+            func ensureActive() async -> Bool { true }
+            func latestSnapshot(requestIfCold: Bool) async -> MediaRemoteBridgeSnapshot? { snapshot }
+            func sendTransport(_ command: MediaTransportCommand) async -> Bool { true }
+            func seek(toSeconds seconds: Double) async -> Bool { true }
+            func scheduleIdleTeardown(afterSeconds: TimeInterval) async {}
+            func cancelIdleTeardown() async {}
+            func stop() async { snapshot = nil }
+            func invalidateCachedSnapshot(forBundleIdentifier bundleIdentifier: String) async {
+                invalidatedBundles.append(bundleIdentifier)
+                if snapshot?.bundleIdentifier == bundleIdentifier {
+                    snapshot = nil
+                }
+            }
+        }
+
+        final class RunningBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var running = true
+            var isRunning: Bool {
+                get { lock.withLock { running } }
+                set { lock.withLock { running = newValue } }
+            }
+        }
+
+        let runningBox = RunningBox()
+        let mockBridge = StaleBridgeMock()
+        let nowEpoch = Date().timeIntervalSince1970
+        let playingSnap = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: true,
+            bundleIdentifier: "com.netease.163music",
+            appName: "网易云音乐",
+            title: "兰亭序",
+            artist: "周杰伦",
+            album: "魔杰座",
+            duration: 253.0,
+            elapsedTime: 42.0,
+            playbackRate: 1.0,
+            timestampEpoch: nowEpoch,
+            emittedAtEpoch: nowEpoch,
+            artworkByteCount: 0,
+            artworkHash: "",
+            artworkBase64: nil
+        )
+        await mockBridge.setSnapshot(playingSnap)
+
+        let provider = SystemMediaControlProvider(
+            mediaRemoteBridge: mockBridge,
+            runningBundleChecker: { bundleID in
+                bundleID == "com.netease.163music" && runningBox.isRunning
+            },
+            activeCoreSourcesProvider: { [] }
+        )
+
+        let live = await provider.currentSnapshot(preferredPlayer: nil)
+        XCTAssertEqual(live.state, .playing)
+        XCTAssertEqual(live.sourceBundleID, "com.netease.163music")
+
+        // Simulate the music player quitting while MediaRemote still holds a stale `isPlaying: true` cache.
+        runningBox.isRunning = false
+        await provider.handleApplicationTerminated(bundleIdentifier: "com.netease.163music")
+        let invalidated = await mockBridge.invalidatedBundles
+        XCTAssertTrue(invalidated.contains("com.netease.163music"))
+
+        let afterQuit = await provider.currentSnapshot(preferredPlayer: nil)
+        XCTAssertFalse(afterQuit.isPlaying, "Stale MediaRemote playback must clear immediately after the player exits")
+    }
+
+    @MainActor
+    func testFlowDeckAllSizesFitInsetBoundsAndCompartmentRendering() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let tasks = TaskEngine()
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: WorkflowPersistenceStore(mode: .ephemeral),
+            taskEngine: tasks
+        )
+        let flowPlugin = FlowPlugin(
+            runner: FlowPresetRunner(repository: repo, taskEngine: tasks),
+            orchestrator: orchestrator
+        )
+
+        // Clear seeded starter workflows so we exercise true empty-store preview and live empty state.
+        orchestrator.workflows = []
+
+        // 1. Empty orchestrator in .preview mode produces localized preview FlowDeck items.
+        let emptyPreview = await flowPlugin.renderIslandWidget(
+            widgetID: "builtin.flow.quickRuns",
+            size: .wide2x1,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        guard case .flowDeck(_, let previewModel) = emptyPreview.nodes.first else {
+            return XCTFail("Expected .flowDeck node for FlowPlugin preview")
+        }
+        XCTAssertEqual(previewModel.layout, .wide2x1)
+        XCTAssertEqual(previewModel.status, .active)
+        XCTAssertEqual(previewModel.items.count, 4)
+        XCTAssertEqual(previewModel.items.first?.name, "island.widget.flowQuickRuns.preview.ocr")
+        XCTAssertEqual(previewModel.items.first?.stepIconNames, ["ocr", "textClean", "export"])
+
+        // 2. Empty orchestrator in .live mode emits .empty status.
+        let emptyLive = await flowPlugin.renderIslandWidget(
+            widgetID: "builtin.flow.quickRuns",
+            size: .small1x1,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        guard case .flowDeck(_, let emptyLiveModel) = emptyLive.nodes.first else {
+            return XCTFail("Expected .flowDeck node for empty live FlowPlugin")
+        }
+        XCTAssertEqual(emptyLiveModel.status, .empty)
+        XCTAssertTrue(emptyLiveModel.items.isEmpty)
+
+        // 3. Populate dense multi-step workflows (including pinned priority) and verify pipeline extraction.
+        let wfPinned = SerialWorkflowDefinition(
+            name: "截屏识字并清洗复制到剪贴板",
+            steps: [
+                WorkflowStep(kind: .ocrExtract(languages: [.zhHans, .enUS], cleanLineWraps: true)),
+                WorkflowStep(kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)),
+                WorkflowStep(kind: .onDeviceAI(task: .summarize, instruction: "", outputFormat: .json)),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: true, exportDirectoryPath: nil))
+            ],
+            isPinned: true,
+            iconName: "ocr"
+        )
+        let wfImage = SerialWorkflowDefinition(
+            name: "HEIC Compact & Archive Bundle",
+            steps: [
+                WorkflowStep(kind: .convertImage(format: .heic, compressionQuality: 0.8, maxPixelDimension: 1920, stripMetadata: true)),
+                WorkflowStep(kind: .bundleZip(archiveBaseName: "Export")),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: false, saveToDesk: true, exportDirectoryPath: nil))
+            ],
+            iconName: "convert"
+        )
+        let wfRename = SerialWorkflowDefinition(
+            name: "批量规范命名归档",
+            steps: [
+                WorkflowStep(kind: .renamePattern(template: "weave_{index}")),
+                WorkflowStep(kind: .bundleZip(archiveBaseName: "Batch"))
+            ],
+            iconName: "archive"
+        )
+        let wfClean = SerialWorkflowDefinition(
+            name: "Markdown Clean & Export",
+            steps: [
+                WorkflowStep(kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: false, exportDirectoryPath: nil))
+            ],
+            iconName: "textClean"
+        )
+        orchestrator.saveWorkflow(wfImage)
+        orchestrator.saveWorkflow(wfRename)
+        orchestrator.saveWorkflow(wfClean)
+        orchestrator.saveWorkflow(wfPinned)
+
+        let compSnap = await flowPlugin.renderIslandWidget(
+            widgetID: "builtin.flow.quickRuns",
+            size: .wide2x1,
+            mode: .live,
+            isCompartment: true,
+            fieldValues: [:]
+        )
+        guard case .flowDeck(_, let compModel) = compSnap.nodes.first else {
+            return XCTFail("Expected .flowDeck node for FlowPlugin compartment")
+        }
+        XCTAssertEqual(compModel.layout, .compartment)
+        XCTAssertEqual(compModel.items.first?.name, wfPinned.name, "Pinned workflows should surface first")
+        XCTAssertEqual(compModel.items.first?.stepCount, 4)
+        XCTAssertEqual(compModel.items.first?.stepIconNames, ["ocr", "textClean", "aiSpark", "export"])
+
+        // 4. Verify zero-overflow intrinsic bounds across all 4 Bento footprints (standard & Smart Stack narrow) + empty state.
+        for size in IslandWidgetSize.allCases {
+            let liveSnap = await flowPlugin.renderIslandWidget(
+                widgetID: "builtin.flow.quickRuns",
+                size: size,
+                mode: .live,
+                isCompartment: false,
+                fieldValues: [:]
+            )
+            guard case .flowDeck(_, let liveModel) = liveSnap.nodes.first else {
+                return XCTFail("Expected .flowDeck for \(size.rawValue)")
+            }
+            let emptyModel = JadeFlowDeckModel(
+                layout: liveModel.layout,
+                status: .empty,
+                title: liveModel.title,
+                items: [],
+                totalCount: 0,
+                openStudioActionID: "openStudio",
+                isPreviewMode: false
+            )
+
+            let frameSize = CGSize(
+                width: CGFloat(size.columnSpan) * CGFloat(IslandBentoGridSolver.unitCellWidth)
+                    + CGFloat(max(0, size.columnSpan - 1)) * CGFloat(IslandBentoGridSolver.columnSpacing),
+                height: CGFloat(size.rowSpan) * CGFloat(IslandBentoGridSolver.unitCellHeight)
+                    + CGFloat(max(0, size.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
+            )
+            let widthVariants: [(label: String, innerWidth: CGFloat)] = [
+                ("bento", frameSize.width - 24),
+                ("smartStack", frameSize.width - 24 - 7)
+            ]
+            let innerHeight = frameSize.height - 20
+
+            for (variantLabel, innerWidth) in widthVariants {
+                for (stateLabel, modelToCheck) in [("populated", liveModel), ("empty", emptyModel)] {
+                    let view = JadeObsidianFlowDeckView(
+                        pluginID: FlowPlugin.pluginID,
+                        surfaceID: "builtin.flow.quickRuns",
+                        model: modelToCheck,
+                        resolveText: { key in
+                            switch key {
+                            case "island.widget.flowQuickRuns.title": "快捷织流"
+                            case "island.widget.flowQuickRuns.studioShort": "编排工坊"
+                            case "island.widget.flowQuickRuns.empty": "暂无可执行织流"
+                            case "island.widget.flowQuickRuns.stepsFormat": "%lld 步"
+                            case "island.widget.flowQuickRuns.running": "运行中"
+                            case "plugin.flow.cmd.openStudio": "打开织流编排工坊"
+                            default: key
+                            }
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(width: innerWidth, alignment: .topLeading)
+                    .environment(\.jadeSurfacePalette, .obsidianGold)
+
+                    let hosting = NSHostingView(rootView: view)
+                    hosting.sizingOptions = [.intrinsicContentSize]
+                    hosting.frame = CGRect(origin: .zero, size: CGSize(width: innerWidth, height: innerHeight))
+                    hosting.layoutSubtreeIfNeeded()
+
+                    XCTAssertLessThanOrEqual(
+                        hosting.fittingSize.width,
+                        innerWidth + 0.5,
+                        "FlowDeck \(size.rawValue) [\(variantLabel)/\(stateLabel)] min width \(hosting.fittingSize.width) must not exceed \(innerWidth)"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        hosting.fittingSize.height,
+                        innerHeight + 0.5,
+                        "FlowDeck \(size.rawValue) [\(variantLabel)/\(stateLabel)] min height \(hosting.fittingSize.height) must not exceed \(innerHeight)"
+                    )
+                }
+            }
+        }
+
+        // 5. Compartment renders cleanly at standard width without horizontal overflow.
+        let compView = JadeObsidianFlowDeckView(
+            pluginID: FlowPlugin.pluginID,
+            surfaceID: "builtin.flow.quickRuns",
+            model: compModel,
+            resolveText: { $0 == "island.widget.flowQuickRuns.stepsFormat" ? "%lld 步" : $0 },
+            onAction: { _ in }
+        )
+        .frame(width: 416, alignment: .topLeading)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
+        let compHosting = NSHostingView(rootView: compView)
+        compHosting.sizingOptions = [.intrinsicContentSize]
+        compHosting.frame = CGRect(origin: .zero, size: CGSize(width: 416, height: 240))
+        compHosting.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(compHosting.fittingSize.width, 416.5)
+        XCTAssertGreaterThan(compHosting.fittingSize.height, 80)
     }
 }

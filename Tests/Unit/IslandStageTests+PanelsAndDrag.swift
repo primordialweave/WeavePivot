@@ -1087,7 +1087,7 @@ extension IslandStageTests {
             .folioSlipcase(fileCount: 2)
         )
 
-        // 8. Archive package -> Sealed archive casket (`封缄锦匣`)
+        // 8. Archive package -> Sealed archive casket (`八棱封缄宝匣`)
         let zipFile = WeaveAsset(
             kind: .file,
             scopes: [.deskResident],
@@ -1095,6 +1095,24 @@ extension IslandStageTests {
             contentFingerprint: "file-zip-1"
         )
         XCTAssertEqual(WeftArtifactClassifier.classify(zipFile, isDirectoryOverride: false), .sealedArchiveCasket(extensionLabel: "ZIP"))
+
+        // 8B. Video file -> Film reel light-box (`影戏胶片光匣`)
+        let videoFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Demo.mp4"),
+            contentFingerprint: "file-video-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(videoFile, isDirectoryOverride: false), .filmReelFrame(extensionLabel: "MP4"))
+
+        // 8C. Audio file -> Acoustic vinyl jade disc (`律吕黑胶玉盘`)
+        let audioFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/Guqin-Flow.flac"),
+            contentFingerprint: "file-audio-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(audioFile, isDirectoryOverride: false), .acousticJadeDisc(extensionLabel: "FLAC"))
 
         // 9. Legacy AppearancePreferences JSON without `weftCardStyle` migrates safely to `.artifact`.
         let legacyAppearanceJSON = """
@@ -1106,7 +1124,7 @@ extension IslandStageTests {
         let decodedAppearance = try JSONDecoder().decode(AppearancePreferences.self, from: legacyAppearanceJSON)
         XCTAssertEqual(decodedAppearance.weftCardStyle, .artifact)
 
-        // 10. Smoke-render all 8 sculpted forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
+        // 10. Smoke-render all 10 sculpted forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
         let renderSamples: [(WeaveAsset, WeftArtifactForm)] = [
             (capture, .scrollPainting(isScreenshot: true)),
             (richText, .xuanPaperNote(isRichText: true)),
@@ -1116,7 +1134,9 @@ extension IslandStageTests {
             (docFile, .threadBoundFolio(isDirectory: true)),
             (multiFileBundle, .folioSlipcase(fileCount: 3)),
             (twoFileBundle, .folioSlipcase(fileCount: 2)),
-            (zipFile, .sealedArchiveCasket(extensionLabel: "ZIP"))
+            (zipFile, .sealedArchiveCasket(extensionLabel: "ZIP")),
+            (videoFile, .filmReelFrame(extensionLabel: "MP4")),
+            (audioFile, .acousticJadeDisc(extensionLabel: "FLAC"))
         ]
         XCTAssertEqual(Set(renderSamples.map(\.1.kind)), Set(WeftArtifactKind.allCases))
         for scheme in [ColorScheme.light, ColorScheme.dark] {

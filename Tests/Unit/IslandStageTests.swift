@@ -452,11 +452,13 @@ final class IslandStageTests: XCTestCase {
             dropLayout.dropZone(atWindowPoint: CGPoint(x: 2, y: 2), panelHeight: panelH, previousZone: .desk)
         )
 
-        // Detached capsule mode also lays out live dormant wings & drop dock cleanly.
+        // Detached capsule mode also lays out compact symmetric live dormant wings & drop dock cleanly.
         let external = externalScreen()
+        let detachedPlain = IslandLayoutEngine.layout(state: .dormant, on: external, hasLiveDormantWings: false)!
         let detachedWings = IslandLayoutEngine.layout(state: .dormant, on: external, hasLiveDormantWings: true)!
         XCTAssertEqual(detachedWings.mode, .detachedCapsule)
-        XCTAssertGreaterThanOrEqual(detachedWings.islandRect.width, 176)
+        XCTAssertGreaterThan(detachedWings.islandRect.width, detachedPlain.islandRect.width)
+        XCTAssertGreaterThanOrEqual(detachedWings.islandRect.width, 132)
         let detachedDrop = IslandLayoutEngine.layout(state: .awake, on: external, isDragMagnetActive: true)!
         XCTAssertGreaterThanOrEqual(detachedDrop.islandRect.height, 104)
 

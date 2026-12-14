@@ -110,6 +110,52 @@ final class DeskDiscoveryTests: XCTestCase {
         XCTAssertFalse(absent)
     }
 
+    func testInlineAddAndRemoveTagPreserveAliasNormalizeAndRespectMistShield() async throws {
+        let repo = try makeRepository()
+        let store = DeskStore(repository: repo, taskEngine: TaskEngine())
+        let stored = try await repo.upsert(
+            WeaveAsset(
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("inline desk metadata"),
+                contentFingerprint: "desk-inline-tags"
+            ),
+            title: "Inline Note",
+            searchText: "inline desk metadata"
+        )
+        let aliased = await store.updateAssetMetadata(stored, customAlias: "Design Brief", tags: [])
+        XCTAssertTrue(aliased)
+
+        let first = try await repo.asset(id: stored.id, in: .deskResident)
+        var current = try XCTUnwrap(first)
+        let addedFirst = await store.addTag(" UI ", to: current)
+        XCTAssertTrue(addedFirst)
+
+        let afterAdd = try await repo.asset(id: stored.id, in: .deskResident)
+        current = try XCTUnwrap(afterAdd)
+        XCTAssertEqual(current.customAlias, "Design Brief")
+        XCTAssertEqual(current.tags, ["UI"])
+
+        // Blank and case-insensitive duplicate tags are no-ops and preserve existing metadata.
+        let addedBlank = await store.addTag("   ", to: current)
+        XCTAssertFalse(addedBlank)
+        let addedDup = await store.addTag("ui", to: current)
+        XCTAssertFalse(addedDup)
+
+        // Case-insensitive removal preserves customAlias.
+        let removed = await store.removeTag("ui", from: current)
+        XCTAssertTrue(removed)
+        let afterRemove = try await repo.asset(id: stored.id, in: .deskResident)
+        current = try XCTUnwrap(afterRemove)
+        XCTAssertEqual(current.customAlias, "Design Brief")
+        XCTAssertTrue(current.tags.isEmpty)
+
+        // Mist Shield blocks inline tag mutations.
+        store.setMistEnabled(true)
+        let blocked = await store.addTag("secret", to: current)
+        XCTAssertFalse(blocked)
+    }
+
     func testMissingFilterChecksExternalFilesOnDemandAndRelocationSurvivesOldObservations() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("desk-probe-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -141,5 +187,296 @@ final class DeskDiscoveryTests: XCTestCase {
         let fresh = try await repo.asset(id: reference.id, in: .deskResident)
         XCTAssertEqual(fresh?.sourceAvailability, .available)
         XCTAssertEqual(try Data(contentsOf: replacement), Data("fixture".utf8))
+    }
+
+    func testScanAndCleanMissingExternalReferencesPreservesLiveFilesPartialBundlesClipboardScopeAndMistShield() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("desk-cleanup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let liveFile = directory.appendingPathComponent("live.txt")
+        let deletedSharedFile = directory.appendingPathComponent("deleted-shared.txt")
+        let partialA = directory.appendingPathComponent("partial-a.txt")
+        let partialB = directory.appendingPathComponent("partial-b.txt")
+        let deadA = directory.appendingPathComponent("dead-a.txt")
+        let deadB = directory.appendingPathComponent("dead-b.txt")
+        for file in [liveFile, deletedSharedFile, partialA, partialB, deadA, deadB] {
+            try Data("payload".utf8).write(to: file)
+        }
+
+        let repo = try makeRepository()
+        let store = DeskStore(repository: repo, taskEngine: TaskEngine())
+        let liveAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: liveFile.path),
+            contentFingerprint: "desk-clean-live"
+        ))
+        let deletedSharedAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.deskResident, .clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: deletedSharedFile.path),
+            contentFingerprint: "desk-clean-shared"
+        ))
+        let partialBundleAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: partialA.path),
+            contentFingerprint: "desk-clean-partial-bundle",
+            bundledFilePaths: [partialA.path, partialB.path]
+        ))
+        let deadBundleAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: deadA.path),
+            contentFingerprint: "desk-clean-dead-bundle",
+            bundledFilePaths: [deadA.path, deadB.path]
+        ))
+        let inlineAsset = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.deskResident],
+            payloadLocation: .inlineText("keep inline note"),
+            contentFingerprint: "desk-clean-inline"
+        ))
+        await store.reload()
+
+        // Delete the single shared file, one file of the partial bundle, and all files of the dead bundle.
+        try FileManager.default.removeItem(at: deletedSharedFile)
+        try FileManager.default.removeItem(at: partialA)
+        try FileManager.default.removeItem(at: deadA)
+        try FileManager.default.removeItem(at: deadB)
+
+        let detected = await store.scanMissingExternalReferences(force: true)
+        XCTAssertEqual(detected, Set([deletedSharedAsset.id, deadBundleAsset.id]))
+        XCTAssertEqual(store.missingExternalCount, 2)
+        XCTAssertEqual(
+            store.items.first(where: { $0.id == deletedSharedAsset.id })?.sourceAvailability,
+            .missingExternalFile
+        )
+        XCTAssertEqual(
+            store.items.first(where: { $0.id == partialBundleAsset.id })?.sourceAvailability,
+            .available,
+            "Multi-file bundle with surviving files must remain available"
+        )
+
+        // Mist Shield hides missing counts and blocks cleanup.
+        store.setMistEnabled(true)
+        XCTAssertEqual(store.missingExternalCount, 0)
+        let blockedCount = await store.cleanMissingExternalReferences()
+        XCTAssertEqual(blockedCount, 0)
+        store.setMistEnabled(false)
+
+        // One-click cleanup removes only missing Desk records and preserves live files, partial bundles, and Clipboard scope.
+        let cleaned = await store.cleanMissingExternalReferences()
+        XCTAssertEqual(cleaned, 2)
+        XCTAssertEqual(store.missingExternalCount, 0)
+        XCTAssertEqual(
+            Set(store.items.map(\.id)),
+            Set([liveAsset.id, partialBundleAsset.id, inlineAsset.id])
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: liveFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partialB.path))
+        let clipboardSurviving = try await repo.asset(id: deletedSharedAsset.id, in: .clipboardHistory)
+        XCTAssertNotNil(clipboardSurviving, "Cleaning Desk must never remove the Clipboard history scope")
+
+        let secondClean = await store.cleanMissingExternalReferences()
+        XCTAssertEqual(secondClean, 0)
+        await repo.close()
+    }
+
+    func testStaleUnpinnedCleanupReminderScansInspectsAndCleansNonDestructively() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-desk-stale-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let externalFile = dir.appendingPathComponent("old-external.txt")
+        try Data("user external file must survive".utf8).write(to: externalFile)
+
+        let repo = try makeRepository()
+        let store = DeskStore(repository: repo, taskEngine: TaskEngine())
+
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let staleDate = now.addingTimeInterval(-35 * 86_400)
+        let recentDate = now.addingTimeInterval(-5 * 86_400)
+
+        let staleInline = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("old note"),
+            contentFingerprint: "stale-inline-fp",
+            isPinned: false,
+            createdAt: staleDate,
+            updatedAt: staleDate
+        ))
+        let staleExternalShared = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident, .clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: externalFile.path),
+            contentFingerprint: "stale-ext-fp",
+            isPinned: false,
+            createdAt: staleDate,
+            updatedAt: staleDate
+        ))
+        let stalePinned = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("pinned note"),
+            contentFingerprint: "stale-pinned-fp",
+            isPinned: true,
+            createdAt: staleDate,
+            updatedAt: staleDate
+        ))
+        let recentUnpinned = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("recent note"),
+            contentFingerprint: "recent-fp",
+            isPinned: false,
+            createdAt: recentDate,
+            updatedAt: recentDate
+        ))
+        await store.reload()
+
+        // Reminder disabled by default -> 0 stale detected.
+        let disabledScan = await store.scanStaleUnpinnedAssets(force: true, referenceDate: now)
+        XCTAssertTrue(disabledScan.isEmpty)
+        XCTAssertEqual(store.staleUnpinnedCount, 0)
+
+        // Enable 30-day reminder -> detects only unpinned items >= 30 days old.
+        store.setUnpinnedCleanupReminderDays(30)
+        let detected = await store.scanStaleUnpinnedAssets(force: true, referenceDate: now)
+        XCTAssertEqual(detected, Set([staleInline.id, staleExternalShared.id]))
+        XCTAssertEqual(store.staleUnpinnedCount, 2)
+
+        // Mist Shield hides stale count and blocks cleanup.
+        store.setMistEnabled(true)
+        XCTAssertEqual(store.staleUnpinnedCount, 0)
+        let blocked = await store.cleanStaleUnpinnedAssets(referenceDate: now)
+        XCTAssertEqual(blocked, 0)
+        store.setMistEnabled(false)
+
+        // Inspect reveals only the stale unpinned assets.
+        await store.showStaleUnpinnedAssets(referenceDate: now)
+        XCTAssertEqual(Set(store.revealedAssetIDs ?? []), Set([staleInline.id, staleExternalShared.id]))
+        XCTAssertEqual(Set(store.items.map(\.id)), Set([staleInline.id, staleExternalShared.id]))
+
+        // Pinning one stale item removes it from stale set immediately.
+        await store.togglePin(staleInline)
+        XCTAssertEqual(store.staleUnpinnedAssetIDs, Set([staleExternalShared.id]))
+
+        // Clean removes ONLY the remaining stale unpinned Desk record, preserving external file & clipboard scope.
+        let cleaned = await store.cleanStaleUnpinnedAssets(referenceDate: now)
+        XCTAssertEqual(cleaned, 1)
+        XCTAssertEqual(store.staleUnpinnedCount, 0)
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: externalFile.path),
+            "External user file must never be deleted by Desk stale cleanup"
+        )
+        let survivingClipboard = try await repo.asset(id: staleExternalShared.id, in: .clipboardHistory)
+        XCTAssertNotNil(survivingClipboard, "Desk stale cleanup must preserve Clipboard history scope")
+        let survivingPinned = try await repo.asset(id: stalePinned.id, in: .deskResident)
+        XCTAssertNotNil(survivingPinned)
+        let survivingNewlyPinned = try await repo.asset(id: staleInline.id, in: .deskResident)
+        XCTAssertNotNil(survivingNewlyPinned)
+        let survivingRecent = try await repo.asset(id: recentUnpinned.id, in: .deskResident)
+        XCTAssertNotNil(survivingRecent)
+
+        // Disabling reminder clears state cleanly.
+        store.setUnpinnedCleanupReminderDays(nil)
+        XCTAssertNil(store.unpinnedCleanupReminderDays)
+        XCTAssertEqual(store.staleUnpinnedCount, 0)
+        await repo.close()
+    }
+
+    @MainActor
+    func testDoubleClickActionResolutionAndDragOutAutoRemoval() async throws {
+        // Double-click resolution falls back to Quick Look when portal window opening is unavailable.
+        XCTAssertEqual(DeskStore.resolvedDoubleClickAction(.quickLook, canOpenWindow: false), .quickLook)
+        XCTAssertEqual(DeskStore.resolvedDoubleClickAction(.openWindow, canOpenWindow: true), .openWindow)
+        XCTAssertEqual(DeskStore.resolvedDoubleClickAction(.openWindow, canOpenWindow: false), .quickLook)
+        XCTAssertEqual(DeskStore.resolvedDoubleClickAction(.copy, canOpenWindow: false), .copy)
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("weave-drag-remove-\(UUID().uuidString)", isDirectory: true)
+        let stagingDir = tmpDir.appendingPathComponent("staging", isDirectory: true)
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let externalFile = tmpDir.appendingPathComponent("design-spec.txt")
+        try Data("external file must never be deleted".utf8).write(to: externalFile)
+
+        let repo = try makeRepository()
+        let store = DeskStore(repository: repo, taskEngine: TaskEngine())
+        store.dragStagingDirectory = stagingDir
+
+        let blobData = Data("managed-image-bytes".utf8)
+        let blobID = UUID()
+
+        let pinnedItem = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("pinned card"),
+            contentFingerprint: "drag-pinned-fp",
+            isPinned: true
+        ))
+        let unpinnedExternalShared = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident, .clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: externalFile.path),
+            contentFingerprint: "drag-ext-fp",
+            isPinned: false
+        ))
+        let unpinnedManaged = try await repo.upsert(WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
+            contentFingerprint: "drag-blob-fp",
+            isPinned: false
+        ))
+        await store.reload()
+
+        let batch = [pinnedItem, unpinnedExternalShared, unpinnedManaged]
+
+        // 1. Disabled by default -> removes nothing.
+        let removedWhenOff = await store.handleCompletedDragOut(assets: batch, operation: .copy, droppedInsideSourceWindow: false)
+        XCTAssertEqual(removedWhenOff, 0)
+        XCTAssertEqual(store.totalDeskCount, 3)
+
+        // 2. Enabled, but cancelled drag (operation == []) -> removes nothing.
+        store.removeUnpinnedAfterDragOut = true
+        let removedWhenCancelled = await store.handleCompletedDragOut(assets: batch, operation: [], droppedInsideSourceWindow: false)
+        XCTAssertEqual(removedWhenCancelled, 0)
+        XCTAssertEqual(store.totalDeskCount, 3)
+
+        // 3. Enabled, but dropped back inside Desk's own window -> removes nothing.
+        let removedWhenDroppedInside = await store.handleCompletedDragOut(assets: batch, operation: .copy, droppedInsideSourceWindow: true)
+        XCTAssertEqual(removedWhenDroppedInside, 0)
+        XCTAssertEqual(store.totalDeskCount, 3)
+
+        // 4. Mist Shield blocks drag-out removal.
+        store.setMistEnabled(true)
+        let removedUnderMist = await store.handleCompletedDragOut(assets: batch, operation: .copy, droppedInsideSourceWindow: false)
+        XCTAssertEqual(removedUnderMist, 0)
+        store.setMistEnabled(false)
+        await store.reload()
+
+        // Stage drag file right before an active non-Mist drag session completes.
+        try FileManager.default.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        let stagedBlobURL = stagingDir.appendingPathComponent("\(blobID.uuidString).png")
+        try blobData.write(to: stagedBlobURL)
+
+        // 5. Successful external drop removes ONLY unpinned Desk records, preserving pinned card,
+        //    external file on disk, clipboard scope, and staged drag temp file for async target apps.
+        let removed = await store.handleCompletedDragOut(assets: batch, operation: .copy, droppedInsideSourceWindow: false)
+        XCTAssertEqual(removed, 2)
+        XCTAssertEqual(store.totalDeskCount, 1)
+        let survivingPinned = try await repo.asset(id: pinnedItem.id, in: .deskResident)
+        XCTAssertNotNil(survivingPinned)
+        let removedExternalDesk = try await repo.asset(id: unpinnedExternalShared.id, in: .deskResident)
+        XCTAssertNil(removedExternalDesk)
+        let survivingClipboard = try await repo.asset(id: unpinnedExternalShared.id, in: .clipboardHistory)
+        XCTAssertNotNil(survivingClipboard)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: externalFile.path))
+        XCTAssertTrue(
+            FileManager.default.fileExists(atPath: stagedBlobURL.path),
+            "Staged drag file must stay intact briefly so asynchronous drop targets can finish reading it"
+        )
+        await repo.close()
     }
 }

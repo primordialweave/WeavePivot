@@ -107,6 +107,50 @@ final class DeskTransferTests: XCTestCase {
         await repository.close()
     }
 
+    func testDeskDragRichTextManagedBlobOmitsFileURLAndPreservesRichAndPlainText() async throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("library.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs")))
+        )
+        let board = NSPasteboard(name: .init("weavepivot.desk.richtext.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let broker = PasteboardBroker(board: board)
+        let store = DeskStore(repository: repository, taskEngine: TaskEngine())
+        defer { try? FileManager.default.removeItem(at: store.dragStagingDirectory) }
+
+        let plain = "Desk rich text drag fixture"
+        let rtfData = try XCTUnwrap(
+            NSAttributedString(string: plain).data(
+                from: NSRange(location: 0, length: plain.utf16.count),
+                documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+            )
+        )
+        let blobID = UUID()
+        let rtfAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: blobID, fileExtension: "rtf"),
+            contentFingerprint: "desk-richtext-fixture",
+            byteCount: Int64(rtfData.count)
+        )
+        _ = try await repository.publishManagedAssets([
+            .init(asset: rtfAsset, title: plain, searchText: plain, blobData: rtfData)
+        ])
+
+        let writers = await store.prepareTransferItems([rtfAsset], broker: broker, forDrag: true)
+        let item = try XCTUnwrap(writers.first)
+        XCTAssertEqual(writers.count, 1)
+        XCTAssertEqual(item.data(forType: .rtf), rtfData)
+        XCTAssertEqual(item.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), plain)
+        XCTAssertNil(item.string(forType: .fileURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.appendingPathComponent("\(blobID.uuidString).rtf").path))
+        XCTAssertEqual(PasteboardBroker.outboundDragOperationMask(for: writers), [.copy, .generic])
+
+        await repository.close()
+    }
+
     func testLargeFinderDropImportsEverySupportedFileAndSkipsForeignRepresentation() async throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

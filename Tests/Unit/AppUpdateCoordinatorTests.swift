@@ -356,6 +356,38 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertTrue(cancelled)
         XCTAssertFalse(updater.showsDialog)
     }
+
+    func testGeneralCheckForUpdatesButtonOpensUpdateDialog() async throws {
+        var checkCount = 0
+        let controller = ApplicationController(automated: true)
+        let updater = AppUpdateCoordinator(
+            currentVersion: "0.1.1",
+            check: { _ in
+                checkCount += 1
+                return nil
+            },
+            transfer: { _, _ in throw CancellationError() },
+            notify: { _ in XCTFail("Foreground check should stay inside the sheet.") },
+            restart: { XCTFail("Check must not restart the app.") }
+        )
+        controller.appUpdater = updater
+        let window = makeHostWindow(
+            content: GeneralSettingsView(controller: controller),
+            size: NSSize(width: 820, height: 960)
+        )
+        defer {
+            window.orderOut(nil)
+            controller.cleanUp()
+        }
+        let content = try XCTUnwrap(window.contentView)
+        let button = try XCTUnwrap(elements(in: content).first {
+            $0.accessibilityIdentifier?() == "settings.general.checkForUpdates"
+        })
+        XCTAssertEqual(button.accessibilityPerformPress?(), true)
+        let presented = await waitUntil { window.attachedSheet != nil && updater.phase == .upToDate }
+        XCTAssertTrue(presented)
+        XCTAssertEqual(checkCount, 1)
+    }
 }
 
 private func makeRelease(version: String = "0.1.2") throws -> AppUpdateRelease {

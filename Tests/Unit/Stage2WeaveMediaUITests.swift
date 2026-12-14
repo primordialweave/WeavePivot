@@ -15,6 +15,8 @@ import XCTest
 @testable import WeaveDeskPlugin
 @testable import WeaveFlowPlugin
 @testable import WeaveMediaControlPlugin
+@testable import WeaveMenuBarPlugin
+@testable import WeaveZhiweiPlugin
 @testable import WeaveQuickNotePlugin
 
 @MainActor
@@ -266,7 +268,7 @@ final class Stage2WeaveMediaUITests: XCTestCase {
     // MARK: - 3. Migrated WeaveMediaUI & WeaveKernelCore Contract Parity
 
     func testMigratedWeaveMediaUIAndWeaveKernelCoreContractsPreserveBehavior() throws {
-        // BuiltInPluginID covers all 8 canonical IDs uniquely.
+        // BuiltInPluginID covers all 10 canonical IDs uniquely.
         let allIDs = [
             BuiltInPluginID.desk,
             BuiltInPluginID.clipboard,
@@ -275,10 +277,12 @@ final class Stage2WeaveMediaUITests: XCTestCase {
             BuiltInPluginID.archiveConvert,
             BuiltInPluginID.quickNote,
             BuiltInPluginID.calendar,
-            BuiltInPluginID.mediaControl
+            BuiltInPluginID.mediaControl,
+            BuiltInPluginID.menuBar,
+            BuiltInPluginID.zhiwei
         ]
-        XCTAssertEqual(allIDs.count, 8)
-        XCTAssertEqual(Set(allIDs).count, 8)
+        XCTAssertEqual(allIDs.count, 10)
+        XCTAssertEqual(Set(allIDs).count, 10)
         XCTAssertEqual(allIDs, ApplicationController.builtInPluginIDs)
         XCTAssertEqual(BuiltInPluginID.desk, DeskPlugin.pluginID)
         XCTAssertEqual(BuiltInPluginID.clipboard, ClipboardPlugin.pluginID)
@@ -288,6 +292,8 @@ final class Stage2WeaveMediaUITests: XCTestCase {
         XCTAssertEqual(BuiltInPluginID.quickNote, QuickNotePlugin.pluginID)
         XCTAssertEqual(BuiltInPluginID.calendar, CalendarPlugin.pluginID)
         XCTAssertEqual(BuiltInPluginID.mediaControl, MediaControlPlugin.pluginID)
+        XCTAssertEqual(BuiltInPluginID.menuBar, WeaveMenuBarPlugin.pluginID)
+        XCTAssertEqual(BuiltInPluginID.zhiwei, WeaveZhiweiPlugin.pluginID)
 
         // WeftArtifactClassifier parity in WeaveMediaUI.
         let codeAsset = WeaveAsset(
@@ -376,13 +382,71 @@ final class Stage2WeaveMediaUITests: XCTestCase {
         defer { controller.cleanUp() }
 
         let ids = controller.effectivePluginSnapshots.map(\.id)
-        XCTAssertEqual(ids.count, 8)
-        XCTAssertEqual(Set(ids).count, 8)
+        XCTAssertEqual(ids.count, 10)
+        XCTAssertEqual(Set(ids).count, 10)
         XCTAssertEqual(ids, ApplicationController.builtInPluginIDs)
         XCTAssertTrue(ids.contains(BuiltInPluginID.quickNote))
         XCTAssertTrue(ids.contains(BuiltInPluginID.calendar))
         XCTAssertTrue(ids.contains(BuiltInPluginID.mediaControl))
+        XCTAssertTrue(ids.contains(BuiltInPluginID.menuBar))
+        XCTAssertTrue(ids.contains(BuiltInPluginID.zhiwei))
 
         await controller.cleanUpAsync()
+    }
+
+    // MARK: - 5. Multi-File Folder + File Composite Thumbnail & Hover Motion
+
+    func testMultiFileFolderMotionExpandsOnHoverAndRespectsReduceMotion() {
+        // Grid (3 cards): hover lifts all cards higher, widens horizontal spread, increases tilt, and dips front flap.
+        let gridRest = WeftMultiFileFolderMotion.fileSlotPoses(count: 3, isList: false, isHovered: false, reduceMotion: false)
+        let gridHover = WeftMultiFileFolderMotion.fileSlotPoses(count: 3, isList: false, isHovered: true, reduceMotion: false)
+        XCTAssertEqual(gridRest.count, 3)
+        XCTAssertEqual(gridHover.count, 3)
+        XCTAssertLessThan(gridHover[2].y, gridRest[2].y, "Lead file card must lift upward on hover")
+        XCTAssertGreaterThan(gridHover[2].scale, gridRest[2].scale, "Lead file card must scale up subtly on hover")
+        XCTAssertLessThan(gridHover[0].x, gridRest[0].x, "Left file card must fan further left on hover")
+        XCTAssertGreaterThan(gridHover[1].x, gridRest[1].x, "Right file card must fan further right on hover")
+        XCTAssertLessThan(gridHover[0].angle, gridRest[0].angle, "Left card rotation should open wider on hover")
+        XCTAssertGreaterThan(gridHover[1].angle, gridRest[1].angle, "Right card rotation should open wider on hover")
+
+        let gridFlapRest = WeftMultiFileFolderMotion.flapPose(isList: false, isHovered: false, reduceMotion: false)
+        let gridFlapHover = WeftMultiFileFolderMotion.flapPose(isList: false, isHovered: true, reduceMotion: false)
+        XCTAssertGreaterThan(gridFlapHover.offsetY, gridFlapRest.offsetY, "Front folder flap must dip open on hover")
+        XCTAssertLessThan(gridFlapHover.scaleY, gridFlapRest.scaleY, "Front folder flap must foreshorten on hover")
+
+        // List (clamped to max 2 visible cards): hover lifts and fans cleanly.
+        let listRest = WeftMultiFileFolderMotion.fileSlotPoses(count: 5, isList: true, isHovered: false, reduceMotion: false)
+        let listHover = WeftMultiFileFolderMotion.fileSlotPoses(count: 5, isList: true, isHovered: true, reduceMotion: false)
+        XCTAssertEqual(listRest.count, 2, "List thumbnail must cap visible file sheets at 2")
+        XCTAssertEqual(listHover.count, 2)
+        XCTAssertLessThan(listHover[1].y, listRest[1].y, "List front file must lift upward on hover")
+        XCTAssertGreaterThan(listHover[1].x - listHover[0].x, listRest[1].x - listRest[0].x, "List cards must fan wider on hover")
+
+        // Reduce Motion: hover preserves exact resting spatial poses and resting flap.
+        let gridReduced = WeftMultiFileFolderMotion.fileSlotPoses(count: 3, isList: false, isHovered: true, reduceMotion: true)
+        XCTAssertEqual(gridReduced, gridRest, "Reduce Motion must suppress spatial card displacement on hover")
+        let flapReduced = WeftMultiFileFolderMotion.flapPose(isList: false, isHovered: true, reduceMotion: true)
+        XCTAssertEqual(flapReduced, gridFlapRest, "Reduce Motion must suppress front flap displacement on hover")
+
+        // Smoke-render WeftFolderTabBackShape & WeftMultiFileFolderThumbnail in List, Grid, and Mist Shield modes.
+        let folderPath = WeftFolderTabBackShape().path(in: CGRect(x: 0, y: 0, width: 104, height: 64))
+        XCTAssertFalse(folderPath.isEmpty)
+
+        let samplePaths = ["/tmp/alpha.png", "/tmp/beta.pdf", "/tmp/gamma.mp4"]
+        for (isList, isMasked) in [(true, false), (false, false), (true, true), (false, true)] {
+            let host = NSHostingView(
+                rootView: WeftMultiFileFolderThumbnail(
+                    filePaths: samplePaths,
+                    bundleThumbnails: [:],
+                    isMasked: isMasked,
+                    isList: isList,
+                    cornerRadius: isList ? 10 : 12
+                )
+                .frame(width: isList ? 76 : 180, height: isList ? 54 : 114)
+            )
+            host.frame = NSRect(x: 0, y: 0, width: isList ? 76 : 180, height: isList ? 54 : 114)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.width, 0)
+        }
     }
 }

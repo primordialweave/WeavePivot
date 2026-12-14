@@ -68,7 +68,33 @@ final class WukongIslandPhysicsTests: XCTestCase {
         )
         XCTAssertTrue(detached.showsSomersaultCloud)
         XCTAssertEqual(detached.propForm, .audioWaveString)
-        XCTAssertEqual(detached.temperament, .calmAlert)
+        XCTAssertEqual(detached.temperament, .musicGroove)
+
+        // 1b. Single-click compact state must morph the Ruyi Staff into the audioWaveString when media is playing,
+        //     and stay .searchRing when silent.
+        let compactPlaying = WukongStateProjector.project(
+            state: .compact,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            isMediaPlaying: true
+        )
+        XCTAssertEqual(compactPlaying.propForm, .audioWaveString)
+
+        let compactSilent = WukongStateProjector.project(
+            state: .compact,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            isMediaPlaying: false
+        )
+        XCTAssertEqual(compactSilent.propForm, .searchRing)
 
         // 2. Single-Staff Conservation Law: Weft & Nine-Toothed Rake claim the Ruyi Staff exclusively.
         let weftActive = WukongStateProjector.project(
@@ -291,9 +317,9 @@ final class WukongIslandPhysicsTests: XCTestCase {
     }
 
     func testTenStateWukongVisorExpressionsAndMicroRigTargets() {
-        XCTAssertEqual(WukongVisorExpression.allCases.count, 10)
+        XCTAssertEqual(WukongVisorExpression.allCases.count, 28)
         let titles = Set(WukongVisorExpression.allCases.map(\.moodTitleKey))
-        XCTAssertEqual(titles.count, 10, "Each of the 10 Wukong visor states must map to a distinct bilingual mood key")
+        XCTAssertEqual(titles.count, 28, "Each of the 28 Wukong visor states must map to a distinct bilingual mood key")
 
         for expr in WukongVisorExpression.allCases {
             let rig = expr.rigTarget
@@ -351,10 +377,98 @@ final class WukongIslandPhysicsTests: XCTestCase {
             ),
             .doze
         )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .musicGroove,
+                state: .compact
+            ),
+            .groove
+        )
+        XCTAssertEqual(
+            WukongVisorExpression.resolve(
+                temperament: .musicGroove,
+                state: .expanded,
+                isSearchingOrScanning: true
+            ),
+            .fiery
+        )
+        // Live Activity hints project cleanly onto Wukong's dormant & active expressions (outranking ambient music)
+        let expectedHints: [(WukongLiveActivityHint, WukongVisorExpression)] = [
+            (.focusClock, .focusClock),
+            (.acoustic, .acoustic),
+            (.acousticMuted, .acousticMuted),
+            (.downloadFlow, .downloadFlow),
+            (.charging, .charging),
+            (.lowBattery, .lowBattery),
+            (.sentinel, .sentinel),
+            (.headset, .headsetConnect),
+            (.network, .networkPulse),
+            (.networkOffline, .networkOffline),
+            (.display, .displayLink),
+            (.focusQuiet, .focusQuiet),
+            (.inputSwitch, .inputSwitch),
+            (.externalDrive, .externalDrive),
+            (.agentWorking, .agentWorking),
+            (.agentAttention, .agentAttention),
+            (.sunBright, .sunBright),
+            (.keyGlow, .keyGlow),
+        ]
+        for (hint, expected) in expectedHints {
+            XCTAssertEqual(
+                WukongVisorExpression.resolve(temperament: .zenClosed, state: .dormant, liveActivityHint: hint),
+                expected
+            )
+            XCTAssertEqual(
+                WukongVisorExpression.resolve(temperament: .musicGroove, state: .dormant, liveActivityHint: hint),
+                expected
+            )
+        }
+
+        let animatedCases: Set<WukongVisorExpression> = [
+            .groove, .focusClock, .acoustic, .acousticMuted, .downloadFlow, .charging, .lowBattery, .sentinel,
+            .headsetConnect, .networkPulse, .networkOffline, .displayLink, .focusQuiet,
+            .inputSwitch, .externalDrive, .agentWorking, .agentAttention, .sunBright, .keyGlow,
+        ]
+        for expr in WukongVisorExpression.allCases {
+            XCTAssertEqual(
+                expr.hasContinuousLiveAnimation,
+                animatedCases.contains(expr),
+                "Unexpected continuous animation state for \(expr)"
+            )
+        }
     }
 
     func testModularBlackGoldBentoDeckReducerSmartStackAndDragPhysics() {
-        var slots = IslandBentoSlotConfig.defaultBlackGoldLayout
+        let defaultInitial = IslandBentoDeckReducer.solve(slots: IslandBentoSlotConfig.defaultBlackGoldLayout)
+        XCTAssertEqual(defaultInitial.placedSlots.count, 4)
+        XCTAssertEqual(defaultInitial.occupiedCells, 8)
+        XCTAssertTrue(defaultInitial.overflowSlotIDs.isEmpty)
+        XCTAssertEqual(defaultInitial.placedSlots[0].activeWidgetID, "builtin.media.nowPlaying")
+        XCTAssertEqual(defaultInitial.placedSlots[0].slot.size, .canvas2x2)
+        XCTAssertEqual(defaultInitial.placedSlots[0].column, 0)
+        XCTAssertEqual(defaultInitial.placedSlots[0].row, 0)
+        XCTAssertEqual(defaultInitial.placedSlots[1].activeWidgetID, "builtin.calendar.agenda")
+        XCTAssertEqual(defaultInitial.placedSlots[1].slot.size, .tall1x2)
+        XCTAssertEqual(defaultInitial.placedSlots[1].column, 2)
+        XCTAssertEqual(defaultInitial.placedSlots[1].row, 0)
+        XCTAssertEqual(defaultInitial.placedSlots[2].activeWidgetID, IslandSystemWidgetID.wukongStage.rawValue)
+        XCTAssertEqual(defaultInitial.placedSlots[2].slot.size, .small1x1)
+        XCTAssertEqual(defaultInitial.placedSlots[2].column, 3)
+        XCTAssertEqual(defaultInitial.placedSlots[2].row, 0)
+        XCTAssertEqual(defaultInitial.placedSlots[3].activeWidgetID, "builtin.quicknote.scratchpad")
+        XCTAssertEqual(defaultInitial.placedSlots[3].slot.size, .small1x1)
+        XCTAssertEqual(defaultInitial.placedSlots[3].column, 3)
+        XCTAssertEqual(defaultInitial.placedSlots[3].row, 1)
+
+        // Explicit 6-slot Smart Stack fixture verifies stepping, drag-merging, depth capping, and pop/mount.
+        var slots: [IslandBentoSlotConfig] = [
+            IslandBentoSlotConfig(id: "slot.media", size: .wide2x1, stackWidgetIDs: ["builtin.media.nowPlaying"]),
+            IslandBentoSlotConfig(id: "slot.focus", size: .small1x1, stackWidgetIDs: ["builtin.quicknote.scratchpad"]),
+            IslandBentoSlotConfig(id: "slot.wukong", size: .small1x1, stackWidgetIDs: [IslandSystemWidgetID.wukongStage.rawValue]),
+            IslandBentoSlotConfig(id: "slot.clipboardFlow", size: .wide2x1, stackWidgetIDs: [IslandSystemWidgetID.clipboardVault.rawValue, "builtin.flow.quickRuns"]),
+            IslandBentoSlotConfig(id: "slot.captureCalendar", size: .small1x1, stackWidgetIDs: [IslandSystemWidgetID.captureCluster.rawValue, "builtin.calendar.agenda"]),
+            IslandBentoSlotConfig(id: "slot.trayMini", size: .small1x1, stackWidgetIDs: [IslandSystemWidgetID.trayMini.rawValue])
+        ]
         let initial = IslandBentoDeckReducer.solve(slots: slots)
         XCTAssertEqual(initial.placedSlots.count, 6)
         XCTAssertEqual(initial.occupiedCells, 8)
@@ -433,5 +547,271 @@ final class WukongIslandPhysicsTests: XCTestCase {
             ),
             .reorderAfter
         )
+    }
+
+    func testIslandWidgetDescriptorFamilySpecsStringKeyedJSONAndSanitization() throws {
+        let rawJSON = """
+        {
+          "id": "com.example.focus.card",
+          "pluginID": "spoofed.plugin",
+          "displayNameKey": "focus.title",
+          "iconName": "clock",
+          "supportedSizes": ["small1x1", "wide2x1", "tall1x2"],
+          "defaultSize": "wide2x1",
+          "familySpecs": {
+            "small1x1": { "summaryKey": "focus.s1", "supportsPreview": true },
+            "wide2x1": { "summaryKey": "focus.s2", "supportsPreview": false },
+            "canvas2x2": { "summaryKey": "focus.unsupported", "supportsPreview": true }
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(IslandWidgetDescriptor.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(decoded.familySpecs[.small1x1]?.summaryKey, "focus.s1")
+        XCTAssertEqual(decoded.familySpecs[.small1x1]?.supportsPreview, true)
+        XCTAssertEqual(decoded.familySpecs[.wide2x1]?.summaryKey, "focus.s2")
+        XCTAssertEqual(decoded.familySpecs[.wide2x1]?.supportsPreview, false)
+        XCTAssertNil(decoded.familySpecs[.canvas2x2], "Unsupported size familySpecs should be pruned at decode time")
+
+        // Round-trip must emit a string-keyed JSON object (not Swift's default alternating key/value array).
+        let reencoded = try JSONEncoder().encode(decoded)
+        let jsonObject = try XCTUnwrap(JSONSerialization.jsonObject(with: reencoded) as? [String: Any])
+        let familySpecsObject = try XCTUnwrap(jsonObject["familySpecs"] as? [String: Any])
+        XCTAssertNotNil(familySpecsObject["small1x1"])
+        XCTAssertNotNil(familySpecsObject["wide2x1"])
+
+        // Sanitization rewrites pluginID and strips familySpecs for unsupported sizes.
+        let sanitized = try XCTUnwrap(decoded.sanitizedForExternalPlugin(ownerPluginID: "com.example.focus"))
+        XCTAssertEqual(sanitized.pluginID, "com.example.focus")
+        XCTAssertEqual(Set(sanitized.familySpecs.keys), Set<IslandWidgetSize>([.small1x1, .wide2x1]))
+        XCTAssertNil(sanitized.familySpecs[.canvas2x2])
+
+        // Legacy manifests omitting `familySpecs` still decode with an empty dictionary.
+        let legacyJSON = """
+        {
+          "id": "com.example.legacy.card",
+          "pluginID": "com.example.legacy",
+          "displayNameKey": "legacy.title",
+          "iconName": "plugins"
+        }
+        """
+        let legacyDecoded = try JSONDecoder().decode(IslandWidgetDescriptor.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(legacyDecoded.familySpecs.isEmpty)
+    }
+
+    func testBentoDeckFourSizeCycleSingleInstanceResizeAndNewDeclarativeNodes() throws {
+        // 1. Cycle order covers all 4 WidgetKit-style families including tall1x2.
+        XCTAssertEqual(
+            IslandBentoDeckReducer.interactiveCycleSizes,
+            [.small1x1, .wide2x1, .tall1x2, .canvas2x2]
+        )
+        XCTAssertEqual(IslandWidgetSize.tall1x2.shortGridLabel, "1×2")
+        XCTAssertEqual(IslandWidgetSize.canvas2x2.shortGridLabel, "2×2")
+
+        // 2. Single-instance in-place resize: mounting an already-mounted widget with updateExistingSize: true
+        //    updates its slot size without duplicating the widget.
+        let initial: [IslandBentoSlotConfig] = [
+            IslandBentoSlotConfig(
+                id: "slot.clip",
+                size: .small1x1,
+                stackWidgetIDs: [IslandSystemWidgetID.clipboardVault.rawValue]
+            ),
+            IslandBentoSlotConfig(
+                id: "slot.tray",
+                size: .small1x1,
+                stackWidgetIDs: [IslandSystemWidgetID.trayMini.rawValue]
+            ),
+        ]
+        let resized = IslandBentoDeckReducer.mountWidget(
+            slots: initial,
+            widgetID: IslandSystemWidgetID.clipboardVault.rawValue,
+            preferredSize: .tall1x2,
+            updateExistingSize: true
+        )
+        XCTAssertEqual(resized.count, 2)
+        XCTAssertEqual(resized[0].size, .tall1x2)
+        XCTAssertEqual(resized[0].activeWidgetID, IslandSystemWidgetID.clipboardVault.rawValue)
+
+        // Default behavior (updateExistingSize: false) focuses without resizing.
+        let focusedOnly = IslandBentoDeckReducer.mountWidget(
+            slots: initial,
+            widgetID: IslandSystemWidgetID.clipboardVault.rawValue,
+            preferredSize: .canvas2x2,
+            updateExistingSize: false
+        )
+        XCTAssertEqual(focusedOnly.count, 2)
+        XCTAssertEqual(focusedOnly[0].size, .small1x1)
+
+        // 3. New declarative layout nodes (.metric, .grid, .spacer) round-trip cleanly.
+        let snapshot = JadeDeclarativeViewSnapshot(
+            title: "weather.title",
+            iconName: "sunHorizon",
+            nodes: [
+                .metric(id: "m1", value: "22.5°C", label: "Shanghai", detail: "Clear", iconName: "sunHorizon", tone: .jade),
+                .spacer(id: "sp1"),
+                .grid(id: "g1", columns: 2, spacing: 6, children: [
+                    .keyValue(id: "kv1", label: "Wind", value: "11.2 km/h", monospaced: true),
+                    .keyValue(id: "kv2", label: "Humidity", value: "52%", monospaced: true),
+                ]),
+            ],
+            revision: 3
+        )
+        let encoded = try JSONEncoder().encode(snapshot)
+        let decoded = try JSONDecoder().decode(JadeDeclarativeViewSnapshot.self, from: encoded)
+        XCTAssertEqual(decoded, snapshot)
+    }
+
+    func testBentoDeckMountWidgetAtTargetInsertMergeAndReposition() {
+        let base: [IslandBentoSlotConfig] = [
+            IslandBentoSlotConfig(
+                id: "slot.a",
+                size: .small1x1,
+                stackWidgetIDs: [IslandSystemWidgetID.clipboardVault.rawValue]
+            ),
+            IslandBentoSlotConfig(
+                id: "slot.b",
+                size: .small1x1,
+                stackWidgetIDs: [IslandSystemWidgetID.trayMini.rawValue]
+            ),
+        ]
+
+        // 1. Drop a new widget before slot.a inserts at index 0 with requested size.
+        let insertedBefore = IslandBentoDeckReducer.mountWidgetAtTarget(
+            slots: base,
+            widgetID: IslandSystemWidgetID.wukongStage.rawValue,
+            preferredSize: .wide2x1,
+            targetSlotID: "slot.a",
+            insertAfter: false,
+            mergeIntoTargetSlot: false
+        )
+        XCTAssertEqual(insertedBefore.count, 3)
+        XCTAssertEqual(insertedBefore[0].activeWidgetID, IslandSystemWidgetID.wukongStage.rawValue)
+        XCTAssertEqual(insertedBefore[0].size, .wide2x1)
+        XCTAssertEqual(insertedBefore[1].id, "slot.a")
+
+        // 2. Drop a new widget onto slot.b with mergeIntoTargetSlot creates a Smart Stack and focuses the new widget.
+        let merged = IslandBentoDeckReducer.mountWidgetAtTarget(
+            slots: base,
+            widgetID: IslandSystemWidgetID.wukongStage.rawValue,
+            preferredSize: .small1x1,
+            targetSlotID: "slot.b",
+            insertAfter: false,
+            mergeIntoTargetSlot: true
+        )
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertEqual(merged[1].stackWidgetIDs, [
+            IslandSystemWidgetID.trayMini.rawValue,
+            IslandSystemWidgetID.wukongStage.rawValue,
+        ])
+        XCTAssertEqual(merged[1].activeWidgetID, IslandSystemWidgetID.wukongStage.rawValue)
+
+        // 3. Dropping an already-mounted widget after slot.b repositions it and updates its size without duplicating.
+        let repositioned = IslandBentoDeckReducer.mountWidgetAtTarget(
+            slots: base,
+            widgetID: IslandSystemWidgetID.clipboardVault.rawValue,
+            preferredSize: .tall1x2,
+            targetSlotID: "slot.b",
+            insertAfter: true,
+            mergeIntoTargetSlot: false
+        )
+        XCTAssertEqual(repositioned.count, 2)
+        XCTAssertEqual(repositioned[0].id, "slot.b")
+        XCTAssertEqual(repositioned[1].activeWidgetID, IslandSystemWidgetID.clipboardVault.rawValue)
+        XCTAssertEqual(repositioned[1].size, .tall1x2)
+    }
+
+    func testAudioPlaybackTransformsJinguBangAcrossIslandStatesPreservingConservation() {
+        for state: WukongShellState in [.dormant, .awake, .expanded, .result] {
+            let playing = WukongStateProjector.project(
+                state: state,
+                isDetachedCapsule: false,
+                companionMode: .wukong,
+                isDragMagnetActive: false,
+                activeTasks: 0,
+                mistEnabled: false,
+                isWeftVisible: false,
+                isMediaPlaying: true
+            )
+            XCTAssertEqual(
+                playing.propForm,
+                .audioWaveString,
+                "Expected Ruyi Jingu Bang to transform into .audioWaveString during playback in state \(state)"
+            )
+        }
+
+        // Single-click compact state morphs into .audioWaveString during playback (preserving .searchRing when silent),
+        // while drag magnet, Weft, rake haul, and error still exclusively claim the Ruyi Staff.
+        let compact = WukongStateProjector.project(
+            state: .compact,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            isMediaPlaying: true
+        )
+        XCTAssertEqual(compact.propForm, .audioWaveString)
+
+        let dragMagnet = WukongStateProjector.project(
+            state: .expanded,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: true,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            isMediaPlaying: true
+        )
+        XCTAssertEqual(dragMagnet.propForm, .fulcrumRake)
+
+        let weft = WukongStateProjector.project(
+            state: .dormant,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: true,
+            isMediaPlaying: true
+        )
+        XCTAssertEqual(weft.propForm, .goldenWeftBeam)
+
+        let rake = WukongStateProjector.project(
+            state: .expanded,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            rakeLockTarget: CGPoint(x: 320, y: 400),
+            isMediaPlaying: true
+        )
+        XCTAssertEqual(rake.propForm, .nineToothedRake)
+
+        let error = WukongStateProjector.project(
+            state: .error,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            isMediaPlaying: true
+        )
+        XCTAssertEqual(error.propForm, .pillarBang)
+
+        // When playback stops, expanded Jingu Bang returns cleanly to .expandedFrame.
+        let silentExpanded = WukongStateProjector.project(
+            state: .expanded,
+            isDetachedCapsule: false,
+            companionMode: .wukong,
+            isDragMagnetActive: false,
+            activeTasks: 0,
+            mistEnabled: false,
+            isWeftVisible: false,
+            isMediaPlaying: false
+        )
+        XCTAssertEqual(silentExpanded.propForm, .expandedFrame)
     }
 }

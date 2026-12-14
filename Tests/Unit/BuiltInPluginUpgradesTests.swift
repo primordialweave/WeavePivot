@@ -341,9 +341,15 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
 
         // Settings observer live updates DeskStore
         await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskDefaultViewMode", value: .string("grid"))
+        await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskDoubleClickAction", value: .string("openWindow"))
         await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskCopyExternalFilesOnImport", value: .bool(true))
+        await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskRemoveUnpinnedAfterDragOut", value: .bool(true))
+        await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskUnpinnedCleanupReminderDays", value: .string("30"))
         XCTAssertEqual(deskStore.viewMode, .grid)
+        XCTAssertEqual(deskStore.doubleClickAction, .openWindow)
         XCTAssertTrue(deskStore.copyExternalFilesOnImport)
+        XCTAssertTrue(deskStore.removeUnpinnedAfterDragOut)
+        XCTAssertEqual(deskStore.unpinnedCleanupReminderDays, 30)
 
         // IslandDropHandling ingests file cleanly
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("weave-desk-drop-\(UUID().uuidString)", isDirectory: true)
@@ -422,7 +428,10 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
 
         let metrics = await registry.collectDiagnosticMetrics()
         XCTAssertEqual(metrics[DeskPlugin.pluginID]?["viewMode"], "grid")
+        XCTAssertEqual(metrics[DeskPlugin.pluginID]?["doubleClickAction"], "openWindow")
         XCTAssertEqual(metrics[DeskPlugin.pluginID]?["copyExternalOnImport"], "true")
+        XCTAssertEqual(metrics[DeskPlugin.pluginID]?["removeUnpinnedAfterDragOut"], "true")
+        XCTAssertEqual(metrics[DeskPlugin.pluginID]?["unpinnedCleanupReminderDays"], "30")
 
         try await registry.deactivate(id: DeskPlugin.pluginID)
     }

@@ -466,7 +466,7 @@ final class PluginPhase3XPCAndCatalogTests: XCTestCase {
         let match = try await store.matchBundle(
             at: weatherBundle,
             pluginID: "com.primordialweave.sample.weather",
-            version: "1.0.0"
+            version: "2.0.0"
         )
         if case .verifiedMatch(let entry, let catalogID, _) = match {
             XCTAssertEqual(entry.pluginID, "com.primordialweave.sample.weather")

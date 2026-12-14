@@ -830,8 +830,7 @@ extension JadeDesignSystemAndIconsTests {
                 "WeavePivot/App/GalleryComponentLibrary.swift"
             ],
             "JUI-10": [
-                "WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift",
-                "WeavePivot/App/GalleryFoundationNavigation.swift"
+                "WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift"
             ],
             "JUI-15": [
                 "WeavePivot/App/Settings/SettingsShellView.swift"

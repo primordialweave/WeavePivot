@@ -120,7 +120,14 @@ final class PluginKernelTests: XCTestCase {
         XCTAssertEqual(settings.clipboardMaxSinglePayloadBytes, 10 * 1024 * 1024)
         XCTAssertEqual(settings.clipboardManagedBlobSoftLimitBytes, 512 * 1024 * 1024)
         XCTAssertFalse(settings.deskCopyExternalFilesOnImport)
+        XCTAssertEqual(settings.deskDoubleClickAction, .quickLook)
+        XCTAssertFalse(settings.deskRemoveUnpinnedAfterDragOut)
         XCTAssertNil(settings.deskUnpinnedCleanupReminderDays)
+
+        // Backward-compatible decoding of legacy payloads missing newer Desk keys.
+        let decodedLegacy = try? JSONDecoder().decode(UserSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(decodedLegacy?.deskDoubleClickAction, .quickLook)
+        XCTAssertEqual(decodedLegacy?.deskRemoveUnpinnedAfterDragOut, false)
         XCTAssertEqual(settings.excludedClipboardBundleIDs, UserSettings.defaultExcludedClipboardBundleIDs)
         XCTAssertTrue(settings.excludedClipboardBundleIDs.contains("com.apple.Passwords"))
         XCTAssertTrue(settings.excludedClipboardBundleIDs.contains("com.1password.1password"))

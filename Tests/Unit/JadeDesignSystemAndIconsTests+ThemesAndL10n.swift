@@ -417,6 +417,7 @@ extension JadeDesignSystemAndIconsTests {
         let legacyPrefs = try JSONDecoder().decode(PersistedPreferences.self, from: Data("{}".utf8))
         XCTAssertEqual(legacyPrefs.userSettings.general, .defaults)
         XCTAssertFalse(legacyPrefs.userSettings.general.launchAtLoginEnabled)
+        XCTAssertFalse(legacyPrefs.userSettings.general.confirmBeforeQuit)
         XCTAssertEqual(legacyPrefs.userSettings.general.appPresenceMode, .islandAndMenuBar)
         XCTAssertEqual(legacyPrefs.lastActiveHubTabRawValue, "desk")
 
@@ -487,9 +488,21 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertEqual(controller.resolvedPreferredHubTab(), .clipboard)
 
         controller.updateGeneralPreferences { general in
+            general.defaultHubTab = .captures
+        }
+        XCTAssertEqual(controller.resolvedPreferredHubTab(), .captures)
+        controller.updateGeneralPreferences { general in
+            general.defaultHubTab = .toolbox
+        }
+        XCTAssertEqual(controller.resolvedPreferredHubTab(), .toolbox)
+        XCTAssertTrue(controller.availableDefaultHubTabs().contains(.captures))
+        XCTAssertTrue(controller.availableDefaultHubTabs().contains(.toolbox))
+
+        controller.updateGeneralPreferences { general in
             general.defaultHubTab = .flow
             general.appPresenceMode = .dockAndMenuBar
             general.openHubWindowOnLaunch = true
+            general.confirmBeforeQuit = true
             general.hubTargetScreen = .activeWindow
             general.hubSpacesBehavior = .stayOnAssignedSpace
             general.autoYieldHubOnExternalDrag = true
@@ -497,6 +510,37 @@ extension JadeDesignSystemAndIconsTests {
             general.hapticFeedbackStyle = .crisp
             general.soundEffectsEnabled = false
         }
+        XCTAssertTrue(controller.shouldConfirmBeforeQuit(appleEvent: nil, allowWhenAutomated: true))
+        let logoutEvent = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEQuitApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        logoutEvent.setAttribute(
+            NSAppleEventDescriptor(typeCode: OSType(kAELogOut)),
+            forKeyword: AEKeyword(kAEQuitReason)
+        )
+        XCTAssertFalse(controller.shouldConfirmBeforeQuit(appleEvent: logoutEvent, allowWhenAutomated: true))
+
+        // Cancelling quit confirmation must leave ShellState running so Hub/Settings can close and reopen cleanly.
+        controller.apply(.openHub)
+        XCTAssertTrue(controller.state.isRunning)
+        XCTAssertTrue(controller.state.hubOpen)
+        var quitCancelled = false
+        controller.windows.presentQuitConfirmation(
+            onConfirm: { XCTFail("Cancel path must not confirm quit.") },
+            onCancel: { quitCancelled = true }
+        )
+        controller.windows.dismissQuitConfirmation()
+        XCTAssertFalse(quitCancelled)
+        XCTAssertTrue(controller.state.isRunning)
+        controller.apply(.closeHub)
+        XCTAssertFalse(controller.state.hubOpen)
+        controller.apply(.openHub)
+        XCTAssertTrue(controller.state.hubOpen, "Hub must reopen normally after cancelling quit confirmation")
+        controller.apply(.closeHub)
         var updatedLimits = controller.currentUserSettings
         updatedLimits.clipboardManagedBlobSoftLimitBytes = 1024 * 1024 * 1024
         controller.updateClipboardSettings(updatedLimits)
@@ -512,6 +556,7 @@ extension JadeDesignSystemAndIconsTests {
         // Reset to factory defaults, then import portable JSON back.
         await controller.resetGeneralAndWorkspacePreferencesToDefaults()
         XCTAssertEqual(controller.currentUserSettings.general, .defaults)
+        XCTAssertFalse(controller.currentUserSettings.general.confirmBeforeQuit)
         XCTAssertEqual(controller.launchAtLoginState, .disabled)
         XCTAssertEqual(controller.currentUserSettings.clipboardManagedBlobSoftLimitBytes, UserSettings.defaultManagedBlobSoftLimitBytes)
 
@@ -520,6 +565,7 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertEqual(controller.currentUserSettings.general.defaultHubTab, .flow)
         XCTAssertEqual(controller.currentUserSettings.general.appPresenceMode, .dockAndMenuBar)
         XCTAssertTrue(controller.currentUserSettings.general.openHubWindowOnLaunch)
+        XCTAssertTrue(controller.currentUserSettings.general.confirmBeforeQuit)
         XCTAssertFalse(controller.currentUserSettings.general.launchAtLoginEnabled, "Importing preferences must never silently enable Launch at Login")
         XCTAssertEqual(controller.currentUserSettings.general.hubTargetScreen, .activeWindow)
         XCTAssertEqual(controller.currentUserSettings.general.hubSpacesBehavior, .stayOnAssignedSpace)
@@ -540,6 +586,278 @@ extension JadeDesignSystemAndIconsTests {
         let cgImage = try XCTUnwrap(rendered)
         XCTAssertGreaterThan(cgImage.width, 800)
         XCTAssertGreaterThan(cgImage.height, 900)
+    }
+
+    func testAppearanceAndIslandResetBoundariesAndPreviewRender() async throws {
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+
+        // Configure both Appearance and Island/Weft settings away from defaults.
+        controller.setAccentMaterial(.amberHoney)
+        controller.updateAppearance { prefs in
+            prefs.themeMode = .obsidianDark
+            prefs.backdropStyle = .bamboo
+            prefs.surfaceTranslucency = .solid
+            prefs.density = .compact
+            prefs.cornerSoftness = .plush
+            prefs.showsFiligree = false
+            prefs.sidebarStyle = .compactIcons
+            prefs.motionRhythm = .snappy
+            prefs.fontStyle = .serif
+            prefs.fontScale = .large
+            prefs.codeFontScale = .large
+            prefs.appIconStyle = .obsidian
+            prefs.menuBarIconStyle = .celadonTinted
+            prefs.menuBarShowsStatusDot = false
+            prefs.weftLayoutStyle = .flat
+            prefs.weftCardStyle = .classic
+            prefs.detachedCapsulePosition = .trailing
+        }
+        controller.updateIslandPreferences { island in
+            island.hoverAction = .peekIsland
+            island.rimStyle = .hidden
+        }
+        var weftSettings = controller.currentUserSettings
+        weftSettings.weftHoverZoomEnabled = true
+        weftSettings.weftSize = .large
+        controller.updateClipboardSettings(weftSettings)
+
+        // Resetting Appearance must reset Appearance fields while preserving Island & Weft settings.
+        controller.resetAppearanceToDefaults()
+        XCTAssertEqual(controller.appearanceState.accentMaterial, .imperialEmerald)
+        XCTAssertEqual(controller.appearancePreferences.themeMode, .celadonLight)
+        XCTAssertEqual(controller.appearancePreferences.backdropStyle, .landscape)
+        XCTAssertEqual(controller.appearancePreferences.surfaceTranslucency, .warm)
+        XCTAssertEqual(controller.appearancePreferences.density, .standard)
+        XCTAssertEqual(controller.appearancePreferences.cornerSoftness, .warm)
+        XCTAssertTrue(controller.appearancePreferences.showsFiligree)
+        XCTAssertEqual(controller.appearancePreferences.sidebarStyle, .expanded)
+        XCTAssertEqual(controller.appearancePreferences.motionRhythm, .spring)
+        XCTAssertEqual(controller.appearancePreferences.fontStyle, .system)
+        XCTAssertEqual(controller.appearancePreferences.fontScale, .standard)
+        XCTAssertEqual(controller.appearancePreferences.codeFontScale, .standard)
+        XCTAssertEqual(controller.appearancePreferences.appIconStyle, .followTheme)
+        XCTAssertEqual(controller.appearancePreferences.menuBarIconStyle, .monochromeTemplate)
+        XCTAssertTrue(controller.appearancePreferences.menuBarShowsStatusDot)
+        // Island & Weft must be untouched by Appearance reset.
+        XCTAssertEqual(controller.appearancePreferences.weftLayoutStyle, .flat)
+        XCTAssertEqual(controller.appearancePreferences.weftCardStyle, .classic)
+        XCTAssertEqual(controller.appearancePreferences.detachedCapsulePosition, .trailing)
+        XCTAssertEqual(controller.currentUserSettings.island.hoverAction, .peekIsland)
+        XCTAssertEqual(controller.currentUserSettings.island.rimStyle, .hidden)
+        XCTAssertTrue(controller.currentUserSettings.weftHoverZoomEnabled)
+        XCTAssertEqual(controller.currentUserSettings.weftSize, .large)
+
+        // Mutate Appearance again, then reset Island — Appearance must remain untouched.
+        controller.updateAppearance { $0.themeMode = .obsidianDark }
+        controller.resetIslandPreferencesToDefaults()
+        XCTAssertEqual(controller.appearancePreferences.themeMode, .obsidianDark)
+        XCTAssertEqual(controller.appearancePreferences.weftLayoutStyle, .catenary)
+        XCTAssertEqual(controller.appearancePreferences.weftCardStyle, .artifact)
+        XCTAssertEqual(controller.appearancePreferences.detachedCapsulePosition, .center)
+        XCTAssertEqual(controller.currentUserSettings.island, .defaults)
+        XCTAssertEqual(controller.currentUserSettings.weftHoverZoomEnabled, UserSettings.defaults.weftHoverZoomEnabled)
+        XCTAssertEqual(controller.currentUserSettings.weftSize, UserSettings.defaults.weftSize)
+
+        // Verify AppearanceSettingsView excludes duplicated Golden Weft controls (moved to IslandSettingsView).
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appearanceSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/AppearanceSettingsView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(appearanceSource.contains("settings.weft."))
+        XCTAssertFalse(appearanceSource.contains("weftLayoutStyle"))
+        XCTAssertFalse(appearanceSource.contains("weftCardStyle"))
+        let islandSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/IslandSettingsView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(islandSource.contains("settings.weft.hoverZoom"))
+
+        // Render AppearanceSettingsView + AppearancePreviewColumn together.
+        let rendered = renderInteractiveViewCGImage(
+            HStack(alignment: .top, spacing: 12) {
+                SettingsPanelShell(icon: .palette, title: controller.text("settings.tab.appearance")) {
+                    AppearanceSettingsView(controller: controller)
+                }
+                AppearancePreviewColumn(controller: controller)
+                    .frame(width: 260)
+            }
+            .frame(width: 980, height: 860),
+            size: CGSize(width: 980, height: 860)
+        )
+        let previewImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(previewImage.width, 900)
+        XCTAssertGreaterThan(previewImage.height, 800)
+    }
+
+    func testIslandSettingsCleanupResetLabelHapticsGateAndRender() async throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let islandSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/IslandSettingsView.swift"),
+            encoding: .utf8
+        )
+        // Dedicated Island reset key (never Appearance reset key) and dead quickActionIDs UI removed.
+        XCTAssertTrue(islandSource.contains("settings.island.resetDefaults"))
+        XCTAssertFalse(islandSource.contains("settings.appearance.resetDefaults"))
+        XCTAssertFalse(islandSource.contains("settings.island.quickActions"))
+        XCTAssertFalse(islandSource.contains("quickActionIDs"))
+        // Haptics toggle respects global haptic feedback master switch, and persona card resolves accentMaterial.
+        XCTAssertTrue(islandSource.contains("globalHapticsOff"))
+        XCTAssertTrue(islandSource.contains("IslandAccentOptics.resolve(for: accentMaterial)"))
+        // Dedicated top-tab editor replaces Hub card/size controls, and right-side Hair Clone toggle is present.
+        XCTAssertTrue(islandSource.contains("settings.island.trailingHairClone"))
+        XCTAssertTrue(islandSource.contains("maxDedicatedCompartments"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.modeHub"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.modeCompartment"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.hubOverflow"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.capacityFormat"))
+
+        // Verify bilingual strings in Settings.xcstrings for dedicated Island reset, truthful rim palette, Hair Clone, top tabs, and removed dead keys.
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        let resetLocs = strings["settings.island.resetDefaults"]?["localizations"] as? [String: [String: [String: String]]]
+        let followAccentLocs = strings["settings.island.rimPalette.followAccent"]?["localizations"] as? [String: [String: [String: String]]]
+        let hairCloneLocs = strings["settings.island.trailingHairClone"]?["localizations"] as? [String: [String: [String: String]]]
+        let widgetsTitleLocs = strings["settings.island.widgets.title"]?["localizations"] as? [String: [String: [String: String]]]
+        XCTAssertEqual(resetLocs?["zh-Hans"]?["stringUnit"]?["value"], "恢复织岛默认设置")
+        XCTAssertEqual(resetLocs?["en"]?["stringUnit"]?["value"], "Reset Island Defaults")
+        XCTAssertEqual(followAccentLocs?["zh-Hans"]?["stringUnit"]?["value"], "跟随强调色")
+        XCTAssertEqual(followAccentLocs?["en"]?["stringUnit"]?["value"], "Follow Accent")
+        XCTAssertEqual(hairCloneLocs?["zh-Hans"]?["stringUnit"]?["value"], "显示右侧猴毛分身")
+        XCTAssertEqual(hairCloneLocs?["en"]?["stringUnit"]?["value"], "Show Right-Side Hair Clone")
+        XCTAssertEqual(widgetsTitleLocs?["zh-Hans"]?["stringUnit"]?["value"], "顶部独立舱室")
+        XCTAssertEqual(widgetsTitleLocs?["en"]?["stringUnit"]?["value"], "Dedicated Top Tabs")
+        XCTAssertNil(strings["settings.island.quickActions"])
+        XCTAssertNil(strings["settings.island.quickAction.moveLeft"])
+        XCTAssertNil(strings["settings.island.quickAction.moveRight"])
+        XCTAssertNil(strings["settings.island.widgets.capacityFormat"])
+        XCTAssertNil(strings["settings.island.widgets.hubOverflow"])
+        XCTAssertNil(strings["settings.island.widgets.modeCompartment"])
+        XCTAssertNil(strings["settings.island.widgets.modeHub"])
+
+        // Verify showsTrailingHairClone persistence default & live satellite gating.
+        let emptyDecoded = try JSONDecoder().decode(IslandPreferences.self, from: Data("{}".utf8))
+        XCTAssertTrue(emptyDecoded.showsTrailingHairClone)
+        var disabledClone = IslandPreferences()
+        disabledClone.showsTrailingHairClone = false
+        let roundTripped = try JSONDecoder().decode(IslandPreferences.self, from: JSONEncoder().encode(disabledClone))
+        XCTAssertFalse(roundTripped.showsTrailingHairClone)
+
+        controller.islandHost.setActiveTaskCount(1)
+        XCTAssertEqual(controller.islandHost.activeSatelliteBadge, .activeTask(count: 1))
+        controller.updateIslandPreferences { $0.showsTrailingHairClone = false }
+        XCTAssertNil(controller.islandHost.activeSatelliteBadge)
+        XCTAssertNil(controller.islandHost.activeSatelliteCanvasRect)
+        controller.updateIslandPreferences { $0.showsTrailingHairClone = true }
+        XCTAssertEqual(controller.islandHost.activeSatelliteBadge, .activeTask(count: 1))
+        controller.islandHost.setActiveTaskCount(0)
+
+        // Render IslandSettingsView with follow-accent rim palette and global haptics disabled.
+        controller.updateGeneralPreferences { $0.hapticFeedbackStyle = .off }
+        controller.updateIslandPreferences { $0.rimPalette = .followAccent }
+        let rendered = renderInteractiveViewCGImage(
+            SettingsPanelShell(icon: .weaveIsland, title: controller.text("settings.tab.island")) {
+                IslandSettingsView(controller: controller)
+            }
+            .frame(width: 820, height: 1180),
+            size: CGSize(width: 820, height: 1180)
+        )
+        let islandImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(islandImage.width, 800)
+        XCTAssertGreaterThan(islandImage.height, 1100)
+    }
+
+    func testPluginsSettingsFixesCustomProfileLifecycleL10nAndRender() async throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let pluginsViewSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/PluginsAndMarketplaceSettingsView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(pluginsViewSource.contains("manifest.tier.rawValue"))
+        XCTAssertFalse(pluginsViewSource.contains("settings.plugin.network.status.offline"))
+        XCTAssertFalse(pluginsViewSource.contains("trustedKeyLabelDraft"))
+        XCTAssertTrue(pluginsViewSource.contains("plugin.capability.networkOutbound"))
+        XCTAssertTrue(pluginsViewSource.contains("pendingUninstallPluginID"))
+        XCTAssertTrue(pluginsViewSource.contains("settings.plugins.confirmUninstall"))
+        XCTAssertTrue(pluginsViewSource.contains("customProfileEditorExpanded"))
+        XCTAssertTrue(pluginsViewSource.contains("trustedKeysExpanded"))
+
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        func localizedValue(_ key: String, locale: String) -> String? {
+            let locs = strings[key]?["localizations"] as? [String: [String: [String: String]]]
+            return locs?[locale]?["stringUnit"]?["value"]
+        }
+        XCTAssertNil(strings["settings.plugins.tier.builtInCore"])
+        XCTAssertEqual(localizedValue("settings.plugins.confirmUninstall", locale: "zh-Hans"), "确认卸载")
+        XCTAssertEqual(localizedValue("settings.plugins.confirmUninstall", locale: "en"), "Confirm Uninstall")
+        XCTAssertEqual(localizedValue("settings.plugins.profilesSection", locale: "zh-Hans"), "工作场景")
+        XCTAssertEqual(localizedValue("profile.coding", locale: "zh-Hans"), "编码模式")
+        XCTAssertEqual(localizedValue("profile.visualCapture", locale: "zh-Hans"), "截图采集")
+        XCTAssertEqual(localizedValue("profile.focusPresentation", locale: "zh-Hans"), "专注演示")
+
+        // Built-in profile name collision must be rejected.
+        controller.apply(.chooseLanguage(.zhHans))
+        let builtInName = controller.text(WorkspaceProfile.coding.localizationKey)
+        XCTAssertNil(controller.saveCurrentAsCustomWorkspaceProfile(name: builtInName))
+
+        // Saving the same custom profile name updates in place rather than duplicating.
+        controller.updateIslandPreferences { $0.hideInScreenCaptureAndSharing = false }
+        let saved = try XCTUnwrap(
+            controller.saveCurrentAsCustomWorkspaceProfile(
+                name: "Daily Focus",
+                islandScenario: .minimalFocus,
+                hidesIslandInScreenCapture: true
+            )
+        )
+        let updated = try XCTUnwrap(
+            controller.saveCurrentAsCustomWorkspaceProfile(
+                name: "daily focus",
+                islandScenario: .minimalFocus,
+                hidesIslandInScreenCapture: true
+            )
+        )
+        XCTAssertEqual(updated.id, saved.id)
+        XCTAssertEqual(controller.pluginState.customWorkspaceProfiles.filter { $0.id == saved.id }.count, 1)
+
+        // Applying then deleting an active custom profile restores Island linkage overrides.
+        await controller.applyCustomWorkspaceProfile(updated)
+        XCTAssertEqual(controller.pluginState.activeCustomProfileID, saved.id)
+        XCTAssertTrue(controller.appearanceState.islandPreferences.hideInScreenCaptureAndSharing)
+
+        controller.deleteCustomWorkspaceProfile(id: saved.id)
+        XCTAssertNil(controller.pluginState.activeCustomProfileID)
+        XCTAssertFalse(controller.appearanceState.islandPreferences.hideInScreenCaptureAndSharing)
+
+        let rendered = renderInteractiveViewCGImage(
+            SettingsPanelShell(icon: .plugins, title: controller.text("settings.tab.plugins")) {
+                PluginsAndMarketplaceSettingsView(
+                    controller: controller,
+                    onOpenPluginSettings: { _ in }
+                )
+            }
+            .frame(width: 820, height: 960),
+            size: CGSize(width: 820, height: 960)
+        )
+        let pluginsImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(pluginsImage.width, 800)
+        XCTAssertGreaterThan(pluginsImage.height, 900)
     }
 
     func testAboutSettingsRedesignedCardsAndNavigationCallbacks() async throws {
@@ -696,19 +1014,23 @@ extension JadeDesignSystemAndIconsTests {
     }
 
     func testBuiltInPluginIDsSingleSourceOfTruthIncludesAllEightBuiltIns() async throws {
-        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 8)
-        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 8)
+        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 10)
+        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 10)
         XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(MediaControlPlugin.pluginID))
-        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 7)
+        XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.menuBar))
+        XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.zhiwei))
+        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 9)
         XCTAssertFalse(ApplicationController.builtInOptionalPluginIDs.contains(DeskPlugin.pluginID))
         XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(MediaControlPlugin.pluginID))
+        XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.menuBar))
+        XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.zhiwei))
 
         let controller = ApplicationController(automated: true)
         controller.launch()
         defer { controller.cleanUp() }
         for _ in 0..<100 {
             await controller.refreshPluginRegistryState()
-            if controller.pluginSnapshots.count == 8 { break }
+            if controller.pluginSnapshots.count == 10 { break }
             try await Task.sleep(for: .milliseconds(20))
         }
 
@@ -718,6 +1040,60 @@ extension JadeDesignSystemAndIconsTests {
             ApplicationController.builtInPluginIDs.filter { controller.isPluginEnabled($0) }.count,
             controller.pluginSnapshots.filter { controller.isPluginEnabled($0.id) }.count
         )
+    }
+
+    func testIslandGalleryShowsSystemWidgetNamesInBothLanguages() throws {
+        _ = NSApplication.shared
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for language in ["zh-Hans", "en"] {
+            let table = try TestResourceCatalogLoader.loadLanguageTable(language, repoRoot: repoRoot)
+            let host = IslandStageHost(
+                haptics: IslandStageTests.SilentTestHaptics(),
+                localize: { table[$0] ?? $0 },
+                onOpenHub: {}, onOpenSettings: {}, dragPasteboard: board
+            )
+            defer { host.shutDown() }
+            for widget in IslandSystemWidgetID.allCases {
+                host.selectGalleryShowcase(widgetID: widget.rawValue, size: .small1x1)
+                let item = try XCTUnwrap(host.activeGalleryShowcaseItem)
+                XCTAssertEqual(item.widget.id, widget.rawValue)
+                let key = item.widget.displayNameKey
+                let name = try XCTUnwrap(table[key], "\(language): \(key)")
+                XCTAssertNotEqual(name, key)
+
+                let gallery = IslandBelowWidgetGalleryCard(host: host, optics: .obsidianGold, reduceMotion: true)
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.jadeSurfacePalette, .obsidianGold)
+                    .environment(\.jadeAccentMaterial, .obsidianGold)
+                    .environment(\.jadeLanguage, language == "en" ? .en : .zhHans)
+                    .environment(\.jadeForceOpaqueFallback, language == "en")
+                let window = makeHostWindow(
+                    content: gallery,
+                    size: NSSize(width: 650, height: IslandExpandedContentMetrics.widgetDrawerHeight)
+                )
+                defer { window.orderOut(nil) }
+                let view = try XCTUnwrap(window.contentView)
+                // Check the footer itself, independently of the preview card's accessibility label.
+                let labels = elements(in: view).compactMap { element -> String? in
+                    guard element.accessibilityRole?() == .staticText else { return nil }
+                    if let label = element.accessibilityLabel?(), !label.isEmpty { return label }
+                    let selector = #selector(NSAccessibilityProtocol.accessibilityValue)
+                    guard let node = element as? NSObject, node.responds(to: selector) else { return nil }
+                    return node.perform(selector)?.takeUnretainedValue() as? String
+                }
+                XCTAssertTrue(labels.contains(name), "\(language): \(labels)")
+                XCTAssertFalse(labels.contains(key))
+                if let directory = ProcessInfo.processInfo.environment["WEAVE_ISLAND_PROOF_DIR"],
+                   let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let file = URL(fileURLWithPath: directory).appendingPathComponent("\(widget.rawValue)-\(language).png")
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+                }
+            }
+        }
     }
 
     func testAboutCopyrightAndSloganInBothLanguages() throws {
@@ -763,6 +1139,441 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertTrue(openedURLs.isEmpty)
         XCTAssertEqual(button.accessibilityPerformPress?(), true)
         XCTAssertEqual(openedURLs.map(\.absoluteString), ["https://github.com/primordialweave/WeavePivot"])
+    }
+
+    func testBundleDisplayNameFollowsSystemLanguageViaInfoPlistCatalog() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let infoPlistURL = repoRoot.appendingPathComponent("WeavePivot/Resources/Info.plist")
+        let plistData = try Data(contentsOf: infoPlistURL)
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(plist["LSHasLocalizedDisplayName"] as? Bool, true)
+        XCTAssertEqual(plist["CFBundleDisplayName"] as? String, "$(PRODUCT_NAME)")
+
+        let infoCatalogURL = repoRoot.appendingPathComponent("WeavePivot/Resources/InfoPlist.xcstrings")
+        let catalogData = try Data(contentsOf: infoCatalogURL)
+        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: catalogData) as? [String: Any])
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: [String: Any]])
+
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            let locs = try XCTUnwrap(strings[key]?["localizations"] as? [String: [String: [String: String]]])
+            XCTAssertEqual(locs["zh-Hans"]?["stringUnit"]?["value"], "织枢", "zh-Hans \(key) must be 织枢")
+            XCTAssertEqual(locs["en"]?["stringUnit"]?["value"], "WeavePivot", "en \(key) must be WeavePivot")
+        }
+
+        for usageKey in [
+            "NSCalendarsUsageDescription",
+            "NSCalendarsFullAccessUsageDescription",
+            "NSAppleEventsUsageDescription",
+            "NSHumanReadableCopyright",
+        ] {
+            let locs = try XCTUnwrap(strings[usageKey]?["localizations"] as? [String: [String: [String: String]]])
+            let zhValue = try XCTUnwrap(locs["zh-Hans"]?["stringUnit"]?["value"])
+            let enValue = try XCTUnwrap(locs["en"]?["stringUnit"]?["value"])
+            XCTAssertTrue(zhValue.contains("织枢") || zhValue.contains("原初织界"), "zh-Hans \(usageKey) should be localized")
+            XCTAssertFalse(enValue.isEmpty)
+        }
+    }
+
+    func testPrivacyPermissionsSettingsAccessibilityRequirementEmptyStateMistBadgeAndRender() throws {
+        // 1. Required requester vs optional auto-paste Accessibility status logic
+        let optionalClipboard = PluginPermissionRequester(
+            pluginID: BuiltInPluginID.clipboard,
+            displayNameKey: "plugin.clipboard.name",
+            capability: .accessibilityEventPost,
+            isOptional: true,
+            isPluginActive: true
+        )
+        let requiredMenuBar = PluginPermissionRequester(
+            pluginID: BuiltInPluginID.menuBar,
+            displayNameKey: "plugin.menubar.name",
+            capability: .accessibilityEventPost,
+            isOptional: false,
+            isPluginActive: true
+        )
+        XCTAssertFalse(
+            PrivacyPermissionsSettingsView.isAccessibilityRequired(
+                requesters: [optionalClipboard],
+                autoPasteEnabled: false
+            )
+        )
+        XCTAssertTrue(
+            PrivacyPermissionsSettingsView.isAccessibilityRequired(
+                requesters: [optionalClipboard],
+                autoPasteEnabled: true
+            )
+        )
+        XCTAssertTrue(
+            PrivacyPermissionsSettingsView.isAccessibilityRequired(
+                requesters: [optionalClipboard, requiredMenuBar],
+                autoPasteEnabled: false
+            )
+        )
+
+        // 2. Mist shortcut badge helper hides badge when shortcut is cleared
+        let mistDefault = GlobalShortcutAction.toggleMist.defaultCombination
+        let activeStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [
+            .toggleMist: .registered(mistDefault)
+        ]
+        XCTAssertEqual(
+            PrivacyPermissionsSettingsView.registeredMistShortcutDisplay(statuses: activeStatuses),
+            mistDefault.displayString
+        )
+        let clearedStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [
+            .toggleMist: .unassigned
+        ]
+        XCTAssertNil(PrivacyPermissionsSettingsView.registeredMistShortcutDisplay(statuses: clearedStatuses))
+        XCTAssertNil(PrivacyPermissionsSettingsView.registeredMistShortcutDisplay(statuses: [:]))
+
+        // 3. Bilingual catalog coverage for updated & new Privacy keys
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        for key in [
+            "settings.privacy.grantAccess",
+            "settings.privacy.confirmRevokeAllNetwork",
+            "settings.privacy.networkAuthorizedCount",
+            "settings.privacy.domainsApprovedCount",
+            "settings.privacy.noSystemPermissions",
+            "privacy.permission.screenRecording.desc",
+        ] {
+            let locs = try XCTUnwrap(strings[key]?["localizations"] as? [String: [String: [String: String]]], "Missing \(key)")
+            let zh = try XCTUnwrap(locs["zh-Hans"]?["stringUnit"]?["value"], "Missing zh-Hans \(key)")
+            let en = try XCTUnwrap(locs["en"]?["stringUnit"]?["value"], "Missing en \(key)")
+            XCTAssertFalse(zh.isEmpty, "Empty zh-Hans \(key)")
+            XCTAssertFalse(en.isEmpty, "Empty en \(key)")
+            if key == "settings.privacy.networkAuthorizedCount" || key == "settings.privacy.domainsApprovedCount" {
+                XCTAssertTrue(zh.contains("%d"), "zh-Hans \(key) must include %d")
+                XCTAssertTrue(en.contains("%d"), "en \(key) must include %d")
+            }
+        }
+
+        // 4. Render PrivacyPermissionsSettingsView in light & dark schemes (including cleared Mist & empty permissions)
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+
+        _ = controller.rebindShortcut(nil, for: .toggleMist)
+        XCTAssertNil(
+            PrivacyPermissionsSettingsView.registeredMistShortcutDisplay(
+                statuses: controller.islandHost.shortcutStatuses
+            )
+        )
+
+        for scheme: ColorScheme in [.light, .dark] {
+            let view = PrivacyPermissionsSettingsView(
+                controller: controller,
+                onOpenClipboardSettings: {},
+                onOpenPluginSettings: { _ in }
+            )
+            .frame(width: 720, height: 780)
+            .environment(\.colorScheme, scheme)
+            let image = renderInteractiveViewCGImage(view, size: CGSize(width: 720, height: 780), scale: 1)
+            XCTAssertNotNil(image, "PrivacyPermissionsSettingsView should render in \(scheme)")
+        }
+
+        controller.pluginState.permissionAuditEntries = []
+        let emptyView = PrivacyPermissionsSettingsView(
+            controller: controller,
+            onOpenClipboardSettings: {},
+            onOpenPluginSettings: { _ in }
+        )
+        .frame(width: 720, height: 640)
+        .environment(\.colorScheme, .dark)
+        XCTAssertNotNil(renderInteractiveViewCGImage(emptyView, size: CGSize(width: 720, height: 640), scale: 1))
+    }
+
+    func testAboutSettingsDeveloperModeUpdateStatusAndActivePluginCount() throws {
+        // 1. Developer mode truthfully gates showsDesignSystemSettings (DEBUG / WEAVE_DEV_UI)
+        let suiteName = "com.primordialweave.WeavePivot.aboutDevMode.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-about-devmode-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsStore = SettingsStore(
+            mode: .persistent(fileURL: tempDir.appendingPathComponent("settings.json")),
+            legacyDefaults: defaults
+        )
+        let controller = ApplicationController(
+            automated: true,
+            storageConfiguration: ApplicationStorageConfiguration(
+                settingsStore: settingsStore
+            )
+        )
+        defer { controller.cleanUp() }
+
+        XCTAssertFalse(controller.runtimeState.developerModeEnabled)
+        XCTAssertFalse(controller.showsDesignSystemSettings)
+        XCTAssertFalse(
+            SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings)
+                .contains(.designSystem)
+        )
+
+        controller.toggleDeveloperMode()
+        XCTAssertTrue(controller.runtimeState.developerModeEnabled)
+        #if DEBUG || WEAVE_DEV_UI
+        XCTAssertTrue(controller.showsDesignSystemSettings)
+        XCTAssertTrue(
+            SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings)
+                .contains(.designSystem)
+        )
+        #else
+        XCTAssertFalse(controller.showsDesignSystemSettings)
+        #endif
+
+        controller.toggleDeveloperMode()
+        XCTAssertFalse(controller.runtimeState.developerModeEnabled)
+        XCTAssertFalse(controller.showsDesignSystemSettings)
+
+        // 2. Dynamic update pill presentation across coordinator phases
+        let localize: (String) -> String = { key in
+            switch key {
+            case "settings.update.versionAvailable": return "Version %@ is available"
+            default: return key
+            }
+        }
+        let idle = AboutSettingsView.updateActionPresentation(phase: .idle, releaseVersion: nil, localize: localize)
+        XCTAssertEqual(idle, .init(title: "settings.update.check", emphasis: .soft))
+
+        let available = AboutSettingsView.updateActionPresentation(
+            phase: .available,
+            releaseVersion: "1.2.3",
+            localize: localize
+        )
+        XCTAssertEqual(available, .init(title: "Version 1.2.3 is available", emphasis: .prominent))
+
+        let downloading = AboutSettingsView.updateActionPresentation(
+            phase: .downloading(0.42),
+            releaseVersion: "1.2.3",
+            localize: localize
+        )
+        XCTAssertEqual(downloading, .init(title: "settings.update.downloading", emphasis: .prominent))
+
+        let verifying = AboutSettingsView.updateActionPresentation(
+            phase: .verifying,
+            releaseVersion: "1.2.3",
+            localize: localize
+        )
+        XCTAssertEqual(verifying, .init(title: "settings.update.verifying", emphasis: .prominent))
+
+        let ready = AboutSettingsView.updateActionPresentation(
+            phase: .installerReady(URL(fileURLWithPath: "/tmp/WeavePivot.dmg")),
+            releaseVersion: "1.2.3",
+            localize: localize
+        )
+        XCTAssertEqual(ready, .init(title: "settings.update.installerReady", emphasis: .prominent))
+
+        let failed = AboutSettingsView.updateActionPresentation(
+            phase: .failed(.check),
+            releaseVersion: nil,
+            localize: localize
+        )
+        XCTAssertEqual(failed, .init(title: "settings.update.check", emphasis: .soft))
+
+        // 3. Active plugin count excludes quarantined / failed / disabled snapshots
+        XCTAssertEqual(AboutSettingsView.resolvedActivePluginCount(snapshots: [], fallbackEnabledCount: 5), 5)
+        let manifest = { (id: String) in
+            PluginManifest(
+                id: id,
+                displayNameKey: "plugin.mock.title",
+                version: "1.0.0",
+                minKernelVersion: "0.1.0",
+                tier: .extensionKit,
+                requiredCapabilities: [],
+                canDisable: true
+            )
+        }
+        let snapshots = [
+            PluginSnapshot(manifest: manifest("a"), state: .active, contributionPoints: [], grantedCapabilities: []),
+            PluginSnapshot(manifest: manifest("b"), state: .disabled, contributionPoints: [], grantedCapabilities: []),
+            PluginSnapshot(manifest: manifest("c"), state: .failed("boom"), contributionPoints: [], grantedCapabilities: []),
+            PluginSnapshot(manifest: manifest("d"), state: .quarantined(failures: 3, reason: "crash"), contributionPoints: [], grantedCapabilities: []),
+            PluginSnapshot(manifest: manifest("e"), state: .active, contributionPoints: [], grantedCapabilities: [])
+        ]
+        XCTAssertEqual(AboutSettingsView.resolvedActivePluginCount(snapshots: snapshots, fallbackEnabledCount: 5), 2)
+
+        // 4. Updated About bilingual keys exist and preserve placeholders
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        for key in [
+            "settings.about.section.runtime",
+            "settings.about.section.support",
+            "settings.about.spec.presence",
+            "settings.about.spec.stack",
+            "settings.about.spec.security",
+            "settings.about.spec.storage",
+            "settings.about.spec.storagePersistent",
+            "settings.about.spec.storageDegraded",
+            "settings.about.posture.mistActive",
+            "settings.about.triad.deskMetric",
+            "settings.about.triad.flowMetric",
+            "settings.about.triad.islandAdaptive",
+            "settings.about.triad.islandDetached",
+            "settings.about.copyDiagnostics",
+            "settings.about.diagnosticsCopied",
+            "settings.about.diagnosticsCopyFailed",
+            "settings.about.revealDataDir",
+        ] {
+            let locs = try XCTUnwrap(strings[key]?["localizations"] as? [String: [String: [String: String]]], "Missing \(key)")
+            let zh = try XCTUnwrap(locs["zh-Hans"]?["stringUnit"]?["value"], "Missing zh-Hans \(key)")
+            let en = try XCTUnwrap(locs["en"]?["stringUnit"]?["value"], "Missing en \(key)")
+            XCTAssertFalse(zh.isEmpty, "Empty zh-Hans \(key)")
+            XCTAssertFalse(en.isEmpty, "Empty en \(key)")
+            if key == "settings.about.triad.deskMetric" || key == "settings.about.triad.flowMetric" {
+                XCTAssertTrue(zh.contains("%1$d") && zh.contains("%2$d"), "zh-Hans \(key) placeholders")
+                XCTAssertTrue(en.contains("%1$d") && en.contains("%2$d"), "en \(key) placeholders")
+            }
+        }
+    }
+
+    func testDeskPluginSettingsSyncMenuBarPinVisibilityAndSearchKeywords() throws {
+        let suiteName = "com.primordialweave.WeavePivot.deskSettings.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-desk-settings-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let settingsStore = SettingsStore(
+            mode: .persistent(fileURL: tempDir.appendingPathComponent("settings.json")),
+            legacyDefaults: defaults
+        )
+        let controller = ApplicationController(
+            automated: true,
+            storageConfiguration: ApplicationStorageConfiguration(
+                settingsStore: settingsStore
+            )
+        )
+        defer { controller.cleanUp() }
+
+        let descriptor = try XCTUnwrap(controller.pluginSettingsDescriptor(for: DeskPlugin.pluginID))
+        guard case .declarative(let schema) = descriptor.presentation else {
+            return XCTFail("Desk plugin settings must be declarative")
+        }
+        let allFields = schema.sections.flatMap(\.fields)
+        let viewModeField = try XCTUnwrap(allFields.first(where: { $0.id == "deskDefaultViewMode" }))
+        let doubleClickField = try XCTUnwrap(allFields.first(where: { $0.id == "deskDoubleClickAction" }))
+        let removeAfterDragField = try XCTUnwrap(allFields.first(where: { $0.id == "deskRemoveUnpinnedAfterDragOut" }))
+        let reminderField = try XCTUnwrap(allFields.first(where: { $0.id == "deskUnpinnedCleanupReminderDays" }))
+
+        // 1. Single source of truth for deskDefaultViewMode between Settings and DeskStore.
+        XCTAssertEqual(
+            controller.declarativeSettingValue(for: viewModeField, pluginID: DeskPlugin.pluginID),
+            .string("list")
+        )
+        controller.setDeclarativeSettingValue(.string("grid"), for: viewModeField, pluginID: DeskPlugin.pluginID)
+        XCTAssertEqual(controller.deskStore.viewMode, .grid)
+        XCTAssertEqual(settingsStore.current.deskViewModeRawValue, "grid")
+        XCTAssertEqual(
+            controller.declarativeSettingValue(for: viewModeField, pluginID: DeskPlugin.pluginID),
+            .string("grid")
+        )
+
+        // Switching inside DeskHub updates Settings immediately.
+        controller.deskStore.viewMode = .list
+        XCTAssertEqual(
+            controller.declarativeSettingValue(for: viewModeField, pluginID: DeskPlugin.pluginID),
+            .string("list")
+        )
+
+        // 1b. Double-click action & drag-out auto-remove sync cleanly between Settings, UserSettings and DeskStore.
+        XCTAssertEqual(
+            controller.declarativeSettingValue(for: doubleClickField, pluginID: DeskPlugin.pluginID),
+            .string(DeskDoubleClickAction.quickLook.rawValue)
+        )
+        controller.setDeclarativeSettingValue(.string(DeskDoubleClickAction.copy.rawValue), for: doubleClickField, pluginID: DeskPlugin.pluginID)
+        XCTAssertEqual(controller.currentUserSettings.deskDoubleClickAction, .copy)
+        XCTAssertEqual(controller.deskStore.doubleClickAction, .copy)
+
+        XCTAssertEqual(
+            controller.declarativeSettingValue(for: removeAfterDragField, pluginID: DeskPlugin.pluginID),
+            .bool(false)
+        )
+        controller.setDeclarativeSettingValue(.bool(true), for: removeAfterDragField, pluginID: DeskPlugin.pluginID)
+        XCTAssertTrue(controller.currentUserSettings.deskRemoveUnpinnedAfterDragOut)
+        XCTAssertTrue(controller.deskStore.removeUnpinnedAfterDragOut)
+
+        // 2. Stale unpinned cleanup reminder propagates directly to DeskStore.
+        XCTAssertNil(controller.deskStore.unpinnedCleanupReminderDays)
+        controller.setDeclarativeSettingValue(.string("30"), for: reminderField, pluginID: DeskPlugin.pluginID)
+        XCTAssertEqual(controller.currentUserSettings.deskUnpinnedCleanupReminderDays, 30)
+        XCTAssertEqual(controller.deskStore.unpinnedCleanupReminderDays, 30)
+
+        controller.setDeclarativeSettingValue(.string("off"), for: reminderField, pluginID: DeskPlugin.pluginID)
+        XCTAssertNil(controller.currentUserSettings.deskUnpinnedCleanupReminderDays)
+        XCTAssertNil(controller.deskStore.unpinnedCleanupReminderDays)
+
+        // 3. Menu bar pin row hides completely for non-pinnable plugins like Desk.
+        XCTAssertFalse(PluginMenuBarPinRow.shouldShow(supportsPinning: false, canPin: false, isPinned: false))
+        XCTAssertTrue(PluginMenuBarPinRow.shouldShow(supportsPinning: true, canPin: false, isPinned: false))
+        XCTAssertTrue(PluginMenuBarPinRow.shouldShow(supportsPinning: false, canPin: true, isPinned: false))
+        XCTAssertTrue(PluginMenuBarPinRow.shouldShow(supportsPinning: false, canPin: false, isPinned: true))
+
+        // 4. Settings search keywords aggregate declarative section/field/option labels.
+        let zhKeywords = ShellSettingsView.pluginSearchKeywords(
+            pluginID: DeskPlugin.pluginID,
+            descriptor: descriptor,
+            summaryKey: "plugin.desk.summary",
+            localize: { key in controller.localizedPluginText(key, pluginID: DeskPlugin.pluginID) }
+        )
+        XCTAssertTrue(zhKeywords.contains("deskDefaultViewMode"))
+        XCTAssertTrue(zhKeywords.contains("deskDoubleClickAction"))
+        XCTAssertTrue(zhKeywords.contains("deskRemoveUnpinnedAfterDragOut"))
+        XCTAssertTrue(zhKeywords.contains(controller.localizedPluginText("plugin.desk.settings.copyExternalOnImport", pluginID: DeskPlugin.pluginID)))
+        XCTAssertTrue(zhKeywords.contains(controller.localizedPluginText("plugin.desk.settings.doubleClickAction", pluginID: DeskPlugin.pluginID)))
+        XCTAssertTrue(zhKeywords.contains(controller.localizedPluginText("plugin.desk.settings.removeUnpinnedAfterDragOut", pluginID: DeskPlugin.pluginID)))
+        XCTAssertTrue(zhKeywords.contains(controller.localizedPluginText("settings.desk.cleanupReminder", pluginID: DeskPlugin.pluginID)))
+
+        // 5. Desk plugin settings view renders in light & dark mode without crashing.
+        let hostView = PluginSettingsHostView(
+            controller: controller,
+            pluginID: DeskPlugin.pluginID,
+            onOpenPrivacy: {},
+            onPluginDisabled: {}
+        )
+        XCTAssertNotNil(renderInteractiveViewCGImage(hostView.environment(\.colorScheme, .light), size: CGSize(width: 720, height: 640), scale: 1))
+        XCTAssertNotNil(renderInteractiveViewCGImage(hostView.environment(\.colorScheme, .dark), size: CGSize(width: 720, height: 640), scale: 1))
+
+        // 6. New Desk settings & stale-unpinned banner bilingual strings exist cleanly in catalog.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        for key in [
+            "component.cleanup.stale.bannerTitle",
+            "component.cleanup.stale.inspect",
+            "component.cleanup.stale.cleanNow",
+            "component.cleanup.stale.cleaned",
+            "component.cleanup.stale.none",
+            "plugin.desk.settings.copyExternalOnImport",
+            "plugin.desk.settings.doubleClickAction",
+            "plugin.desk.settings.doubleClick.quickLook",
+            "plugin.desk.settings.doubleClick.openWindow",
+            "plugin.desk.settings.doubleClick.copy",
+            "plugin.desk.settings.removeUnpinnedAfterDragOut",
+            "settings.desk.cleanupReminder",
+        ] {
+            let locs = try XCTUnwrap(strings[key]?["localizations"] as? [String: [String: [String: String]]], "Missing \(key)")
+            let zh = try XCTUnwrap(locs["zh-Hans"]?["stringUnit"]?["value"], "Missing zh-Hans \(key)")
+            let en = try XCTUnwrap(locs["en"]?["stringUnit"]?["value"], "Missing en \(key)")
+            XCTAssertFalse(zh.isEmpty, "Empty zh-Hans \(key)")
+            XCTAssertFalse(en.isEmpty, "Empty en \(key)")
+        }
     }
 
     // MARK: - Helpers
@@ -1010,6 +1821,12 @@ extension JadeDesignSystemAndIconsTests {
         nav.showOverview()
         XCTAssertNil(nav.selection)
 
+        nav.jumpToOverviewOffset(99)
+        XCTAssertNil(nav.selection)
+        XCTAssertEqual(nav.visibleIndices, 2..<5)
+        nav.jumpToOverviewOffset(-5)
+        XCTAssertEqual(nav.visibleIndices, 0..<3)
+
         // 2. AssetImageWindow does not hijack arrow keys or horizontal scroll from QLPreviewView.
         let window = AssetImageWindow(
             contentRect: CGRect(x: -9000, y: -9000, width: 320, height: 240),
@@ -1140,5 +1957,89 @@ extension JadeDesignSystemAndIconsTests {
         controller.apply(.chooseLanguage(.zhHans))
         XCTAssertEqual(JadeAppearanceRuntime.shared.language, .zhHans)
         XCTAssertEqual(controller.islandHost.language, .zhHans)
+    }
+
+    func testShortcutsSettingsClearedPersistenceRestoreConflictValidationAndRender() throws {
+        // 1. PersistedPreferences persists explicitly cleared shortcuts across JSON & portable bundle round-trips.
+        var prefs = PersistedPreferences()
+        let captureID = GlobalShortcutAction.captureRegion.namespacedID
+        prefs.setShortcutBinding(nil, forActionID: captureID)
+        XCTAssertTrue(prefs.clearedShortcutActionIDs.contains(captureID))
+        XCTAssertNil(prefs.shortcutBindings[captureID])
+
+        let encoded = try JSONEncoder().encode(prefs)
+        let decoded = try JSONDecoder().decode(PersistedPreferences.self, from: encoded)
+        XCTAssertTrue(decoded.clearedShortcutActionIDs.contains(captureID))
+
+        let bundle = prefs.makePortableBundle()
+        XCTAssertEqual(bundle.clearedShortcutActionIDs, [captureID])
+        var imported = PersistedPreferences()
+        imported.applyPortableBundle(bundle, preserveLaunchAtLogin: true)
+        XCTAssertTrue(imported.clearedShortcutActionIDs.contains(captureID))
+
+        imported.restoreDefaultShortcutBinding(forActionID: captureID)
+        XCTAssertFalse(imported.clearedShortcutActionIDs.contains(captureID))
+
+        // 2. ApplicationController preserves cleared shortcuts on applyCustomShortcutBindings,
+        //    validates conflicts without clobbering existing bindings, and supports per-row restore.
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+
+        XCTAssertFalse(controller.hasCustomizedShortcuts)
+        let clearStatus = controller.rebindShortcut(nil, forActionID: captureID)
+        XCTAssertEqual(clearStatus, .unassigned)
+        XCTAssertTrue(controller.hasCustomizedShortcuts)
+        XCTAssertTrue(controller.isShortcutCustomized(forActionID: captureID))
+        XCTAssertTrue(controller.settingsStore.current.clearedShortcutActionIDs.contains(captureID))
+
+        controller.islandHost.applyCustomShortcutBindings(
+            controller.settingsStore.current.shortcutBindings,
+            clearedActionIDs: controller.settingsStore.current.clearedShortcutActionIDs
+        )
+        XCTAssertEqual(controller.islandHost.shortcutStatuses[.captureRegion], .unassigned)
+
+        // Conflict pre-validation identifies the exact conflicting built-in action without altering openHub.
+        let hubCombo = GlobalShortcutAction.openHub.defaultCombination
+        let conflict = controller.validateShortcut(hubCombo, forActionID: captureID)
+        XCTAssertEqual(conflict, .duplicateWithinApp(conflictingAction: .openHub))
+        XCTAssertEqual(controller.islandHost.shortcutStatuses[.openHub], .registered(hubCombo))
+
+        // Per-row restore restores the default combination and clears customization flags.
+        let restored = controller.restoreDefaultShortcut(for: GlobalShortcutAction.captureRegion.descriptor)
+        XCTAssertEqual(restored, .registered(GlobalShortcutAction.captureRegion.defaultCombination))
+        XCTAssertFalse(controller.isShortcutCustomized(forActionID: captureID))
+        XCTAssertFalse(controller.hasCustomizedShortcuts)
+
+        // 3. New localization keys exist in both zh-Hans and en.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        for key in [
+            "settings.shortcuts.group.kernel",
+            "settings.shortcuts.rebind",
+            "settings.shortcuts.recording",
+            "settings.shortcuts.restoreDefault",
+            "settings.shortcuts.confirmResetDefaults",
+            "settings.shortcuts.conflictWithAction"
+        ] {
+            let locs = strings[key]?["localizations"] as? [String: [String: [String: String]]]
+            XCTAssertFalse((locs?["zh-Hans"]?["stringUnit"]?["value"] ?? "").isEmpty, "Missing zh-Hans for \(key)")
+            XCTAssertFalse((locs?["en"]?["stringUnit"]?["value"] ?? "").isEmpty, "Missing en for \(key)")
+        }
+
+        // 4. ShortcutsSettingsView renders cleanly in both light and dark modes.
+        for scheme in [ColorScheme.light, ColorScheme.dark] {
+            let view = ShortcutsSettingsView(
+                controller: controller,
+                standaloneWindow: true,
+                onOpenPlugins: {}
+            )
+            .environment(\.colorScheme, scheme)
+            .environment(\.jadeAccentMaterial, .celadonJade)
+            .environment(\.jadeLanguage, .zhHans)
+            let image = renderInteractiveViewCGImage(view, size: CGSize(width: 680, height: 640))
+            XCTAssertNotNil(image)
+        }
     }
 }

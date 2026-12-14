@@ -1,0 +1,876 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import SwiftUI
+import XCTest
+@testable import WeavePluginKit
+@testable import WeaveKernelCore
+@testable import WeaveServices
+@testable import WeaveFlowEngine
+@testable import WeaveDesignSystem
+@testable import WeaveMediaUI
+@testable import WeaveCalendarPlugin
+@testable import WeaveCapturePlugin
+@testable import WeaveClipboardPlugin
+@testable import WeaveFlowPlugin
+@testable import WeaveMediaControlPlugin
+@testable import WeaveQuickNotePlugin
+
+extension IslandStageTests {
+
+    @MainActor
+    func testQingyinUniversalAudioLyricsAdaptersAndFourSizeMediaDeck() async throws {
+        // 1. LRC parser supports multi-timestamps, [offset:], millisecond stamps, plain lyrics, and active 3-line triplet lookup.
+        let lrcSample = """
+        [ti:青玉案]
+        [offset:500]
+        [00:01.00][00:15.50]东风夜放花千树
+        [00:06.250]更吹落、星如雨
+        [00:11.00]宝马雕车香满路
+        """
+        let parsedLRC = MediaLyricsEngine.parse(lrcSample)
+        XCTAssertEqual(parsedLRC.count, 4)
+        XCTAssertEqual(parsedLRC[0].text, "东风夜放花千树")
+        XCTAssertEqual(parsedLRC[0].time ?? -1, 1.5, accuracy: 0.01)
+        XCTAssertEqual(parsedLRC[1].text, "更吹落、星如雨")
+        XCTAssertEqual(parsedLRC[1].time ?? -1, 6.75, accuracy: 0.01)
+        XCTAssertEqual(parsedLRC[3].time ?? -1, 16.0, accuracy: 0.01)
+
+        let triplet = MediaLyricsEngine.activeTriplet(in: parsedLRC, at: 7.0)
+        XCTAssertEqual(triplet.previous, "东风夜放花千树")
+        XCTAssertEqual(triplet.current, "更吹落、星如雨")
+        XCTAssertEqual(triplet.next, "宝马雕车香满路")
+
+        let plainParsed = MediaLyricsEngine.parse("空山新雨后\n天气晚来秋\n")
+        XCTAssertEqual(plainParsed.count, 2)
+        XCTAssertNil(plainParsed[0].time)
+
+        // Local sidecar `.lrc` lookup next to an audio file
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-qingyin-lrc-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let sidecarAudio = tempDir.appendingPathComponent("CeladonRain.flac")
+        let sidecarLRC = tempDir.appendingPathComponent("CeladonRain.lrc")
+        try Data("[00:02.00]侧畔青玉鸣\n[00:08.00]孤云入墨海\n".utf8).write(to: sidecarLRC)
+        let loadedSidecar = MediaLyricsEngine.loadLocalLyrics(
+            embeddedText: nil,
+            trackTitle: "CeladonRain",
+            artist: "Studio Jade",
+            localTrackPath: sidecarAudio.path,
+            playerBundleID: "com.apple.Music"
+        )
+        XCTAssertEqual(loadedSidecar.count, 2)
+        XCTAssertEqual(loadedSidecar[0].text, "侧畔青玉鸣")
+
+        // 2. CoreAudioProcessResolver unwinds nested helper bundles back to outermost `.app` and filters system daemons.
+        XCTAssertEqual(
+            CoreAudioProcessResolver.outermostAppBundlePath(
+                from: "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/130/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)"
+            ),
+            "/Applications/Google Chrome.app"
+        )
+        XCTAssertEqual(
+            CoreAudioProcessResolver.outermostAppBundlePath(
+                from: "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari"
+            ),
+            "/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"
+        )
+        XCTAssertNil(CoreAudioProcessResolver.outermostAppBundlePath(from: "/usr/sbin/coreaudiod"))
+        XCTAssertEqual(
+            CoreAudioProcessResolver.normalizedBundleID("com.google.Chrome.helper.renderer"),
+            "com.google.Chrome"
+        )
+        XCTAssertEqual(
+            CoreAudioProcessResolver.normalizedBundleID("com.apple.WebKit.GPU"),
+            "com.apple.Safari"
+        )
+
+        // 3. BrowserAudioTitleParser strips site suffixes & unread counters cleanly, and NetEase SQLite JSON parses track metadata.
+        let ytParsed = BrowserAudioTitleParser.parse(
+            rawTitle: "(3) Lofi Hip Hop Radio - Beats to Study - YouTube",
+            fallbackSourceName: "Google Chrome"
+        )
+        XCTAssertEqual(ytParsed.title, "Lofi Hip Hop Radio - Beats to Study")
+        XCTAssertEqual(ytParsed.subtitle, "YouTube")
+
+        let biliParsed = BrowserAudioTitleParser.parse(
+            rawTitle: "古琴独奏《流水》_哔哩哔哩_bilibili",
+            fallbackSourceName: "Arc"
+        )
+        XCTAssertEqual(biliParsed.title, "古琴独奏《流水》")
+        XCTAssertEqual(biliParsed.subtitle, "Bilibili")
+
+        let neteaseJSON = """
+        {"name":"兰亭序","artists":[{"name":"周杰伦"}],"album":{"name":"魔杰座"},"duration":253000}
+        """
+        let neteaseTrack = try XCTUnwrap(NetEaseLocalAdapter.parseHistoryTrackJSON(neteaseJSON))
+        XCTAssertEqual(neteaseTrack.title, "兰亭序")
+        XCTAssertEqual(neteaseTrack.artist, "周杰伦")
+        XCTAssertEqual(neteaseTrack.album, "魔杰座")
+        XCTAssertEqual(neteaseTrack.duration ?? 0, 253.0, accuracy: 0.01)
+
+        // 4. Qingyin plugin renders `.mediaDeck` across all 4 Bento sizes + compartment, handles seek & lyrics toggle, and supports universal systemAudio live wing.
+        let universalSnapshot = MediaPlaybackSnapshot(
+            player: .systemAudio,
+            state: .playing,
+            trackTitle: "古琴独奏《流水》",
+            artist: "bilibili",
+            album: "",
+            automationState: .authorized,
+            sourceBundleID: "company.thebrowser.Browser",
+            sourceAppName: "Arc",
+            duration: 240,
+            position: 60,
+            positionCapturedAt: Date(),
+            artworkDominantHex: "#D4AF5A",
+            isAppIconFallback: true,
+            lyrics: parsedLRC,
+            supportsSeek: true,
+            supportsTransport: true
+        )
+        let mockProvider = MockMediaControlProvider(tracks: [universalSnapshot], automationState: .authorized)
+        let plugin = MediaControlPlugin(
+            provider: mockProvider,
+            hostActions: MediaControlPluginHostActions(isMistEnabled: { false }, localize: { $0 })
+        )
+        let ctx = PluginContext(
+            pluginID: MediaControlPlugin.pluginID,
+            grantedCapabilities: [.mediaAutomation],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0)
+        )
+        try await plugin.activate(context: ctx)
+
+        XCTAssertEqual(plugin.manifest.id, "builtin.media")
+        XCTAssertEqual(plugin.manifest.displayNameKey, "media.plugin.title")
+
+        let expectedLayouts: [(IslandWidgetSize, Bool, JadeMediaDeckLayout)] = [
+            (.small1x1, false, .compact1x1),
+            (.wide2x1, false, .wide2x1),
+            (.tall1x2, false, .tall1x2),
+            (.canvas2x2, false, .canvas2x2),
+            (.wide2x1, true, .compartment),
+        ]
+        for (size, isComp, expectedLayout) in expectedLayouts {
+            let snap = await plugin.renderIslandWidget(
+                widgetID: MediaControlPlugin.widgetID,
+                size: size,
+                mode: .live,
+                isCompartment: isComp,
+                fieldValues: [:]
+            )
+            guard case .mediaDeck(_, let model) = snap.nodes.first else {
+                return XCTFail("Expected .mediaDeck root node for \(size.rawValue) compartment=\(isComp)")
+            }
+            XCTAssertEqual(model.layout, expectedLayout)
+            XCTAssertEqual(model.status, .playing)
+            XCTAssertEqual(model.title, "古琴独奏《流水》")
+            XCTAssertEqual(model.sourceName, "Arc")
+            XCTAssertEqual(model.lyrics.count, 4)
+        }
+
+        // Scrubbing via `media.seek` updates MockMediaControlProvider fraction & position.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: MediaControlPlugin.pluginID,
+                surfaceID: MediaControlPlugin.widgetID,
+                actionID: "media.seek",
+                fieldValues: ["fraction": .double(0.5)]
+            ),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        let seeked = await mockProvider.seekedFractions
+        XCTAssertEqual(seeked.count, 1)
+        XCTAssertEqual(seeked[0], 0.5, accuracy: 0.001)
+
+        // Toggling lyrics switches `showsLyricsMode` on the rendered `.mediaDeck`.
+        let toggledLyricsSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: MediaControlPlugin.pluginID,
+                surfaceID: MediaControlPlugin.widgetID,
+                actionID: "media.toggleLyrics"
+            ),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        if case .mediaDeck(_, let toggledModel) = toggledLyricsSnap?.nodes.first {
+            XCTAssertFalse(toggledModel.showsLyricsMode)
+        } else {
+            XCTFail("Expected .mediaDeck after toggling lyrics")
+        }
+
+        // Universal `.systemAudio` playback surfaces on the dormant live wing.
+        let liveWing = await plugin.islandLiveWingSnapshot(widgetID: MediaControlPlugin.widgetID)
+        XCTAssertEqual(liveWing?.widgetID, MediaControlPlugin.widgetID)
+        XCTAssertEqual(liveWing?.rightLabel, "♪")
+
+        // Live idle mode renders the unified player-deck layout (same structure as active playback:
+        // calm waveform + transport controls + zero secondary placeholder subtitle).
+        await mockProvider.setTracks([], automationState: .playerNotRunning)
+        let liveIdleSnap = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .wide2x1,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case .mediaDeck(_, let idleModel) = liveIdleSnap.nodes.first {
+            XCTAssertEqual(idleModel.status, .idle)
+            XCTAssertEqual(idleModel.title, "media.empty.idle")
+            XCTAssertNil(idleModel.subtitle)
+            XCTAssertTrue(idleModel.supportsTransport)
+            XCTAssertFalse(idleModel.waveformSeeds.isEmpty)
+            XCTAssertEqual(idleModel.playPauseActionID, "media.playPause")
+        } else {
+            XCTFail("Expected unified .mediaDeck model in live idle mode")
+        }
+        XCTAssertEqual(plugin.islandWidgets.first?.preferredCompartmentWidth, 580)
+
+        // ego lite browser is recognized as a known audio-capable browser, and local audio matching locates files under a music folder.
+        XCTAssertTrue(SystemMediaControlProvider.isKnownBrowserBundleID("com.citrolabs.ego.lite"))
+        let artistSubdir = tempDir.appendingPathComponent("StudioJade", isDirectory: true)
+        try FileManager.default.createDirectory(at: artistSubdir, withIntermediateDirectories: true)
+        let localTrackFile = artistSubdir.appendingPathComponent("Studio Jade - Qing Yu An.flac")
+        try Data().write(to: localTrackFile)
+        let matchedAudio = LocalAudioMetadataExtractor.findLocalAudioFile(
+            trackTitle: "Qing Yu An",
+            artist: "Studio Jade",
+            in: [tempDir]
+        )
+        XCTAssertEqual(matchedAudio?.lastPathComponent, "Studio Jade - Qing Yu An.flac")
+
+        // Preview mode on an idle provider still renders a rich sample deck rather than a blank idle box.
+        let previewSnap = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case .mediaDeck(_, let previewModel) = previewSnap.nodes.first {
+            XCTAssertEqual(previewModel.status, .playing)
+            XCTAssertFalse(previewModel.lyrics.isEmpty)
+            XCTAssertFalse(previewModel.title.isEmpty)
+        } else {
+            XCTFail("Expected rich .mediaDeck sample in preview mode")
+        }
+
+        await plugin.deactivate()
+    }
+
+    func testQingyinOnlineMetadataPolicyAndQuerySanitization() {
+        let plugin = MediaControlPlugin()
+        XCTAssertTrue(plugin.manifest.requiredCapabilities.isEmpty)
+        XCTAssertTrue(plugin.manifest.optionalCapabilities.contains(.networkOutbound))
+        XCTAssertTrue(plugin.manifest.declaresNetworkCapability)
+        XCTAssertEqual(plugin.manifest.networkPolicy, QingyinOnlineNetworkPolicy.policy)
+        XCTAssertEqual(
+            plugin.manifest.networkPolicy?.normalizedDeclaredHosts,
+            Set(["lrclib.net", "api.deezer.com", "cdn-images.dzcdn.net"])
+        )
+        XCTAssertEqual(plugin.manifest.networkPolicy?.allowLocalhost, false)
+        XCTAssertEqual(plugin.manifest.networkPolicy?.allowUserCustomEndpoints, false)
+
+        // Reject idle, file paths, URLs, and generic browser/player window titles.
+        XCTAssertNil(QingyinMetadataQuery.sanitize(from: .idle))
+        XCTAssertNil(QingyinMetadataQuery.sanitize(from: MediaPlaybackSnapshot(
+            state: .playing,
+            trackTitle: "/Users/alice/Music/private-demo.mp3"
+        )))
+        XCTAssertNil(QingyinMetadataQuery.sanitize(from: MediaPlaybackSnapshot(
+            state: .playing,
+            trackTitle: "https://internal.example/audio"
+        )))
+        XCTAssertNil(QingyinMetadataQuery.sanitize(from: MediaPlaybackSnapshot(
+            state: .playing,
+            trackTitle: "ego lite",
+            sourceAppName: "ego lite"
+        )))
+        XCTAssertNil(QingyinMetadataQuery.sanitize(from: MediaPlaybackSnapshot(
+            state: .playing,
+            trackTitle: "网易云音乐",
+            sourceAppName: "网易云音乐"
+        )))
+
+        // Browser title "Song - Artist (Official Video)" splits & cleans cleanly.
+        let browserSnap = MediaPlaybackSnapshot(
+            player: .systemAudio,
+            state: .playing,
+            trackTitle: "晴天 - 周杰伦",
+            artist: "YouTube",
+            sourceBundleID: "com.citrolabs.ego.lite",
+            sourceAppName: "ego lite",
+            duration: 269.4
+        )
+        let query = QingyinMetadataQuery.sanitize(from: browserSnap)
+        XCTAssertEqual(query?.title, "晴天")
+        XCTAssertEqual(query?.artist, "周杰伦")
+        XCTAssertEqual(query?.durationSeconds, 269)
+
+        let mvSnap = MediaPlaybackSnapshot(
+            player: .spotify,
+            state: .playing,
+            trackTitle: "Bohemian Rhapsody (Official Video)",
+            artist: "Queen"
+        )
+        XCTAssertEqual(QingyinMetadataQuery.sanitize(from: mvSnap)?.title, "Bohemian Rhapsody")
+    }
+
+    func testQingyinOnlineEnrichmentOfflineDefaultMistShieldAndOptInCaching() async throws {
+        actor MockQingyinNetworkBroker: PluginNetworkBroker {
+            var enabled: Bool = false
+            var hosts: Set<String> = []
+            var recordedURLs: [URL] = []
+            let sampleImageData: Data
+
+            init(sampleImageData: Data) {
+                self.sampleImageData = sampleImageData
+            }
+
+            func setAuth(enabled: Bool, hosts: Set<String>) {
+                self.enabled = enabled
+                self.hosts = hosts
+            }
+
+            func recordedCount() -> Int { recordedURLs.count }
+            func recordedHosts() -> [String] { recordedURLs.compactMap { $0.host?.lowercased() } }
+
+            func isNetworkEnabled() async -> Bool { enabled }
+            func approvedHosts() async -> Set<String> { enabled ? hosts : [] }
+
+            func send(_ request: PluginHTTPRequest) async throws -> PluginHTTPResponse {
+                recordedURLs.append(request.url)
+                guard enabled else { throw PluginNetworkError.networkDisabledByUser }
+                let host = request.url.host?.lowercased() ?? ""
+                guard hosts.contains(host) else { throw PluginNetworkError.domainNotAuthorized(host) }
+
+                switch host {
+                case "lrclib.net":
+                    let payload = #"{"trackName":"晴天","artistName":"周杰伦","duration":269.0,"instrumental":false,"syncedLyrics":"[00:12.00]故事的小黄花\n[00:18.50]从出生那年就飘着"}"#
+                    return PluginHTTPResponse(statusCode: 200, body: Data(payload.utf8), finalHost: host)
+                case "api.deezer.com":
+                    let payload = #"{"data":[{"title":"晴天","duration":269,"artist":{"name":"周杰伦"},"album":{"cover_medium":"https://cdn-images.dzcdn.net/images/cover/test-hash/250x250-000000-80-0-0.jpg"}}]}"#
+                    return PluginHTTPResponse(statusCode: 200, body: Data(payload.utf8), finalHost: host)
+                case "cdn-images.dzcdn.net":
+                    return PluginHTTPResponse(statusCode: 200, body: sampleImageData, finalHost: host)
+                default:
+                    return PluginHTTPResponse(statusCode: 404, body: Data(), finalHost: host)
+                }
+            }
+        }
+
+        actor MockQingyinDataDirectory: PluginDataDirectoryBroker {
+            var files: [String: Data] = [:]
+            func readFile(relativePath: String) async throws -> Data {
+                guard let data = files[relativePath] else {
+                    throw CocoaError(.fileReadNoSuchFile)
+                }
+                return data
+            }
+            func writeFile(_ data: Data, relativePath: String) async throws {
+                files[relativePath] = data
+            }
+            func deleteFile(relativePath: String) async throws {
+                files.removeValue(forKey: relativePath)
+            }
+            func listFiles() async throws -> [String] { Array(files.keys) }
+            func removeAllData() async throws { files.removeAll() }
+        }
+
+        actor StaticTrackMediaProvider: MediaControlProviding {
+            let snap: MediaPlaybackSnapshot
+            init(snap: MediaPlaybackSnapshot) { self.snap = snap }
+            func startObserving(onChange: @escaping @Sendable (MediaPlaybackSnapshot) -> Void) async {}
+            func stopObserving() async {}
+            func passiveAutomationState(preferredPlayer: MediaPlayerTarget?) async -> MediaAutomationPermissionState { .authorized }
+            func currentSnapshot(preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot { snap }
+            func perform(_ command: MediaTransportCommand, preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot { snap }
+            func openPlayer(_ preferredPlayer: MediaPlayerTarget?) async {}
+        }
+
+        // Synthesize a small 24×24 warm gold PNG for offline artwork decoding.
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 24,
+            pixelsHigh: 24,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            NSColor(calibratedRed: 0.87, green: 0.72, blue: 0.42, alpha: 1.0).setFill()
+            NSRect(x: 0, y: 0, width: 24, height: 24).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let sampleImageData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+
+        let streamingTrack = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "晴天",
+            artist: "周杰伦",
+            automationState: .authorized,
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: 269,
+            position: 15,
+            artworkBase64: "fallback-app-icon",
+            isAppIconFallback: true,
+            lyrics: []
+        )
+
+        final class MistFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            var isEnabled: Bool { lock.withLock { value } }
+            func set(_ next: Bool) { lock.withLock { value = next } }
+        }
+
+        let mistFlag = MistFlag()
+        let broker = MockQingyinNetworkBroker(sampleImageData: sampleImageData)
+        let dataDir = MockQingyinDataDirectory()
+        let enricher = QingyinOnlineMetadataEnricher()
+        await enricher.configure(
+            networkBroker: broker,
+            dataDirectory: dataDir,
+            isMistEnabled: { mistFlag.isEnabled },
+            onEnriched: nil
+        )
+
+        // 1. Default offline state MUST make zero outbound requests.
+        let offlineResult = await enricher.enrichNow(for: streamingTrack)
+        let countOffline = await broker.recordedCount()
+        XCTAssertEqual(countOffline, 0)
+        XCTAssertTrue(offlineResult.lyrics.isEmpty)
+        XCTAssertTrue(offlineResult.isAppIconFallback)
+
+        // 2. Mist Shield active MUST block outbound requests even when network is authorized.
+        await broker.setAuth(enabled: true, hosts: Set(["lrclib.net", "api.deezer.com", "cdn-images.dzcdn.net"]))
+        mistFlag.set(true)
+        let mistResult = await enricher.enrichNow(for: streamingTrack)
+        let countMist = await broker.recordedCount()
+        XCTAssertEqual(countMist, 0)
+        XCTAssertTrue(mistResult.lyrics.isEmpty)
+
+        // 3. Domain-scoped opt-in: LRCLIB only fetches lyrics without touching Deezer.
+        mistFlag.set(false)
+        await broker.setAuth(enabled: true, hosts: Set(["lrclib.net"]))
+        let lyricsOnly = await enricher.enrichNow(for: streamingTrack)
+        let hostsAfterLyricsOnly = await broker.recordedHosts()
+        XCTAssertEqual(hostsAfterLyricsOnly, ["lrclib.net"])
+        XCTAssertEqual(lyricsOnly.lyrics.count, 2)
+        XCTAssertEqual(lyricsOnly.lyrics.first?.text, "故事的小黄花")
+        XCTAssertTrue(lyricsOnly.isAppIconFallback)
+
+        // 4. Enabling artwork hosts fetches Deezer cover, replaces fallback icon, and extracts ambient hex.
+        await broker.setAuth(enabled: true, hosts: Set(["lrclib.net", "api.deezer.com", "cdn-images.dzcdn.net"]))
+        await enricher.handleAuthorizationChanged()
+        let fullResult = await enricher.enrichNow(for: streamingTrack)
+        XCTAssertFalse(fullResult.isAppIconFallback)
+        XCTAssertNotNil(fullResult.artworkBase64)
+        XCTAssertNotEqual(fullResult.artworkBase64, "fallback-app-icon")
+        XCTAssertNotNil(fullResult.artworkDominantHex)
+        XCTAssertEqual(fullResult.lyrics.count, 2)
+
+        // 5. Managed disk cache hit on a fresh enricher & live MediaControlPlugin makes ZERO new network calls.
+        let requestsBeforeCacheHit = await broker.recordedCount()
+        let cachedPlugin = MediaControlPlugin(
+            provider: StaticTrackMediaProvider(snap: streamingTrack),
+            hostActions: MediaControlPluginHostActions(isMistEnabled: { false })
+        )
+        let context = PluginContext(
+            pluginID: MediaControlPlugin.pluginID,
+            grantedCapabilities: [],
+            optionalGrantedCapabilities: [.mediaAutomation, .networkOutbound],
+            kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            services: PluginContextServices(
+                dataDirectory: dataDir,
+                network: broker
+            )
+        )
+        try await cachedPlugin.activate(context: context)
+        let rendered = await cachedPlugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        let requestsAfterCacheHit = await broker.recordedCount()
+        XCTAssertEqual(requestsAfterCacheHit, requestsBeforeCacheHit, "Persisted managed cache must avoid repeat outbound calls")
+
+        if case .mediaDeck(_, let model) = rendered.nodes.first {
+            XCTAssertFalse(model.lyrics.isEmpty)
+            XCTAssertEqual(model.lyrics.first?.text, "故事的小黄花")
+            XCTAssertNotNil(model.artworkBase64)
+            XCTAssertNotEqual(model.artworkBase64, "fallback-app-icon")
+            XCTAssertNotNil(model.ambientHex)
+        } else {
+            XCTFail("Expected enriched .mediaDeck node")
+        }
+        await cachedPlugin.deactivate()
+    }
+
+    func testPlayerAccessibilityMetadataReaderParsesNetEaseAndQQBottomBarsAndNormalizesHelperBundles() {
+        // 1. NetEase Cloud Music 3.x bottom bar: combined clock + song title + artist + chrome buttons to ignore.
+        let neteaseElements: [PlayerAccessibilityMetadataReader.ElementSample] = [
+            .init(role: "AXButton", text: "喜欢", x: 180, y: 760),
+            .init(role: "AXButton", text: "999+", x: 210, y: 760),
+            .init(role: "AXStaticText", text: "稻香", x: 96, y: 748),
+            .init(role: "AXLink", text: "周杰伦", x: 96, y: 768),
+            .init(role: "AXButton", text: "播放", x: 460, y: 748),
+            .init(role: "AXStaticText", text: "01:18 / 03:43", x: 420, y: 774),
+            .init(role: "AXButton", text: "无损", x: 680, y: 760),
+            .init(role: "AXButton", text: "词", x: 720, y: 760)
+        ]
+        let neteaseParsed = PlayerAccessibilityMetadataReader.parseElements(neteaseElements, appName: "网易云音乐")
+        XCTAssertEqual(neteaseParsed?.title, "稻香")
+        XCTAssertEqual(neteaseParsed?.artist, "周杰伦")
+        XCTAssertEqual(neteaseParsed?.elapsedSeconds, 78)
+        XCTAssertEqual(neteaseParsed?.durationSeconds, 223)
+
+        // 2. QQ Music bottom bar: separate left/right clocks + "Title - Artist" combined text.
+        let qqElements: [PlayerAccessibilityMetadataReader.ElementSample] = [
+            .init(role: "AXStaticText", text: "夜曲 - 周杰伦", x: 110, y: 750),
+            .init(role: "AXStaticText", text: "00:45", x: 320, y: 775),
+            .init(role: "AXStaticText", text: "03:46", x: 580, y: 775),
+            .init(role: "AXButton", text: "SQ", x: 640, y: 760)
+        ]
+        let qqParsed = PlayerAccessibilityMetadataReader.parseElements(qqElements, appName: "QQ音乐")
+        XCTAssertEqual(qqParsed?.title, "夜曲")
+        XCTAssertEqual(qqParsed?.artist, "周杰伦")
+        XCTAssertEqual(qqParsed?.elapsedSeconds, 45)
+        XCTAssertEqual(qqParsed?.durationSeconds, 226)
+
+        // 3. Helper bundle normalization includes ego lite + NetEase + Chrome.
+        XCTAssertEqual(CoreAudioProcessResolver.normalizedBundleID("com.citrolabs.ego.helper"), "com.citrolabs.ego.lite")
+        XCTAssertEqual(CoreAudioProcessResolver.normalizedBundleID("com.netease.163music.helper.renderer"), "com.netease.163music")
+        XCTAssertEqual(CoreAudioProcessResolver.normalizedBundleID("com.google.Chrome.helper"), "com.google.Chrome")
+    }
+
+    func testQingyinOnlineEnricherBackfillsMissingDurationAndHandlesMultiArtistDeezerFallback() async throws {
+        actor DurationFallbackBroker: PluginNetworkBroker {
+            var queries: [String] = []
+            func isNetworkEnabled() async -> Bool { true }
+            func approvedHosts() async -> Set<String> { ["lrclib.net", "api.deezer.com", "cdn-images.dzcdn.net"] }
+            func send(_ request: PluginHTTPRequest) async throws -> PluginHTTPResponse {
+                queries.append(request.url.absoluteString)
+                let host = request.url.host?.lowercased() ?? ""
+                if host == "lrclib.net" {
+                    let json = """
+                    {"trackName":"千里之外","artistName":"周杰伦 / 费玉清","duration":256.0,"syncedLyrics":"[00:12.00]屋檐如悬崖"}
+                    """
+                    return PluginHTTPResponse(statusCode: 200, body: Data(json.utf8), finalHost: host)
+                }
+                if host == "api.deezer.com" {
+                    // Simulate empty hit on full multi-artist query, hit on primary-artist fallback.
+                    if request.url.absoluteString.contains("%E8%B4%B9%E7%8E%89%E6%B8%85") {
+                        return PluginHTTPResponse(statusCode: 200, body: Data(#"{"data":[]}"#.utf8), finalHost: host)
+                    }
+                    let json = """
+                    {"data":[{"title":"千里之外","duration":256,"artist":{"name":"周杰伦"},"album":{"cover_medium":"https://cdn-images.dzcdn.net/images/cover/abc/250x250.jpg"}}]}
+                    """
+                    return PluginHTTPResponse(statusCode: 200, body: Data(json.utf8), finalHost: host)
+                }
+                if host == "cdn-images.dzcdn.net" {
+                    let rep = NSBitmapImageRep(
+                        bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8,
+                        samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+                    )!
+                    let png = rep.representation(using: .png, properties: [:])!
+                    return PluginHTTPResponse(statusCode: 200, body: png, finalHost: host)
+                }
+                return PluginHTTPResponse(statusCode: 404, body: Data(), finalHost: host)
+            }
+            func recordedQueries() -> [String] { queries }
+        }
+
+        let broker = DurationFallbackBroker()
+        let enricher = QingyinOnlineMetadataEnricher()
+        await enricher.configure(networkBroker: broker, dataDirectory: nil, isMistEnabled: { false }, onEnriched: nil)
+
+        let snapWithoutDuration = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "千里之外",
+            artist: "周杰伦 / 费玉清",
+            automationState: .authorized,
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: nil,
+            position: 14,
+            isAppIconFallback: true
+        )
+        let enriched = await enricher.enrichNow(for: snapWithoutDuration)
+        XCTAssertEqual(enriched.duration, 256)
+        XCTAssertFalse(enriched.isAppIconFallback)
+        XCTAssertEqual(enriched.lyrics.first?.text, "屋檐如悬崖")
+    }
+
+    @MainActor
+    func testJadeTooltipBlocksHiddenWarmTabSlotAncestors() {
+        let stage = JadeWarmTabSlotStageView(frame: NSRect(x: 0, y: 0, width: 320, height: 220))
+        stage.wantsLayer = true
+        stage.layer?.opacity = 1.0
+        stage.isRestingHidden = false
+
+        let child = NSView(frame: NSRect(x: 12, y: 12, width: 100, height: 40))
+        stage.addSubview(child)
+        XCTAssertTrue(child.jadeIsEffectivelyVisibleInHierarchy)
+
+        // When JadeWarmTabDeck hides an inactive tab (Shelf / Clips / Flow), `isHidden` stays false
+        // while `isRestingHidden = true` and `layer.opacity = 0`. Tooltip eligibility MUST reject it.
+        stage.isRestingHidden = true
+        stage.layer?.opacity = 0.0
+        XCTAssertFalse(child.jadeIsEffectivelyVisibleInHierarchy)
+        XCTAssertFalse(child.jadeIsTooltipAnchorEligible(checkingPointer: false))
+    }
+
+    func testQingyinFourStatePlaybackModeCycleAndPlayerScriptMapping() {
+        // 4-state cycle: shuffle -> sequential -> repeatAll -> repeatOne -> shuffle
+        XCTAssertEqual(JadeMediaPlaybackMode.shuffle.next, .sequential)
+        XCTAssertEqual(JadeMediaPlaybackMode.sequential.next, .repeatAll)
+        XCTAssertEqual(JadeMediaPlaybackMode.repeatAll.next, .repeatOne)
+        XCTAssertEqual(JadeMediaPlaybackMode.repeatOne.next, .shuffle)
+
+        XCTAssertEqual(JadeMediaPlaybackMode.shuffle.iconName, "playShuffle")
+        XCTAssertEqual(JadeMediaPlaybackMode.sequential.iconName, "playSequential")
+        XCTAssertEqual(JadeMediaPlaybackMode.repeatAll.iconName, "repeatAll")
+        XCTAssertEqual(JadeMediaPlaybackMode.repeatOne.iconName, "repeatOne")
+
+        // Scriptable players generate tailored AppleScripts
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .appleMusic, mode: .repeatOne)?.contains("set song repeat to one") == true)
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .appleMusic, mode: .shuffle)?.contains("set shuffle enabled to true") == true)
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .spotify, mode: .sequential)?.contains("set repeating to false") == true)
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .swinsian, mode: .repeatAll)?.contains("set repeat mode to all") == true)
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .swinsian, mode: .sequential)?.contains("set repeat mode to none") == true)
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .vox, mode: .repeatOne)?.contains("set repeat state to 1") == true)
+        XCTAssertTrue(SystemMediaControlProvider.playbackModeScript(for: .vox, mode: .repeatAll)?.contains("set repeat state to 2") == true)
+
+        // Non-scriptable players return nil so SystemMediaControlProvider falls back to MediaRemote bridge
+        XCTAssertNil(SystemMediaControlProvider.playbackModeScript(for: .vlc, mode: .shuffle))
+        XCTAssertNil(SystemMediaControlProvider.playbackModeScript(for: .neteaseMusic, mode: .repeatOne))
+        XCTAssertNil(SystemMediaControlProvider.playbackModeScript(for: .qqMusic, mode: .repeatAll))
+        XCTAssertNil(SystemMediaControlProvider.playbackModeScript(for: .systemAudio, mode: .sequential))
+
+        // Bidirectional readback token parsing across Apple Music, Spotify, Swinsian, and VOX
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("true|all"), .shuffle)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("1|0"), .shuffle)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|off"), .sequential)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|none"), .sequential)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|0"), .sequential)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|false"), .sequential)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|all"), .repeatAll)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|2"), .repeatAll)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|true"), .repeatAll)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|one"), .repeatOne)
+        XCTAssertEqual(SystemMediaControlProvider.parsePlaybackModeToken("false|1"), .repeatOne)
+        XCTAssertNil(SystemMediaControlProvider.parsePlaybackModeToken(""))
+        XCTAssertNil(SystemMediaControlProvider.parsePlaybackModeToken(nil))
+
+        // NetEase Cloud Music AXMenuBar menu classification & resolution (zh-Hans & en)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "关", parentTitle: "循环播放"), .sequential)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "单曲", parentTitle: "循环播放"), .repeatOne)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "全部", parentTitle: "循环播放"), .repeatAll)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "随机播放", parentTitle: nil), .shuffleDirect)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "Off", parentTitle: "Repeat"), .sequential)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "One", parentTitle: "Repeat"), .repeatOne)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "All", parentTitle: "Repeat"), .repeatAll)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "Shuffle", parentTitle: nil), .shuffleDirect)
+
+        let neteaseRepeatOneEntries: [PlayerAccessibilityPlaybackModeController.MenuEntry] = [
+            .init(title: "关", parentTitle: "循环播放", isChecked: false),
+            .init(title: "单曲", parentTitle: "循环播放", isChecked: true),
+            .init(title: "全部", parentTitle: "循环播放", isChecked: false),
+            .init(title: "随机播放", parentTitle: nil, isChecked: false),
+        ]
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.resolvePlaybackMode(from: neteaseRepeatOneEntries), .repeatOne)
+
+        let neteaseShuffleEntries: [PlayerAccessibilityPlaybackModeController.MenuEntry] = [
+            .init(title: "关", parentTitle: "循环播放", isChecked: false),
+            .init(title: "单曲", parentTitle: "循环播放", isChecked: false),
+            .init(title: "全部", parentTitle: "循环播放", isChecked: false),
+            .init(title: "随机播放", parentTitle: nil, isChecked: true),
+        ]
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.resolvePlaybackMode(from: neteaseShuffleEntries), .shuffle)
+
+        // QQ Music (`播放控制 -> 播放模式 -> 顺序播放 / 循环播放 / 单曲循环 / 随机播放`)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "顺序播放", parentTitle: "播放模式"), .sequential)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "循环播放", parentTitle: "播放模式"), .repeatAll)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "单曲循环", parentTitle: "播放模式"), .repeatOne)
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.classifyMenuItem(title: "随机播放", parentTitle: "播放模式"), .shuffleDirect)
+
+        let qqRepeatAllEntries: [PlayerAccessibilityPlaybackModeController.MenuEntry] = [
+            .init(title: "顺序播放", parentTitle: "播放模式", isChecked: false),
+            .init(title: "循环播放", parentTitle: "播放模式", isChecked: true),
+            .init(title: "单曲循环", parentTitle: "播放模式", isChecked: false),
+            .init(title: "随机播放", parentTitle: "播放模式", isChecked: false),
+        ]
+        XCTAssertEqual(PlayerAccessibilityPlaybackModeController.resolvePlaybackMode(from: qqRepeatAllEntries), .repeatAll)
+    }
+
+    func testQingyinNonScriptablePlayerRoutesPlaybackModeThroughMediaRemoteBridge() async {
+        actor RecordingMediaRemoteBridge: MediaRemoteBridgeServing {
+            var recordedModes: [JadeMediaPlaybackMode] = []
+            func setSnapshotHandler(_ handler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?) async {}
+            func ensureActive() async -> Bool { true }
+            func latestSnapshot(requestIfCold: Bool) async -> MediaRemoteBridgeSnapshot? {
+                MediaRemoteBridgeSnapshot(
+                    hasInfo: true,
+                    isPlaying: true,
+                    bundleIdentifier: "com.netease.163music",
+                    appName: "网易云音乐",
+                    title: "晴天",
+                    artist: "周杰伦",
+                    album: "叶惠美",
+                    duration: 269,
+                    elapsedTime: 42,
+                    playbackRate: 1.0
+                )
+            }
+            func sendTransport(_ command: MediaTransportCommand) async -> Bool { true }
+            func seek(toSeconds seconds: Double) async -> Bool { true }
+            func setPlaybackMode(_ mode: JadeMediaPlaybackMode) async -> Bool {
+                recordedModes.append(mode)
+                return true
+            }
+            func scheduleIdleTeardown(afterSeconds: TimeInterval) async {}
+            func cancelIdleTeardown() async {}
+            func stop() async {}
+            func modes() -> [JadeMediaPlaybackMode] { recordedModes }
+        }
+
+        let bridge = RecordingMediaRemoteBridge()
+        let provider = SystemMediaControlProvider(
+            mediaRemoteBridge: bridge,
+            runningBundleChecker: { $0 == "com.netease.163music" },
+            activeCoreSourcesProvider: { [] }
+        )
+
+        await provider.setPlaybackMode(.sequential, preferredPlayer: .neteaseMusic)
+        await provider.setPlaybackMode(.repeatAll, preferredPlayer: .neteaseMusic)
+        await provider.setPlaybackMode(.repeatOne, preferredPlayer: .neteaseMusic)
+
+        let recorded = await bridge.modes()
+        XCTAssertEqual(recorded, [.sequential, .repeatAll, .repeatOne])
+    }
+
+    func testQingyinPlaybackModeBidirectionalSyncAndSpotifyRepeatOnePreservation() async throws {
+        let initialTrack = MediaPlaybackSnapshot(
+            player: .appleMusic,
+            state: .playing,
+            trackTitle: "稻香",
+            artist: "周杰伦",
+            album: "魔杰座",
+            automationState: .authorized,
+            duration: 223,
+            position: 18,
+            playbackMode: .repeatOne
+        )
+        let mockProvider = MockMediaControlProvider(tracks: [initialTrack])
+        let plugin = MediaControlPlugin(
+            provider: mockProvider,
+            hostActions: MediaControlPluginHostActions(isMistEnabled: { false }, localize: { $0 })
+        )
+        let ctx = PluginContext(
+            pluginID: MediaControlPlugin.pluginID,
+            grantedCapabilities: [.mediaAutomation],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0)
+        )
+        try await plugin.activate(context: ctx)
+
+        // Initial snapshot syncs playbackMode from player readback (`.repeatOne`).
+        let initialSnap = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case let .mediaDeck(_, model) = initialSnap.nodes.first {
+            XCTAssertEqual(model.playbackMode, .repeatOne)
+        } else {
+            XCTFail("Expected mediaDeck node")
+        }
+
+        // Action cycles `.repeatOne` -> `.shuffle` and dispatches to provider.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: MediaControlPlugin.pluginID,
+                surfaceID: MediaControlPlugin.widgetID,
+                actionID: "media.cyclePlaybackMode",
+                fieldValues: [:]
+            ),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        let applied = await mockProvider.appliedPlaybackModes
+        XCTAssertEqual(applied, [.shuffle])
+
+        // Switching to Spotify and cycling to `.repeatOne` should survive Spotify's boolean `repeating=true` (`.repeatAll`) readback.
+        let spotifyTrack = MediaPlaybackSnapshot(
+            player: .spotify,
+            state: .playing,
+            trackTitle: "夜曲",
+            artist: "周杰伦",
+            album: "十一月的萧邦",
+            automationState: .authorized,
+            duration: 226,
+            position: 10,
+            playbackMode: .repeatAll
+        )
+        await mockProvider.setTracks([spotifyTrack])
+        // Synchronously flush snapshot into stateActor so player switch syncs `.repeatAll` deterministically.
+        let spotifyInitialSnap = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case let .mediaDeck(_, model) = spotifyInitialSnap.nodes.first {
+            XCTAssertEqual(model.playbackMode, .repeatAll)
+        } else {
+            XCTFail("Expected mediaDeck node")
+        }
+        // Cycle from `.repeatAll` -> `.repeatOne`
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: MediaControlPlugin.pluginID,
+                surfaceID: MediaControlPlugin.widgetID,
+                actionID: "media.cyclePlaybackMode",
+                fieldValues: [:]
+            ),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        // Simulate Spotify polling back `shuffling=false|repeating=true` (`.repeatAll`)
+        await mockProvider.setTracks([spotifyTrack])
+        let afterPollSnap = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case let .mediaDeck(_, model) = afterPollSnap.nodes.first {
+            XCTAssertEqual(model.playbackMode, .repeatOne)
+        } else {
+            XCTFail("Expected mediaDeck node")
+        }
+        await plugin.deactivate()
+    }
+}

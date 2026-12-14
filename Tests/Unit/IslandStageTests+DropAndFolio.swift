@@ -80,6 +80,60 @@ extension IslandStageTests {
     }
 
     @MainActor
+    func testArtifactPrimitivesSyntaxHighlightingLotusSaucerAndObsidianPlaque() throws {
+        // 1. Media classification preserves .ts as code while promoting video/audio to dedicated forms.
+        let videoAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/trailer.mov"),
+            contentFingerprint: "prim-video"
+        )
+        let audioAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/chime.wav"),
+            contentFingerprint: "prim-audio"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(videoAsset, isDirectoryOverride: false), .filmReelFrame(extensionLabel: "MOV"))
+        XCTAssertEqual(WeftArtifactClassifier.classify(audioAsset, isDirectoryOverride: false), .acousticJadeDisc(extensionLabel: "WAV"))
+
+        // 2. Pure-Swift syntax highlighter preserves text fidelity and splits into styled runs.
+        let sampleCode = """
+        // Song porcelain glaze
+        struct JadeArtifact {
+            let count = 42
+            let title = "青玉"
+        }
+        """
+        for theme in [WeftArtifactSurfaceTheme.celadonLight, .celadonDark, .obsidianGold] {
+            let highlighted = WeftCodeSyntaxHighlighter.highlight(sampleCode, languageTag: "SWIFT", theme: theme)
+            XCTAssertEqual(String(highlighted.characters), sampleCode)
+            XCTAssertGreaterThan(highlighted.runs.count, 4, "Expected lexical runs for \(theme)")
+        }
+
+        // 3. Sculpted Song geometry shapes produce valid non-empty bounds.
+        let saucerRect = CGRect(x: 0, y: 0, width: 108, height: 108)
+        let saucerPath = WeftLotusSaucerShape().path(in: saucerRect)
+        XCTAssertFalse(saucerPath.isEmpty)
+        XCTAssertGreaterThan(saucerPath.boundingRect.width, 90)
+
+        let sealPath = WeftOctagonalSealShape().path(in: CGRect(x: 0, y: 0, width: 38, height: 38))
+        XCTAssertFalse(sealPath.isEmpty)
+        XCTAssertGreaterThan(sealPath.boundingRect.width, 30)
+
+        // 4. JadeAssetTitlePlaque renders cleanly under both Celadon and Obsidian Gold palettes.
+        for palette in [JadeSurfacePalette.celadon, .obsidianGold] {
+            let plaque = JadeAssetTitlePlaque(title: "青瓷丹青碟", size: .compact)
+                .padding(8)
+                .environment(\.colorScheme, palette == .obsidianGold ? .dark : .light)
+                .environment(\.jadeSurfacePalette, palette)
+            let renderer = ImageRenderer(content: plaque)
+            renderer.scale = 2.0
+            XCTAssertNotNil(renderer.cgImage, "Failed to render JadeAssetTitlePlaque for palette \(palette)")
+        }
+    }
+
+    @MainActor
     func testInspectorArtifactPreviewCardAllEightFormsDualThemeAndMistShield() throws {
         _ = NSApplication.shared
 
@@ -281,6 +335,24 @@ extension IslandStageTests {
             (
                 zipArchive,
                 nil
+            ),
+            (
+                WeaveAsset(
+                    kind: .file,
+                    scopes: [.deskResident],
+                    payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Showcase.mov"),
+                    contentFingerprint: "insp-video-reel"
+                ),
+                landscapeThumb
+            ),
+            (
+                WeaveAsset(
+                    kind: .file,
+                    scopes: [.deskResident],
+                    payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/Celadon-Chime.mp3"),
+                    contentFingerprint: "insp-audio-disc"
+                ),
+                nil
             )
         ]
 
@@ -290,7 +362,7 @@ extension IslandStageTests {
                     for (asset, thumb) in samples {
                         let card = JadeInspectorArtifactPreviewCard(
                             asset: asset,
-                            height: 158,
+                            height: 172,
                             thumbnail: masked ? nil : thumb,
                             bundleThumbnails: (masked || !asset.isMultiFileBundle) ? [:] : sampleBundleThumbs,
                             isMasked: masked,
@@ -1148,5 +1220,102 @@ extension IslandStageTests {
         XCTAssertTrue(sanitized.widgetPlacements[0].showAsCompartment)
         let decoded = try JSONDecoder().decode(IslandPreferences.self, from: JSONEncoder().encode(sanitized))
         XCTAssertEqual(decoded.widgetPlacements, sanitized.widgetPlacements)
+    }
+
+    @MainActor
+    func testExpandedAndCompactNotchSurfaceRendersContinuousGoldenWingRim() throws {
+        let optics = IslandAccentOptics.resolve(for: .imperialEmerald)
+        let scenarios: [(name: String, width: CGFloat, height: CGFloat, bottomRadius: CGFloat)] = [
+            ("compact", 480, 96, 20),
+            ("expanded", 560, 260, 24),
+            ("awakeWingsOnly", 390, 32, 12)
+        ]
+
+        for scenario in scenarios {
+            let canvasWidth: CGFloat = 640
+            let canvasHeight: CGFloat = 300
+            let midX: CGFloat = canvasWidth / 2
+            let safeTop: CGFloat = 32
+            let shape = NotchIslandShape(
+                midX: midX,
+                width: scenario.width,
+                height: scenario.height,
+                earRadius: 10,
+                bottomRadius: scenario.bottomRadius,
+                isNotchFused: true
+            )
+
+            let sampleView = ZStack(alignment: .topLeading) {
+                Color.black
+                IslandObsidianSurface(
+                    shape: shape,
+                    bloomAmount: 0,
+                    safeAreaTop: safeTop,
+                    canvasHeight: canvasHeight,
+                    showSheen: true,
+                    surfaceStyle: .obsidianGlass,
+                    translucency: .warm,
+                    showsFiligree: false,
+                    showDormantGoldRim: true,
+                    reduceMotion: true,
+                    reduceTransparency: true,
+                    accentColor: optics.body,
+                    accentHighlightColor: optics.crown
+                )
+            }
+            .frame(width: canvasWidth, height: canvasHeight, alignment: .topLeading)
+
+            let renderer = ImageRenderer(content: sampleView)
+            renderer.scale = 2.0
+            let cgImage = try XCTUnwrap(renderer.cgImage, "Expected image for \(scenario.name)")
+            let bitmap = NSBitmapImageRep(cgImage: cgImage)
+
+            let leftWingX = Int(round((midX - scenario.width / 2 - 1.5) * 2))
+            let rightWingX = Int(round((midX + scenario.width / 2 + 1.5) * 2))
+            let wingY = Int(round(20 * 2)) // strictly inside wing collar band (earRadius 10 .. safeAreaTop 32)
+            let bottomY = Int(round((scenario.height + 1.5) * 2))
+            let centerX = Int(round(midX * 2))
+
+            func peakWarmGoldAround(px: Int, py: Int) -> (red: CGFloat, blue: CGFloat) {
+                var bestRed: CGFloat = 0
+                var bestBlue: CGFloat = 0
+                for dy in -2...2 {
+                    for dx in -2...2 {
+                        let x = max(0, min(bitmap.pixelsWide - 1, px + dx))
+                        let y = max(0, min(bitmap.pixelsHigh - 1, py + dy))
+                        if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                           color.redComponent > bestRed {
+                            bestRed = color.redComponent
+                            bestBlue = color.blueComponent
+                        }
+                    }
+                }
+                return (bestRed, bestBlue)
+            }
+
+            let leftWing = peakWarmGoldAround(px: leftWingX, py: wingY)
+            XCTAssertGreaterThan(leftWing.red, 0.55, "Expected dormant-style golden rim on left wing for \(scenario.name)")
+            XCTAssertGreaterThan(leftWing.red - leftWing.blue, 0.25, "Expected rich warm gold hue on left wing for \(scenario.name)")
+
+            let rightWing = peakWarmGoldAround(px: rightWingX, py: wingY)
+            XCTAssertGreaterThan(rightWing.red, 0.55, "Expected dormant-style golden rim on right wing for \(scenario.name)")
+            XCTAssertGreaterThan(rightWing.red - rightWing.blue, 0.25, "Expected rich warm gold hue on right wing for \(scenario.name)")
+
+            let bottomCenter = peakWarmGoldAround(px: centerX, py: bottomY)
+            XCTAssertGreaterThan(bottomCenter.red, 0.55, "Expected dormant-style golden rim along bottom edge for \(scenario.name)")
+            XCTAssertGreaterThan(bottomCenter.red - bottomCenter.blue, 0.25, "Expected rich warm gold hue along bottom edge for \(scenario.name)")
+
+            // Top hardware bezel seam (y = 0) and collar center stay strictly #000000 black (ADR-015).
+            if let topSeam = bitmap.colorAt(x: centerX, y: 0)?.usingColorSpace(.sRGB) {
+                XCTAssertLessThan(topSeam.redComponent, 0.04, "Top seam must stay pure black for \(scenario.name)")
+                XCTAssertLessThan(topSeam.greenComponent, 0.04)
+                XCTAssertLessThan(topSeam.blueComponent, 0.04)
+            }
+            if let collarCenter = bitmap.colorAt(x: centerX, y: 24)?.usingColorSpace(.sRGB) {
+                XCTAssertLessThan(collarCenter.redComponent, 0.04, "Collar interior must stay pure black for \(scenario.name)")
+                XCTAssertLessThan(collarCenter.greenComponent, 0.04)
+                XCTAssertLessThan(collarCenter.blueComponent, 0.04)
+            }
+        }
     }
 }

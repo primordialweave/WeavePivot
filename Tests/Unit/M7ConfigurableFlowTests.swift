@@ -1231,6 +1231,263 @@ final class M7ConfigurableFlowTests: XCTestCase {
         )
         let maskedJSON = String(decoding: try JSONEncoder().encode(masked), as: UTF8.self)
         XCTAssertFalse(maskedJSON.contains("Confidential Payroll Export"))
+        guard case .emptyState(_, _, let title, _) = masked.nodes.first else {
+            return XCTFail("Expected a redacted widget")
+        }
+        XCTAssertEqual(title, "island.action.mist")
+    }
+
+    @MainActor
+    func testFlowPluginWorkspaceProfileEventAndPhase2StudioRendering() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let blobs = try ManagedBlobStore(mode: .persistent(rootURL: tempDir.appendingPathComponent("blobs", isDirectory: true)))
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: tempDir.appendingPathComponent("desk.sqlite")),
+            blobStore: blobs
+        )
+        let store = WorkflowPersistenceStore(mode: .persistent(fileURL: tempDir.appendingPathComponent("workflows.json")))
+        let taskEngine = TaskEngine()
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: store,
+            taskEngine: taskEngine,
+            ocrService: CountingWorkflowOCRService(resultText: "Phase2")
+        )
+        let runner = FlowPresetRunner(repository: repo, taskEngine: taskEngine)
+        let flowPlugin = FlowPlugin(runner: runner, orchestrator: orchestrator)
+        let eventBus = KernelEventBus()
+        let ctx = PluginContext(
+            pluginID: FlowPlugin.pluginID,
+            grantedCapabilities: [.assetStoreReadWrite, .localVision, .pasteboardWrite],
+            kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            services: PluginContextServices(eventBus: eventBus)
+        )
+        try await flowPlugin.activate(context: ctx)
+        defer { Task { await flowPlugin.deactivate() } }
+
+        let splitWF = FlowRecipeID.screenshotSplitOCRAndFrame.instantiateWorkflow(name: "Visual Split Flow")
+        var taggedSplit = splitWF
+        taggedSplit.workspaceProfileIDs = ["visualCapture"]
+        orchestrator.saveWorkflow(taggedSplit)
+
+        let branchWF = FlowRecipeID.smartImageSizeRoute.instantiateWorkflow(name: "Coding Branch Flow")
+        var taggedBranch = branchWF
+        taggedBranch.workspaceProfileIDs = ["coding"]
+        orchestrator.saveWorkflow(taggedBranch)
+
+        // Publishing workspaceProfileChanged updates orchestrator & FlowPlugin menuBarItems.
+        await eventBus.publish(.workspaceProfileChanged(profileID: "coding"))
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(orchestrator.activeWorkspaceProfileID, "coding")
+        XCTAssertEqual(flowPlugin.menuBarItems.first?.titleKey, "Coding Branch Flow")
+
+        await eventBus.publish(.workspaceProfileChanged(profileID: "visualCapture"))
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(orchestrator.activeWorkspaceProfileID, "visualCapture")
+        XCTAssertEqual(flowPlugin.menuBarItems.first?.titleKey, "Visual Split Flow")
+
+        // Verify FlowHubView renders Phase 2 Branch + Split + Profiles cleanly in Light, Dark, and Dark Reduce Transparency.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let zhTable = (try? TestResourceCatalogLoader.loadLanguageTable("zh-Hans", repoRoot: repoRoot)) ?? [:]
+        let localizer: (String) -> String = { key in zhTable[key] ?? key }
+
+        let watchDir = tempDir.appendingPathComponent("Invoices", isDirectory: true)
+        try FileManager.default.createDirectory(at: watchDir, withIntermediateDirectories: true)
+        _ = orchestrator.addFolderWatchRule(directoryURL: watchDir, workflowID: taggedBranch.id, allowedExtensions: ["png", "pdf"])
+        _ = orchestrator.addCustomAutoRule(name: "大图自动分流", assetKind: .image, minItemCount: 1, titleContains: "", targetWorkflowID: taggedBranch.id)
+        orchestrator.selectedWorkflowID = taggedBranch.id
+
+        let proofDir = ProcessInfo.processInfo.environment["WEAVE_FLOW_P2_PROOF_DIR"]
+            ?? ProcessInfo.processInfo.environment["TEST_RUNNER_WEAVE_FLOW_P2_PROOF_DIR"]
+        let modes: [(ColorScheme, Bool, String)] = [
+            (.light, false, "flow-p2-light.png"),
+            (.dark, false, "flow-p2-dark.png"),
+            (.dark, true, "flow-p2-dark-opaque.png")
+        ]
+        for (scheme, opaque, filename) in modes {
+            let root = ZStack {
+                JadeWallpaper()
+                FlowHubView(
+                    runner: runner,
+                    orchestrator: orchestrator,
+                    localize: localizer,
+                    workspaceProfileOptions: [
+                        FlowWorkspaceProfileOption(id: "coding", title: localizer("profile.coding")),
+                        FlowWorkspaceProfileOption(id: "visualCapture", title: localizer("profile.visualCapture")),
+                        FlowWorkspaceProfileOption(id: "focusPresentation", title: localizer("profile.focusPresentation"))
+                    ]
+                )
+                .padding(10)
+            }
+            .frame(width: 1220, height: 780)
+            .environment(\.colorScheme, scheme)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+            .environment(\.jadeForceOpaqueFallback, opaque)
+
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = NSRect(x: 0, y: 0, width: 1220, height: 780)
+            hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let cg = try XCTUnwrap(rep.cgImage)
+            XCTAssertGreaterThanOrEqual(cg.width, 1220)
+            XCTAssertGreaterThanOrEqual(cg.height, 780)
+            if let proofDir, !proofDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: proofDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(CaptureFlowImageService.encodePNG(cg))
+                try png.write(to: dirURL.appendingPathComponent(filename), options: .atomic)
+            }
+        }
+    }
+
+    @MainActor
+    func testFlowPhase3OnDeviceAIAndStudioRenderingProof() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let blobs = try ManagedBlobStore(mode: .persistent(rootURL: tempDir.appendingPathComponent("blobs", isDirectory: true)))
+        let repo = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: tempDir.appendingPathComponent("desk.sqlite")),
+            blobStore: blobs
+        )
+        let store = WorkflowPersistenceStore(mode: .persistent(fileURL: tempDir.appendingPathComponent("workflows.json")))
+        let taskEngine = TaskEngine()
+        let orchestrator = WorkflowOrchestrator(
+            repository: repo,
+            store: store,
+            taskEngine: taskEngine,
+            ocrService: CountingWorkflowOCRService(resultText: "Phase3")
+        )
+        let runner = FlowPresetRunner(repository: repo, taskEngine: taskEngine)
+
+        let aiWF = FlowRecipeID.ocrExtractStructuredJSON.instantiateWorkflow(name: "OCR · 端侧提取 JSON")
+        orchestrator.saveWorkflow(aiWF)
+        orchestrator.selectedWorkflowID = aiWF.id
+        orchestrator.selectedStepID = aiWF.steps[1].id
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let zhTable = (try? TestResourceCatalogLoader.loadLanguageTable("zh-Hans", repoRoot: repoRoot)) ?? [:]
+        let localizer: (String) -> String = { key in zhTable[key] ?? key }
+
+        let proofDir = ProcessInfo.processInfo.environment["FLOW_PHASE3_PROOF_DIR"]
+            ?? ProcessInfo.processInfo.environment["TEST_RUNNER_FLOW_PHASE3_PROOF_DIR"]
+        let modes: [(ColorScheme, Bool, String)] = [
+            (.light, false, "flow-p3-light.png"),
+            (.dark, false, "flow-p3-dark.png"),
+            (.dark, true, "flow-p3-dark-opaque.png")
+        ]
+        for (scheme, opaque, filename) in modes {
+            let root = ZStack {
+                JadeWallpaper()
+                FlowHubView(
+                    runner: runner,
+                    orchestrator: orchestrator,
+                    localize: localizer,
+                    workspaceProfileOptions: [
+                        FlowWorkspaceProfileOption(id: "coding", title: localizer("profile.coding")),
+                        FlowWorkspaceProfileOption(id: "visualCapture", title: localizer("profile.visualCapture"))
+                    ]
+                )
+                .padding(10)
+            }
+            .frame(width: 1220, height: 780)
+            .environment(\.colorScheme, scheme)
+            .environment(\.jadeAccentMaterial, .imperialEmerald)
+            .environment(\.jadeForceOpaqueFallback, opaque)
+
+            let hosting = NSHostingView(rootView: root)
+            hosting.frame = NSRect(x: 0, y: 0, width: 1220, height: 780)
+            hosting.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            hosting.layoutSubtreeIfNeeded()
+            let rep = try XCTUnwrap(hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds))
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let cg = try XCTUnwrap(rep.cgImage)
+            XCTAssertGreaterThanOrEqual(cg.width, 1220)
+            XCTAssertGreaterThanOrEqual(cg.height, 780)
+            if let proofDir, !proofDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: proofDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                let png = try XCTUnwrap(CaptureFlowImageService.encodePNG(cg))
+                try png.write(to: dirURL.appendingPathComponent(filename), options: .atomic)
+            }
+        }
+    }
+
+    @MainActor
+    func testInfoPlistDeclaresWeaveFlowDocumentAssociationAndControllerRoutesIncomingFileToSecurityReview() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let plistURL = repoRoot.appendingPathComponent("WeavePivot/Resources/Info.plist")
+        let plistData = try Data(contentsOf: plistURL)
+        let plistObj = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+
+        let docTypes = try XCTUnwrap(plistObj["CFBundleDocumentTypes"] as? [[String: Any]])
+        let weaveFlowDoc = try XCTUnwrap(docTypes.first { ($0["CFBundleTypeName"] as? String) == "WeavePivot Flow Recipe" })
+        XCTAssertEqual(weaveFlowDoc["LSHandlerRank"] as? String, "Owner")
+        XCTAssertEqual(weaveFlowDoc["CFBundleTypeRole"] as? String, "Editor")
+        XCTAssertEqual(weaveFlowDoc["LSItemContentTypes"] as? [String], ["com.willxue.pw.weavepivot.weaveflow"])
+        XCTAssertEqual(weaveFlowDoc["CFBundleTypeExtensions"] as? [String], ["weaveflow"])
+
+        let exportedTypes = try XCTUnwrap(plistObj["UTExportedTypeDeclarations"] as? [[String: Any]])
+        let uti = try XCTUnwrap(exportedTypes.first { ($0["UTTypeIdentifier"] as? String) == "com.willxue.pw.weavepivot.weaveflow" })
+        XCTAssertEqual(uti["UTTypeConformsTo"] as? [String], ["public.json", "public.data"])
+        let tagSpec = try XCTUnwrap(uti["UTTypeTagSpecification"] as? [String: Any])
+        XCTAssertEqual(tagSpec["public.filename-extension"] as? [String], ["weaveflow"])
+
+        let infoStrings = try TestResourceCatalogLoader.loadLanguageTable("zh-Hans", repoRoot: repoRoot)
+        XCTAssertEqual(infoStrings["WeavePivot Flow Recipe"], "织枢织流配方")
+
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sampleWorkflow = SerialWorkflowDefinition(
+            name: "Double Clicked Recipe",
+            steps: [
+                WorkflowStep(kind: .onDeviceAI(task: .summarize, instruction: "", outputFormat: .json)),
+                WorkflowStep(kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: true, exportDirectoryPath: nil))
+            ]
+        )
+        let fileURL = tempDir.appendingPathComponent("opened-from-finder.weaveflow")
+        try WeaveFlowExportDocument(workflow: sampleWorkflow).encodedJSON().write(to: fileURL, options: .atomic)
+
+        let symlinkURL = tempDir.appendingPathComponent("symlinked.weaveflow")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: fileURL)
+
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+
+        let countBefore = controller.workflowOrchestrator.workflows.count
+
+        // Symlink file must fail safely without opening a review or importing.
+        let symlinkOpened = await controller.handleIncomingOpenURL(symlinkURL)
+        XCTAssertFalse(symlinkOpened)
+        XCTAssertNil(controller.workflowOrchestrator.pendingImportReview)
+        XCTAssertEqual(controller.workflowOrchestrator.workflows.count, countBefore)
+
+        // Real `.weaveflow` file switches to `.flow` tab and presents Security Review Card without silent import.
+        let opened = await controller.handleIncomingOpenURL(fileURL)
+        XCTAssertTrue(opened)
+        XCTAssertEqual(controller.selectedHubTab, .flow)
+        XCTAssertNil(controller.selectedDynamicPluginTabID)
+        let review = try XCTUnwrap(controller.workflowOrchestrator.pendingImportReview)
+        XCTAssertEqual(review.sanitizedWorkflow.name, "Double Clicked Recipe")
+        XCTAssertTrue(review.usesOnDeviceAI)
+        XCTAssertEqual(controller.workflowOrchestrator.workflows.count, countBefore, "Double-clicking in Finder must NOT silently import before user approval")
     }
 }
 

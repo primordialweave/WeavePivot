@@ -926,6 +926,106 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertTrue(deck.isSlotCached(for: "B"))
     }
 
+    func testJadeWarmTabDeckHorizontalDepthParallaxScrubAndActiveOnlyResize() {
+        let deck = JadeWarmTabDeckView<String, Int, Text>(
+            frame: NSRect(x: 0, y: 0, width: 420, height: 260)
+        )
+        var buildCounts: [String: Int] = [:]
+        let builder: @MainActor (String) -> Text = { key in
+            buildCounts[key, default: 0] += 1
+            return Text(key)
+        }
+
+        // Initial cold mount at 260 pt height.
+        deck.apply(
+            activeKey: "activity",
+            direction: 1,
+            evictionSignature: "island-v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax(),
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.slotStageFrame(for: "activity")?.height, 260)
+        XCTAssertEqual(buildCounts["activity"], 1)
+
+        // 1. Live horizontal two-finger scrub translates active CALayer directly with subtle depth scale.
+        deck.apply(
+            activeKey: "activity",
+            direction: 1,
+            evictionSignature: "island-v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax(),
+            interactiveScrubOffsetX: -20,
+            pageBuilder: builder
+        )
+        let scrubTransform = deck.slotLayerTransform(for: "activity")
+        XCTAssertNotNil(scrubTransform)
+        XCTAssertLessThan(scrubTransform?.m41 ?? 0, -15)
+        XCTAssertLessThan(scrubTransform?.m11 ?? 1, 1.0)
+        XCTAssertEqual(buildCounts["activity"], 1, "Live horizontal scrub must not rebuild SwiftUI slot")
+
+        // 2. Cancelling scrub back to 0 attaches GPU CASpringAnimation snap-back to identity.
+        deck.apply(
+            activeKey: "activity",
+            direction: 1,
+            evictionSignature: "island-v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax(),
+            interactiveScrubOffsetX: 0,
+            pageBuilder: builder
+        )
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "activity"))
+        XCTAssertTrue(CATransform3DEqualToTransform(deck.slotLayerTransform(for: "activity") ?? CATransform3DMakeScale(0, 0, 0), CATransform3DIdentity))
+
+        // 3. Switch to shorter compartment (178 pt) with flick velocity: both slots animate on GPU
+        //    and resizing the deck must only resize the active slot, never squashing the exiting slot.
+        deck.frame = NSRect(x: 0, y: 0, width: 420, height: 178)
+        deck.apply(
+            activeKey: "shelf",
+            direction: 1,
+            evictionSignature: "island-v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax(),
+            interactiveScrubOffsetX: 0,
+            releaseVelocityPtPerSec: 360,
+            pageBuilder: builder
+        )
+        deck.layout()
+
+        XCTAssertEqual(deck.isSlotActive(for: "activity"), false)
+        XCTAssertEqual(deck.isSlotActive(for: "shelf"), true)
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "activity"))
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "shelf"))
+        XCTAssertEqual(deck.slotStageFrame(for: "shelf")?.height, 178)
+        XCTAssertEqual(deck.slotStageFrame(for: "activity")?.height, 260, "Exiting slot frame must stay frozen during Island height breathing")
+
+        // 4. Mid-flight C¹ switch back to "activity" must reuse warm slot without SwiftUI rebuild.
+        deck.frame = NSRect(x: 0, y: 0, width: 420, height: 260)
+        deck.apply(
+            activeKey: "activity",
+            direction: -1,
+            evictionSignature: "island-v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax(),
+            pageBuilder: builder
+        )
+        deck.layout()
+
+        XCTAssertEqual(buildCounts["activity"], 1, "Mid-flight warm retargeting must not rebuild cached compartment")
+        XCTAssertEqual(deck.isSlotActive(for: "activity"), true)
+        XCTAssertEqual(deck.slotStageFrame(for: "activity")?.height, 260)
+    }
+
     func testSettingsStoreAsyncPersistNeverOverwritesNewerMutation() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("weavepivot-settings-race-\(UUID().uuidString)", isDirectory: true)
@@ -990,5 +1090,634 @@ final class FluidMotionStageTests: XCTestCase {
         _ = cache.icon(forFilePath: "/tmp/nonexistent-weavepivot-cache-probe.swift")
         XCTAssertEqual(cache.missCount, missesAfterPath)
         XCTAssertGreaterThanOrEqual(cache.hitCount, 2)
+    }
+
+    func testJadeWarmTabDeckLRUEvictionCapsRestingSlots() {
+        let deck = JadeWarmTabDeckView<String, Int, Text>(
+            frame: NSRect(x: 0, y: 0, width: 640, height: 420)
+        )
+        let builder: @MainActor (String) -> Text = { Text($0) }
+
+        for (index, key) in ["A", "B", "C", "D"].enumerated() {
+            deck.apply(
+                activeKey: key,
+                direction: index == 0 ? 0 : 1,
+                evictionSignature: "v1",
+                invalidationToken: 1,
+                rhythm: .spring,
+                disableMotion: true,
+                maxCachedSlots: 2,
+                pageBuilder: builder
+            )
+        }
+
+        // Only the 2 most recently accessed tabs ("C" and "D") remain cached.
+        XCTAssertEqual(deck.cachedSlotCount, 2)
+        XCTAssertFalse(deck.isSlotCached(for: "A"))
+        XCTAssertFalse(deck.isSlotCached(for: "B"))
+        XCTAssertTrue(deck.isSlotCached(for: "C"))
+        XCTAssertTrue(deck.isSlotCached(for: "D"))
+    }
+
+    func testJadeScrollActivitySuppressesHoverEnterDuringLiveScroll() {
+        let activity = JadeScrollActivity.shared
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 320, height: 240))
+        var hovered = false
+
+        // At rest: hover-enter and hover-exit behave normally.
+        XCTAssertFalse(activity.isScrolling)
+        activity.applyHover(true, to: &hovered)
+        XCTAssertTrue(hovered)
+
+        // Start live scroll: hover-exit clears immediately, hover-enter is suppressed.
+        NotificationCenter.default.post(
+            name: NSScrollView.willStartLiveScrollNotification,
+            object: scrollView
+        )
+        XCTAssertTrue(activity.isScrolling)
+        activity.applyHover(false, to: &hovered)
+        XCTAssertFalse(hovered)
+        activity.applyHover(true, to: &hovered)
+        XCTAssertFalse(hovered, "Hover-enter must be suppressed while scrolling")
+
+        // End live scroll: hover-enter works again immediately.
+        NotificationCenter.default.post(
+            name: NSScrollView.didEndLiveScrollNotification,
+            object: scrollView
+        )
+        XCTAssertFalse(activity.isScrolling)
+        activity.applyHover(true, to: &hovered)
+        XCTAssertTrue(hovered)
+    }
+
+    func testJadeWarmTabDeckPrewarmBuildsHiddenSlotsWithoutRebuildingOnFirstSwitch() {
+        let deck = JadeWarmTabDeckView<String, Int, Text>(
+            frame: NSRect(x: 0, y: 0, width: 420, height: 240)
+        )
+        var buildCounts: [String: Int] = [:]
+        let builder: @MainActor (String) -> Text = { key in
+            buildCounts[key, default: 0] += 1
+            return Text(key)
+        }
+
+        // Mount initial active compartment ("activity") with maxCachedSlots = 4.
+        deck.apply(
+            activeKey: "activity",
+            direction: 0,
+            evictionSignature: "island-v2",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: true,
+            transitionStyle: .horizontalDepthParallax(),
+            maxCachedSlots: 4,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.cachedSlotCount, 1)
+        XCTAssertEqual(deck.visibleSlotCount, 1)
+        XCTAssertEqual(buildCounts["activity"], 1)
+
+        // Prewarm sibling compartments ("shelf", "clipboard") offscreen while "activity" stays active.
+        deck.prewarmSlotIfNeeded(key: "shelf", invalidationToken: 1, pageBuilder: builder)
+        deck.prewarmSlotIfNeeded(key: "clipboard", invalidationToken: 1, pageBuilder: builder)
+        XCTAssertEqual(deck.cachedSlotCount, 3)
+        XCTAssertEqual(deck.visibleSlotCount, 1)
+        XCTAssertEqual(deck.isSlotHidden(for: "activity"), false)
+        XCTAssertEqual(deck.isSlotHidden(for: "shelf"), true)
+        XCTAssertEqual(deck.isSlotHidden(for: "clipboard"), true)
+        XCTAssertEqual(buildCounts["shelf"], 1)
+        XCTAssertEqual(buildCounts["clipboard"], 1)
+
+        // Repeated prewarm on an already cached slot is a zero-cost no-op.
+        deck.prewarmSlotIfNeeded(key: "shelf", invalidationToken: 1, pageBuilder: builder)
+        XCTAssertEqual(buildCounts["shelf"], 1)
+
+        // First-ever user switch to prewarmed "shelf" hits warm slot with ZERO SwiftUI rebuild.
+        deck.apply(
+            activeKey: "shelf",
+            direction: 1,
+            evictionSignature: "island-v2",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: true,
+            transitionStyle: .horizontalDepthParallax(),
+            maxCachedSlots: 4,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(buildCounts["shelf"], 1, "First switch to a pre-warmed compartment must reuse warm slot without rebuilding")
+        XCTAssertEqual(deck.isSlotActive(for: "shelf"), true)
+        XCTAssertEqual(deck.isSlotHidden(for: "activity"), true)
+    }
+
+    func testJadeWarmTabDeckParksRestingHiddenAndPrewarmedSlotsOffWindow() {
+        let deckFrame = NSRect(x: 0, y: 0, width: 640, height: 420)
+        let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckFrame)
+        let window = NSWindow(
+            contentRect: deckFrame,
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = deck
+        defer { window.orderOut(nil) }
+
+        deck.apply(
+            activeKey: "A",
+            direction: 0,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: true
+        ) { Text($0) }
+
+        // Prewarmed off-screen tab stays `isHidden == false` with full size (preserving CABackingStore)
+        // while parked off-window with zero opacity so its AppKit cursor rects / `.pointerStyle` never bleed onto tab A.
+        deck.prewarmSlotIfNeeded(key: "C", invalidationToken: 1) { Text($0) }
+        let prewarmedFrame = deck.slotStageFrame(for: "C")
+        XCTAssertNotNil(prewarmedFrame)
+        XCTAssertGreaterThanOrEqual(prewarmedFrame?.origin.x ?? 0, 100_000)
+        XCTAssertEqual(prewarmedFrame?.size, deckFrame.size)
+        XCTAssertEqual(deck.isSlotHidden(for: "C"), true)
+
+        // Switching to B with reduced motion settles A immediately and parks A off-window while B sits at (0, 0).
+        deck.apply(
+            activeKey: "B",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: true
+        ) { Text($0) }
+
+        let hiddenAFrame = deck.slotStageFrame(for: "A")
+        let activeBFrame = deck.slotStageFrame(for: "B")
+        XCTAssertGreaterThanOrEqual(hiddenAFrame?.origin.x ?? 0, 100_000)
+        XCTAssertEqual(hiddenAFrame?.size, deckFrame.size)
+        XCTAssertEqual(activeBFrame, deckFrame)
+
+        // Switching back to prewarmed C restores its frame origin to (0, 0) immediately.
+        deck.apply(
+            activeKey: "C",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: true
+        ) { Text($0) }
+        XCTAssertEqual(deck.slotStageFrame(for: "C"), deckFrame)
+        XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "B")?.origin.x ?? 0, 100_000)
+
+        // Rapid C -> A -> B switch with motion enabled must immediately park C so only B (and exiting A) remain unparked.
+        deck.apply(
+            activeKey: "A",
+            direction: -1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax()
+        ) { Text($0) }
+        deck.apply(
+            activeKey: "B",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: .horizontalDepthParallax()
+        ) { Text($0) }
+        XCTAssertEqual(deck.isSlotHidden(for: "C"), true, "Rapid C -> A -> B switch must immediately park C")
+        XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "C")?.origin.x ?? 0, 100_000)
+        XCTAssertEqual(deck.isSlotHidden(for: "B"), false)
+        XCTAssertEqual(deck.slotStageFrame(for: "B")?.origin, .zero)
+    }
+
+    func testJadeActiveCursorCoordinatorGeometryResolutionAndIsolation() {
+        let coordinator = JadeActiveCursorCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let islandPanel = NSPanel(
+            contentRect: NSRect(x: 200, y: 200, width: 320, height: 220),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        islandPanel.isReleasedWhenClosed = false
+        islandPanel.level = .statusBar
+        let islandRoot = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 220))
+        islandRoot.wantsLayer = true
+        islandPanel.contentView = islandRoot
+
+        let cardView = NSView(frame: NSRect(x: 20, y: 20, width: 160, height: 120))
+        let innerButton = NSView(frame: NSRect(x: 110, y: 10, width: 36, height: 28))
+        cardView.addSubview(innerButton)
+        islandRoot.addSubview(cardView)
+
+        let inactiveTabRegion = NSView(frame: NSRect(x: 20, y: 20, width: 160, height: 120))
+        islandRoot.addSubview(inactiveTabRegion)
+        let inactiveActivity = JadeWarmTabSlotActivity(isActive: false)
+
+        let textView = NSTextView(frame: NSRect(x: 200, y: 20, width: 100, height: 80))
+        textView.isEditable = true
+        islandRoot.addSubview(textView)
+
+        let cardToken = UUID()
+        let buttonToken = UUID()
+        let inactiveToken = UUID()
+
+        islandPanel.orderFrontRegardless()
+        defer { islandPanel.orderOut(nil) }
+
+        coordinator.registerRegion(token: cardToken, view: cardView, style: .grab)
+        coordinator.registerRegion(token: buttonToken, view: innerButton, style: .pointer)
+        coordinator.registerRegion(
+            token: inactiveToken,
+            view: inactiveTabRegion,
+            style: .resizeHorizontal,
+            warmTabActivity: inactiveActivity
+        )
+
+        // Single shared monitor per panel regardless of how many cursor regions are mounted.
+        XCTAssertEqual(coordinator.activeMonitoredWindowCount, 1)
+        XCTAssertEqual(coordinator.registeredRegionCount, 3)
+
+        // 1. Card body -> .grab (inactive warm-tab .resizeHorizontal region is ignored).
+        let cardPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 50, y: 80))
+        XCTAssertEqual(
+            coordinator.resolveStyle(atScreenPoint: cardPoint, respectWindowServerTopmost: false),
+            .grab
+        )
+
+        // 2. Inner button nested inside card -> .pointer outranks .grab.
+        let buttonPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 145, y: 40))
+        XCTAssertEqual(
+            coordinator.resolveStyle(atScreenPoint: buttonPoint, respectWindowServerTopmost: false),
+            .pointer
+        )
+
+        // 3. Bare editable NSTextView -> .text preserved automatically.
+        let textPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 240, y: 60))
+        XCTAssertEqual(
+            coordinator.resolveStyle(atScreenPoint: textPoint, respectWindowServerTopmost: false),
+            .text
+        )
+
+        // 4. Empty interactive panel background -> .automatic (clean arrow inside panel).
+        let emptyPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 280, y: 180))
+        XCTAssertEqual(
+            coordinator.resolveStyle(atScreenPoint: emptyPoint, respectWindowServerTopmost: false),
+            .automatic
+        )
+
+        // 5. Outside panel bounds -> nil (never hijacks external app cursor).
+        let outsidePoint = NSPoint(x: 20, y: 20)
+        XCTAssertNil(
+            coordinator.resolveStyle(atScreenPoint: outsidePoint, respectWindowServerTopmost: false)
+        )
+
+        // 6. Flipping `ignoresMouseEvents = true` or `alphaValue = 0` immediately drops cursor ownership.
+        islandPanel.ignoresMouseEvents = true
+        XCTAssertNil(
+            coordinator.resolveStyle(atScreenPoint: buttonPoint, respectWindowServerTopmost: false)
+        )
+        islandPanel.ignoresMouseEvents = false
+        islandPanel.alphaValue = 0
+        XCTAssertNil(
+            coordinator.resolveStyle(atScreenPoint: buttonPoint, respectWindowServerTopmost: false)
+        )
+        islandPanel.alphaValue = 1
+
+        // 7. Higher-level overlapping panel (e.g. JadeMenu above Island) wins at overlap coordinates.
+        let menuPanel = NSPanel(
+            contentRect: NSRect(x: 210, y: 210, width: 140, height: 140),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        menuPanel.isReleasedWhenClosed = false
+        menuPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 2)
+        let menuRoot = NSView(frame: NSRect(x: 0, y: 0, width: 140, height: 140))
+        let menuItem = NSView(frame: NSRect(x: 10, y: 10, width: 120, height: 120))
+        menuRoot.addSubview(menuItem)
+        menuPanel.contentView = menuRoot
+        menuPanel.orderFrontRegardless()
+        defer { menuPanel.orderOut(nil) }
+
+        let menuToken = UUID()
+        coordinator.registerRegion(token: menuToken, view: menuItem, style: .pointer)
+        XCTAssertEqual(coordinator.activeMonitoredWindowCount, 2)
+        XCTAssertEqual(
+            coordinator.resolveStyle(atScreenPoint: cardPoint, respectWindowServerTopmost: false),
+            .pointer
+        )
+
+        // 8. Active drag override (.grabbing) persists even outside panels and releases cleanly.
+        let dragToken = UUID()
+        coordinator.setDragOverride(token: dragToken, style: .grabbing)
+        XCTAssertEqual(
+            coordinator.resolveStyle(atScreenPoint: outsidePoint, respectWindowServerTopmost: false),
+            .grabbing
+        )
+        coordinator.clearDragOverride(token: dragToken)
+        XCTAssertNil(
+            coordinator.resolveStyle(atScreenPoint: outsidePoint, respectWindowServerTopmost: false)
+        )
+    }
+
+    func testIslandCompartmentDeckTokenAndSwitcherWidthMetricsStayStable() {
+        let appearance = AppearancePreferences()
+        let tokenA = IslandCompartmentDeckToken(
+            appearance: appearance,
+            surfaceStyle: .obsidianGlass,
+            rimPalette: .goldenWeft,
+            accentMaterial: .imperialEmerald,
+            language: .zhHans,
+            localizationGeneration: 1,
+            reduceMotion: false
+        )
+        let tokenB = IslandCompartmentDeckToken(
+            appearance: appearance,
+            surfaceStyle: .obsidianGlass,
+            rimPalette: .goldenWeft,
+            accentMaterial: .imperialEmerald,
+            language: .zhHans,
+            localizationGeneration: 1,
+            reduceMotion: false
+        )
+        let tokenDifferentSurface = IslandCompartmentDeckToken(
+            appearance: appearance,
+            surfaceStyle: .pureObsidian,
+            rimPalette: .goldenWeft,
+            accentMaterial: .imperialEmerald,
+            language: .zhHans,
+            localizationGeneration: 1,
+            reduceMotion: false
+        )
+        XCTAssertEqual(tokenA, tokenB)
+        XCTAssertNotEqual(tokenA, tokenDifferentSurface)
+
+        // Direct width calculation replaces ViewThatFits double-instantiation and scales monotonically.
+        let fullWidth = IslandCompartmentSwitcher.requiredWidth(builtInCount: 4, pluginCount: 0, compact: false)
+        let compactWidth = IslandCompartmentSwitcher.requiredWidth(builtInCount: 4, pluginCount: 0, compact: true)
+        let withPluginWidth = IslandCompartmentSwitcher.requiredWidth(builtInCount: 4, pluginCount: 1, compact: false)
+        XCTAssertGreaterThan(fullWidth, compactWidth)
+        XCTAssertGreaterThan(withPluginWidth, fullWidth)
+    }
+
+    func testJadeRestingIconCacheCachesRestingActiveEndpointsSeparately() {
+        let cache = JadeRestingIconCache.shared
+        cache.clear()
+
+        let idleKey = JadeRestingIconCache.cacheKey(
+            name: .desk,
+            size: 16,
+            displayScale: 2.0,
+            style: .duoJade,
+            material: .imperialEmerald,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .dark,
+            progress: 0,
+            activeIntensity: 0
+        )
+        let activeKey = JadeRestingIconCache.cacheKey(
+            name: .desk,
+            size: 16,
+            displayScale: 2.0,
+            style: .duoJade,
+            material: .imperialEmerald,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .dark,
+            progress: 1,
+            activeIntensity: 1
+        )
+        XCTAssertNotEqual(idleKey, activeKey)
+
+        let activeImage1 = cache.restingImage(
+            name: .desk,
+            size: 16,
+            displayScale: 2.0,
+            style: .duoJade,
+            material: .imperialEmerald,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .dark,
+            progress: 1,
+            activeIntensity: 1
+        )
+        XCTAssertNotNil(activeImage1)
+        let missesAfterFirst = cache.missCount
+
+        let activeImage2 = cache.restingImage(
+            name: .desk,
+            size: 16,
+            displayScale: 2.0,
+            style: .duoJade,
+            material: .imperialEmerald,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .dark,
+            progress: 1,
+            activeIntensity: 1
+        )
+        XCTAssertNotNil(activeImage2)
+        XCTAssertEqual(cache.missCount, missesAfterFirst, "Repeated resting-active icon lookup must hit CGImage cache")
+        XCTAssertGreaterThanOrEqual(cache.hitCount, 1)
+    }
+
+    func testJadeIconPrewarmerPopulatesRestingIconCacheAndEagerThumbnailDecodeWorks() async throws {
+        let cache = JadeRestingIconCache.shared
+        cache.clear()
+
+        JadeIconPrewarmer.prewarm(
+            icons: [.desk, .clipboard, .capture],
+            size: 22,
+            displayScale: 2.0,
+            style: .duoJade,
+            accentMaterial: .celadonJade,
+            useSemanticMaterial: false,
+            colorScheme: .light,
+            budgetMilliseconds: 20,
+            pauseMilliseconds: 0
+        )
+
+        // Allow the MainActor prewarm task to finish its 3-icon batch.
+        try await Task.sleep(for: .milliseconds(80))
+        for icon in [JadeIconName.desk, .clipboard, .capture] {
+            XCTAssertTrue(
+                cache.contains(
+                    name: icon,
+                    size: 22,
+                    displayScale: 2.0,
+                    style: .duoJade,
+                    material: .celadonJade,
+                    colorScheme: .light
+                ),
+                "Expected \(icon.rawValue) to be prewarmed in JadeRestingIconCache"
+            )
+        }
+
+        // Verify ThumbnailService eager off-main-thread CGImage decoder.
+        XCTAssertNil(ThumbnailService.decodeEagerCGImage(from: Data()))
+        XCTAssertNil(ThumbnailService.decodeEagerCGImage(from: Data("not-an-image".utf8)))
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: 8,
+            height: 8,
+            bitsPerComponent: 8,
+            bytesPerRow: 32,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0.2, green: 0.6, blue: 0.4, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        let cgImage = try XCTUnwrap(ctx.makeImage())
+        let pngData = try XCTUnwrap(ThumbnailService.encodePNG(from: cgImage))
+        let decoded = try XCTUnwrap(ThumbnailService.decodeEagerCGImage(from: pngData))
+        XCTAssertEqual(decoded.width, 8)
+        XCTAssertEqual(decoded.height, 8)
+    }
+
+    func testJadeTransitionActivityMarksAndClearsTransitionWindow() {
+        let activity = JadeTransitionActivity.shared
+        activity.clear()
+        XCTAssertFalse(activity.isTransitioning)
+
+        activity.markTransition(duration: 0.28)
+        XCTAssertTrue(activity.isTransitioning)
+
+        activity.clear()
+        XCTAssertFalse(activity.isTransitioning)
+    }
+
+    func testJadeRestingIconCacheNonBlockingMissEnqueuesAndDrainsCooperatively() async throws {
+        let cache = JadeRestingIconCache.shared
+        cache.clear()
+        JadeTransitionActivity.shared.clear()
+
+        // Cold lookup must return nil immediately (zero synchronous ImageRenderer stall)
+        // and enqueue a single deduplicated background rasterization descriptor.
+        let miss1 = cache.cachedOrEnqueueRestingImage(
+            name: .sketchGem,
+            size: 40,
+            displayScale: 2.0,
+            style: .relief,
+            material: .celadonJade,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .light
+        )
+        XCTAssertNil(miss1)
+        XCTAssertEqual(cache.pendingRasterizationCount, 1)
+
+        // Duplicate cold lookup for the same descriptor must deduplicate cleanly.
+        let miss2 = cache.cachedOrEnqueueRestingImage(
+            name: .sketchGem,
+            size: 40,
+            displayScale: 2.0,
+            style: .relief,
+            material: .celadonJade,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .light
+        )
+        XCTAssertNil(miss2)
+        XCTAssertEqual(cache.pendingRasterizationCount, 1)
+
+        // Wait for the cooperative idle queue drain (320 ms initial delay + single icon render).
+        try await Task.sleep(for: .milliseconds(460))
+        let hit = cache.cachedOrEnqueueRestingImage(
+            name: .sketchGem,
+            size: 40,
+            displayScale: 2.0,
+            style: .relief,
+            material: .celadonJade,
+            flat: false,
+            strokeScale: 1.0,
+            colorScheme: .light
+        )
+        XCTAssertNotNil(hit, "Cooperative idle queue should rasterize enqueued resting icon off the critical render frame")
+        XCTAssertEqual(cache.pendingRasterizationCount, 0)
+    }
+
+    func testJadeProgressiveHydrationPlanDefaultsClearTransitionWindow() {
+        let plan = JadeProgressiveHydrationPlan(initialCount: 18, batchSize: 18)
+        XCTAssertGreaterThanOrEqual(
+            plan.initialDelayNanoseconds,
+            240_000_000,
+            "Hydration must wait until JadeWarmTabDeck's ~220ms GPU spring settles"
+        )
+        XCTAssertGreaterThanOrEqual(plan.batchIntervalNanoseconds, 16_000_000)
+    }
+
+    func testWindowPortalFlightSurfaceFrameBoundsCorridorAndPortalMarksTransitionActivity() {
+        let screen = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        let islandSource = CGRect(x: 1140, y: 1396, width: 280, height: 36)
+        let hubTarget = CGRect(x: 680, y: 340, width: 1200, height: 760)
+        let corridor = JadeWindowPortalGeometry.flightSurfaceFrame(
+            sourceRect: islandSource,
+            targetFrame: hubTarget,
+            screenFrame: screen,
+            padding: 44
+        )
+        XCTAssertTrue(corridor.contains(islandSource))
+        XCTAssertTrue(corridor.contains(hubTarget))
+        XCTAssertTrue(screen.contains(corridor))
+        XCTAssertLessThan(
+            corridor.width * corridor.height,
+            screen.width * screen.height * 0.65,
+            "Flight bridge surface must stay tightly bounded to the flight corridor rather than allocating full-display IOSurface"
+        )
+
+        // ShellWindow stays opaque at rest (preserving WindowServer's 120 Hz opaque scroll fast-path);
+        // JadeWindowPortalCoordinator temporarily switches it non-opaque during flight and restores on landing.
+        let shellWindow = ShellWindow(kind: .hub, frame: CGRect(x: 120, y: 120, width: 800, height: 560))
+        defer { shellWindow.orderOut(nil) }
+        XCTAssertTrue(shellWindow.isOpaque)
+
+        guard !NSScreen.screens.isEmpty else { return }
+        let coordinator = JadeWindowPortalCoordinator()
+        let stageController = JadePortalHostingContainerController(rootView: Text("Portal"))
+        shellWindow.contentViewController = stageController
+        let screenFrame = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        shellWindow.setFrame(
+            CGRect(x: screenFrame.midX - 240, y: screenFrame.midY - 160, width: 480, height: 320),
+            display: false
+        )
+        defer {
+            coordinator.cancelAllImmediately()
+            shellWindow.orderOut(nil)
+            shellWindow.contentViewController = nil
+        }
+
+        let source = WindowLaunchSource(id: "test.portal.activity", cornerRadius: 18) {
+            CGRect(x: screenFrame.midX - 60, y: screenFrame.maxY - 90, width: 120, height: 44)
+        }
+        JadeTransitionActivity.shared.clear()
+        coordinator.present(
+            window: shellWindow,
+            source: source,
+            activate: false,
+            rhythm: .spring,
+            reduceMotion: false
+        )
+        XCTAssertTrue(
+            JadeTransitionActivity.shared.isTransitioning,
+            "Portal open flight must mark JadeTransitionActivity so idle hydration/rasterizers yield"
+        )
+        XCTAssertFalse(shellWindow.isOpaque)
+        XCTAssertEqual(
+            stageController.portalAnimStageView.layer?.allowsGroupOpacity,
+            false,
+            "Portal open flight must disable offscreen group-opacity FBO on portalAnimStageView"
+        )
+
+        coordinator.cancelAllImmediately()
+        XCTAssertFalse(JadeTransitionActivity.shared.isTransitioning)
+        XCTAssertTrue(shellWindow.isOpaque)
     }
 }

@@ -101,4 +101,63 @@ final class WeftScrollPerformanceTests: XCTestCase {
         XCTAssertEqual(departing.angleDegrees, 0)
         XCTAssertNotEqual(arriving.angleDegrees, 0)
     }
+
+    func testTakeDownLaunchesFreeFallCompletesAndCancelsOnUndo() {
+        let host = WeaveWeftHost()
+        let first = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Alpha"),
+            plainText: "Alpha",
+            contentFingerprint: "weft-freefall-a",
+            byteCount: 5
+        )
+        let second = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Beta"),
+            plainText: "Beta",
+            contentFingerprint: "weft-freefall-b",
+            byteCount: 4
+        )
+        let third = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Gamma"),
+            plainText: "Gamma",
+            contentFingerprint: "weft-freefall-c",
+            byteCount: 5
+        )
+        host.updateAssets([first, second, third])
+
+        host.takeDown(second)
+        XCTAssertEqual(host.displayedItems.map(\.id), [first.id, third.id])
+        XCTAssertEqual(host.fallingCards.map(\.id), [second.id])
+        XCTAssertTrue(host.pendulumPhysics.hasActiveFreeFalls)
+
+        // Step 10 frames and verify the detached card actually drops downward under gravity.
+        let snapshot = host.fallingCards[0]
+        let initialY = snapshot.channel.offsetY
+        for _ in 0..<10 {
+            host.pendulumPhysics.step(dt: 1.0 / 120.0)
+        }
+        if !host.reduceMotion {
+            XCTAssertGreaterThan(snapshot.channel.offsetY, initialY + 10.0)
+        }
+
+        // Undo mid-fall immediately cancels the falling card and restores it cleanly to the cord.
+        XCTAssertTrue(host.undoLastAction())
+        XCTAssertTrue(host.fallingCards.isEmpty)
+        XCTAssertFalse(host.pendulumPhysics.hasActiveFreeFalls)
+        XCTAssertTrue(host.displayedItems.contains(where: { $0.id == second.id }))
+
+        // Take down again and step to natural completion; physics must auto-clean and go idle.
+        host.takeDown(second)
+        XCTAssertEqual(host.fallingCards.count, 1)
+        for _ in 0..<120 {
+            host.pendulumPhysics.step(dt: 1.0 / 120.0)
+        }
+        XCTAssertTrue(host.fallingCards.isEmpty)
+        XCTAssertFalse(host.pendulumPhysics.hasActiveFreeFalls)
+    }
 }

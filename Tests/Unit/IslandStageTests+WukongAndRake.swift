@@ -1,6 +1,9 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import Observation
+import os
+import SwiftUI
 import XCTest
 @testable import WeavePluginKit
 @testable import WeaveKernelCore
@@ -175,12 +178,15 @@ extension IslandStageTests {
         let basePreferredHeight = host.expandedContentMetrics(for: host.context).belowNeckHeight
         let baseExpandedHeight = host.layout.islandRect.height
 
-        // Toggle inline customization drawer -> elastic height expands & Wukong becomes `.curious`.
+        // Toggle below-Island widget gallery card -> Island body stays compact while detached accessory card opens & Wukong becomes `.curious`.
         host.setBentoEditing(true)
         XCTAssertTrue(host.isBentoEditing)
         XCTAssertEqual(host.currentWukongVisorExpression, .curious)
-        XCTAssertGreaterThan(host.expandedContentMetrics(for: host.context).belowNeckHeight, basePreferredHeight + 50)
-        XCTAssertGreaterThanOrEqual(host.layout.islandRect.height, baseExpandedHeight)
+        let editingMetrics = host.expandedContentMetrics(for: host.context)
+        XCTAssertEqual(editingMetrics.belowNeckHeight, basePreferredHeight, accuracy: 0.5)
+        XCTAssertGreaterThan(editingMetrics.belowIslandAccessoryHeight, 100)
+        XCTAssertEqual(host.layout.islandRect.height, baseExpandedHeight, accuracy: 0.5)
+        XCTAssertNotNil(host.layout.belowAccessoryRect)
 
         // First Esc exits Bento edit mode without collapsing the Island.
         XCTAssertTrue(host.handleEscape())
@@ -203,6 +209,15 @@ extension IslandStageTests {
         XCTAssertEqual(host.context.state, .expanded)
 
         // Smart Stack step increments flip revision and swaps active widget ID cleanly.
+        var stackPrefs = host.islandPreferences
+        stackPrefs.bentoSlots = [
+            IslandBentoSlotConfig(
+                id: "slot.clipboardFlow",
+                size: .wide2x1,
+                stackWidgetIDs: [IslandSystemWidgetID.clipboardVault.rawValue, "builtin.flow.quickRuns"]
+            )
+        ]
+        host.applyIslandPreferences(stackPrefs)
         host.stepBentoSmartStack(slotID: "slot.clipboardFlow", delta: 1)
         XCTAssertEqual(host.bentoStackFlipRevision["slot.clipboardFlow"], 1)
         let activeAfterFlip = host.bentoDeckSolution.placedSlots.first(where: { $0.id == "slot.clipboardFlow" })?.activeWidgetID
@@ -280,13 +295,13 @@ extension IslandStageTests {
         XCTAssertTrue(residentDormant.containsDormantClickPoint(perchScreenCenter))
         XCTAssertTrue(residentDormant.containsInHoverZone(perchScreenCenter, currentlyInside: false))
 
-        // On hover (and while Golden Weft is unfurled), dual wings expand (`+164 pt`), `externalCompanionRect` clears
-        // as Wukong vaults inside `leftWingRect`, and when `isWeftVisible == true` `belowNeckHeight == 0` avoids Weft Z-overlap.
-        XCTAssertGreaterThanOrEqual(hoveredDormant.islandRect.width, residentDormant.islandRect.width + 160)
+        // On hover (and while Golden Weft is unfurled), dual wings match Wukong's compact width (`+100 pt`), `externalCompanionRect` clears
+        // as Wukong vaults inside `leftWingRect`, and hover/Weft keeps clean zero chin bulge (`belowNeckHeight == 0`).
+        XCTAssertGreaterThanOrEqual(hoveredDormant.islandRect.width, residentDormant.islandRect.width + 96)
         XCTAssertNil(hoveredDormant.externalCompanionRect)
         let insideWingPill = try! XCTUnwrap(hoveredDormant.wukongCollarPillRect(showsWukong: true, hasDormantCollar: true))
-        XCTAssertLessThan(insideWingPill.maxX, hoveredDormant.cameraExclusionRect!.minX - 10)
-        XCTAssertGreaterThan(hoveredDormant.islandRect.height, notch.safeAreaTop + 4)
+        XCTAssertLessThan(insideWingPill.maxX, hoveredDormant.cameraExclusionRect!.minX - 3)
+        XCTAssertEqual(hoveredDormant.islandRect.height, notch.safeAreaTop, accuracy: 0.1)
         XCTAssertEqual(weftHoverDormant.islandRect.height, notch.safeAreaTop, accuracy: 0.1)
 
         // 3. Host hover wake triggers 360° backflip wing-vault token, keeps dual wings open with Golden Weft,
@@ -347,5 +362,721 @@ extension IslandStageTests {
         //    so the full `38 × 28 pt` 3D Obsidian-Gold Jade Monkey Head perches directly left of the hardware notch.
         XCTAssertEqual(IslandLayout.wukongCollarPillSize.width, 40, accuracy: 0.01)
         XCTAssertEqual(IslandLayout.wukongCollarPillSize.height, 28, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testWukongObservableBackflipSettlementVSyncWakeupDistinctPokesAndDormantHoverWake() {
+        let isolatedDragBoard = NSPasteboard(name: NSPasteboard.Name("test.wukong.expr.fix.\(UUID().uuidString)"))
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.reduceMotion = false
+        var prefs = IslandPreferences.defaults
+        prefs.companionMode = .wukong
+        prefs.companionLiveliness = .lively
+        prefs.hoverAction = .rimShimmerOnly
+        host.applyIslandPreferences(prefs)
+
+        // 1. Resting `.dormant` starts `.doze` with VSync asleep (`0 fps`).
+        XCTAssertEqual(host.currentWukongVisorExpression, .doze)
+        XCTAssertFalse(host.motion.needsWukongVSyncTick)
+
+        // 2. Hovering in `.dormant` triggers backflip wing vault AND emits an Observation change on `needsWukongVSyncTick`.
+        let vsyncNotified = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = host.motion.needsWukongVSyncTick
+        } onChange: {
+            vsyncNotified.withLock { $0 = true }
+        }
+        host.debugDispatchForProof(.pointerEntered)
+        XCTAssertTrue(vsyncNotified.withLock { $0 }, "Waking Wukong physics must notify Observation so WukongVSyncDriver turns on")
+        XCTAssertTrue(host.motion.isWukongBackflipping)
+        XCTAssertEqual(host.currentWukongVisorExpression, .backflip)
+
+        // 3. Stepping physics past 0.52s emits an Observation change on `isWukongBackflipping` and settles `.dormant` hover into `.calm` (not `.doze` or stuck `.backflip`).
+        let backflipEndedNotified = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = host.currentWukongVisorExpression
+        } onChange: {
+            backflipEndedNotified.withLock { $0 = true }
+        }
+        for _ in 0..<45 {
+            host.motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false)
+        }
+        XCTAssertTrue(backflipEndedNotified.withLock { $0 }, "Finishing backflip must notify Observation so Wukong views leave `.backflip`")
+        XCTAssertFalse(host.motion.isWukongBackflipping)
+        XCTAssertEqual(host.currentWukongVisorExpression, .calm)
+
+        // 4. Settling all springs puts VSync back to sleep; subsequent gaze input wakes VSync via Observation again.
+        for _ in 0..<180 {
+            host.motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false)
+        }
+        XCTAssertFalse(host.motion.needsWukongVSyncTick)
+
+        let gazeWokeVSync = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = host.motion.needsWukongVSyncTick
+        } onChange: {
+            gazeWokeVSync.withLock { $0 = true }
+        }
+        let gaze = WukongSphericalGaze.project(from: CGPoint(x: 100, y: 16), to: CGPoint(x: 260, y: 120), gain: 1.0)
+        host.motion.setWukongGazeTarget(gaze, reduceMotion: false)
+        XCTAssertTrue(gazeWokeVSync.withLock { $0 }, "Pointer gaze after VSync hibernation must re-wake WukongVSyncDriver")
+        XCTAssertTrue(host.motion.needsWukongVSyncTick)
+
+        // 5. Expanded 3-poke combo yields 3 distinct expressions: 1st `.joy` -> 2nd `.wink` -> 3rd `.backflip` -> `.fiery`.
+        host.selectCompartment(.hub)
+        host.motion.cancelWukongBackflip()
+        XCTAssertEqual(host.currentWukongVisorExpression, .calm)
+
+        host.handleWukongPoke()
+        XCTAssertEqual(host.currentWukongVisorExpression, .joy)
+
+        host.handleWukongPoke()
+        XCTAssertEqual(host.currentWukongVisorExpression, .wink)
+
+        host.handleWukongPoke()
+        XCTAssertEqual(host.currentWukongVisorExpression, .backflip)
+
+        for _ in 0..<45 {
+            host.motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false)
+        }
+        XCTAssertFalse(host.motion.isWukongBackflipping)
+        XCTAssertEqual(host.currentWukongVisorExpression, .fiery)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testGoldenZenModeAndDormantOverridesDriveFullWukongExpressionsWhileClassicStaysSilent() {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.reduceMotion = false
+
+        var goldenZenPrefs = IslandPreferences.defaults
+        goldenZenPrefs.companionMode = .goldenZen
+        goldenZenPrefs.companionLiveliness = .lively
+        host.applyIslandPreferences(goldenZenPrefs)
+
+        XCTAssertTrue(host.isWukongVisorEnabled, ".goldenZen renders Wukong visor so expressions & pokes must stay active")
+        XCTAssertFalse(host.showsResidentWukong, ".goldenZen hides Wukong in wingless dormant")
+        XCTAssertEqual(host.currentWukongVisorExpression, .doze)
+
+        // Dormant copy/collect reaction (`savorSmile`) must display even in `.dormant` (`.goldenZen` & `.wukong`).
+        host.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.6)
+        XCTAssertEqual(host.currentWukongVisorExpression, .savor)
+
+        // Opening Golden Weft while `.dormant` enables Wukong poke & hover greeting in `.goldenZen`.
+        host.setWeftVisible(true)
+        host.motion.wukongOverrideTemperament = nil
+        XCTAssertEqual(host.currentWukongVisorExpression, .curious)
+
+        host.handleWukongHoverGreeting()
+        XCTAssertEqual(host.currentWukongVisorExpression, .wink)
+
+        host.handleWukongPoke()
+        XCTAssertEqual(host.currentWukongVisorExpression, .joy)
+        host.handleWukongPoke()
+        XCTAssertEqual(host.currentWukongVisorExpression, .wink)
+        host.handleWukongPoke()
+        XCTAssertEqual(host.currentWukongVisorExpression, .backflip)
+        for _ in 0..<45 {
+            host.motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false)
+        }
+        XCTAssertEqual(host.currentWukongVisorExpression, .fiery)
+
+        host.setWeftVisible(false)
+        XCTAssertEqual(host.currentWukongVisorExpression, .doze)
+
+        // Switching to `.classic` keeps Wukong serene (no pokes/overrides) while preserving the open-collar slot.
+        var classicPrefs = IslandPreferences.defaults
+        classicPrefs.companionMode = .classic
+        host.applyIslandPreferences(classicPrefs)
+        XCTAssertFalse(host.isWukongVisorEnabled)
+        XCTAssertFalse(host.showsResidentWukong)
+        host.selectCompartment(.hub)
+        host.handleWukongPoke()
+        XCTAssertNil(host.motion.wukongOverrideTemperament)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testBelowIslandGallerySingleSizeTrueScaleShowcaseSteppingAndDirectDrop() {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+
+        // 1. Drawer height accommodates Row 1 + full 2-row 1:1 widget showcase (`210pt` stage) + footer.
+        XCTAssertGreaterThanOrEqual(IslandExpandedContentMetrics.widgetDrawerHeight, 300)
+
+        // 2. Active gallery plugin flattens its widgets into one-size-per-card showcase items and steps circularly.
+        let items = host.activeGalleryShowcaseItems
+        XCTAssertGreaterThan(items.count, 1)
+        let firstItem = items[0]
+        XCTAssertEqual(host.activeGalleryShowcaseItem, firstItem)
+
+        host.stepGalleryShowcase(delta: 1)
+        XCTAssertEqual(host.activeGalleryShowcaseIndex, 1)
+        XCTAssertEqual(host.activeGalleryShowcaseItem, items[1])
+
+        host.stepGalleryShowcase(delta: -2)
+        XCTAssertEqual(host.activeGalleryShowcaseIndex, items.count - 1)
+
+        // 3. Selecting a specific `(widgetID, size)` jumps directly to that single-size showcase card.
+        if let multiSizeItem = items.first(where: { $0.widget.supportedSizes.count > 1 }),
+           let alternateSize = multiSizeItem.widget.supportedSizes.first(where: { $0 != multiSizeItem.size }) {
+            host.selectGalleryShowcase(widgetID: multiSizeItem.widget.id, size: alternateSize)
+            XCTAssertEqual(host.activeGalleryShowcaseItem?.widget.id, multiSizeItem.widget.id)
+            XCTAssertEqual(host.activeGalleryShowcaseItem?.size, alternateSize)
+        }
+
+        // 4. Direct drop from gallery onto a target slot mounts/repositions at that slot, and exiting edit clears drag state.
+        //    Free 2 cells first because the default Obsidian Gold deck occupies all 8/8 cells.
+        host.setBentoEditing(true)
+        if let tallSlot = host.effectiveBentoSlots.first(where: { $0.size == .tall1x2 }) {
+            host.removeBentoSlotOrActiveWidget(slotID: tallSlot.id)
+        }
+        let targetSlotID = host.effectiveBentoSlots.first?.id
+        host.dropGalleryWidget(
+            IslandSystemWidgetID.trayMini.rawValue,
+            size: .wide2x1,
+            targetSlotID: targetSlotID,
+            insertAfter: false,
+            mergeIntoTargetSlot: false
+        )
+        XCTAssertEqual(host.effectiveBentoSlots.first?.activeWidgetID, IslandSystemWidgetID.trayMini.rawValue)
+        XCTAssertEqual(host.effectiveBentoSlots.first?.size, .wide2x1)
+
+        host.motion.galleryDrag = IslandGalleryDragSession(
+            widgetID: IslandSystemWidgetID.trayMini.rawValue,
+            size: .small1x1,
+            cardSize: CGSize(width: 149, height: 100),
+            pointerInCanvas: CGPoint(x: 200, y: 120),
+            grabOffset: .zero,
+            isOverIslandDropZone: true,
+            hoveredTargetSlotID: targetSlotID,
+            hoveredDropIntent: .reorderBefore,
+            velocityTilt: 2.0
+        )
+        host.setBentoEditing(false)
+        XCTAssertNil(host.motion.galleryDrag)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testAudioPlaybackAcceleratesIslandGoldRimAndRecoversOnStopOrMist() async {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.reduceMotion = false
+        var prefs = IslandPreferences.defaults
+        prefs.companionMode = .wukong
+        prefs.showsDormantLiveWings = true
+        prefs.rimStyle = .pulseOnEvent
+        host.applyIslandPreferences(prefs)
+
+        // 1. Silent baseline: calm sweep duration, no expanded media rim beam.
+        XCTAssertFalse(host.isMediaPlaybackActive)
+        XCTAssertEqual(host.goldRimAmbientCycleDuration, DormantGoldRimPalette.ambientDefaultDuration, accuracy: 0.001)
+        XCTAssertEqual(host.borderBeamCycleDuration, IslandJadeBorderBeamLayerView.defaultCycleDuration, accuracy: 0.001)
+        XCTAssertFalse(host.showsMediaGoldRimBeam)
+
+        // 2. Active playback detected even when a higher-priority Calendar wing wins dormant display.
+        let snapshots: [IslandWidgetLiveWingSnapshot] = [
+            IslandWidgetLiveWingSnapshot(
+                widgetID: "builtin.calendar.nextMeeting",
+                iconName: "calendar",
+                leftLabel: "Standup",
+                rightLabel: "2m",
+                badgeCount: nil,
+                priority: 24
+            ),
+            IslandWidgetLiveWingSnapshot(
+                widgetID: "builtin.media.nowplaying",
+                iconName: "music",
+                leftLabel: "Qingyin",
+                rightLabel: "♪",
+                badgeCount: nil,
+                priority: 18
+            )
+        ]
+        host.onFetchIslandLiveWingSnapshots = { snapshots }
+        await host.refreshIslandLiveWingsNow()
+
+        XCTAssertTrue(host.isMediaPlaybackActive)
+        XCTAssertEqual(host.goldRimAmbientCycleDuration, DormantGoldRimPalette.ambientMediaPlaybackDuration, accuracy: 0.001)
+        XCTAssertLessThan(host.goldRimAmbientCycleDuration, DormantGoldRimPalette.ambientDefaultDuration)
+        XCTAssertEqual(host.borderBeamCycleDuration, IslandJadeBorderBeamLayerView.mediaPlaybackCycleDuration, accuracy: 0.001)
+        XCTAssertLessThan(host.borderBeamCycleDuration, IslandJadeBorderBeamLayerView.defaultCycleDuration)
+
+        // Soundwave string phase advances while active and resets cleanly to 0 when stopped.
+        host.motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: true)
+        XCTAssertGreaterThan(host.motion.wukongAudioPhase, 0)
+        host.motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false)
+        XCTAssertEqual(host.motion.wukongAudioPhase, 0, accuracy: 0.0001)
+
+        // 3. Expanding the Island enables the accelerated golden rim perimeter flow unless goldRimStyle == .hidden.
+        host.selectCompartment(.hub)
+        if !ProcessInfo.processInfo.isLowPowerModeEnabled {
+            XCTAssertTrue(host.showsMediaGoldRimBeam)
+        }
+        prefs.rimStyle = .hidden
+        host.applyIslandPreferences(prefs)
+        XCTAssertFalse(host.showsMediaGoldRimBeam)
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        // 4. Mist Shield immediately suppresses media playback state and restores calm rim cadence.
+        prefs.rimStyle = .ambientFlow
+        host.applyIslandPreferences(prefs)
+        host.setMistEnabled(true)
+        XCTAssertFalse(host.isMediaPlaybackActive)
+        XCTAssertFalse(host.showsMediaGoldRimBeam)
+        XCTAssertEqual(host.goldRimAmbientCycleDuration, DormantGoldRimPalette.ambientDefaultDuration, accuracy: 0.001)
+
+        // 5. Disabling Mist Shield + stopping playback stays cleanly idle.
+        host.onFetchIslandLiveWingSnapshots = { [] }
+        host.setMistEnabled(false)
+        await host.refreshIslandLiveWingsNow()
+        XCTAssertFalse(host.isMediaPlaybackActive)
+        XCTAssertFalse(host.showsMediaGoldRimBeam)
+        XCTAssertEqual(host.goldRimAmbientCycleDuration, DormantGoldRimPalette.ambientDefaultDuration, accuracy: 0.001)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testSystemBentoWidgetsLayoutMetricsAndMultiSizeInsetRendering() {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.recentClipboardItems = [
+            IslandShelfItem(id: "c1", kind: .text, title: "Release Notes", subtitle: "Text", previewText: "Obsidian Gold inset"),
+            IslandShelfItem(id: "c2", kind: .link, title: "https://example.com", subtitle: "URL"),
+            IslandShelfItem(id: "c3", kind: .image, title: "shot.png", subtitle: "PNG"),
+            IslandShelfItem(id: "c4", kind: .file, title: "spec.pdf", subtitle: "PDF"),
+            IslandShelfItem(id: "c5", kind: .text, title: "swift test", subtitle: "Text")
+        ]
+        host.recentShelfItems = [
+            IslandShelfItem(id: "s1", kind: .image, title: "mockup.png", subtitle: "PNG"),
+            IslandShelfItem(id: "s2", kind: .file, title: "brief.pdf", subtitle: "PDF"),
+            IslandShelfItem(id: "s3", kind: .text, title: "notes.md", subtitle: "MD"),
+            IslandShelfItem(id: "s4", kind: .link, title: "https://docs.local", subtitle: "URL")
+        ]
+        host.clipboardTotalCount = 12
+        host.deskTotalCount = 4
+
+        // Capture cluster now exposes all 4 footprints, while Wukong remains compact 1x1 / 2x1.
+        XCTAssertEqual(
+            IslandSystemWidgetID.captureCluster.descriptor.supportedSizes,
+            [.small1x1, .wide2x1, .tall1x2, .canvas2x2]
+        )
+        XCTAssertEqual(
+            IslandSystemWidgetID.clipboardVault.descriptor.supportedSizes,
+            [.small1x1, .wide2x1, .tall1x2, .canvas2x2]
+        )
+        XCTAssertEqual(
+            IslandSystemWidgetID.trayMini.descriptor.supportedSizes,
+            [.small1x1, .wide2x1, .tall1x2, .canvas2x2]
+        )
+        XCTAssertEqual(
+            IslandSystemWidgetID.wukongStage.descriptor.supportedSizes,
+            [.small1x1, .wide2x1]
+        )
+
+        // Layout metrics stay deterministic across all 4 footprints.
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.clipboardItemLimit(for: .small1x1), 1)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.clipboardItemLimit(for: .wide2x1), 2)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.clipboardItemLimit(for: .tall1x2), 5)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.clipboardItemLimit(for: .canvas2x2), 4)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.trayItemLimit(for: .small1x1), 1)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.trayItemLimit(for: .wide2x1), 2)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.trayItemLimit(for: .tall1x2), 4)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.trayItemLimit(for: .canvas2x2), 4)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.capturePadColumns(for: .tall1x2), 1)
+        XCTAssertEqual(IslandSystemWidgetLayoutMetrics.capturePadColumns(for: .canvas2x2), 2)
+        let fanBox = IslandSystemWidgetLayoutMetrics.fanBoundingSize(cardWidth: 40, cardHeight: 20)
+        XCTAssertGreaterThan(fanBox.width, 40)
+        XCTAssertLessThanOrEqual(fanBox.width, 64, "Tray fan bounding box must stay strictly inside its 70pt wide split pillar")
+        XCTAssertGreaterThan(fanBox.height, 20)
+
+        // Render every system widget in every supported size (live + preview + Mist Shield)
+        // and verify intrinsic fittingSize never overflows the Bento tile bounds.
+        let optics = IslandAccentOptics.resolve(for: .obsidianGold)
+        for systemWidget in IslandSystemWidgetID.allCases {
+            for size in systemWidget.descriptor.supportedSizes {
+                for mode in [IslandWidgetRenderMode.live, .preview] {
+                    let frameSize = CGSize(
+                        width: CGFloat(size.columnSpan) * CGFloat(IslandBentoGridSolver.unitCellWidth)
+                            + CGFloat(max(0, size.columnSpan - 1)) * CGFloat(IslandBentoGridSolver.columnSpacing),
+                        height: CGFloat(size.rowSpan) * CGFloat(IslandBentoGridSolver.unitCellHeight)
+                            + CGFloat(max(0, size.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
+                    )
+                    let innerSize = CGSize(width: frameSize.width - 24, height: frameSize.height - 20)
+                    let unconstrainedInnerView = IslandWidgetContentBody(
+                        host: host,
+                        widgetID: systemWidget.rawValue,
+                        size: size,
+                        mode: mode,
+                        optics: optics,
+                        reduceMotion: true
+                    )
+                    .frame(width: innerSize.width, alignment: .topLeading)
+                    .environment(\.jadeSurfacePalette, .obsidianGold)
+
+                    let innerHosting = NSHostingView(rootView: unconstrainedInnerView)
+                    innerHosting.sizingOptions = [.intrinsicContentSize]
+                    innerHosting.frame = CGRect(origin: .zero, size: innerSize)
+                    innerHosting.layoutSubtreeIfNeeded()
+                    XCTAssertLessThanOrEqual(
+                        innerHosting.fittingSize.width,
+                        innerSize.width + 0.5,
+                        "\(systemWidget.rawValue) (\(size.rawValue), \(mode)) minimum width must not overflow inner card width"
+                    )
+                    XCTAssertLessThanOrEqual(
+                        innerHosting.fittingSize.height,
+                        innerSize.height + 0.5,
+                        "\(systemWidget.rawValue) (\(size.rawValue), \(mode)) minimum height must not overflow inner card height"
+                    )
+
+                    let cardView = IslandWidgetContentBody(
+                        host: host,
+                        widgetID: systemWidget.rawValue,
+                        size: size,
+                        mode: mode,
+                        optics: optics,
+                        reduceMotion: true
+                    )
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(width: frameSize.width, height: frameSize.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
+                    .environment(\.jadeSurfacePalette, .obsidianGold)
+
+                    let hosting = NSHostingView(rootView: cardView)
+                    hosting.frame = CGRect(origin: .zero, size: frameSize)
+                    hosting.layoutSubtreeIfNeeded()
+                    XCTAssertEqual(hosting.bounds.width, frameSize.width, accuracy: 0.5)
+                    XCTAssertEqual(hosting.bounds.height, frameSize.height, accuracy: 0.5)
+                }
+            }
+        }
+
+        // Verify QuickNote (`JadeObsidianNoteDeckView`) fits cleanly inside every Bento footprint with dense items.
+        let denseNotes: [JadeNoteDeckItem] = (1...6).map { idx in
+            JadeNoteDeckItem(
+                id: "note.\(idx)",
+                text: "Release milestone checklist item \(idx)",
+                tags: ["v1"],
+                isDone: idx == 6,
+                isPinned: idx == 1,
+                relativeTime: "2m"
+            )
+        }
+        let noteSizePairs: [(IslandWidgetSize, JadeNoteDeckLayout)] = [
+            (.small1x1, .compact1x1),
+            (.wide2x1, .wide2x1),
+            (.tall1x2, .tall1x2),
+            (.canvas2x2, .canvas2x2)
+        ]
+        for (size, deckLayout) in noteSizePairs {
+            let frameSize = CGSize(
+                width: CGFloat(size.columnSpan) * CGFloat(IslandBentoGridSolver.unitCellWidth)
+                    + CGFloat(max(0, size.columnSpan - 1)) * CGFloat(IslandBentoGridSolver.columnSpacing),
+                height: CGFloat(size.rowSpan) * CGFloat(IslandBentoGridSolver.unitCellHeight)
+                    + CGFloat(max(0, size.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
+            )
+            let innerSize = CGSize(width: frameSize.width - 24, height: frameSize.height - 20)
+            let noteModel = JadeNoteDeckModel(
+                layout: deckLayout,
+                status: .active,
+                title: "Quick Note",
+                draft: "",
+                placeholder: "quicknote.placeholder",
+                items: denseNotes,
+                totalCount: denseNotes.count,
+                activeCount: 5,
+                doneCount: 1,
+                isPreviewMode: false
+            )
+            let noteView = JadeObsidianNoteDeckView(
+                pluginID: "builtin.quicknote",
+                surfaceID: "builtin.quicknote.focus",
+                model: noteModel,
+                resolveText: { $0 },
+                onAction: { _ in }
+            )
+            .frame(width: innerSize.width, alignment: .topLeading)
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+
+            let noteHosting = NSHostingView(rootView: noteView)
+            noteHosting.sizingOptions = [.intrinsicContentSize]
+            noteHosting.frame = CGRect(origin: .zero, size: innerSize)
+            noteHosting.layoutSubtreeIfNeeded()
+            XCTAssertLessThanOrEqual(
+                noteHosting.fittingSize.width,
+                innerSize.width + 0.5,
+                "QuickNote (\(size.rawValue)) minimum width must not overflow inner card width"
+            )
+            XCTAssertLessThanOrEqual(
+                noteHosting.fittingSize.height,
+                innerSize.height + 0.5,
+                "QuickNote (\(size.rawValue)) minimum height must not overflow inner card height"
+            )
+        }
+
+        host.setMistEnabled(true)
+        let mistHosting = NSHostingView(
+            rootView: IslandWidgetContentBody(
+                host: host,
+                widgetID: IslandSystemWidgetID.clipboardVault.rawValue,
+                size: .canvas2x2,
+                mode: .live,
+                optics: optics,
+                reduceMotion: true
+            )
+            .frame(width: 306, height: 210)
+            .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+        )
+        mistHosting.frame = CGRect(x: 0, y: 0, width: 306, height: 210)
+        mistHosting.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(mistHosting.fittingSize.width, 0)
+
+        // Resetting Bento layout restores the 4-slot default layout (2×2 Media, 1×2 Calendar, 1×1 Wukong, 1×1 QuickNote).
+        host.mountBentoWidget(IslandSystemWidgetID.clipboardVault.rawValue, size: .wide2x1)
+        host.resetBentoToDefaultBlackGold()
+        let resetSlots = host.effectiveBentoSlots
+        XCTAssertEqual(resetSlots.count, 4)
+        XCTAssertEqual(resetSlots.map(\.activeWidgetID), [
+            "builtin.media.nowPlaying",
+            "builtin.calendar.agenda",
+            IslandSystemWidgetID.wukongStage.rawValue,
+            "builtin.quicknote.scratchpad"
+        ])
+        XCTAssertEqual(resetSlots.map(\.size), [.canvas2x2, .tall1x2, .small1x1, .small1x1])
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testExternalDropdownOrMouseDownSuppressesDormantHoverWakeAndGoldenWeft() {
+        _ = NSApplication.shared
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 }, onOpenHub: {}, onOpenSettings: {}, dragPasteboard: isolatedDragBoard
+        )
+        host.islandPreferences.hoverAction = .revealWeft
+        host.install(liveMonitoring: false)
+
+        var weftRevealRequests = 0
+        host.onWeftRevealRequested = { _, _ in
+            weftRevealRequests += 1
+        }
+
+        // 1. Active overlay or held mouse button must suppress `.hoverWakeExpired`.
+        let insideHoverPoint = CGPoint(
+            x: host.layout.islandScreenRect.midX,
+            y: host.layout.islandScreenRect.midY
+        )
+        let outsideHoverPoint = CGPoint(
+            x: host.layout.islandScreenRect.midX,
+            y: host.layout.islandScreenRect.minY - 240
+        )
+        XCTAssertTrue(
+            host.shouldSuppressHoverWakeForActiveInteraction(
+                hasActiveOverlay: true,
+                pressedMouseButtons: 0,
+                pointerLocation: insideHoverPoint
+            )
+        )
+        XCTAssertTrue(
+            host.shouldSuppressHoverWakeForActiveInteraction(
+                hasActiveOverlay: false,
+                pressedMouseButtons: 1,
+                pointerLocation: insideHoverPoint
+            )
+        )
+        XCTAssertTrue(
+            host.shouldSuppressHoverWakeForActiveInteraction(
+                hasActiveOverlay: false,
+                pressedMouseButtons: 0,
+                pointerLocation: outsideHoverPoint
+            )
+        )
+        XCTAssertFalse(
+            host.shouldSuppressHoverWakeForActiveInteraction(
+                hasActiveOverlay: false,
+                pressedMouseButtons: 0,
+                pointerLocation: insideHoverPoint
+            )
+        )
+
+        // 2. Cancelling pending hover wake for an external overlay window clears dormant pointerInside
+        //    and prevents a subsequent hover wake from opening Golden Weft.
+        host.dispatch(.pointerEntered)
+        XCTAssertTrue(host.context.pointerInside)
+        XCTAssertNotNil(host.hoverWakeTimer)
+
+        let externalWindow = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 200, height: 120),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: true
+        )
+        externalWindow.isReleasedWhenClosed = false
+
+        host.cancelPendingHoverWake(forExternalOverlayHost: externalWindow)
+        XCTAssertFalse(host.context.pointerInside)
+        XCTAssertNil(host.hoverWakeTimer)
+        XCTAssertEqual(host.context.state, .dormant)
+        XCTAssertEqual(weftRevealRequests, 0)
+
+        // 3. Passing nil (e.g. menu bar status item click) also cancels armed hover wake cleanly.
+        host.dispatch(.pointerEntered)
+        XCTAssertTrue(host.context.pointerInside)
+        host.cancelPendingHoverWake()
+        XCTAssertFalse(host.context.pointerInside)
+        XCTAssertNil(host.hoverWakeTimer)
+
+        // 4. Passing Island's own panel preserves hover wake so Island-internal popovers stay alive.
+        host.dispatch(.pointerEntered)
+        XCTAssertTrue(host.context.pointerInside)
+        host.cancelPendingHoverWake(forExternalOverlayHost: host.panel)
+        XCTAssertTrue(host.context.pointerInside)
+
+        // 5. WeaveWeftHost recognizes only its own panel when checking overlay hosts.
+        let weftHost = WeaveWeftHost()
+        XCTAssertFalse(weftHost.isHostingWindow(externalWindow))
+        weftHost.shutDown()
+
+        externalWindow.orderOut(nil)
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testSearchBarShowsOnlyInBuiltInCompartmentsAndCompactsPluginChrome() throws {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        defer {
+            host.shutDown()
+            isolatedDragBoard.releaseGlobally()
+        }
+
+        let pluginWidgetID = "test.plugin.compartment.searchVisibility"
+        host.updateRegisteredIslandWidgets([
+            IslandWidgetDescriptor(
+                id: pluginWidgetID,
+                pluginID: "test.plugin.compartment",
+                displayNameKey: "test.plugin.title",
+                iconName: "calendar",
+                placement: .dedicatedCompartment,
+                preferredCompartmentWidth: 520,
+                preferredCompartmentHeight: 240
+            )
+        ])
+        var prefs = IslandPreferences.defaults
+        prefs.widgetPlacements = [
+            IslandWidgetPlacementConfig(
+                widgetID: pluginWidgetID,
+                pluginID: "test.plugin.compartment",
+                enabled: true,
+                size: .wide2x1,
+                showInHub: false,
+                showAsCompartment: true
+            )
+        ]
+        host.applyIslandPreferences(prefs)
+
+        // 1. All three built-in compartments show the search bar and accept search focus.
+        for compartment in IslandCompartment.allCases {
+            host.selectCompartment(compartment)
+            XCTAssertEqual(host.context.state, .expanded)
+            XCTAssertNil(host.context.activePluginCompartmentID)
+            XCTAssertTrue(host.showsSearchField, "Expected search bar in built-in compartment \(compartment)")
+            let tokenBefore = host.focusToken
+            XCTAssertTrue(host.focusSearch())
+            XCTAssertGreaterThan(host.focusToken, tokenBefore)
+        }
+
+        // 2. Standalone plugin compartment hides the search bar, ignores focusSearch(), and drops search chrome height.
+        host.selectPluginCompartment(pluginWidgetID)
+        XCTAssertEqual(host.context.state, .expanded)
+        XCTAssertEqual(host.context.activePluginCompartmentID, pluginWidgetID)
+        XCTAssertFalse(host.showsSearchField, "Plugin compartment must hide the Island search bar")
+
+        let tokenInPlugin = host.focusToken
+        XCTAssertFalse(host.focusSearch())
+        XCTAssertEqual(host.focusToken, tokenInPlugin)
+
+        let pluginMetrics = host.expandedContentMetrics(for: host.context)
+        XCTAssertEqual(pluginMetrics, .plugin(preferredWidth: 520, preferredHeight: 240))
+        XCTAssertEqual(
+            pluginMetrics.belowNeckHeight,
+            IslandExpandedContentMetrics.chromeHeight(for: .notchFused, includesSearchField: false) + 240,
+            accuracy: 0.01
+        )
+        XCTAssertEqual(
+            IslandExpandedContentMetrics.chromeHeight(for: .notchFused, includesSearchField: true)
+                - IslandExpandedContentMetrics.chromeHeight(for: .notchFused, includesSearchField: false),
+            IslandExpandedContentMetrics.searchSpacingBefore + 35 + IslandExpandedContentMetrics.searchSpacingAfter,
+            accuracy: 0.01
+        )
+
+        // Detached capsule mode still reserves the 36 pt detached header instead of the 10 pt notch divider.
+        let nonNotchScreen = IslandScreenTop(
+            displayID: 99,
+            screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1920, height: 1055),
+            safeAreaTop: 0,
+            auxLeft: nil,
+            auxRight: nil,
+            backingScale: 2.0
+        )
+        let detachedPluginLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .expanded, on: nonNotchScreen, expandedContent: pluginMetrics)
+        )
+        XCTAssertEqual(
+            detachedPluginLayout.islandRect.height,
+            IslandExpandedContentMetrics.chromeHeight(for: .detachedCapsule, includesSearchField: false) + 240,
+            accuracy: 0.5
+        )
+
+        // 3. Returning to any built-in compartment restores the search bar cleanly.
+        host.selectCompartment(.activity)
+        XCTAssertTrue(host.showsSearchField)
     }
 }
