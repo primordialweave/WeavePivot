@@ -38,7 +38,9 @@ let package = Package(
         .library(name: "WeaveDeskPlugin", targets: ["WeaveDeskPlugin"]),
         .library(name: "WeaveFlowPlugin", targets: ["WeaveFlowPlugin"]),
         .library(name: "WeaveMediaControlPlugin", targets: ["WeaveMediaControlPlugin"]),
+        .library(name: "WeaveMenuBarPlugin", targets: ["WeaveMenuBarPlugin"]),
         .library(name: "WeaveQuickNotePlugin", targets: ["WeaveQuickNotePlugin"]),
+        .library(name: "WeaveZhiweiPlugin", targets: ["WeaveZhiweiPlugin"]),
     ],
     targets: [
         // MARK: - Core Layers
@@ -183,6 +185,20 @@ let package = Package(
             path: "WeavePivot/Plugins/MediaControlPlugin"
         ),
         .target(
+            name: "WeaveMenuBarAssessmentBridge",
+            path: "WeavePivot/Helpers/WeaveMenuBarAssessmentBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "WeaveMenuBarPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveMenuBarAssessmentBridge",
+            ],
+            path: "WeavePivot/Plugins/MenuBarPlugin"
+        ),
+        .target(
             name: "WeaveQuickNotePlugin",
             dependencies: [
                 "WeavePluginKit",
@@ -192,6 +208,26 @@ let package = Package(
                 "WeaveMediaUI",
             ],
             path: "WeavePivot/Plugins/QuickNotePlugin"
+        ),
+        .target(
+            name: "WeaveDisplayBrightnessBridge",
+            path: "WeavePivot/Helpers/WeaveDisplayBrightnessBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "WeaveBluetoothHeadsetBridge",
+            path: "WeavePivot/Helpers/WeaveBluetoothHeadsetBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "WeaveZhiweiPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveDisplayBrightnessBridge",
+                "WeaveBluetoothHeadsetBridge",
+            ],
+            path: "WeavePivot/Plugins/ZhiweiPlugin"
         ),
 
         // MARK: - Headless SwiftPM Core Tests (`swift test`)
