@@ -5,7 +5,7 @@ import WeaveServices
 import WeaveFlowEngine
 import WeaveMediaUI
 
-/// Decoupled host hooks for `QuickNotePlugin` so it stays pure Foundation with zero UI/sibling coupling (`BKD-01`, `BKD-03`).
+/// Decoupled host hooks for `QuickNotePlugin` (`玉笺`) so it stays pure Foundation with zero UI/sibling coupling (`BKD-01`, `BKD-03`).
 public struct QuickNotePluginHostActions: Sendable {
     public var isMistEnabled: @Sendable () -> Bool
     public var localize: @Sendable (String) -> String
@@ -22,31 +22,102 @@ public struct QuickNotePluginHostActions: Sendable {
     }
 }
 
-/// One local scratchpad / checklist note managed by `QuickNotePlugin` (`ADR-025` Step 2).
+/// One local scratchpad / checklist note managed by `QuickNotePlugin` (`玉笺`, `ADR-025` Step 2).
 public struct QuickNoteItem: Codable, Sendable, Equatable, Identifiable {
     public let id: UUID
     public var text: String
     public var isDone: Bool
+    public var isPinned: Bool
     public let createdAt: Date
     public var updatedAt: Date
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case text
+        case isDone
+        case isPinned
+        case createdAt
+        case updatedAt
+    }
 
     public init(
         id: UUID = UUID(),
         text: String,
         isDone: Bool = false,
+        isPinned: Bool = false,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
     ) {
         self.id = id
         self.text = text
         self.isDone = isDone
+        self.isPinned = isPinned
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        text = try container.decode(String.self, forKey: .text)
+        isDone = try container.decodeIfPresent(Bool.self, forKey: .isDone) ?? false
+        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        updatedAt = try container.decodeIfPresent(Date.self, forKey: .updatedAt) ?? createdAt
+    }
+}
+
+/// Pure inline `#tag` extractor inspired by Notch Notes / Apple Notes — zero regex backtracking.
+enum QuickNoteTagParser {
+    static let maxTagsPerNote = 2
+
+    static func parse(_ rawText: String) -> (body: String, tags: [String]) {
+        let tokens = rawText.split(whereSeparator: \.isWhitespace)
+        var tags: [String] = []
+        var seenLower: Set<String> = []
+        var keptTokens: [Substring] = []
+
+        for token in tokens {
+            if token.first == "#", token.count >= 2 {
+                let candidate = String(token.dropFirst())
+                    .trimmingCharacters(in: CharacterSet.punctuationCharacters.subtracting(CharacterSet(charactersIn: "_-")))
+                let lowered = candidate.lowercased()
+                if !candidate.isEmpty, candidate.count <= 18, !seenLower.contains(lowered), tags.count < maxTagsPerNote {
+                    seenLower.insert(lowered)
+                    tags.append(candidate)
+                    continue
+                }
+            }
+            keptTokens.append(token)
+        }
+
+        let cleanedBody = keptTokens.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleanedBody.isEmpty {
+            return (rawText.trimmingCharacters(in: .whitespacesAndNewlines), tags)
+        }
+        return (cleanedBody, tags)
+    }
+
+    static func relativeTimestamp(for date: Date, now: Date = Date()) -> String {
+        let elapsed = max(0, Int(now.timeIntervalSince(date)))
+        if elapsed < 60 {
+            return "quicknote.time.justNow"
+        }
+        let minutes = elapsed / 60
+        if minutes < 60 {
+            return "\(minutes)m"
+        }
+        let hours = minutes / 60
+        if hours < 24 {
+            return "\(hours)h"
+        }
+        let days = hours / 24
+        return "\(days)d"
     }
 }
 
 private struct QuickNoteDocument: Codable, Sendable {
-    var schemaVersion: Int = 1
+    var schemaVersion: Int = 2
     var items: [QuickNoteItem]
 }
 
@@ -91,14 +162,14 @@ private actor QuickNoteStoreActor {
     }
 
     @discardableResult
-    func addItem(_ rawText: String) async -> QuickNoteItem? {
+    func addItem(_ rawText: String, pinned: Bool = false) async -> QuickNoteItem? {
         let trimmed = rawText
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let bounded = String(trimmed.prefix(Self.maxTextLength))
-        let item = QuickNoteItem(text: bounded)
+        let item = QuickNoteItem(text: bounded, isPinned: pinned)
         items.insert(item, at: 0)
         if items.count > Self.maxItems {
             items = Array(items.prefix(Self.maxItems))
@@ -112,7 +183,32 @@ private actor QuickNoteStoreActor {
     func toggleItem(id: UUID) async -> Bool {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
         items[index].isDone.toggle()
+        if items[index].isDone {
+            items[index].isPinned = false
+        }
         items[index].updatedAt = Date()
+        revision &+= 1
+        await persist()
+        return true
+    }
+
+    @discardableResult
+    func togglePin(id: UUID) async -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
+        items[index].isPinned.toggle()
+        if items[index].isPinned {
+            items[index].isDone = false
+        }
+        items[index].updatedAt = Date()
+        revision &+= 1
+        await persist()
+        return true
+    }
+
+    @discardableResult
+    func deleteItem(id: UUID) async -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
+        items.remove(at: index)
         revision &+= 1
         await persist()
         return true
@@ -131,14 +227,24 @@ private actor QuickNoteStoreActor {
     }
 
     func exportTextForCopyOrDesk() -> (body: String, alias: String)? {
-        let active = items.filter { !$0.isDone }
-        let target = active.isEmpty ? items : active
+        let active = orderedItems(from: items, includeCompleted: false)
+        let target = active.isEmpty ? orderedItems(from: items, includeCompleted: true) : active
         guard !target.isEmpty else { return nil }
         let body = target.map { item in
-            item.isDone ? "[x] \(item.text)" : "- \(item.text)"
+            if item.isDone {
+                return "[x] \(item.text)"
+            }
+            return item.isPinned ? "* \(item.text)" : "- \(item.text)"
         }.joined(separator: "\n")
         let firstTitle = String(target[0].text.prefix(36))
         return (body, firstTitle)
+    }
+
+    func orderedItems(from source: [QuickNoteItem], includeCompleted: Bool) -> [QuickNoteItem] {
+        let pinnedActive = source.filter { !$0.isDone && $0.isPinned }
+        let regularActive = source.filter { !$0.isDone && !$0.isPinned }
+        let completed = includeCompleted ? source.filter(\.isDone) : []
+        return pinnedActive + regularActive + completed
     }
 
     private func persist() async {
@@ -152,7 +258,7 @@ private actor QuickNoteStoreActor {
     }
 }
 
-/// 100% local offline Quick Note & mini-checklist built-in plugin for Weave Island 3.0 (`ADR-025` Step 2).
+/// 100% local offline Quick Note & mini-checklist built-in plugin (`玉笺` / Yujian) for Weave Island (`ADR-025` Step 2).
 /// Zero TCC permissions, zero network, symlink-safe isolated storage (`PluginDataStore`), Mist Shield aware.
 public final class QuickNotePlugin: @unchecked Sendable,
     WeavePlugin,
@@ -177,7 +283,7 @@ public final class QuickNotePlugin: @unchecked Sendable,
             placement: .both,
             supportsDormantLiveWing: false,
             preferredCompartmentWidth: 468,
-            preferredCompartmentHeight: 214,
+            preferredCompartmentHeight: 224,
             order: 10
         )
     ]
@@ -222,7 +328,7 @@ public final class QuickNotePlugin: @unchecked Sendable,
             author: "Primordial Weave",
             category: .productivity,
             license: "Proprietary",
-            version: "1.0.0",
+            version: "2.0.0",
             minKernelVersion: "0.1.0",
             minMacOSVersion: "26.0.0",
             tier: .builtInCore,
@@ -273,140 +379,99 @@ public final class QuickNotePlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderIslandWidget(
+            widgetID: widgetID,
+            size: size,
+            mode: .live,
+            isCompartment: isCompartment,
+            fieldValues: fieldValues
+        )
+    }
+
+    public func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         let state = await store.snapshotState()
-        let activeCount = state.items.filter { !$0.isDone }.count
-        let doneCount = state.items.count - activeCount
+        let deckLayout = resolveDeckLayout(size: size, isCompartment: isCompartment)
+        let isPreviewSample = (mode == .preview && state.items.isEmpty)
+        let effectiveItems: [QuickNoteItem] = isPreviewSample ? makePreviewSampleItems() : state.items
+
+        let activeCount = effectiveItems.filter { !$0.isDone }.count
+        let doneCount = effectiveItems.count - activeCount
+        let pinnedCount = effectiveItems.filter { !$0.isDone && $0.isPinned }.count
         let subtitle = activeCount > 0 ? "\(activeCount)" : nil
 
-        if hostActions.isMistEnabled() {
+        if mode == .live && hostActions.isMistEnabled() {
+            let mistModel = JadeNoteDeckModel(
+                layout: deckLayout,
+                status: .mistRedacted,
+                title: "quicknote.widget.title",
+                draft: "",
+                placeholder: "quicknote.input.placeholder",
+                items: [],
+                totalCount: effectiveItems.count,
+                activeCount: activeCount,
+                doneCount: doneCount,
+                pinnedCount: pinnedCount,
+                showCompleted: state.showCompleted,
+                isPreviewMode: false
+            )
             return JadeDeclarativeViewSnapshot(
                 title: "quicknote.widget.title",
                 subtitle: subtitle,
                 iconName: "quickNote",
-                nodes: [
-                    .hstack(id: "quicknote.mist.row", spacing: 8, children: [
-                        .badge(id: "quicknote.mist.badge", title: "island.action.mist", iconName: "mistVeil", tone: .muted),
-                        .text(
-                            id: "quicknote.mist.count",
-                            content: "\(state.items.count)",
-                            style: .caption
-                        )
-                    ])
-                ],
+                nodes: [.noteDeck(id: "quicknote.deck", model: mistModel)],
                 revision: state.revision
             )
         }
 
-        let orderedItems: [QuickNoteItem] = {
-            let active = state.items.filter { !$0.isDone }
-            let completed = state.showCompleted ? state.items.filter(\.isDone) : []
-            return active + completed
-        }()
+        let orderedItems = await store.orderedItems(from: effectiveItems, includeCompleted: state.showCompleted)
+        let maxVisibleItems: Int = switch deckLayout {
+        case .compact1x1: 3
+        case .wide2x1: 3
+        case .tall1x2: 5
+        case .canvas2x2: 6
+        case .compartment: QuickNoteStoreActor.maxItems
+        }
 
-        let maxVisibleItems: Int = if isCompartment {
-            5
-        } else {
-            switch size {
-            case .small1x1: 1
-            case .wide2x1: 1
-            case .tall1x2: 3
-            case .canvas2x2: 4
-            }
+        let now = Date()
+        let deckItems: [JadeNoteDeckItem] = orderedItems.prefix(maxVisibleItems).map { item in
+            let parsed = QuickNoteTagParser.parse(item.text)
+            return JadeNoteDeckItem(
+                id: item.id.uuidString,
+                text: parsed.body,
+                tags: parsed.tags,
+                isDone: item.isDone,
+                isPinned: item.isPinned,
+                relativeTime: QuickNoteTagParser.relativeTimestamp(for: item.updatedAt, now: now)
+            )
         }
 
         let draftValue = fieldValues["draft"]?.stringValue ?? ""
-        var nodes: [JadeDeclarativeNode] = []
-
-        if !isCompartment && size == .small1x1 {
-            nodes.append(
-                .textInput(
-                    id: "quicknote.input.draft",
-                    fieldID: "draft",
-                    label: nil,
-                    placeholder: "quicknote.input.placeholder",
-                    value: draftValue
-                )
-            )
-        } else {
-            nodes.append(
-                .hstack(id: "quicknote.composer", spacing: 6, children: [
-                    .textInput(
-                        id: "quicknote.input.draft",
-                        fieldID: "draft",
-                        label: nil,
-                        placeholder: "quicknote.input.placeholder",
-                        value: draftValue
-                    ),
-                    .actionButton(
-                        id: "quicknote.btn.add",
-                        title: "quicknote.action.add",
-                        iconName: "plus",
-                        actionID: "quicknote.add",
-                        emphasis: .primary
-                    )
-                ])
-            )
-        }
-
-        let visibleSlice = Array(orderedItems.prefix(maxVisibleItems))
-        if visibleSlice.isEmpty {
-            nodes.append(
-                .emptyState(
-                    id: "quicknote.empty",
-                    iconName: "quickNote",
-                    title: "quicknote.empty.title",
-                    subtitle: nil
-                )
-            )
-        } else {
-            let checklistNodes: [JadeDeclarativeNode] = visibleSlice.map { item in
-                .toggleInput(
-                    id: "quicknote.item.\(item.id.uuidString)",
-                    fieldID: "note.\(item.id.uuidString)",
-                    title: item.text,
-                    isOn: item.isDone
-                )
-            }
-            nodes.append(.vstack(id: "quicknote.list", spacing: isCompartment ? 6 : 4, children: checklistNodes))
-        }
-
-        let showFooterActions = isCompartment || size == .tall1x2 || size == .canvas2x2
-        if showFooterActions && !state.items.isEmpty {
-            var footerButtons: [JadeDeclarativeNode] = [
-                .actionButton(
-                    id: "quicknote.btn.copy",
-                    title: "quicknote.action.copy",
-                    iconName: "copy",
-                    actionID: "quicknote.copy",
-                    emphasis: .soft
-                ),
-                .actionButton(
-                    id: "quicknote.btn.saveToDesk",
-                    title: "quicknote.action.saveToDesk",
-                    iconName: "saveToDesk",
-                    actionID: "quicknote.saveToDesk",
-                    emphasis: isCompartment ? .primary : .soft
-                )
-            ]
-            if doneCount > 0 {
-                footerButtons.append(
-                    .actionButton(
-                        id: "quicknote.btn.clearDone",
-                        title: "quicknote.action.clearDone",
-                        iconName: "broom",
-                        actionID: "quicknote.clearDone",
-                        emphasis: .subtle
-                    )
-                )
-            }
-            nodes.append(.hstack(id: "quicknote.footer", spacing: isCompartment ? 6 : 4, children: footerButtons))
-        }
+        let deckModel = JadeNoteDeckModel(
+            layout: deckLayout,
+            status: deckItems.isEmpty ? .empty : .active,
+            title: "quicknote.widget.title",
+            draft: draftValue,
+            placeholder: "quicknote.input.placeholder",
+            items: deckItems,
+            totalCount: effectiveItems.count,
+            activeCount: activeCount,
+            doneCount: doneCount,
+            pinnedCount: pinnedCount,
+            showCompleted: state.showCompleted,
+            isPreviewMode: mode == .preview
+        )
 
         return JadeDeclarativeViewSnapshot(
             title: "quicknote.widget.title",
             subtitle: subtitle,
             iconName: "quickNote",
-            nodes: nodes,
+            nodes: [.noteDeck(id: "quicknote.deck", model: deckModel)],
             revision: state.revision
         )
     }
@@ -434,6 +499,32 @@ public final class QuickNotePlugin: @unchecked Sendable,
         if event.actionID.hasPrefix("toggle:note.") {
             let rawUUID = String(event.actionID.dropFirst("toggle:note.".count))
             if let id = UUID(uuidString: rawUUID), await store.toggleItem(id: id) {
+                await context?.services?.feedback?.performHaptic(.alignment)
+            }
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if event.actionID.hasPrefix("quicknote.pin.") {
+            let rawUUID = String(event.actionID.dropFirst("quicknote.pin.".count))
+            if let id = UUID(uuidString: rawUUID), await store.togglePin(id: id) {
+                await context?.services?.feedback?.performHaptic(.alignment)
+            }
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if event.actionID.hasPrefix("quicknote.delete.") {
+            let rawUUID = String(event.actionID.dropFirst("quicknote.delete.".count))
+            if let id = UUID(uuidString: rawUUID), await store.deleteItem(id: id) {
                 await context?.services?.feedback?.performHaptic(.alignment)
             }
             return await renderIslandWidget(
@@ -502,11 +593,63 @@ public final class QuickNotePlugin: @unchecked Sendable,
         let state = await store.snapshotState()
         let active = state.items.filter { !$0.isDone }.count
         let done = state.items.count - active
+        let pinned = state.items.filter { !$0.isDone && $0.isPinned }.count
         return [
             "totalNotes": "\(state.items.count)",
             "activeNotes": "\(active)",
             "completedNotes": "\(done)",
+            "pinnedNotes": "\(pinned)",
             "showCompletedNotes": state.showCompleted ? "true" : "false"
+        ]
+    }
+
+    private func resolveDeckLayout(size: IslandWidgetSize, isCompartment: Bool) -> JadeNoteDeckLayout {
+        if isCompartment {
+            return .compartment
+        }
+        switch size {
+        case .small1x1: return .compact1x1
+        case .wide2x1: return .wide2x1
+        case .tall1x2: return .tall1x2
+        case .canvas2x2: return .canvas2x2
+        }
+    }
+
+    private func makePreviewSampleItems() -> [QuickNoteItem] {
+        let now = Date()
+        let t1 = hostActions.localize("quicknote.preview.item1")
+        let t2 = hostActions.localize("quicknote.preview.item2")
+        let t3 = hostActions.localize("quicknote.preview.item3")
+        let t4 = hostActions.localize("quicknote.preview.item4")
+        return [
+            QuickNoteItem(
+                text: t1 == "quicknote.preview.item1" ? "Refine Island Bento layout #UI" : t1,
+                isDone: false,
+                isPinned: true,
+                createdAt: now.addingTimeInterval(-180),
+                updatedAt: now.addingTimeInterval(-180)
+            ),
+            QuickNoteItem(
+                text: t2 == "quicknote.preview.item2" ? "Prepare release notes #v1" : t2,
+                isDone: false,
+                isPinned: false,
+                createdAt: now.addingTimeInterval(-1500),
+                updatedAt: now.addingTimeInterval(-1500)
+            ),
+            QuickNoteItem(
+                text: t3 == "quicknote.preview.item3" ? "Sync bilingual strings #L10N" : t3,
+                isDone: false,
+                isPinned: false,
+                createdAt: now.addingTimeInterval(-4200),
+                updatedAt: now.addingTimeInterval(-4200)
+            ),
+            QuickNoteItem(
+                text: t4 == "quicknote.preview.item4" ? "Verify DMG package" : t4,
+                isDone: true,
+                isPinned: false,
+                createdAt: now.addingTimeInterval(-7200),
+                updatedAt: now.addingTimeInterval(-7200)
+            )
         ]
     }
 }

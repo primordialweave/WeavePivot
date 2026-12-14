@@ -284,6 +284,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
         isMovableByWindowBackground = true
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
+        canHide = false
         acceptsMouseMovedEvents = true
         minSize = NSSize(width: 140, height: 90)
         center()
@@ -618,6 +619,7 @@ public final class JadePinOverlayManager {
     private var windowsByAssetID: [UUID: JadePinnedWindow] = [:]
     private var payloadsByAssetID: [UUID: JadePinnedPayload] = [:]
     private var recentlyClosedStack: [(assetID: UUID, payload: JadePinnedPayload, restoreState: JadePinnedWindowRestoreState)] = []
+    private var isMistShielded: Bool = false
     public var onHeldAssetIDsChanged: (@MainActor (Set<UUID>) -> Void)?
 
     public init(localize: @escaping (String) -> String = { $0 }) {
@@ -650,12 +652,21 @@ public final class JadePinOverlayManager {
         windowsByAssetID[assetID]?.applyRestoreState(state)
     }
 
+    public func setMistEnabled(_ enabled: Bool) {
+        isMistShielded = enabled
+        if enabled {
+            recentlyClosedStack.removeAll()
+            dismissAll()
+        }
+    }
+
     public func pin(
         assetID: UUID,
         payload: JadePinnedPayload,
         restoreState: JadePinnedWindowRestoreState? = nil,
         presentWindow: Bool = true
     ) {
+        guard !isMistShielded else { return }
         if let existing = windowsByAssetID[assetID] {
             if let restoreState { existing.applyRestoreState(restoreState) }
             if presentWindow { existing.orderFrontRegardless() }
@@ -712,7 +723,7 @@ public final class JadePinOverlayManager {
     /// Reopens the most recently closed pinned reference window with its saved zoom, opacity, and frame (`CAP-P2-04`, `O-01`).
     @discardableResult
     public func reopenLastClosed(presentWindow: Bool = true) -> Bool {
-        guard let entry = recentlyClosedStack.popLast() else { return false }
+        guard !isMistShielded, let entry = recentlyClosedStack.popLast() else { return false }
         pin(assetID: entry.assetID, payload: entry.payload, restoreState: entry.restoreState, presentWindow: presentWindow)
         return true
     }
@@ -846,6 +857,7 @@ private struct JadePinnedContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .buttonStyle(.plain)
+            .jadeCursor(.pointer)
             .accessibilityLabel(localize("capture.pin.a11y.unfold"))
         } else {
             ZStack(alignment: .topTrailing) {
@@ -855,6 +867,7 @@ private struct JadePinnedContentView: View {
                         JadePinLiveTextImageView(image: image, liveTextEnabled: model.isLiveTextEnabled)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(JadePalette.milky)
+                            .jadeCursor(.grab, isActive: !model.isLiveTextEnabled && !model.isClickThrough)
 
                     case .diffComparison(let beforeImage, let afterImage, _):
                         diffComparisonCanvas(before: beforeImage, after: afterImage)
@@ -867,7 +880,7 @@ private struct JadePinnedContentView: View {
                                 .lineLimit(1)
                                 .padding(.trailing, 108)
                             JadeDivider(opacity: 0.16)
-                            ScrollView {
+                            JadeScrollViewport {
                                 Text(bodyText)
                                     .font(JadeTypography.code)
                                     .foregroundStyle(JadePalette.ink)
@@ -1043,6 +1056,7 @@ private struct JadePinnedContentView: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .jadeCursor(.resizeHorizontal, isActive: model.diffMode == .curtainSplit && !model.isClickThrough)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in

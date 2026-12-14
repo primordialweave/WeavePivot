@@ -19,19 +19,28 @@ struct CaptureTransformTaskKey: Equatable, Sendable {
     let transform: CaptureCanvasTransform
 }
 
+/// Isolated `@Observable` annotation tool & brush state so clicking a tool icon or
+/// style swatch only updates the dock, floating style strip, and vector canvas — never
+/// re-evaluating `CaptureHubView.body`, the history rail, the inspector, or replacing
+/// `AssetImageScrollView`'s `NSHostingView.rootView`.
+@MainActor
+@Observable
+final class CaptureStudioToolState {
+    var activeTool: CaptureAnnotationTool? = nil
+    var activeColorHex: UInt32 = 0xD94F3D
+    var activeLineWidthScale: CGFloat = 1.0
+    var activeArrowStyle: CaptureArrowStyle = .classic
+    var activeFillStyle: CaptureShapeFillStyle = .stroke
+    var activeHandDrawn = false
+    var activeRedactBrushShape: CaptureRedactBrushShape = .brush
+}
+
 struct CaptureCanvasContentState: Equatable, Sendable {
     let assetID: UUID
     let baseImageID: ObjectIdentifier
     let transformedImageID: ObjectIdentifier?
     let document: CaptureAnnotationDocument
-    let activeTool: CaptureAnnotationTool?
     let selectedAnnotationID: UUID?
-    let activeColorHex: UInt32
-    let activeLineWidthScale: CGFloat
-    let activeArrowStyle: CaptureArrowStyle
-    let activeFillStyle: CaptureShapeFillStyle
-    let activeHandDrawn: Bool
-    let activeRedactBrushShape: CaptureRedactBrushShape
     let textAnnotationInput: String
     let foldCutAxis: CaptureFoldAxis?
     let cropSession: CaptureCropSessionState
@@ -81,13 +90,13 @@ public struct CaptureHubView: View {
     let onLoadProject: (@MainActor (WeaveAsset) async -> CaptureLoadedProject?)?
     let onSaveProject: (@MainActor (WeaveAsset, CGImage, CaptureAnnotationDocument) async -> WeaveAsset?)?
     let onRevertProject: (@MainActor (WeaveAsset) async -> WeaveAsset?)?
-    let onExportProject: (@MainActor (WeaveAsset, CGImage, CaptureAnnotationDocument) -> Bool)?
+    let onExportProject: (@MainActor (WeaveAsset, CGImage, CaptureAnnotationDocument) async -> Bool)?
     let onCollectToDesk: (@MainActor (WeaveAsset) async -> WeaveAsset?)?
     let onSendToFlow: (@MainActor (WeaveAsset) -> Void)?
     let matchingFlowsForAsset: (@MainActor (WeaveAsset) -> [FlowQuickRunDescriptor])?
     let onRunFlowForAsset: (@MainActor (UUID, WeaveAsset) -> Void)?
 
-    @State var activeTool: CaptureAnnotationTool? = nil
+    @State var toolState = CaptureStudioToolState()
     @State var selectedCaptureID: UUID?
     @State var zoomModel = AssetViewportZoomModel()
     @State var fitRequest = 0
@@ -102,12 +111,6 @@ public struct CaptureHubView: View {
     @State var workingDocument = CaptureAnnotationDocument()
     @State var savedDocument = CaptureAnnotationDocument()
     @State var selectedAnnotationID: UUID?
-    @State var activeColorHex: UInt32 = 0xD94F3D
-    @State var activeLineWidthScale: CGFloat = 1.0
-    @State var activeArrowStyle: CaptureArrowStyle = .classic
-    @State var activeFillStyle: CaptureShapeFillStyle = .stroke
-    @State var activeHandDrawn = false
-    @State var activeRedactBrushShape: CaptureRedactBrushShape = .brush
     @State var foldCutAxis: CaptureFoldAxis? = nil
     @State var cropSession = CaptureCropSessionState()
     @State var textAnnotationInput: String = ""
@@ -216,7 +219,7 @@ public struct CaptureHubView: View {
         onLoadProject: (@MainActor (WeaveAsset) async -> CaptureLoadedProject?)? = nil,
         onSaveProject: (@MainActor (WeaveAsset, CGImage, CaptureAnnotationDocument) async -> WeaveAsset?)? = nil,
         onRevertProject: (@MainActor (WeaveAsset) async -> WeaveAsset?)? = nil,
-        onExportProject: (@MainActor (WeaveAsset, CGImage, CaptureAnnotationDocument) -> Bool)? = nil,
+        onExportProject: (@MainActor (WeaveAsset, CGImage, CaptureAnnotationDocument) async -> Bool)? = nil,
         onCollectToDesk: (@MainActor (WeaveAsset) async -> WeaveAsset?)? = nil,
         onSendToFlow: (@MainActor (WeaveAsset) -> Void)? = nil,
         matchingFlowsForAsset: (@MainActor (WeaveAsset) -> [FlowQuickRunDescriptor])? = nil,
@@ -316,11 +319,11 @@ public struct CaptureHubView: View {
         }
         .onChange(of: selectedAnnotationID) { _, newID in
             guard let id = newID, let item = workingDocument.item(for: id) else { return }
-            activeColorHex = item.strokeHex
-            activeLineWidthScale = item.lineWidthScale
-            activeArrowStyle = item.arrowStyle
-            activeFillStyle = item.fillStyle
-            activeHandDrawn = item.isHandDrawn
+            toolState.activeColorHex = item.strokeHex
+            toolState.activeLineWidthScale = item.lineWidthScale
+            toolState.activeArrowStyle = item.arrowStyle
+            toolState.activeFillStyle = item.fillStyle
+            toolState.activeHandDrawn = item.isHandDrawn
             if item.tool == .text {
                 textAnnotationInput = item.text
             }

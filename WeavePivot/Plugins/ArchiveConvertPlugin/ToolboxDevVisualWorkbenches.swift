@@ -263,10 +263,12 @@ struct ToolboxCodecWorkbenchView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
                                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                                    if let url = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
-                                       let data = try? Data(contentsOf: url) {
-                                        store.codecImageDataURI = ToolboxCodecService.imageDataToDataURI(data, fileExtension: url.pathExtension)
-                                        store.decodeCodecDataURI()
+                                    Task { @MainActor in
+                                        if let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
+                                           let data = try? Data(contentsOf: url) {
+                                            store.codecImageDataURI = ToolboxCodecService.imageDataToDataURI(data, fileExtension: url.pathExtension)
+                                            store.decodeCodecDataURI()
+                                        }
                                     }
                                 }
                                 ToolboxDeskImagePickerButton(
@@ -808,24 +810,18 @@ struct ToolboxQRBarcodeWorkbenchView: View {
                 HStack(spacing: 8) {
                     ForEach(colorSwatches, id: \.hex) { swatch in
                         let selected = store.qrForegroundHex == swatch.hex
-                        Button {
+                        JadeColorSwatchButton(
+                            color: Color(
+                                red: Double((swatch.hex >> 16) & 0xFF) / 255.0,
+                                green: Double((swatch.hex >> 8) & 0xFF) / 255.0,
+                                blue: Double(swatch.hex & 0xFF) / 255.0
+                            ),
+                            selected: selected,
+                            size: 24,
+                            accessibilityLabel: swatch.name
+                        ) {
                             store.qrForegroundHex = swatch.hex
-                        } label: {
-                            Circle()
-                                .fill(Color(
-                                    red: Double((swatch.hex >> 16) & 0xFF) / 255.0,
-                                    green: Double((swatch.hex >> 8) & 0xFF) / 255.0,
-                                    blue: Double(swatch.hex & 0xFF) / 255.0
-                                ))
-                                .frame(width: 24, height: 24)
-                                .overlay {
-                                    if selected {
-                                        Circle().strokeBorder(JadePalette.gemMid, lineWidth: 2.5).padding(-3)
-                                    }
-                                }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(swatch.name)
                     }
                     Spacer()
                 }
@@ -882,8 +878,10 @@ struct ToolboxQRBarcodeWorkbenchView: View {
 
                     JadePill(localize("toolbox.action.exportFile"), icon: .export, selected: true, height: 33, horizontalPadding: 12) {
                         guard let cg = generatedCG, let png = CaptureFlowImageService.encodePNG(cg) else { return }
-                        if ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-QR.png", allowedType: .png) != nil {
-                            bridge.showToast(localize("toolbox.toast.exported"), false)
+                        Task { @MainActor in
+                            if await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-QR.png", allowedType: .png) != nil {
+                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                            }
                         }
                     }
                     .disabled(generatedCG == nil)
@@ -898,9 +896,11 @@ struct ToolboxQRBarcodeWorkbenchView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                    if let url = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
-                       let data = try? Data(contentsOf: url) {
-                        Task { await store.decodeBarcodes(from: data) }
+                    Task { @MainActor in
+                        if let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
+                           let data = try? Data(contentsOf: url) {
+                            await store.decodeBarcodes(from: data)
+                        }
                     }
                 }
                 ToolboxDeskImagePickerButton(
@@ -1017,18 +1017,15 @@ struct ToolboxColorWorkbenchView: View {
                         HStack(spacing: 7) {
                             ForEach(JadeMaterial.accentChoices, id: \.self) { mat in
                                 let hex = hexFromColor(mat.spec.body)
-                                Button {
+                                JadeColorSwatchButton(
+                                    color: mat.spec.body,
+                                    selected: false,
+                                    size: 22,
+                                    accessibilityLabel: hex,
+                                    tooltip: hex
+                                ) {
                                     store.applyColorInput(hex)
-                                } label: {
-                                    Circle()
-                                        .fill(mat.spec.body)
-                                        .frame(width: 22, height: 22)
-                                        .overlay {
-                                            Circle().strokeBorder(JadePalette.divider.opacity(0.32), lineWidth: 0.8)
-                                        }
                                 }
-                                .buttonStyle(.plain)
-                                .jadeTooltip(hex)
                             }
                             Spacer(minLength: 0)
                         }
@@ -1126,32 +1123,34 @@ struct ToolboxColorWorkbenchView: View {
                         JadeSectionHeader(localize("toolbox.color.shades"), showsRule: false)
                         VStack(spacing: 5) {
                             ForEach(shades) { shade in
-                                Button {
-                                    bridge.copyText(shade.hex)
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(swiftUIColor(shade.rgba))
-                                            .frame(width: 34, height: 20)
-                                            .overlay {
-                                                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                                    .strokeBorder(JadePalette.divider.opacity(0.25), lineWidth: 0.6)
-                                            }
-                                        Text("\(shade.step)")
-                                            .font(JadeTypography.micro.monospacedDigit())
-                                            .foregroundStyle(JadePalette.muted)
-                                            .frame(width: 30, alignment: .leading)
-                                        Text(shade.hex)
-                                            .font(JadeTypography.code)
-                                            .foregroundStyle(JadePalette.ink)
-                                        Spacer()
+                                JadeSelectableRow(
+                                    shade.hex,
+                                    selected: false,
+                                    height: 30,
+                                    radius: 8,
+                                    fontSize: 12.5,
+                                    horizontalPadding: 8,
+                                    spacing: 10,
+                                    action: { bridge.copyText(shade.hex) },
+                                    leading: {
+                                        HStack(spacing: 8) {
+                                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                .fill(swiftUIColor(shade.rgba))
+                                                .frame(width: 34, height: 20)
+                                                .overlay {
+                                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                                        .strokeBorder(JadePalette.divider.opacity(0.25), lineWidth: 0.6)
+                                                }
+                                            Text("\(shade.step)")
+                                                .font(JadeTypography.micro.monospacedDigit())
+                                                .foregroundStyle(JadePalette.muted)
+                                                .frame(width: 30, alignment: .leading)
+                                        }
+                                    },
+                                    trailing: {
                                         JadeIcon(name: .copy, size: 12, style: .duoJade)
                                     }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .jadeSurface(.inset, radius: 8)
-                                }
-                                .buttonStyle(.plain)
+                                )
                             }
                         }
                     }

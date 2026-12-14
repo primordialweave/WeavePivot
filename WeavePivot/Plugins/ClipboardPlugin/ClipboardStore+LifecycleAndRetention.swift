@@ -54,25 +54,39 @@ extension ClipboardStore {
         let ext = ManagedBlobStore.sanitizeExtension(fileExtension)
         guard let data = try? await source.readManagedBlob(id: blobID, fileExtension: ext),
               !data.isEmpty, canDrag() else { return [] }
-        let item = NSPasteboardItem()
-        let type = UTType(filenameExtension: ext) ?? (current.kind == .image ? .png : .data)
-        guard item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier)) else { return [] }
-        if let text = current.readableText {
-            guard item.setString(text, forType: .string) else { return [] }
-        }
-
+        let items: [NSPasteboardItem]
         var stagedDirectory: URL?
-        if source.mode != .memoryOnly {
-            guard let url = try? await ClipboardDragProviderFactory.stageManagedFile(
-                data, id: blobID, fileExtension: ext, directory: directory, generation: generation
-            ) else { return [] }
-            stagedDirectory = directory
-            guard item.setString(url.absoluteString, forType: .fileURL) else {
-                try? await ClipboardDragProviderFactory.clearStagedFiles(
-                    removingBlobIDs: [blobID], stagingDirectory: directory
-                )
-                return []
+        if current.kind == .text || current.kind == .link {
+            // Keep rich-text (`.rtf`/`.html`) managed blobs strictly as text pasteboard items;
+            // adding a staged `.fileURL` causes Electron/Chromium apps (e.g. Claude) to intercept
+            // the drag as a file attachment instead of inserting text.
+            guard let prepared = try? broker.prepareWriteItems(
+                for: current,
+                blobData: data,
+                plainTextOnly: false
+            ), !prepared.isEmpty else { return [] }
+            items = prepared
+        } else {
+            let item = NSPasteboardItem()
+            let type = UTType(filenameExtension: ext) ?? (current.kind == .image ? .png : .data)
+            guard item.setData(data, forType: NSPasteboard.PasteboardType(type.identifier)) else { return [] }
+            if let text = current.readableText {
+                guard item.setString(text, forType: .string) else { return [] }
             }
+
+            if source.mode != .memoryOnly {
+                guard let url = try? await ClipboardDragProviderFactory.stageManagedFile(
+                    data, id: blobID, fileExtension: ext, directory: directory, generation: generation
+                ) else { return [] }
+                stagedDirectory = directory
+                guard item.setString(url.absoluteString, forType: .fileURL) else {
+                    try? await ClipboardDragProviderFactory.clearStagedFiles(
+                        removingBlobIDs: [blobID], stagingDirectory: directory
+                    )
+                    return []
+                }
+            }
+            items = [item]
         }
         if let afterStage {
             await afterStage()
@@ -86,7 +100,7 @@ extension ClipboardStore {
             }
             return []
         }
-        return [item]
+        return items
     }
 
     public func makeSharingItems(for asset: WeaveAsset) async -> [Any] {
@@ -224,6 +238,123 @@ extension ClipboardStore {
         await removeBatch([asset.id])
     }
 
+    /// Probes external file references in clipboard history off the main thread without mounting
+    /// unmounted volumes, recording availability changes in SQLite without altering sort order.
+    @discardableResult
+    public func scanMissingExternalReferences(force: Bool = false) async -> Set<UUID> {
+        guard !mistEnabled else {
+            missingExternalAssetIDs.removeAll()
+            return []
+        }
+        if !force, Date().timeIntervalSince(lastMissingScanAt) < 2.0 {
+            return missingExternalAssetIDs
+        }
+        missingScanGeneration &+= 1
+        let scan = missingScanGeneration
+        let activeRepo = repository
+        isCheckingMissingReferences = true
+        defer {
+            if scan == missingScanGeneration {
+                isCheckingMissingReferences = false
+            }
+        }
+        let pageSize = 200
+        var detectedMissing: Set<UUID> = []
+        var updatedByID: [UUID: WeaveAsset] = [:]
+        do {
+            var cursor: WeaveAsset?
+            repeat {
+                let page = try await activeRepo.queryPage(
+                    AssetQuery(scope: .clipboardHistory, limit: pageSize),
+                    after: cursor,
+                    externalReferencesOnly: true
+                )
+                guard !mistEnabled, scan == missingScanGeneration,
+                      activeRepo === repository, !Task.isCancelled else {
+                    return missingExternalAssetIDs
+                }
+                let external = page.filter { $0.payloadLocation.isExternalUserFile }
+                let availabilityChecks = await Task.detached(priority: .utility) {
+                    external.map { asset -> (WeaveAsset, SourceAvailability) in
+                        let availability: SourceAvailability = ExternalAssetHelpers.isExternalSourceAvailable(for: asset)
+                            ? .available
+                            : .missingExternalFile
+                        return (asset, availability)
+                    }
+                }.value
+                guard !mistEnabled, scan == missingScanGeneration,
+                      activeRepo === repository, !Task.isCancelled else {
+                    return missingExternalAssetIDs
+                }
+                var changes: [(asset: WeaveAsset, availability: SourceAvailability)] = []
+                for (asset, availability) in availabilityChecks {
+                    if availability == .missingExternalFile {
+                        detectedMissing.insert(asset.id)
+                    }
+                    if availability != asset.sourceAvailability {
+                        changes.append((asset, availability))
+                    }
+                }
+                if !changes.isEmpty {
+                    let writeToken = beginRepositoryWrite(on: activeRepo)
+                    defer { endRepositoryWrite(writeToken) }
+                    try await activeRepo.recordSourceAvailability(changes, in: .clipboardHistory)
+                    let refreshed = try await activeRepo.assets(
+                        ids: changes.map { $0.asset.id },
+                        in: .clipboardHistory
+                    )
+                    for asset in refreshed {
+                        updatedByID[asset.id] = asset
+                    }
+                }
+                cursor = page.count == pageSize ? page.last : nil
+            } while cursor != nil
+
+            guard !mistEnabled, scan == missingScanGeneration,
+                  activeRepo === repository, !Task.isCancelled else {
+                return missingExternalAssetIDs
+            }
+            missingExternalAssetIDs = detectedMissing
+            lastMissingScanAt = Date()
+            if !updatedByID.isEmpty {
+                var didMutateVisible = false
+                for index in items.indices {
+                    if let updated = updatedByID[items[index].id] {
+                        items[index] = updated
+                        didMutateVisible = true
+                    }
+                }
+                for index in recentClipboard.indices {
+                    if let updated = updatedByID[recentClipboard[index].id] {
+                        recentClipboard[index] = updated
+                    }
+                }
+                if didMutateVisible {
+                    itemsVersion &+= 1
+                }
+            }
+            return detectedMissing
+        } catch {
+            return missingExternalAssetIDs
+        }
+    }
+
+    /// Re-verifies clipboard external file references on disk and non-destructively removes only
+    /// `.clipboardHistory` records whose source files no longer exist (preserving Desk ownership,
+    /// external user files, and Undo Delete support).
+    @discardableResult
+    public func cleanMissingExternalReferences() async -> Int {
+        guard !mistEnabled, !isCleaningMissingReferences, !isClearingHistory else { return 0 }
+        isCleaningMissingReferences = true
+        defer { isCleaningMissingReferences = false }
+        let missingIDs = await scanMissingExternalReferences(force: true)
+        guard !missingIDs.isEmpty, !mistEnabled else { return 0 }
+        await removeBatch(missingIDs)
+        missingExternalAssetIDs.subtract(missingIDs)
+        lastMissingScanAt = Date()
+        return missingIDs.count
+    }
+
     public var hasSavedClipboardHistoryStore: Bool {
         guard isMemoryOnly, let stableDeskRepository else { return false }
         if case .persistent = stableDeskRepository.mode { return true }
@@ -309,6 +440,9 @@ extension ClipboardStore {
         defer { endRepositoryWrite(writeToken) }
         let clearedAt = Date()
         clipboardClearGeneration &+= 1
+        missingScanGeneration &+= 1
+        lastMissingScanAt = .distantPast
+        missingExternalAssetIDs.removeAll()
         recordBootstrapClearEvent(.all(clearedAt: clearedAt))
         historyClearFailed = false
         for harvest in passiveHarvests.values { harvest.cancel() }
@@ -490,6 +624,9 @@ extension ClipboardStore {
             }
             return
         }
+        missingScanGeneration &+= 1
+        lastMissingScanAt = .distantPast
+        missingExternalAssetIDs.removeAll()
         let stagingDir = dragStagingDirectory
         ClipboardDragProviderFactory.invalidateStaging(for: stagingDir)
         Task {
@@ -632,6 +769,9 @@ extension ClipboardStore {
         if useForClipboard {
             if previousClipRepo !== persistentRepo {
                 clearUndoStacks()
+                missingScanGeneration &+= 1
+                lastMissingScanAt = .distantPast
+                missingExternalAssetIDs.removeAll()
             }
             repository = persistentRepo
             isMemoryOnly = false
@@ -656,6 +796,9 @@ extension ClipboardStore {
                     blobStore: ManagedBlobStore(memoryOnlyWithMaxPayloadBytes: maxBytes)
                 )
                 clearVolatileClipboardState()
+                missingScanGeneration &+= 1
+                lastMissingScanAt = .distantPast
+                missingExternalAssetIDs.removeAll()
                 ClipboardDragProviderFactory.invalidateStaging(for: dragStagingDirectory)
             }
             isMemoryOnly = true

@@ -47,33 +47,33 @@ extension CaptureCoordinator {
             pixelHeight: output.region.pixelHeight,
             fileExtension: output.format.fileExtension
         )
-        if let url = JadeFileDialog.save(suggestedName: name, types: [output.format.utType]),
-           isAvailable, lifecycleGeneration == generation {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let url = await JadeFileDialog.save(suggestedName: name, types: [output.format.utType]),
+                  self.isAvailable, self.lifecycleGeneration == generation else { return }
             let pngData = output.pngData
-            Task { @MainActor [weak self] in
-                do {
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            do {
-                                try pngData.write(to: url, options: .atomic)
-                                continuation.resume()
-                            } catch {
-                                continuation.resume(throwing: error)
-                            }
+            do {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        do {
+                            try pngData.write(to: url, options: .atomic)
+                            continuation.resume()
+                        } catch {
+                            continuation.resume(throwing: error)
                         }
                     }
-                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
-                    if let cardID = dismissingCardID {
-                        self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
-                        self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
-                    } else {
-                        self.dismissPreviewPanel()
-                    }
-                    self.session.cancelOrDismiss()
-                } catch {
-                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
-                    self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
                 }
+                guard self.isAvailable, self.lifecycleGeneration == generation else { return }
+                if let cardID = dismissingCardID {
+                    self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                    self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                } else {
+                    self.dismissPreviewPanel()
+                }
+                self.session.cancelOrDismiss()
+            } catch {
+                guard self.isAvailable, self.lifecycleGeneration == generation else { return }
+                self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
         }
     }
@@ -288,11 +288,16 @@ extension CaptureCoordinator {
             )
             guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             let rawJSON = record.projectJSON
-            // ImageIO decodes synchronously; keep it off Swift's cooperative pool.
+            // ImageIO decodes synchronously; keep full pixel decompression off Swift's cooperative pool
+            // and off the main thread (`kCGImageSourceShouldCacheImmediately: true`) so first draw never stalls.
             let decodedPair: (CGImage, CaptureAnnotationDocument)? = await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
+                    let decodeOptions: [CFString: Any] = [
+                        kCGImageSourceShouldCache: true,
+                        kCGImageSourceShouldCacheImmediately: true
+                    ]
                     guard let source = CGImageSourceCreateWithData(originalData as CFData, nil),
-                          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
                         continuation.resume(returning: nil)
                         return
                     }
@@ -407,7 +412,7 @@ extension CaptureCoordinator {
         backingScaleFactor: CGFloat = 2.0,
         options: CaptureOutputOptions,
         suggestedBaseName: String? = nil
-    ) -> Bool {
+    ) async -> Bool {
         let renderedCG = document.render(onto: originalImage) ?? originalImage
         let region = CaptureRegion(
             displayID: 0,
@@ -431,7 +436,7 @@ extension CaptureCoordinator {
             pixelHeight: output.region.pixelHeight,
             extension: output.format.fileExtension
         )
-        guard let url = JadeFileDialog.save(suggestedName: name, types: [output.format.utType]) else { return false }
+        guard let url = await JadeFileDialog.save(suggestedName: name, types: [output.format.utType]) else { return false }
         do {
             try output.pngData.write(to: url, options: .atomic)
             return true

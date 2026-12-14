@@ -143,7 +143,11 @@ public struct ToolboxHubView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .foregroundStyle(JadePalette.ink)
         .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: store.activeTool)
         .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: activePluginTool?.id)
@@ -198,7 +202,7 @@ public struct ToolboxHubView: View {
             JadeDivider(opacity: 0.22)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 18) {
                     if let suggestion, trimmedSearchQuery.isEmpty {
                         smartSuggestionStrip(suggestion)
                             .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -4))
@@ -374,10 +378,7 @@ public struct ToolboxHubView: View {
     private func pluginToolsSection(_ tools: [PluginToolboxToolDescriptor]) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             JadeSectionHeader(localize("toolbox.category.plugins"), showsRule: true)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 196, maximum: 268), spacing: 12)],
-                spacing: 12
-            ) {
+            JadeUniformGridLayout(.adaptive(minWidth: 196), columnSpacing: 12, rowSpacing: 12) {
                 ForEach(tools) { tool in
                     Button {
                         withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
@@ -480,10 +481,7 @@ public struct ToolboxHubView: View {
     }
 
     private func toolGrid(tools: [ToolboxToolID]) -> some View {
-        LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 196, maximum: 268), spacing: 12)],
-            spacing: 12
-        ) {
+        JadeUniformGridLayout(.adaptive(minWidth: 196), columnSpacing: 12, rowSpacing: 12) {
             ForEach(tools) { tool in
                 ToolboxOverviewToolCard(
                     tool: tool,
@@ -676,7 +674,7 @@ public struct ToolboxHubView: View {
                             .foregroundStyle(JadePalette.muted)
                             .frame(maxWidth: .infinity, minHeight: 72)
                     } else {
-                        ScrollView {
+                        JadeScrollViewport {
                             VStack(spacing: 8) {
                                 ForEach(store.tasks.prefix(8)) { record in
                                     TaskProgressRow(
@@ -787,7 +785,7 @@ private struct ToolboxOverviewToolCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.985))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .accessibilityIdentifier("toolbox-card-\(tool.rawValue)")
     }
@@ -847,7 +845,7 @@ struct ToolboxDeskImagePickerButton: View {
                         .foregroundStyle(JadePalette.muted)
                         .frame(maxWidth: .infinity, minHeight: 56)
                 } else {
-                    ScrollView {
+                    JadeScrollViewport {
                         VStack(spacing: 3) {
                             ForEach(assets.prefix(24)) { asset in
                                 JadeSelectableRow(
@@ -878,8 +876,8 @@ struct ToolboxDeskImagePickerButton: View {
 
 enum ToolboxFileDialogHelpers {
     @MainActor
-    static func chooseFiles(types: [UTType], allowsMultiple: Bool, canChooseDirectories: Bool = false) -> [URL] {
-        JadeFileDialog.open(
+    static func chooseFiles(types: [UTType], allowsMultiple: Bool, canChooseDirectories: Bool = false) async -> [URL] {
+        await JadeFileDialog.open(
             selection: canChooseDirectories ? .filesAndFolders : .files,
             types: types,
             allowsMultiple: allowsMultiple
@@ -887,18 +885,18 @@ enum ToolboxFileDialogHelpers {
     }
 
     @MainActor
-    static func chooseFolder() -> URL? {
-        JadeFileDialog.open(selection: .folders, canCreateFolders: true).first
+    static func chooseFolder() async -> URL? {
+        await JadeFileDialog.open(selection: .folders, canCreateFolders: true).first
     }
 
     @MainActor
-    static func chooseSaveFile(defaultName: String, types: [UTType]) -> URL? {
-        JadeFileDialog.save(suggestedName: defaultName, types: types)
+    static func chooseSaveFile(defaultName: String, types: [UTType]) async -> URL? {
+        await JadeFileDialog.save(suggestedName: defaultName, types: types)
     }
 
     @MainActor
-    static func saveData(_ data: Data, defaultFilename: String, allowedType: UTType) -> URL? {
-        guard let url = JadeFileDialog.save(suggestedName: defaultFilename, types: [allowedType]) else { return nil }
+    static func saveData(_ data: Data, defaultFilename: String, allowedType: UTType) async -> URL? {
+        guard let url = await JadeFileDialog.save(suggestedName: defaultFilename, types: [allowedType]) else { return nil }
         do {
             try data.write(to: url, options: .atomic)
             return url

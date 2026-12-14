@@ -36,7 +36,11 @@ extension CaptureHubView {
         .padding(.horizontal, 9)
         .padding(.vertical, 9)
         .frame(maxHeight: .infinity)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     private var imageCanvas: some View {
@@ -52,30 +56,33 @@ extension CaptureHubView {
                         }
                     } else if isRecording(asset) {
                         recordingPreview(for: asset)
-                    } else if let project = loadedProject, project.assetID == asset.id {
-                        let framedImage = framedPreview == nil ? nil : framedCanvasImage
-                        let token = canvasContentToken(for: project, framedImage: framedImage)
+                    } else if let activeProject = (loadedProject?.assetID == asset.id ? loadedProject : nil),
+                              let framedImage = framedPreview == nil ? nil : framedCanvasImage {
                         captureViewport(
-                            image: framedImage ?? matchingTransformedImage(for: project) ?? project.originalImage,
+                            image: framedImage,
+                            contentToken: canvasContentToken(for: activeProject, framedImage: framedImage)
+                        ) {
+                            Image(decorative: framedImage, scale: 1)
+                                .resizable()
+                        }
+                        .jadeContextMenu { captureContextMenuEntries(for: asset) }
+                    } else if let viewportImage = resolvedCanvasDisplayImage(for: asset) {
+                        let activeProject = (loadedProject?.assetID == asset.id) ? loadedProject : nil
+                        let token: AssetViewportContentToken = activeProject.map {
+                            canvasContentToken(for: $0, framedImage: nil)
+                        } ?? AssetViewportContentToken(ObjectIdentifier(viewportImage))
+                        captureViewport(
+                            image: viewportImage,
                             contentToken: token
                         ) {
-                            if let framedImage {
-                                Image(decorative: framedImage, scale: 1)
-                                    .resizable()
+                            if let activeProject {
+                                annotationCanvas(for: activeProject)
                             } else {
-                                annotationCanvas(for: project)
+                                Image(decorative: viewportImage, scale: 1)
+                                    .resizable()
+                                    .onDrag { deskStore.dragItemProvider(for: asset) }
                             }
                         }
-                        .id(asset.id)
-                        .jadeContextMenu { captureContextMenuEntries(for: asset) }
-                    } else if let thumb = deskStore.thumbnails[asset.id],
-                              let image = thumb.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-                        captureViewport(image: image, contentToken: AssetViewportContentToken(ObjectIdentifier(image))) {
-                            Image(decorative: image, scale: 1)
-                                .resizable()
-                                .onDrag { deskStore.dragItemProvider(for: asset) }
-                        }
-                        .id(asset.id)
                         .jadeContextMenu { captureContextMenuEntries(for: asset) }
                     } else {
                         ZStack {
@@ -105,14 +112,29 @@ extension CaptureHubView {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
-                if precisionMode != nil,
-                   !previewFramedOutput,
-                   !deskStore.mistEnabled,
-                   sampledForeground != nil || activeRulerMeasurement != nil {
-                    precisionCanvasReadoutBar
-                        .padding(.bottom, 10)
-                        .padding(.horizontal, 12)
+                VStack(spacing: 6) {
+                    if precisionMode != nil,
+                       !previewFramedOutput,
+                       !deskStore.mistEnabled,
+                       sampledForeground != nil || activeRulerMeasurement != nil {
+                        precisionCanvasReadoutBar
+                    }
+                    if selectedCapture != nil,
+                       !deskStore.mistEnabled,
+                       !isSelectedCaptureRecording {
+                        CaptureFloatingStyleStripHost(
+                            toolState: toolState,
+                            workingDocument: $workingDocument,
+                            cropSession: $cropSession,
+                            selectedAnnotationID: selectedAnnotationID,
+                            baseImage: loadedProject?.originalImage,
+                            localize: localize,
+                            deleteSelectedAnnotation: deleteSelectedAnnotation
+                        )
+                    }
                 }
+                .padding(.bottom, 10)
+                .padding(.horizontal, 12)
             }
             .clipShape(.rect(cornerRadius: 18))
             .jadeSurface(.inset, radius: 18)
@@ -127,8 +149,14 @@ extension CaptureHubView {
                 guard !Task.isCancelled else { return }
                 framedCanvasImage = rendered
             }
-            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: selectedCapture?.id)
         }
+    }
+
+    private func resolvedCanvasDisplayImage(for asset: WeaveAsset) -> CGImage? {
+        if let project = loadedProject, project.assetID == asset.id {
+            return matchingTransformedImage(for: project) ?? project.originalImage
+        }
+        return deskStore.thumbnails[asset.id]?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
     func recordingPreview(for asset: WeaveAsset) -> some View {
@@ -194,14 +222,7 @@ extension CaptureHubView {
             baseImageID: ObjectIdentifier(project.originalImage),
             transformedImageID: matchingTransformedImage(for: project).map(ObjectIdentifier.init),
             document: workingDocument,
-            activeTool: activeTool,
             selectedAnnotationID: selectedAnnotationID,
-            activeColorHex: activeColorHex,
-            activeLineWidthScale: activeLineWidthScale,
-            activeArrowStyle: activeArrowStyle,
-            activeFillStyle: activeFillStyle,
-            activeHandDrawn: activeHandDrawn,
-            activeRedactBrushShape: activeRedactBrushShape,
             textAnnotationInput: textAnnotationInput,
             foldCutAxis: foldCutAxis,
             cropSession: cropSession,
@@ -234,22 +255,13 @@ extension CaptureHubView {
     }
 
     func annotationCanvas(for project: CaptureLoadedProject) -> some View {
-        CaptureVectorAnnotationCanvas(
+        CaptureCanvasAnnotationHost(
+            toolState: toolState,
             baseImage: project.originalImage,
             pretransformedBaseImage: transformedCanvasBase,
-            awaitsExternalPretransformedBase: true,
             document: $workingDocument,
-            activeTool: $activeTool,
             selectedItemID: $selectedAnnotationID,
-            activeColorHex: activeColorHex,
-            activeLineWidthScale: activeLineWidthScale,
-            activeArrowStyle: activeArrowStyle,
-            activeFillStyle: activeFillStyle,
-            activeHandDrawn: activeHandDrawn,
-            redactBrushShape: activeRedactBrushShape,
             defaultText: textAnnotationInput,
-            zoomScale: 1,
-            usesImageSizedViewport: true,
             foldCutAxis: foldCutAxis,
             isCropping: cropSession.isActive,
             cropDraftRect: $cropSession.draftRect,
@@ -258,9 +270,6 @@ extension CaptureHubView {
                 : nil,
             isEyedropperActive: precisionMode == .eyedropper,
             activeRulerMeasurement: activeRulerMeasurement,
-            onAdjustBrushScale: { delta in
-                activeLineWidthScale = min(3.0, max(0.5, activeLineWidthScale + delta))
-            },
             localize: localize
         )
     }
@@ -621,6 +630,87 @@ extension CaptureHubView {
         guard let id = selectedAnnotationID else { return }
         if workingDocument.removeItem(id: id) || workingDocument.removeCompositeImage(id: id) {
             selectedAnnotationID = nil
+        }
+    }
+}
+
+/// Hosts `CaptureVectorAnnotationCanvas` inside `AssetImageViewport`'s `NSHostingView`
+/// and observes `CaptureStudioToolState` directly so tool/style switches update the canvas
+/// in place without replacing `NSHostingView.rootView` or invalidating `CaptureHubView`.
+private struct CaptureCanvasAnnotationHost: View {
+    @Bindable var toolState: CaptureStudioToolState
+    let baseImage: CGImage
+    let pretransformedBaseImage: CapturePretransformedBaseImage?
+    @Binding var document: CaptureAnnotationDocument
+    @Binding var selectedItemID: UUID?
+    let defaultText: String
+    let foldCutAxis: CaptureFoldAxis?
+    let isCropping: Bool
+    @Binding var cropDraftRect: CGRect
+    let onInspectNormalizedPoint: ((CGPoint) -> Void)?
+    let isEyedropperActive: Bool
+    let activeRulerMeasurement: CapturePixelRulerMeasurement?
+    let localize: (String) -> String
+
+    var body: some View {
+        CaptureVectorAnnotationCanvas(
+            baseImage: baseImage,
+            pretransformedBaseImage: pretransformedBaseImage,
+            awaitsExternalPretransformedBase: true,
+            document: $document,
+            activeTool: $toolState.activeTool,
+            selectedItemID: $selectedItemID,
+            activeColorHex: toolState.activeColorHex,
+            activeLineWidthScale: toolState.activeLineWidthScale,
+            activeArrowStyle: toolState.activeArrowStyle,
+            activeFillStyle: toolState.activeFillStyle,
+            activeHandDrawn: toolState.activeHandDrawn,
+            redactBrushShape: toolState.activeRedactBrushShape,
+            defaultText: defaultText,
+            zoomScale: 1,
+            usesImageSizedViewport: true,
+            foldCutAxis: foldCutAxis,
+            isCropping: isCropping,
+            cropDraftRect: $cropDraftRect,
+            onInspectNormalizedPoint: onInspectNormalizedPoint,
+            isEyedropperActive: isEyedropperActive,
+            activeRulerMeasurement: activeRulerMeasurement,
+            onAdjustBrushScale: { delta in
+                toolState.activeLineWidthScale = min(3.0, max(0.5, toolState.activeLineWidthScale + delta))
+            },
+            localize: localize
+        )
+    }
+}
+
+/// Floating bottom-overlay style strip that observes `CaptureStudioToolState` locally so
+/// switching tools never shifts `imageCanvas` height or resizes `AssetImageViewport`.
+private struct CaptureFloatingStyleStripHost: View {
+    @Bindable var toolState: CaptureStudioToolState
+    @Binding var workingDocument: CaptureAnnotationDocument
+    @Binding var cropSession: CaptureCropSessionState
+    let selectedAnnotationID: UUID?
+    let baseImage: CGImage?
+    let localize: (String) -> String
+    let deleteSelectedAnnotation: () -> Void
+
+    var body: some View {
+        if cropSession.isActive || toolState.activeTool != nil || selectedAnnotationID != nil {
+            CaptureStudioStyleStrip(
+                workingDocument: $workingDocument,
+                cropSession: $cropSession,
+                selectedAnnotationID: selectedAnnotationID,
+                activeTool: toolState.activeTool,
+                activeColorHex: $toolState.activeColorHex,
+                activeLineWidthScale: $toolState.activeLineWidthScale,
+                activeArrowStyle: $toolState.activeArrowStyle,
+                activeFillStyle: $toolState.activeFillStyle,
+                activeHandDrawn: $toolState.activeHandDrawn,
+                activeRedactBrushShape: $toolState.activeRedactBrushShape,
+                baseImage: baseImage,
+                localize: localize,
+                deleteSelectedAnnotation: deleteSelectedAnnotation
+            )
         }
     }
 }

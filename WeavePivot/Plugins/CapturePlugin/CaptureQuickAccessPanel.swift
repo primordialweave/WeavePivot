@@ -292,6 +292,7 @@ final class CaptureQuickAccessCloseAllPanel: NSPanel {
                 action: onDismissAll
             )
             .padding(2)
+            .environment(\.jadeTooltipActiveAlways, true)
         )
     }
 }
@@ -328,6 +329,7 @@ final class CaptureQuickAccessCardPanel: NSPanel {
                 callbacks: callbacks,
                 onHoverChanged: onHoverChanged
             )
+            .environment(\.jadeTooltipActiveAlways, true)
         )
         host.frame = CGRect(origin: .zero, size: size)
         contentView = host
@@ -503,6 +505,7 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
     private var filename: String
     private var mouseDownLocation: NSPoint?
     private var activePromiseDelegate: CaptureFilePromiseDelegate?
+    private let cursorToken = UUID()
 
     init(cgImage: CGImage, encodedData: Data, format: ImageOutputFormat, filename: String) {
         self.cgImage = cgImage
@@ -515,6 +518,28 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    isolated deinit {
+        JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            JadeActiveCursorCoordinator.shared.registerRegion(
+                token: cursorToken,
+                view: self,
+                style: .grab
+            )
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     func configure(cgImage: CGImage, encodedData: Data, format: ImageOutputFormat, filename: String) {
         self.cgImage = cgImage
@@ -548,6 +573,12 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         mouseDownLocation = convert(event.locationInWindow, from: nil)
+        JadeActiveCursorCoordinator.shared.setDragOverride(token: cursorToken, style: .grabbing)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDownLocation = nil
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -566,5 +597,9 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         .copy
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
     }
 }

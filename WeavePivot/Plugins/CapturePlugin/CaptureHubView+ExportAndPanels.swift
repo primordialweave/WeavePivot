@@ -110,14 +110,15 @@ extension CaptureHubView {
             if let asset = selectedCapture {
                 let copied = copiedAssetID == asset.id
                 let inDesk = asset.scopes.contains(.deskResident)
-                // Unified icon-only carved jade inspector action dock (matches Clipboard & Desk)
-                HStack(spacing: 4) {
+                // Unified circular icon-only carved jade inspector action dock (matches Clipboard & Desk)
+                JadeInspectorActionDock {
                     JadeCaptionAction(
                         icon: copied ? .check : .copy,
                         title: localize(copied ? "clipboard.copied" : "capture.action.copy"),
-                        height: 42,
+                        height: 36,
                         selected: copied,
-                        showsTitle: false
+                        showsTitle: false,
+                        circular: true
                     ) {
                         copyCapture(asset)
                     }
@@ -125,9 +126,10 @@ extension CaptureHubView {
                     JadeCaptionAction(
                         icon: .saveToDesk,
                         title: localize(inDesk ? "island.result.collected" : "capture.action.collect"),
-                        height: 42,
+                        height: 36,
                         selected: inDesk,
-                        showsTitle: false
+                        showsTitle: false,
+                        circular: true
                     ) {
                         collectCaptureToDesk(asset)
                     }
@@ -136,8 +138,9 @@ extension CaptureHubView {
                         JadeCaptionAction(
                             icon: .pinOnScreen,
                             title: localize("capture.action.pin"),
-                            height: 42,
-                            showsTitle: false
+                            height: 36,
+                            showsTitle: false,
+                            circular: true
                         ) {
                             commitThenRun(for: asset) { updated in onPinAsset(updated) }
                         }
@@ -145,8 +148,9 @@ extension CaptureHubView {
                         JadeCaptionAction(
                             icon: .ocr,
                             title: localize("capture.action.ocr"),
-                            height: 42,
-                            showsTitle: false
+                            height: 36,
+                            showsTitle: false,
+                            circular: true
                         ) {
                             commitThenRun(for: asset) { updated in onExtractText(updated) }
                         }
@@ -156,8 +160,9 @@ extension CaptureHubView {
                         JadeCaptionAction(
                             icon: .flow,
                             title: localize("desk.batch.sendToFlow"),
-                            height: 42,
-                            showsTitle: false
+                            height: 36,
+                            showsTitle: false,
+                            circular: true
                         ) {
                             commitThenRun(for: asset) { updated in onSendToFlow(updated) }
                         }
@@ -166,19 +171,22 @@ extension CaptureHubView {
                     JadeCaptionAction(
                         icon: .trash,
                         title: localize("component.asset.removeReference"),
-                        height: 42,
-                        showsTitle: false
+                        height: 36,
+                        showsTitle: false,
+                        circular: true
                     ) {
                         pendingRemovalIDs = [asset.id]
                     }
                 }
-                .padding(4)
-                .jadeSurface(.inset, radius: 13)
             }
         }
         .padding(13)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: selectedCapture?.id)
     }
 
@@ -260,7 +268,7 @@ extension CaptureHubView {
                 }
                 .disabled(isScanningRedact)
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+                JadeUniformGridLayout(.fixed(2), columnSpacing: 4, rowSpacing: 4) {
                     ForEach(CaptureRedactionStyle.allCases, id: \.self) { style in
                         JadePill(
                             redactStyleLabel(style),
@@ -331,7 +339,7 @@ extension CaptureHubView {
                 .toggleStyle(.jadeSwitch)
 
                 if frameDraftConfig.isEnabled {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+                    JadeUniformGridLayout(.fixed(2), columnSpacing: 4, rowSpacing: 4) {
                         ForEach(CaptureFrameBackdrop.allCases) { backdrop in
                             JadePill(
                                 localize(backdrop.localizationKey),
@@ -347,7 +355,7 @@ extension CaptureHubView {
                         }
                     }
 
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)], spacing: 4) {
+                    JadeUniformGridLayout(.fixed(3), columnSpacing: 4, rowSpacing: 4) {
                         ForEach(CaptureFrameAspectPreset.allCases) { preset in
                             JadePill(
                                 preset.badgeLabel,
@@ -673,8 +681,8 @@ extension CaptureHubView {
     }
 
     func appendImageFromFilePicker() {
-        guard let url = JadeFileDialog.open(types: [.image]).first else { return }
         Task { @MainActor in
+            guard let url = await JadeFileDialog.open(types: [.image]).first else { return }
             let layer: CaptureCompositeImageLayer? = await Task.detached(priority: .userInitiated) {
                 guard let data = try? Data(contentsOf: url),
                       let src = CGImageSourceCreateWithData(data as CFData, nil),
@@ -771,8 +779,11 @@ extension CaptureHubView {
                 cropSession.cancel()
             }
         }
-        if onExportProject(asset, project.originalImage, workingDocument) {
-            JadeToastPresenter.shared.show(localize("capture.studio.exportedToast"), tone: .success)
+        let docSnapshot = workingDocument
+        Task { @MainActor in
+            if await onExportProject(asset, project.originalImage, docSnapshot) {
+                JadeToastPresenter.shared.show(localize("capture.studio.exportedToast"), tone: .success)
+            }
         }
     }
 

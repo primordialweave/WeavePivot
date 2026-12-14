@@ -40,7 +40,7 @@ struct CaptureTranslationDialog: View {
                     languagePicker("capture.vision.translation.source", selection: $source)
                     languagePicker("capture.vision.translation.target", selection: $target)
                 }
-                ScrollView {
+                JadeScrollViewport {
                     result
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)

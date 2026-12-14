@@ -41,8 +41,10 @@ struct ToolboxOCRWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         JadePill(localize("toolbox.ocr.addFiles"), icon: .folderOpen, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                            let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image, .pdf], allowsMultiple: true)
-                            store.ocrSourceURLs.append(contentsOf: urls)
+                            Task { @MainActor in
+                                let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image, .pdf], allowsMultiple: true)
+                                store.ocrSourceURLs.append(contentsOf: urls)
+                            }
                         }
                         ToolboxDeskImagePickerButton(
                             title: localize("toolbox.action.pickFromDesk"),
@@ -202,8 +204,10 @@ struct ToolboxImageConvertWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                            let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                            if !urls.isEmpty { store.setSelectedImages(urls) }
+                            Task { @MainActor in
+                                let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
+                                if !urls.isEmpty { store.setSelectedImages(urls) }
+                            }
                         }
                         ToolboxDeskImagePickerButton(
                             title: localize("toolbox.action.pickFromDesk"),
@@ -222,7 +226,7 @@ struct ToolboxImageConvertWorkbenchView: View {
                     }
 
                     if totalInputs > 0 {
-                        ScrollView {
+                        JadeScrollViewport {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(filteredImageURLs, id: \.path) { url in
                                     HStack(spacing: 8) {
@@ -334,8 +338,8 @@ struct ToolboxImageConvertWorkbenchView: View {
                         .disabled(totalInputs == 0)
 
                         JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
-                            if let dir = ToolboxFileDialogHelpers.chooseFolder() {
-                                Task {
+                            Task { @MainActor in
+                                if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                     _ = await store.convertAllSelectedImages(exportFolder: dir)
                                     bridge.showToast(localize("toolbox.toast.exported"), false)
                                 }

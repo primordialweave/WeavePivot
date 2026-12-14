@@ -28,7 +28,7 @@ extension ClipboardHubView {
             )
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
                     VStack(spacing: 3) {
                         ForEach(kindRows, id: \.kind) { row in
                             let isSelected = !store.pinnedOnly && store.selectedKind == row.kind
@@ -176,18 +176,19 @@ extension ClipboardHubView {
                     // Custom tags (`CLP-20`) — hidden under Mist Shield to avoid leaking user labels (`MT-21`)
                     if !store.mistEnabled && !store.availableTags.isEmpty {
                         JadeSectionHeader(localize("clipboard.tags.section"), showsRule: true)
-                        LazyVStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 4) {
                             ForEach(store.availableTags.prefix(showsAllTags ? store.availableTags.count : 8), id: \.self) { tag in
                                 let isSelected = store.selectedTag?.caseInsensitiveCompare(tag) == .orderedSame
-                                Button {
+                                JadePill(
+                                    "#\(tag)",
+                                    selected: isSelected,
+                                    emphasis: isSelected ? .prominent : .soft,
+                                    height: 26,
+                                    horizontalPadding: 10,
+                                    fontSize: 12
+                                ) {
                                     store.selectedTag = isSelected ? nil : tag
-                                } label: {
-                                    JadeTagPill(
-                                        title: "#\(tag)",
-                                        emphasis: isSelected ? .prominent : .soft
-                                    )
                                 }
-                                .buttonStyle(.plain)
                             }
                             if !showsAllTags && store.availableTags.count > 8 {
                                 JadePill(localize("clipboard.filter.showAllTags"), height: 28) { showsAllTags = true }
@@ -201,7 +202,7 @@ extension ClipboardHubView {
                     // Source applications (`CLP-05`) — hidden under Mist Shield to avoid leaking source apps & counts (`MT-21`)
                     if !store.mistEnabled && !store.availableSourceApps.isEmpty {
                         JadeSectionHeader(localize("clipboard.filter.sources"), showsRule: true)
-                        LazyVStack(spacing: 3) {
+                        VStack(spacing: 3) {
                             ForEach(store.availableSourceApps.prefix(showsAllSources ? store.availableSourceApps.count : 5)) { source in
                                 let info = SourceAppMetadataResolver.shared.resolve(
                                     bundleID: source.bundleID,
@@ -329,7 +330,11 @@ extension ClipboardHubView {
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 20)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 20)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     func prepareClear(_ filter: ClipboardHistoryRemoval, titleKey: String) {
@@ -417,72 +422,86 @@ extension ClipboardHubView {
 
             Spacer(minLength: 0)
 
-            if (!store.mistEnabled && store.canUndoLastDelete) || store.canUndoLastTextEdit {
-                let isDeleteUndo = !store.mistEnabled && store.canUndoLastDelete
-                JadeIconButton(
-                    icon: .undo,
-                    title: localize(isDeleteUndo ? "clipboard.action.undoDelete" : "clipboard.action.undoEdit"),
-                    size: 38
-                ) {
-                    performUndo()
-                }
-            }
-
-            JadeIconButton(
-                icon: .sourceApp,
-                title: localize("clipboard.filter.followFrontmost"),
-                selected: store.followFrontmostApp && !store.mistEnabled,
-                size: 38
-            ) {
-                store.followFrontmostApp.toggle()
-            }
-            .disabled(store.mistEnabled)
-
-            JadeIconButton(
-                icon: .lightbulbHint,
-                title: localize("clipboard.search.naturalLanguage"),
-                selected: store.searchMode == .naturalLanguage && !store.mistEnabled,
-                size: 38
-            ) {
-                store.searchMode = (store.searchMode == .naturalLanguage) ? .standard : .naturalLanguage
-            }
-            .disabled(store.mistEnabled)
-
-            JadeIconButton(
-                icon: .regexSparkles,
-                title: localize("clipboard.search.regex"),
-                selected: store.searchMode == .regex,
-                size: 38
-            ) {
-                store.searchMode = (store.searchMode == .regex) ? .standard : .regex
-            }
-
-            JadeIconButton(
-                icon: .queue,
-                title: localize("clipboard.queue.toggle"),
-                selected: store.pasteQueue.isActive,
-                size: 38
-            ) {
-                store.togglePasteQueue()
-            }
-
-            JadeIconButton(icon: .plus, title: localize("clipboard.snippet.new"), size: 38) {
-                editorDraftText = ""
-                editorPinSnippet = true
-                editorMode = .createSnippet
-            }
-
             JadeIconGroup {
-                JadeIconButton(icon: .list, title: localize("desk.view.list"), selected: store.viewMode == .list, size: 35, standAlone: false) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                        store.viewMode = .list
+                if (!store.mistEnabled && store.canUndoLastDelete) || store.canUndoLastTextEdit {
+                    let isDeleteUndo = !store.mistEnabled && store.canUndoLastDelete
+                    JadeIconButton(
+                        icon: .undo,
+                        title: localize(isDeleteUndo ? "clipboard.action.undoDelete" : "clipboard.action.undoEdit"),
+                        size: 35,
+                        standAlone: false
+                    ) {
+                        performUndo()
                     }
                 }
-                JadeIconButton(icon: .grid, title: localize("desk.view.grid"), selected: store.viewMode == .grid, size: 35, standAlone: false) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                        store.viewMode = .grid
-                    }
+
+                JadeIconButton(
+                    icon: .sourceApp,
+                    title: localize("clipboard.filter.followFrontmost"),
+                    selected: store.followFrontmostApp && !store.mistEnabled,
+                    size: 35,
+                    standAlone: false
+                ) {
+                    store.followFrontmostApp.toggle()
                 }
+                .disabled(store.mistEnabled)
+
+                JadeIconButton(
+                    icon: .lightbulbHint,
+                    title: localize("clipboard.search.naturalLanguage"),
+                    selected: store.searchMode == .naturalLanguage && !store.mistEnabled,
+                    size: 35,
+                    standAlone: false
+                ) {
+                    store.searchMode = (store.searchMode == .naturalLanguage) ? .standard : .naturalLanguage
+                }
+                .disabled(store.mistEnabled)
+
+                JadeIconButton(
+                    icon: .regexSparkles,
+                    title: localize("clipboard.search.regex"),
+                    selected: store.searchMode == .regex,
+                    size: 35,
+                    standAlone: false
+                ) {
+                    store.searchMode = (store.searchMode == .regex) ? .standard : .regex
+                }
+
+                JadeIconButton(
+                    icon: .queue,
+                    title: localize("clipboard.queue.toggle"),
+                    selected: store.pasteQueue.isActive,
+                    size: 35,
+                    standAlone: false
+                ) {
+                    store.togglePasteQueue()
+                }
+
+                JadeIconButton(icon: .plus, title: localize("clipboard.snippet.new"), size: 35, standAlone: false) {
+                    editorDraftText = ""
+                    editorPinSnippet = true
+                    editorMode = .createSnippet
+                }
+            }
+
+            JadeIconButton(
+                icon: .broom,
+                title: localize("component.cleanup.missing.action"),
+                selected: !store.mistEnabled && store.missingExternalCount > 0,
+                size: 35
+            ) {
+                cleanMissingReferences()
+            }
+            .disabled(store.mistEnabled || store.isCheckingMissingReferences || store.isCleaningMissingReferences)
+            .accessibilityIdentifier("clipboard.cleanup.missing")
+
+            JadeLayoutModeSwitch(
+                isList: store.viewMode == .list,
+                listTitle: localize("desk.view.list"),
+                gridTitle: localize("desk.view.grid")
+            ) { wantsList in
+                guard (store.viewMode == .list) != wantsList else { return }
+                store.viewMode = wantsList ? .list : .grid
             }
 
             JadeIconButton(icon: .sortOrder, title: localize("desk.action.sortReverse"), selected: store.isSortReversed, size: 38) {
@@ -577,6 +596,52 @@ extension ClipboardHubView {
         .padding(.vertical, 7)
         .jadeSurface(.card, radius: 13)
         .accessibilityIdentifier("clipboard-capture-state")
+    }
+
+    var missingReferencesBanner: some View {
+        HStack(spacing: 8) {
+            StatusBadge(
+                kind: .missingSource,
+                text: String(format: localize("component.cleanup.missing.bannerTitle"), store.missingExternalCount)
+            )
+            Spacer(minLength: 0)
+            JadePill(
+                localize("component.cleanup.missing.cleanNow"),
+                icon: .broom,
+                selected: true,
+                height: 28,
+                horizontalPadding: 11
+            ) {
+                cleanMissingReferences()
+            }
+            .disabled(store.isCleaningMissingReferences)
+            JadeIconButton(icon: .xmark, title: localize("component.action.cancel"), size: 26) {
+                dismissedMissingCount = store.missingExternalCount
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .jadeSurface(.card, radius: 13)
+        .accessibilityIdentifier("clipboard-missing-references-banner")
+    }
+
+    func cleanMissingReferences() {
+        guard !store.mistEnabled, !store.isCleaningMissingReferences else { return }
+        Task { @MainActor in
+            let removed = await store.cleanMissingExternalReferences()
+            dismissedMissingCount = nil
+            if removed > 0 {
+                JadeToastPresenter.shared.show(
+                    String(format: localize("component.cleanup.missing.cleaned"), removed),
+                    tone: .success
+                )
+            } else {
+                JadeToastPresenter.shared.show(
+                    localize("component.cleanup.missing.none"),
+                    tone: .info
+                )
+            }
+        }
     }
 
     var pasteQueueBanner: some View {

@@ -10,7 +10,13 @@ extension CaptureHubView {
     // MARK: - Leading Recent Captures & Quick Capture Rail
 
     var recentCapturesRail: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let captures = filteredCaptures
+        let currentSelectedID = captures.first { $0.id == selectedCaptureID }?.id
+            ?? deskStore.captureItems.first { $0.id == selectedCaptureID }?.id
+            ?? captures.first?.id
+            ?? deskStore.captureItems.first?.id
+
+        return VStack(alignment: .leading, spacing: 9) {
             // Fixed capture trigger controls & section header outside ScrollView (`JADE_UI_STANDARD` §2.3)
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 4) {
@@ -70,13 +76,13 @@ extension CaptureHubView {
                         .foregroundStyle(JadePalette.ink)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    JadeBadge(count: filteredCaptures.count, style: .subtle, compact: true)
+                    JadeBadge(count: captures.count, style: .subtle, compact: true)
                 }
                 .padding(.horizontal, 2)
             }
 
             ScrollView(.vertical) {
-                if filteredCaptures.isEmpty {
+                if captures.isEmpty {
                     let isSearching = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     VStack(spacing: 8) {
                         JadeIcon(name: isSearching ? .search : .image, size: 26, style: .duoJade)
@@ -90,8 +96,8 @@ extension CaptureHubView {
                     .padding(.horizontal, 8)
                 } else {
                     LazyVStack(spacing: 8) {
-                        ForEach(filteredCaptures) { asset in
-                            let isSelected = selectedCapture?.id == asset.id
+                        ForEach(captures) { asset in
+                            let isSelected = currentSelectedID == asset.id
                             let sourceInfo = SourceAppMetadataResolver.shared.resolve(
                                 bundleID: asset.sourceBundleID,
                                 fallbackName: asset.preferredDisplayTitle
@@ -105,9 +111,7 @@ extension CaptureHubView {
                                 mistEnabled: deskStore.mistEnabled,
                                 isSelected: isSelected
                             ) {
-                                withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                                    selectedCaptureID = asset.id
-                                }
+                                selectedCaptureID = asset.id
                             }
                             .task(id: "\(asset.id.uuidString)|\(asset.payloadLocation.ownedBlobID?.uuidString ?? "")") {
                                 deskStore.ensureThumbnail(for: asset)
@@ -128,14 +132,14 @@ extension CaptureHubView {
         .padding(.top, 11)
         .padding(.bottom, 10)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     // MARK: - Center Canvas & Bottom Horizontal Annotation Studio (`.infinity`)
-
-    var showsBottomStyleBar: Bool {
-        selectedCapture != nil && !deskStore.mistEnabled && (cropSession.isActive || activeTool != nil || selectedAnnotationID != nil)
-    }
 
     @ViewBuilder
     var canvasHistoryControls: some View {
@@ -200,7 +204,10 @@ extension CaptureHubView {
         CaptureStudioTransformControls(
             document: $workingDocument,
             cropSession: $cropSession,
-            activeTool: $activeTool,
+            activeTool: Binding(
+                get: { nil },
+                set: { toolState.activeTool = $0 }
+            ),
             selectedItemID: $selectedAnnotationID,
             foldCutAxis: $foldCutAxis,
             localize: localize,
@@ -216,10 +223,10 @@ extension CaptureHubView {
                 size: 28,
                 standAlone: false
             ) {
-                cropSession.cancel()
-                previewFramedOutput = false
-                foldCutAxis = nil
-                activeTool = nil
+                if cropSession.isActive { cropSession.cancel() }
+                if previewFramedOutput { previewFramedOutput = false }
+                if foldCutAxis != nil { foldCutAxis = nil }
+                toolState.activeTool = nil
                 precisionMode = (precisionMode == .eyedropper) ? nil : .eyedropper
             }
             JadeIconButton(
@@ -229,10 +236,10 @@ extension CaptureHubView {
                 size: 28,
                 standAlone: false
             ) {
-                cropSession.cancel()
-                previewFramedOutput = false
-                foldCutAxis = nil
-                activeTool = nil
+                if cropSession.isActive { cropSession.cancel() }
+                if previewFramedOutput { previewFramedOutput = false }
+                if foldCutAxis != nil { foldCutAxis = nil }
+                toolState.activeTool = nil
                 precisionMode = (precisionMode == .pixelRuler) ? nil : .pixelRuler
             }
         }
@@ -279,39 +286,21 @@ extension CaptureHubView {
     }
 
     var bottomAnnotationDock: some View {
-        CaptureStudioAnnotationDock(
-            activeTool: activeTool,
+        CaptureBottomDockHost(
+            toolState: toolState,
             selectsTool: !cropSession.isActive && precisionMode == nil && foldCutAxis == nil,
             localize: localize,
             onSelectTool: { tool in
-                cropSession.cancel()
-                previewFramedOutput = false
-                precisionMode = nil
-                foldCutAxis = nil
-                if tool != nil {
+                if cropSession.isActive { cropSession.cancel() }
+                if previewFramedOutput { previewFramedOutput = false }
+                if precisionMode != nil { precisionMode = nil }
+                if foldCutAxis != nil { foldCutAxis = nil }
+                if tool != nil, selectedAnnotationID != nil {
                     selectedAnnotationID = nil
                 }
-                activeTool = tool
+                toolState.activeTool = tool
             }
-        ) {
-            if showsBottomStyleBar {
-                CaptureStudioStyleStrip(
-                    workingDocument: $workingDocument,
-                    cropSession: $cropSession,
-                    selectedAnnotationID: selectedAnnotationID,
-                    activeTool: activeTool,
-                    activeColorHex: $activeColorHex,
-                    activeLineWidthScale: $activeLineWidthScale,
-                    activeArrowStyle: $activeArrowStyle,
-                    activeFillStyle: $activeFillStyle,
-                    activeHandDrawn: $activeHandDrawn,
-                    activeRedactBrushShape: $activeRedactBrushShape,
-                    baseImage: loadedProject?.originalImage,
-                    localize: localize,
-                    deleteSelectedAnnotation: deleteSelectedAnnotation
-                )
-            }
-        }
+        )
     }
 
     @JadeMenuBuilder
@@ -466,10 +455,30 @@ private struct CaptureHistoryRailTile: View {
             .scaleEffect(isHovered && !reduceMotion ? 1.015 : 1.0)
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: isSelected)
         .accessibilityLabel("\(title) · \(sourceName)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Observes `CaptureStudioToolState` locally so tool clicks only update the dock row
+/// instead of re-evaluating `CaptureHubView.body`.
+private struct CaptureBottomDockHost: View {
+    let toolState: CaptureStudioToolState
+    let selectsTool: Bool
+    let localize: (String) -> String
+    let onSelectTool: (CaptureAnnotationTool?) -> Void
+
+    var body: some View {
+        CaptureStudioAnnotationDock(
+            activeTool: toolState.activeTool,
+            selectsTool: selectsTool,
+            localize: localize,
+            onSelectTool: onSelectTool
+        ) {
+            EmptyView()
+        }
     }
 }

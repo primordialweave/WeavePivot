@@ -95,8 +95,10 @@ struct ToolboxBatchRenameWorkbenchView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 JadePill(localize("toolbox.rename.addFiles"), icon: .folderOpen, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                    let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.item], allowsMultiple: true)
-                    store.appendRenameFiles(urls)
+                    Task { @MainActor in
+                        let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.item], allowsMultiple: true)
+                        store.appendRenameFiles(urls)
+                    }
                 }
                 if !store.renameSourceURLs.isEmpty {
                     JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 33, horizontalPadding: 10) {
@@ -280,8 +282,8 @@ struct ToolboxBatchRenameWorkbenchView: View {
                 .disabled(!preview.canApply)
 
                 JadePill(localize("toolbox.rename.exportCopies"), icon: .export, selected: true, height: 35, horizontalPadding: 14) {
-                    guard let folder = ToolboxFileDialogHelpers.chooseFolder() else { return }
-                    Task {
+                    Task { @MainActor in
+                        guard let folder = await ToolboxFileDialogHelpers.chooseFolder() else { return }
                         let exported = await store.exportRenamedCopies(to: folder)
                         if !exported.isEmpty {
                             bridge.showToast(localize("toolbox.toast.exported"), false)
@@ -419,8 +421,10 @@ struct ToolboxEXIFScrubberWorkbenchView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 11) {
-                    let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                    store.appendEXIFImages(urls: urls)
+                    Task { @MainActor in
+                        let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
+                        store.appendEXIFImages(urls: urls)
+                    }
                 }
                 ToolboxDeskImagePickerButton(
                     title: localize("toolbox.action.pickFromDesk"),
@@ -456,34 +460,40 @@ struct ToolboxEXIFScrubberWorkbenchView: View {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(store.exifInspections) { item in
                         let isSelected = selectedInspection?.id == item.id
-                        Button {
-                            store.exifSelectedID = item.id
-                        } label: {
-                            HStack(spacing: 8) {
-                                JadeIcon(name: .image, size: 15, style: .relief, useSemanticMaterial: true)
-                                Text(item.filename)
-                                    .font(JadeTypography.label)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Text("\(item.pixelWidth)×\(item.pixelHeight)")
-                                    .font(JadeTypography.micro.monospacedDigit())
-                                    .foregroundStyle(JadePalette.muted)
-                                if item.hasGPS {
-                                    JadeTagPill(title: localize("toolbox.exif.hasGPS"), icon: .locationPin, material: .cinnabarRed, emphasis: .soft)
-                                } else {
-                                    StatusBadge(kind: .succeeded, text: localize("toolbox.exif.noGPS"))
+                        HStack(spacing: 6) {
+                            JadeSelectableRow(
+                                item.filename,
+                                selected: isSelected,
+                                height: 34,
+                                radius: 10,
+                                fontSize: 13,
+                                horizontalPadding: 8,
+                                spacing: 8,
+                                action: { store.exifSelectedID = item.id },
+                                leading: {
+                                    JadeIcon(name: .image, size: 15, style: .relief, useSemanticMaterial: true)
+                                },
+                                trailing: {
+                                    HStack(spacing: 6) {
+                                        Text("\(item.pixelWidth)×\(item.pixelHeight)")
+                                            .font(JadeTypography.micro.monospacedDigit())
+                                            .foregroundStyle(JadePalette.muted)
+                                        if item.hasGPS {
+                                            JadeTagPill(title: localize("toolbox.exif.hasGPS"), icon: .locationPin, material: .cinnabarRed, emphasis: .soft)
+                                        } else {
+                                            StatusBadge(kind: .succeeded, text: localize("toolbox.exif.noGPS"))
+                                        }
+                                        JadeTagPill(title: "\(item.sensitiveEntryCount) \(localize("toolbox.exif.tagsUnit"))", material: item.sensitiveEntryCount > 0 ? .amberHoney : .celadonJade)
+                                    }
                                 }
-                                JadeTagPill(title: "\(item.sensitiveEntryCount) \(localize("toolbox.exif.tagsUnit"))", material: item.sensitiveEntryCount > 0 ? .amberHoney : .celadonJade)
-                                Spacer(minLength: 0)
-                                JadeIconButton(icon: .xmark, title: localize("toolbox.action.remove"), size: .small, standAlone: false) {
-                                    store.removeEXIFInspection(id: item.id)
-                                }
+                            )
+                            JadeIconButton(icon: .xmark, title: localize("toolbox.action.remove"), size: .small, standAlone: false) {
+                                store.removeEXIFInspection(id: item.id)
                             }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .jadeSurface(.inset, radius: 10, selected: isSelected)
                         }
-                        .buttonStyle(.plain)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .jadeSurface(.inset, radius: 10, selected: isSelected)
                     }
                 }
             }
@@ -501,8 +511,8 @@ struct ToolboxEXIFScrubberWorkbenchView: View {
                 .disabled(store.exifInspections.isEmpty || store.isScrubbingEXIF)
 
                 JadePill(localize("toolbox.exif.scrubToFolder"), icon: .export, selected: true, height: 35, horizontalPadding: 14) {
-                    guard let folder = ToolboxFileDialogHelpers.chooseFolder() else { return }
-                    Task {
+                    Task { @MainActor in
+                        guard let folder = await ToolboxFileDialogHelpers.chooseFolder() else { return }
                         let res = await store.scrubAllEXIFImages(exportToFolder: folder, saveToDesk: false)
                         if !res.isEmpty {
                             bridge.showToast(localize("toolbox.toast.exported"), false)
@@ -637,9 +647,11 @@ struct ToolboxMediaTranscodeWorkbenchView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 JadePill(localize("toolbox.media.chooseFile"), icon: .folderOpen, emphasis: .soft, height: 34, horizontalPadding: 11) {
-                    let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.movie, .audio], allowsMultiple: false)
-                    if let first = urls.first {
-                        Task { await store.loadMediaFile(first) }
+                    Task { @MainActor in
+                        let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.movie, .audio], allowsMultiple: false)
+                        if let first = urls.first {
+                            await store.loadMediaFile(first)
+                        }
                     }
                 }
                 if store.mediaInfo != nil {
@@ -787,8 +799,8 @@ struct ToolboxMediaTranscodeWorkbenchView: View {
                     Spacer(minLength: 0)
                     JadePill(localize("toolbox.media.exportMP4"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
                         let base = info.sourceURL.deletingPathExtension().lastPathComponent
-                        guard let dst = ToolboxFileDialogHelpers.chooseSaveFile(defaultName: "\(base)-compressed.mp4", types: [.mpeg4Movie]) else { return }
-                        Task {
+                        Task { @MainActor in
+                            guard let dst = await ToolboxFileDialogHelpers.chooseSaveFile(defaultName: "\(base)-compressed.mp4", types: [.mpeg4Movie]) else { return }
                             if await store.runMediaMP4Export(to: dst) != nil {
                                 bridge.showToast(localize("toolbox.toast.exported"), false)
                             }
@@ -838,8 +850,8 @@ struct ToolboxMediaTranscodeWorkbenchView: View {
 
                         JadePill(localize("toolbox.media.exportGIF"), icon: .export, selected: true, height: 35, horizontalPadding: 14) {
                             let base = info.sourceURL.deletingPathExtension().lastPathComponent
-                            guard let dst = ToolboxFileDialogHelpers.chooseSaveFile(defaultName: "\(base).gif", types: [.gif]) else { return }
-                            Task {
+                            Task { @MainActor in
+                                guard let dst = await ToolboxFileDialogHelpers.chooseSaveFile(defaultName: "\(base).gif", types: [.gif]) else { return }
                                 if await store.runMediaGIFExport(saveToURL: dst, saveToDesk: false) != nil {
                                     bridge.showToast(localize("toolbox.toast.exported"), false)
                                 }
@@ -857,8 +869,8 @@ struct ToolboxMediaTranscodeWorkbenchView: View {
                     Spacer()
                     JadePill(localize("toolbox.media.exportM4A"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
                         let base = info.sourceURL.deletingPathExtension().lastPathComponent
-                        guard let dst = ToolboxFileDialogHelpers.chooseSaveFile(defaultName: "\(base).m4a", types: [.mpeg4Audio]) else { return }
-                        Task {
+                        Task { @MainActor in
+                            guard let dst = await ToolboxFileDialogHelpers.chooseSaveFile(defaultName: "\(base).m4a", types: [.mpeg4Audio]) else { return }
                             if await store.runMediaM4AExport(to: dst) != nil {
                                 bridge.showToast(localize("toolbox.toast.exported"), false)
                             }
@@ -950,13 +962,12 @@ struct ToolboxIconSlicerWorkbenchView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                    if let url = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first {
-                        Task {
-                            if let entry = await store.loadImageEntriesAsync(from: [url]).first {
-                                store.iconSourceEntry = entry
-                                store.iconOptions.baseName = url.deletingPathExtension().lastPathComponent
-                                await store.regenerateIconPack()
-                            }
+                    Task { @MainActor in
+                        if let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
+                           let entry = await store.loadImageEntriesAsync(from: [url]).first {
+                            store.iconSourceEntry = entry
+                            store.iconOptions.baseName = url.deletingPathExtension().lastPathComponent
+                            await store.regenerateIconPack()
                         }
                     }
                 }
@@ -1170,11 +1181,11 @@ struct ToolboxIconSlicerWorkbenchView: View {
                 .disabled(store.iconSourceEntry == nil || store.isGeneratingIcons)
 
                 JadePill(localize("toolbox.icon.exportZip"), icon: .archive, emphasis: .soft, height: 35, horizontalPadding: 11) {
-                    guard let zipURL = ToolboxFileDialogHelpers.chooseSaveFile(
-                        defaultName: "\(store.iconOptions.baseName)-icons.zip",
-                        types: [.zip]
-                    ) else { return }
-                    Task {
+                    Task { @MainActor in
+                        guard let zipURL = await ToolboxFileDialogHelpers.chooseSaveFile(
+                            defaultName: "\(store.iconOptions.baseName)-icons.zip",
+                            types: [.zip]
+                        ) else { return }
                         if await store.exportIconPackAsZip(to: zipURL, saveToDesk: false) {
                             bridge.showToast(localize("toolbox.toast.exported"), false)
                         }
@@ -1183,8 +1194,8 @@ struct ToolboxIconSlicerWorkbenchView: View {
                 .disabled(store.iconSourceEntry == nil || store.isGeneratingIcons)
 
                 JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 35, horizontalPadding: 13) {
-                    guard let folder = ToolboxFileDialogHelpers.chooseFolder() else { return }
-                    Task {
+                    Task { @MainActor in
+                        guard let folder = await ToolboxFileDialogHelpers.chooseFolder() else { return }
                         let count = await store.exportIconPack(toFolder: folder)
                         if count > 0 {
                             bridge.showToast(localize("toolbox.toast.exported"), false)

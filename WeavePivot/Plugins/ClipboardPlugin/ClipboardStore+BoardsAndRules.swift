@@ -96,6 +96,7 @@ extension ClipboardStore {
             imageMetadata.removeValue(forKey: id)
             pasteQueue.remove(id)
         }
+        missingExternalAssetIDs.subtract(ids)
         textEditUndoStack.removeAll { $0.repository === sourceRepo && ids.contains($0.assetID) }
         syncUndoFlags()
         var stagedIDsToPurge = ids

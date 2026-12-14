@@ -65,6 +65,7 @@ struct ClipboardTemplateFillTarget: Identifiable {
 public struct ClipboardHubView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.jadeTypography) var jadeTypography
     @Namespace var kindNamespace
     @Namespace var boardNamespace
     @Namespace var smartGroupNamespace
@@ -81,6 +82,7 @@ public struct ClipboardHubView: View {
 
     @State var pendingClear: PendingClear?
     @State var errorNotice: ClipboardErrorNotice?
+    @State var dismissedMissingCount: Int? = nil
 
     struct PendingClear: Identifiable {
         let id = UUID()
@@ -122,7 +124,23 @@ public struct ClipboardHubView: View {
     @State var templateFieldValues: [String: String] = [:]
     @State var aliasDraft: String = ""
     @State var newTagDraft: String = ""
+    @State var hydratedItemLimit: Int = Self.listHydrationPlan.initialCount
+    @State var morphCoordinator: JadeGridListMorphCoordinator
     @FocusState var isHistoryFocused: Bool
+
+    static let listHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 16,
+        batchSize: 16,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 20
+    )
+
+    static let gridHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 18,
+        batchSize: 18,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 20
+    )
 
     public init(
         store: ClipboardStore,
@@ -135,6 +153,9 @@ public struct ClipboardHubView: View {
         localize: @escaping (String) -> String
     ) {
         self.store = store
+        self._morphCoordinator = State(
+            initialValue: JadeGridListMorphCoordinator(initialIsList: store.viewMode == .list)
+        )
         self.onSendToFlow = onSendToFlow
         self.matchingFlowsForAssets = matchingFlowsForAssets
         self.onRunFlowForAssets = onRunFlowForAssets
@@ -200,9 +221,23 @@ public struct ClipboardHubView: View {
             guard let selectedAsset else { return }
             openQuickLook(for: selectedAsset)
         }
-        .onAppear { store.refreshCaptureState() }
+        .onAppear {
+            store.refreshCaptureState()
+            Task { await store.scanMissingExternalReferences() }
+        }
+        .onJadeWarmTabActiveChange { active in
+            if active {
+                Task { await store.scanMissingExternalReferences() }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.refreshCaptureState()
+            Task { await store.scanMissingExternalReferences() }
+        }
+        .onChange(of: store.missingExternalCount) { _, count in
+            if count == 0 {
+                dismissedMissingCount = nil
+            }
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "123456789")) { press in
             guard press.modifiers.contains(.command),

@@ -195,6 +195,13 @@ public final class DeskStore: CaptureDeskBacking {
     public internal(set) var showsMissingReferences = false
     public internal(set) var isCheckingReferences = false
     public internal(set) var referenceCheckFailed = false
+    public internal(set) var missingExternalAssetIDs: Set<UUID> = []
+    public var missingExternalCount: Int { missingExternalAssetIDs.count }
+    public internal(set) var isCleaningMissingReferences = false
+    public private(set) var unpinnedCleanupReminderDays: Int?
+    public internal(set) var staleUnpinnedAssetIDs: Set<UUID> = []
+    public var staleUnpinnedCount: Int { staleUnpinnedAssetIDs.count }
+    public internal(set) var isCleaningStaleUnpinned = false
     public internal(set) var revealedAssetIDs: [UUID]?
     public internal(set) var hasMoreItems = false
     public internal(set) var isLoadingMore = false
@@ -202,6 +209,10 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored var discoveryLimit = DeskStore.discoveryPageSize
     @ObservationIgnored var discoveryCursor: WeaveAsset?
     @ObservationIgnored var availabilityScanGeneration: UInt64 = 0
+    @ObservationIgnored var backgroundMissingScanGeneration: UInt64 = 0
+    @ObservationIgnored var lastMissingScanAt: Date = .distantPast
+    @ObservationIgnored var staleUnpinnedScanGeneration: UInt64 = 0
+    @ObservationIgnored var lastStaleUnpinnedScanAt: Date = .distantPast
     @ObservationIgnored var privacyGeneration: UInt64 = 0
     @ObservationIgnored var committedSearch = ""
     @ObservationIgnored var requestedSearch = ""
@@ -221,7 +232,10 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored public let thumbnailService: ThumbnailService?
     @ObservationIgnored public let quickLookController: ClipboardQuickLookController
     @ObservationIgnored public var copyExternalFilesOnImport: Bool = false
+    @ObservationIgnored public var doubleClickAction: DeskDoubleClickAction = .quickLook
+    @ObservationIgnored public var removeUnpinnedAfterDragOut: Bool = false
     @ObservationIgnored public var autoRuleSuggestionsEnabled: Bool = true
+    @ObservationIgnored public var customFlowRulesProvider: (@MainActor () -> ([CustomFlowRule], [SerialWorkflowDefinition]))?
     @ObservationIgnored public var dragStagingDirectory: URL = DeskDragProviderFactory.defaultStagingDirectory
     @ObservationIgnored public var pasteboardWriter: (@MainActor (WeaveAsset, Data?) async -> Bool)?
     @ObservationIgnored public var transferBroker: PasteboardBroker?
@@ -374,18 +388,25 @@ public final class DeskStore: CaptureDeskBacking {
         thumbnailLoadsInFlight.insert(asset.id)
         let repo = repository
         Task { @MainActor [weak self] in
-            let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
+            let decoded = await thumbnailService.decodedThumbnailCGImage(for: asset, repository: repo)
             guard let self else { return }
             self.thumbnailLoadsInFlight.remove(asset.id)
             guard !self.mistEnabled, self.repository === repo else { return }
-            if let data, let image = NSImage(data: data) {
-                self.thumbnails[asset.id] = image
+            if let decoded {
+                self.thumbnails[asset.id] = Self.makeDecodedThumbnailImage(decoded)
                 if self.thumbnails.count > Self.maxCachedThumbnails {
                     self.pruneThumbnailCache()
                 }
                 self.onThumbnailLoaded?(asset.id)
             }
         }
+    }
+
+    private static func makeDecodedThumbnailImage(_ cgImage: CGImage) -> NSImage {
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        let image = NSImage(size: NSSize(width: cgImage.width, height: cgImage.height))
+        image.addRepresentation(rep)
+        return image
     }
 
     /// Asynchronously populates downsampled real content previews for individual files inside a Desk multi-file bundle.
@@ -404,12 +425,12 @@ public final class DeskStore: CaptureDeskBacking {
                 continue
             }
             Task { @MainActor [weak self] in
-                let data = await thumbnailService.thumbnailData(forFilePath: path, maxPixelSize: 240)
+                let decoded = await thumbnailService.decodedThumbnailCGImage(forFilePath: path, maxPixelSize: 240)
                 guard let self else { return }
                 self.filePathThumbnailLoadsInFlight.remove(path)
                 guard !self.mistEnabled, self.repository === repo else { return }
-                if let data, let image = NSImage(data: data) {
-                    self.filePathThumbnails[path] = image
+                if let decoded {
+                    self.filePathThumbnails[path] = Self.makeDecodedThumbnailImage(decoded)
                     if self.filePathThumbnails.count > Self.maxCachedFilePathThumbnails {
                         self.pruneThumbnailCache()
                     }
@@ -670,6 +691,12 @@ public final class DeskStore: CaptureDeskBacking {
 
     public func swapRepositoryWithoutReload(_ repository: SQLiteAssetRepository) {
         reloadGeneration &+= 1
+        backgroundMissingScanGeneration &+= 1
+        lastMissingScanAt = .distantPast
+        missingExternalAssetIDs.removeAll()
+        staleUnpinnedScanGeneration &+= 1
+        lastStaleUnpinnedScanAt = .distantPast
+        staleUnpinnedAssetIDs.removeAll()
         clearDiscoveryScope()
         resetDiscoveryPaging()
         items = []
@@ -680,11 +707,28 @@ public final class DeskStore: CaptureDeskBacking {
         externalURLCache.removeAll(keepingCapacity: false)
     }
 
+    public func setUnpinnedCleanupReminderDays(_ days: Int?) {
+        let normalized = days.flatMap { $0 > 0 ? $0 : nil }
+        guard normalized != unpinnedCleanupReminderDays else { return }
+        unpinnedCleanupReminderDays = normalized
+        staleUnpinnedScanGeneration &+= 1
+        lastStaleUnpinnedScanAt = .distantPast
+        if normalized == nil {
+            staleUnpinnedAssetIDs.removeAll()
+        }
+    }
+
     public func setMistEnabled(_ enabled: Bool) {
         if enabled != mistEnabled { privacyGeneration &+= 1 }
         mistEnabled = enabled
         quickLookController.setMistEnabled(enabled)
         guard enabled else { return }
+        backgroundMissingScanGeneration &+= 1
+        lastMissingScanAt = .distantPast
+        missingExternalAssetIDs.removeAll()
+        staleUnpinnedScanGeneration &+= 1
+        lastStaleUnpinnedScanAt = .distantPast
+        staleUnpinnedAssetIDs.removeAll()
         let stagingDir = dragStagingDirectory
         ClipboardDragProviderFactory.invalidateStaging(for: stagingDir)
         Task {
@@ -860,16 +904,26 @@ public final class DeskStore: CaptureDeskBacking {
         guard !added.isEmpty else { return }
         await reload()
         if !mistEnabled {
+            let (customRules, workflows) = customFlowRulesProvider?() ?? ([], [])
             activeRuleSuggestion = FlowRuleSuggestor.evaluate(
                 newlyIngestedAssets: added,
-                enabled: autoRuleSuggestionsEnabled
+                enabled: autoRuleSuggestionsEnabled,
+                customRules: customRules,
+                workflows: workflows
             )
         }
     }
 
     public func togglePin(_ asset: WeaveAsset) async {
+        let nextPinned = !asset.isPinned
         do {
-            _ = try await repository.setPinned(id: asset.id, pinned: !asset.isPinned)
+            _ = try await repository.setPinned(id: asset.id, pinned: nextPinned)
+            if nextPinned {
+                staleUnpinnedAssetIDs.remove(asset.id)
+            } else if let days = unpinnedCleanupReminderDays,
+                      Self.isStaleUnpinned(asset, olderThanDays: days) {
+                staleUnpinnedAssetIDs.insert(asset.id)
+            }
             await reload()
         } catch {
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
@@ -905,6 +959,13 @@ public final class DeskStore: CaptureDeskBacking {
                 in: .deskResident
             )
             guard targetRepo === repository else { return nil }
+            if let updated {
+                if updated.sourceAvailability == .missingExternalFile {
+                    missingExternalAssetIDs.insert(updated.id)
+                } else {
+                    missingExternalAssetIDs.remove(updated.id)
+                }
+            }
             await reload()
             return updated
         } catch {
@@ -914,15 +975,53 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func presentRelocatePanel(for asset: WeaveAsset) {
-        if let url = JadeFileDialog.open(selection: .filesAndFolders, message: localize("desk.relocate.prompt")).first {
-            Task {
+        Task { @MainActor in
+            if let url = await JadeFileDialog.open(selection: .filesAndFolders, message: localize("desk.relocate.prompt")).first {
                 _ = await relocateMissingAsset(asset, to: url)
             }
         }
     }
 
+    /// Resolves the effective double-click action, gracefully falling back to Quick Look
+    /// if standalone floating windows are unavailable in the current host surface.
+    public static func resolvedDoubleClickAction(
+        _ configured: DeskDoubleClickAction,
+        canOpenWindow: Bool
+    ) -> DeskDoubleClickAction {
+        if configured == .openWindow && !canOpenWindow {
+            return .quickLook
+        }
+        return configured
+    }
+
+    /// Non-destructively removes unpinned `.deskResident` records after a successful drag-out
+    /// to an external destination, keeping pinned assets, external user files, clipboard history,
+    /// and in-flight staged drag files intact.
+    @discardableResult
+    public func handleCompletedDragOut(
+        assets: [WeaveAsset],
+        operation: NSDragOperation,
+        droppedInsideSourceWindow: Bool
+    ) async -> Int {
+        guard removeUnpinnedAfterDragOut,
+              !mistEnabled,
+              !operation.isEmpty,
+              !droppedInsideSourceWindow,
+              !assets.isEmpty else {
+            return 0
+        }
+        let liveByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        let unpinnedIDs = Set(assets.compactMap { dragged -> UUID? in
+            let isPinned = liveByID[dragged.id]?.isPinned ?? dragged.isPinned
+            return isPinned ? nil : dragged.id
+        })
+        guard !unpinnedIDs.isEmpty else { return 0 }
+        await removeAssets(ids: unpinnedIDs, purgeDragStagedFiles: false)
+        return unpinnedIDs.count
+    }
+
     /// Removes Desk ownership, preserving any clipboard history and external user files.
-    public func removeAssets(ids: Set<UUID>) async {
+    public func removeAssets(ids: Set<UUID>, purgeDragStagedFiles: Bool = true) async {
         guard !ids.isEmpty else { return }
         var removedBlobIDs: Set<UUID> = []
         var deletedAssets: [WeaveAsset] = []
@@ -949,8 +1048,10 @@ public final class DeskStore: CaptureDeskBacking {
         for id in ids {
             thumbnails.removeValue(forKey: id)
         }
+        missingExternalAssetIDs.subtract(ids)
+        staleUnpinnedAssetIDs.subtract(ids)
         quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
-        if !removedBlobIDs.isEmpty {
+        if purgeDragStagedFiles && !removedBlobIDs.isEmpty {
             try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs, stagingDirectory: dragStagingDirectory)
             try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
         }

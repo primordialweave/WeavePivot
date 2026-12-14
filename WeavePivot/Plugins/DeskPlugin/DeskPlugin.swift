@@ -94,10 +94,27 @@ public final class DeskPlugin: @unchecked Sendable,
                                 )
                             ),
                             PluginSettingField(
+                                id: "deskDoubleClickAction",
+                                titleKey: "plugin.desk.settings.doubleClickAction",
+                                control: .segmented(
+                                    options: [
+                                        PluginSettingOption(id: DeskDoubleClickAction.quickLook.rawValue, titleKey: "plugin.desk.settings.doubleClick.quickLook"),
+                                        PluginSettingOption(id: DeskDoubleClickAction.openWindow.rawValue, titleKey: "plugin.desk.settings.doubleClick.openWindow"),
+                                        PluginSettingOption(id: DeskDoubleClickAction.copy.rawValue, titleKey: "plugin.desk.settings.doubleClick.copy")
+                                    ],
+                                    defaultOptionID: DeskDoubleClickAction.quickLook.rawValue
+                                )
+                            ),
+                            PluginSettingField(
                                 id: "deskCopyExternalFilesOnImport",
                                 titleKey: "plugin.desk.settings.copyExternalOnImport",
                                 control: .toggle(defaultValue: false),
                                 requiresCapability: .externalFileBookmark
+                            ),
+                            PluginSettingField(
+                                id: "deskRemoveUnpinnedAfterDragOut",
+                                titleKey: "plugin.desk.settings.removeUnpinnedAfterDragOut",
+                                control: .toggle(defaultValue: false)
                             ),
                             PluginSettingField(
                                 id: "deskUnpinnedCleanupReminderDays",
@@ -301,6 +318,22 @@ public final class DeskPlugin: @unchecked Sendable,
             await MainActor.run {
                 store.copyExternalFilesOnImport = copy
             }
+        case "deskDoubleClickAction":
+            let action = value?.stringValue.flatMap(DeskDoubleClickAction.init(rawValue:)) ?? .quickLook
+            await MainActor.run {
+                store.doubleClickAction = action
+            }
+        case "deskRemoveUnpinnedAfterDragOut":
+            let removeAfterDragOut = value?.boolValue ?? false
+            await MainActor.run {
+                store.removeUnpinnedAfterDragOut = removeAfterDragOut
+            }
+        case "deskUnpinnedCleanupReminderDays":
+            let days = value?.stringValue.flatMap(Int.init)
+            await MainActor.run {
+                store.setUnpinnedCleanupReminderDays(days)
+            }
+            await store.scanStaleUnpinnedAssets(force: true)
         default:
             break
         }
@@ -337,7 +370,11 @@ public final class DeskPlugin: @unchecked Sendable,
                 "selectedCount": "\(store.selection.selectedIDs.count)",
                 "activeTaskCount": "\(store.tasks.count)",
                 "viewMode": store.viewMode.rawValue,
-                "copyExternalOnImport": store.copyExternalFilesOnImport ? "true" : "false"
+                "doubleClickAction": store.doubleClickAction.rawValue,
+                "copyExternalOnImport": store.copyExternalFilesOnImport ? "true" : "false",
+                "removeUnpinnedAfterDragOut": store.removeUnpinnedAfterDragOut ? "true" : "false",
+                "unpinnedCleanupReminderDays": store.unpinnedCleanupReminderDays.map(String.init) ?? "off",
+                "staleUnpinnedCount": "\(store.staleUnpinnedCount)"
             ]
         }
     }

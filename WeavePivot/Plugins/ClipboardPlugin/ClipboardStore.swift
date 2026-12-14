@@ -201,6 +201,12 @@ public final class ClipboardStore {
     public internal(set) var mistEnabled = false
     public internal(set) var lastErrorSummary: String?
     public internal(set) var historyClearFailed = false
+    public internal(set) var missingExternalAssetIDs: Set<UUID> = []
+    public var missingExternalCount: Int { missingExternalAssetIDs.count }
+    public internal(set) var isCheckingMissingReferences = false
+    public internal(set) var isCleaningMissingReferences = false
+    @ObservationIgnored var missingScanGeneration: UInt64 = 0
+    @ObservationIgnored var lastMissingScanAt: Date = .distantPast
     @ObservationIgnored var isClearingHistory = false
     @ObservationIgnored var smartGroupCountsDay: Date?
     @ObservationIgnored var passiveHarvests: [UUID: Task<Void, Never>] = [:]
@@ -763,18 +769,25 @@ public final class ClipboardStore {
             return
         }
         Task { @MainActor [weak self] in
-            let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
+            let decoded = await thumbnailService.decodedThumbnailCGImage(for: asset, repository: repo)
             guard let self else { return }
             self.thumbnailLoadsInFlight.remove(key)
             guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
-            if let data, let image = NSImage(data: data) {
-                self.thumbnails[asset.id] = image
+            if let decoded {
+                self.thumbnails[asset.id] = Self.makeDecodedThumbnailImage(decoded)
                 if self.thumbnails.count > Self.maxCachedThumbnails {
                     self.pruneInMemoryCaches()
                 }
                 self.onThumbnailLoaded?(asset.id)
             }
         }
+    }
+
+    private static func makeDecodedThumbnailImage(_ cgImage: CGImage) -> NSImage {
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        let image = NSImage(size: NSSize(width: cgImage.width, height: cgImage.height))
+        image.addRepresentation(rep)
+        return image
     }
 
     /// Asynchronously populates downsampled real content previews for individual files inside a multi-file bundle.
@@ -794,12 +807,12 @@ public final class ClipboardStore {
                 continue
             }
             Task { @MainActor [weak self] in
-                let data = await thumbnailService.thumbnailData(forFilePath: path, maxPixelSize: 240)
+                let decoded = await thumbnailService.decodedThumbnailCGImage(forFilePath: path, maxPixelSize: 240)
                 guard let self else { return }
                 self.filePathThumbnailLoadsInFlight.remove(path)
                 guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
-                if let data, let image = NSImage(data: data) {
-                    self.filePathThumbnails[path] = image
+                if let decoded {
+                    self.filePathThumbnails[path] = Self.makeDecodedThumbnailImage(decoded)
                     if self.filePathThumbnails.count > Self.maxCachedFilePathThumbnails {
                         self.pruneInMemoryCaches()
                     }

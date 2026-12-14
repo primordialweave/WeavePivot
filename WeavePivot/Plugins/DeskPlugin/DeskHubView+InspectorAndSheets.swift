@@ -18,12 +18,21 @@ extension DeskHubView {
                 let copied = copiedAssetID == asset.id
                 let revealURL = store.mistEnabled ? nil : store.resolveExternalFileURL(for: asset)
 
+                let isInspectorMasked = store.mistEnabled && !isStagePeeking
+
                 HStack(spacing: 6) {
                     JadeGlyph(jadeIcon(for: asset), size: 38)
                     Text(kindTitle(for: asset.kind))
                         .font(.system(size: 19, weight: .semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.84)
+                    if !isInspectorMasked && asset.isMultiFileBundle {
+                        JadeTagPill(
+                            title: String(format: localize("clipboard.fileBundle.count"), asset.bundledFilePaths.count),
+                            emphasis: .soft
+                        )
+                        .fixedSize(horizontal: true, vertical: false)
+                    }
                     Spacer(minLength: 4)
                     JadePill(
                         localize("detail.action.openWindow"),
@@ -43,9 +52,7 @@ extension DeskHubView {
                     .disabled(store.mistEnabled)
                 }
 
-                let isInspectorMasked = store.mistEnabled && !isStagePeeking
-
-                inspectorArtifactPreview(for: asset, model: model, height: 158, isPeeking: isStagePeeking)
+                inspectorArtifactPreview(for: asset, model: model, height: 172, isPeeking: isStagePeeking)
                     .jadeWindowPortalAnchor(id: "desk.inspector.\(asset.id.uuidString)", cornerRadius: 14)
                     .onHover { isStagePeeking = $0 }
                     .task(id: "\(asset.id.uuidString)|\(isInspectorMasked)") {
@@ -58,74 +65,77 @@ extension DeskHubView {
                         await store.inspectReference(asset)
                     }
 
-                if !isInspectorMasked && asset.isMultiFileBundle {
-                    JadeBundleFileListView(
-                        paths: asset.allExternalFilePaths,
-                        thumbnails: store.filePathThumbnails,
-                        focusedPath: focusedBundleFilePath,
-                        moreOverflowText: { remaining in
-                            String(format: localize("clipboard.fileBundle.more"), remaining)
-                        },
-                        quickLookTitle: localize("desk.action.preview"),
-                        onToggleFocus: { path in
-                            focusedBundleFilePath = (focusedBundleFilePath == path) ? nil : path
-                        },
-                        onQuickLookIndex: { index in
-                            _ = store.previewBundleFileWithQuickLook(asset, fileIndex: index)
+                let scrollBleed = JadeFocusRingModifier<RoundedRectangle>.scrollViewportBleed(outset: 1.5)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !isInspectorMasked && asset.isMultiFileBundle {
+                            JadeBundleFileListView(
+                                paths: asset.allExternalFilePaths,
+                                thumbnails: store.filePathThumbnails,
+                                focusedPath: focusedBundleFilePath,
+                                moreOverflowText: { remaining in
+                                    String(format: localize("clipboard.fileBundle.more"), remaining)
+                                },
+                                quickLookTitle: localize("desk.action.preview"),
+                                onToggleFocus: { path in
+                                    focusedBundleFilePath = (focusedBundleFilePath == path) ? nil : path
+                                },
+                                onQuickLookIndex: { index in
+                                    _ = store.previewBundleFileWithQuickLook(asset, fileIndex: index)
+                                }
+                            )
                         }
-                    )
-                }
 
-                HStack(spacing: 5) {
-                    JadeSectionHeader(localize("detail.section.info"), showsRule: true)
-                    if !store.mistEnabled {
-                        JadeIconButton(icon: .pencil, title: localize("desk.discovery.editMetadata"), size: 28, standAlone: false) {
-                            editingMetadataAsset = asset
+                        if !store.mistEnabled {
+                            inspectorAliasAndTags(for: asset)
+                        }
+
+                        JadeSectionHeader(localize("detail.section.info"), showsRule: true)
+                            .padding(.top, 2)
+
+                        let sourceInfo = SourceAppMetadataResolver.shared.resolve(
+                            bundleID: asset.sourceBundleID,
+                            fallbackName: localize("desk.preview.managedCopy")
+                        )
+                        VStack(spacing: 0) {
+                            JadeDetailRow(
+                                title: localize("detail.field.name"),
+                                value: model.visibleTitle(isPeeking: isStagePeeking),
+                                jadeIcon: .document
+                            )
+                            JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), jadeIcon: .tag)
+                            JadeDetailRow(
+                                title: localize("detail.field.size"),
+                                value: isInspectorMasked ? MistShieldMask.fixedPlaceholder : WeaveAssetFormatting.formattedByteCount(asset.byteCount),
+                                jadeIcon: .fileSize
+                            )
+                            JadeDetailRow(title: localize("detail.field.time"), value: WeaveAssetFormatting.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
+                            JadeDetailRow(
+                                title: localize("detail.field.source"),
+                                value: isInspectorMasked
+                                    ? MistShieldMask.fixedPlaceholder
+                                    : (model.isExternalReference ? localize("desk.preview.externalRef") : sourceInfo.displayName),
+                                jadeIcon: .sourceApp,
+                                valueImage: (isInspectorMasked || model.isExternalReference) ? nil : sourceInfo.icon
+                            )
                         }
                     }
+                    .padding(scrollBleed)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .padding(.top, 2)
+                .padding(-scrollBleed)
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                let sourceInfo = SourceAppMetadataResolver.shared.resolve(
-                    bundleID: asset.sourceBundleID,
-                    fallbackName: localize("desk.preview.managedCopy")
-                )
-                VStack(spacing: 0) {
-                    JadeDetailRow(
-                        title: localize("detail.field.name"),
-                        value: model.visibleTitle(isPeeking: isStagePeeking),
-                        jadeIcon: .document
-                    )
-                    JadeDetailRow(title: localize("detail.field.type"), value: kindTitle(for: asset.kind), jadeIcon: .tag)
-                    if !store.mistEnabled, !asset.tags.isEmpty {
-                        JadeDetailRow(title: localize("clipboard.tags.section"), value: asset.tags.joined(separator: " · "), jadeIcon: .tag)
-                    }
-                    JadeDetailRow(
-                        title: localize("detail.field.size"),
-                        value: isInspectorMasked ? MistShieldMask.fixedPlaceholder : WeaveAssetFormatting.formattedByteCount(asset.byteCount),
-                        jadeIcon: .fileSize
-                    )
-                    JadeDetailRow(title: localize("detail.field.time"), value: WeaveAssetFormatting.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
-                    JadeDetailRow(
-                        title: localize("detail.field.source"),
-                        value: isInspectorMasked
-                            ? MistShieldMask.fixedPlaceholder
-                            : (model.isExternalReference ? localize("desk.preview.externalRef") : sourceInfo.displayName),
-                        jadeIcon: .sourceApp,
-                        valueImage: (isInspectorMasked || model.isExternalReference) ? nil : sourceInfo.icon
-                    )
-                }
-
-                Spacer(minLength: 4)
-
-                // Unified 5-tile icon-only carved jade inspector action dock (hover shows JadeTooltip)
-                HStack(spacing: 4) {
+                // Unified 5-button circular carved jade inspector action dock (hover shows JadeTooltip)
+                JadeInspectorActionDock {
                     JadeCaptionAction(
                         icon: copied ? .check : .copy,
                         title: localize(copied ? "clipboard.copied" : "capture.action.copy"),
-                        height: 42,
+                        height: 36,
                         selected: copied,
-                        showsTitle: false
+                        showsTitle: false,
+                        circular: true
                     ) {
                         copyAsset(asset)
                     }
@@ -133,9 +143,10 @@ extension DeskHubView {
                     JadeCaptionAction(
                         icon: asset.isPinned ? .pinFilled : .pin,
                         title: localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                        height: 42,
+                        height: 36,
                         selected: asset.isPinned,
-                        showsTitle: false
+                        showsTitle: false,
+                        circular: true
                     ) {
                         Task { await store.togglePin(asset) }
                     }
@@ -144,8 +155,9 @@ extension DeskHubView {
                         JadeCaptionAction(
                             icon: .flow,
                             title: localize("flow.sidebar.title"),
-                            height: 42,
-                            showsTitle: false
+                            height: 36,
+                            showsTitle: false,
+                            circular: true
                         ) {
                             onSendToFlow([asset.id])
                         }
@@ -153,8 +165,9 @@ extension DeskHubView {
                         JadeCaptionAction(
                             icon: .folderOpen,
                             title: localize("desk.preview.revealInFinder"),
-                            height: 42,
-                            showsTitle: false
+                            height: 36,
+                            showsTitle: false,
+                            circular: true
                         ) {
                             NSWorkspace.shared.activateFileViewerSelecting([revealURL])
                         }
@@ -162,8 +175,9 @@ extension DeskHubView {
                         JadeCaptionAction(
                             icon: .export,
                             title: localize("desk.action.export"),
-                            height: 42,
-                            showsTitle: false
+                            height: 36,
+                            showsTitle: false,
+                            circular: true
                         ) {
                             store.selection.selectSingle(asset.id)
                             presentExportDestinationPanel()
@@ -173,8 +187,9 @@ extension DeskHubView {
                     JadeCaptionAction(
                         icon: .trash,
                         title: localize("component.asset.removeReference"),
-                        height: 42,
-                        showsTitle: false
+                        height: 36,
+                        showsTitle: false,
+                        circular: true
                     ) {
                         pendingRemovalIDs = [asset.id]
                     }
@@ -182,14 +197,13 @@ extension DeskHubView {
                     JadeCaptionAction(
                         icon: .eye,
                         title: localize("desk.action.preview"),
-                        height: 42,
-                        showsTitle: false
+                        height: 36,
+                        showsTitle: false,
+                        circular: true
                     ) {
                         openQuickLook(for: asset)
                     }
                 }
-                .padding(4)
-                .jadeSurface(.inset, radius: 13)
             } else {
                 VStack(spacing: 10) {
                     JadeIcon(name: .desk, size: 36, style: .relief)
@@ -203,7 +217,11 @@ extension DeskHubView {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 20)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 20)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectedAsset?.id)
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isStagePeeking)
         .onChange(of: inspectedAsset?.id) { _, _ in
@@ -313,7 +331,7 @@ extension DeskHubView {
             .frame(height: height)
             .jadeSurface(.inset, radius: 13)
         } else {
-            ScrollView {
+            JadeScrollViewport {
                 VStack(alignment: .leading, spacing: 8) {
                     if interactive,
                        case .inlineText(let rawText) = asset.payloadLocation,
@@ -543,7 +561,7 @@ extension DeskHubView {
     var emptyWorkspace: some View {
         let isFiltered = store.selectedKind != nil || !store.searchText.isEmpty || store.revealedAssetIDs != nil
         VStack(spacing: 10) {
-            JadeIcon(name: isFiltered ? .search : .desk, size: 38, style: .relief)
+            JadeIcon(name: isFiltered ? .search : .desk, size: 36, style: .relief)
             Text(emptyDiscoveryTitle(filtered: isFiltered))
                 .font(JadeTypography.sectionHeader)
                 .foregroundStyle(JadePalette.secondaryInk)
@@ -562,7 +580,7 @@ extension DeskHubView {
     var ruleSuggestionBanner: some View {
         if let suggestion = store.activeRuleSuggestion {
             HStack(spacing: 10) {
-                StatusBadge(kind: .info, text: localize(suggestion.titleKey))
+                StatusBadge(kind: .info, text: suggestion.customTitle ?? localize(suggestion.titleKey))
                 Spacer()
                 JadePill(localize(suggestion.actionTitleKey), icon: .play, selected: true, height: 32, horizontalPadding: 12) {
                     onRunRuleSuggestion?(suggestion)
@@ -833,6 +851,21 @@ extension DeskHubView {
         return ext.isEmpty ? nil : ext.uppercased()
     }
 
+    func handleDoubleClick(for asset: WeaveAsset) {
+        guard !store.mistEnabled else { return }
+        switch DeskStore.resolvedDoubleClickAction(
+            store.doubleClickAction,
+            canOpenWindow: onOpenAssetWindow != nil
+        ) {
+        case .quickLook:
+            openQuickLook(for: asset)
+        case .openWindow:
+            onOpenAssetWindow?(asset)
+        case .copy:
+            copyAsset(asset)
+        }
+    }
+
     func openQuickLook(for asset: WeaveAsset) {
         guard !store.mistEnabled else { return }
         quickLookRequestGeneration &+= 1
@@ -879,14 +912,99 @@ extension DeskHubView {
         }
     }
 
+    var isMetadataFieldFocused: Bool {
+        isAliasFieldFocused || isTagFieldFocused
+    }
+
     var canTriggerSpacebarQuickLook: Bool {
         pendingRemovalIDs == nil
             && quickPreviewAsset == nil
-            && editingMetadataAsset == nil
+            && !isMetadataFieldFocused
             && !showingBatchMenu
             && !showingBatchFlowMenu
             && !store.mistEnabled
             && inspectedAsset != nil
+    }
+
+    func inspectorAliasAndTags(for asset: WeaveAsset) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                JadeTextField(
+                    placeholder: localize("clipboard.alias.placeholder"),
+                    text: $aliasDraft,
+                    height: 28,
+                    radius: 8,
+                    focus: $isAliasFieldFocused,
+                    onSubmit: {
+                        commitAlias(for: asset)
+                    }
+                )
+                if aliasDraft != (asset.customAlias ?? "") {
+                    JadePill(localize("component.action.confirm"), emphasis: .soft, height: 24, horizontalPadding: 8) {
+                        commitAlias(for: asset)
+                    }
+                }
+            }
+
+            HStack(spacing: 6) {
+                if !asset.tags.isEmpty {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 4) {
+                            ForEach(asset.tags, id: \.self) { tag in
+                                JadeTagPill(title: "#\(tag)", emphasis: .soft) {
+                                    removeTag(tag, from: asset)
+                                }
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                JadeTextField(
+                    placeholder: localize("clipboard.tags.addPlaceholder"),
+                    text: $newTagDraft,
+                    height: 28,
+                    radius: 8,
+                    focus: $isTagFieldFocused,
+                    onSubmit: {
+                        commitNewTag(for: asset)
+                    }
+                )
+                .frame(width: asset.tags.isEmpty ? nil : 94)
+            }
+        }
+    }
+
+    func commitAlias(for asset: WeaveAsset) {
+        let trimmed = aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        aliasDraft = trimmed
+        Task {
+            let saved = await store.updateAssetMetadata(asset, customAlias: trimmed, tags: asset.tags)
+            if !saved {
+                JadeToastPresenter.shared.show(localize("desk.discovery.saveFailed"), tone: .warning)
+            }
+        }
+    }
+
+    func commitNewTag(for asset: WeaveAsset) {
+        let draft = newTagDraft
+        newTagDraft = ""
+        let normalized = WeaveAsset.normalizedTags(asset.tags + [draft])
+        guard normalized != asset.tags else { return }
+        Task {
+            let saved = await store.addTag(draft, to: asset)
+            if !saved {
+                JadeToastPresenter.shared.show(localize("desk.discovery.saveFailed"), tone: .warning)
+            }
+        }
+    }
+
+    func removeTag(_ tag: String, from asset: WeaveAsset) {
+        Task {
+            let saved = await store.removeTag(tag, from: asset)
+            if !saved {
+                JadeToastPresenter.shared.show(localize("desk.discovery.saveFailed"), tone: .warning)
+            }
+        }
     }
 
     func handleGridSelect(_ asset: WeaveAsset) {
@@ -932,21 +1050,21 @@ extension DeskHubView {
     }
 
     func presentImportPanel() {
-        let urls = JadeFileDialog.open(selection: .filesAndFolders, allowsMultiple: true)
-        if !urls.isEmpty {
-            Task {
+        Task { @MainActor in
+            let urls = await JadeFileDialog.open(selection: .filesAndFolders, allowsMultiple: true)
+            if !urls.isEmpty {
                 _ = await store.ingestDroppedURLs(urls)
             }
         }
     }
 
     func presentExportDestinationPanel() {
-        if let destination = JadeFileDialog.open(
-            selection: .folders,
-            canCreateFolders: true,
-            prompt: localize("desk.action.export")
-        ).first {
-            Task {
+        Task { @MainActor in
+            if let destination = await JadeFileDialog.open(
+                selection: .folders,
+                canCreateFolders: true,
+                prompt: localize("desk.action.export")
+            ).first {
                 _ = await store.exportSelected(to: destination)
             }
         }
@@ -1006,7 +1124,7 @@ private struct DeskBatchActionButton: View {
             .contentShape(Capsule())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .disabled(disabled)
     }

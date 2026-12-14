@@ -355,17 +355,17 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
         ),
         QuickCommandDescriptor(
             id: "toolbox.open.structuredData",
-            titleKey: "toolbox.tool.structuredData.title",
+            titleKey: ToolboxToolID.structuredData.titleKey,
             iconSystemName: "jsonBraces"
         ),
         QuickCommandDescriptor(
             id: "toolbox.open.exifScrubber",
-            titleKey: "toolbox.tool.exifScrubber.title",
+            titleKey: ToolboxToolID.exifScrubber.titleKey,
             iconSystemName: "exifScrub"
         ),
         QuickCommandDescriptor(
             id: "toolbox.open.jwtInspector",
-            titleKey: "toolbox.tool.jwtInspector.title",
+            titleKey: ToolboxToolID.jwtInspector.titleKey,
             iconSystemName: "jwtToken"
         )
     ]

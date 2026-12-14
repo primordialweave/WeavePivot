@@ -43,7 +43,8 @@ extension DeskStore {
                     guard data.count <= remaining, canTransfer() else { throw CancellationError() }
                     remaining -= data.count
                     bytes = data
-                    if source.mode != .memoryOnly && (forDrag || current.kind == .file) {
+                    let shouldStageFile = current.kind == .file || (forDrag && current.kind == .image)
+                    if source.mode != .memoryOnly && shouldStageFile {
                         fileURL = try await ClipboardDragProviderFactory.stageManagedFile(
                             data, id: id, fileExtension: ext, directory: directory, generation: generation
                         )
@@ -54,7 +55,7 @@ extension DeskStore {
                 if current.isMultiFileBundle && parts.count != current.allExternalFilePaths.count {
                     throw PasteboardBroker.WriteFailure.unavailableFile
                 }
-                if let fileURL, forDrag {
+                if let fileURL, forDrag, current.kind == .image || current.kind == .file {
                     guard parts.first?.setString(fileURL.absoluteString, forType: .fileURL) == true else {
                         throw PasteboardBroker.WriteFailure.unusablePayload
                     }

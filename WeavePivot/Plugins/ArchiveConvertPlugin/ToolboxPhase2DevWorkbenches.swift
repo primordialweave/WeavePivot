@@ -568,8 +568,10 @@ struct ToolboxHashRandomWorkbenchView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
                     JadePill(localize("toolbox.hash.chooseFile"), icon: .folderOpen, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                        if let url = ToolboxFileDialogHelpers.chooseFiles(types: [.item], allowsMultiple: false).first {
-                            Task { await store.computeFileHashes(url: url) }
+                        Task { @MainActor in
+                            if let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.item], allowsMultiple: false).first {
+                                await store.computeFileHashes(url: url)
+                            }
                         }
                     }
                     JadePill(localize("toolbox.action.pasteClipboard"), icon: .clipboard, emphasis: .soft, height: 33, horizontalPadding: 11) {

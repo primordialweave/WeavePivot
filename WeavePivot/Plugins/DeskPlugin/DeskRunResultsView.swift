@@ -49,8 +49,8 @@ private struct DeskRunResultsView: View {
                 }
                 if record.skippedItemCount > 0 { countLabel("desk.run.skipped", record.skippedItemCount) }
                 if let assets {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                    JadeScrollViewport {
+                        VStack(alignment: .leading, spacing: 8) {
                             section(title: localize("desk.run.outputs"), items: assets.outputs, removed: assets.removedOutputCount)
                             if record.outputAssetIDs.isEmpty { Text(localize("desk.run.noOutputs")) }
                             JadeDivider()
@@ -116,17 +116,17 @@ private struct DeskRunResultsView: View {
             }
         }
         ForEach(items) { asset in
-            Button {
-                show([asset.id])
-            } label: {
-                HStack(spacing: 7) {
-                    JadeGlyph(JadeIconName.forAsset(asset), size: 16)
-                    Text(asset.preferredDisplayTitle).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+            JadeSelectableRow(
+                asset.preferredDisplayTitle,
+                selected: false,
+                height: 28,
+                radius: 8,
+                fontSize: 12.5,
+                horizontalPadding: 6,
+                spacing: 7,
+                action: { show([asset.id]) },
+                leading: { JadeGlyph(JadeIconName.forAsset(asset), size: 16) }
+            )
         }
         if removed > 0 { countLabel("desk.run.removed", removed) }
     }

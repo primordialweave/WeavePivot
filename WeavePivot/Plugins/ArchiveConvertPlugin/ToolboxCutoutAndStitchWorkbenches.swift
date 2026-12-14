@@ -30,8 +30,8 @@ struct ToolboxCutoutWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                            let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                            Task {
+                            Task { @MainActor in
+                                let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
                                 let loaded = await store.loadImageEntriesAsync(from: urls)
                                 store.cutoutInputs.append(contentsOf: loaded)
                             }
@@ -145,8 +145,10 @@ struct ToolboxCutoutWorkbenchView: View {
                                         }
                                     }
                                     JadeIconButton(icon: .export, title: localize("toolbox.action.exportFile"), size: .small, standAlone: false) {
-                                        if ToolboxFileDialogHelpers.saveData(item.pngData, defaultFilename: item.outputFilename, allowedType: .png) != nil {
-                                            bridge.showToast(localize("toolbox.toast.exported"), false)
+                                        Task { @MainActor in
+                                            if await ToolboxFileDialogHelpers.saveData(item.pngData, defaultFilename: item.outputFilename, allowedType: .png) != nil {
+                                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                                            }
                                         }
                                     }
                                 }
@@ -199,8 +201,8 @@ struct ToolboxStitchWorkbenchView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                                let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                                Task {
+                                Task { @MainActor in
+                                    let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
                                     let loaded = await store.loadImageEntriesAsync(from: urls)
                                     store.stitchEntries.append(contentsOf: loaded)
                                     store.regenerateStitchPreview()
@@ -390,8 +392,10 @@ struct ToolboxStitchWorkbenchView: View {
 
                             JadePill(localize("toolbox.action.exportFile"), icon: .export, selected: true, height: 34, horizontalPadding: 13) {
                                 guard let png = store.stitchedPreviewPNG else { return }
-                                if ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-Stitch.png", allowedType: .png) != nil {
-                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                Task { @MainActor in
+                                    if await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-Stitch.png", allowedType: .png) != nil {
+                                        bridge.showToast(localize("toolbox.toast.exported"), false)
+                                    }
                                 }
                             }
                             .disabled(store.stitchedPreviewPNG == nil)

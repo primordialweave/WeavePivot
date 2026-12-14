@@ -65,7 +65,7 @@ struct DeskWorksetsDialog: View {
                     .disabled(!canCreate)
                     .accessibilityIdentifier("desk.worksets.create")
             }
-            ScrollView {
+            JadeScrollViewport {
                 VStack(alignment: .leading, spacing: 4) {
                     if sets.isEmpty {
                         Text(localize("desk.worksets.empty"))
@@ -102,8 +102,8 @@ struct DeskWorksetsDialog: View {
             if confirmingDissolve {
                 Text(localize("desk.worksets.keepAssets")).font(JadeTypography.caption)
             }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 5) {
+            JadeScrollViewport {
+                VStack(alignment: .leading, spacing: 5) {
                     if members.isEmpty {
                         Text(localize("desk.worksets.noMembers")).font(JadeTypography.caption)
                     }
