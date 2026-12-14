@@ -185,9 +185,14 @@ struct GalleryFoundationNavigation: View {
                 } inspector: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(t("annotation")).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
-                        TextField(t("note"), text: Binding(get: { drafts[choice] ?? "" }, set: { drafts[choice] = $0 }))
-                            .textFieldStyle(.plain).focusEffectDisabled().focused($draftFocused).accessibilityLabel(t("annotation"))
-                            .padding(.horizontal, 9).padding(.vertical, 7).jadeSurface(.inset, radius: 9)
+                        JadeTextField(
+                            placeholder: t("note"),
+                            text: Binding(get: { drafts[choice] ?? "" }, set: { drafts[choice] = $0 }),
+                            height: 30,
+                            radius: 9,
+                            focus: $draftFocused
+                        )
+                        .accessibilityLabel(t("annotation"))
                     }
                     .padding(10)
                     .jadeSurface(.inset, radius: 12)

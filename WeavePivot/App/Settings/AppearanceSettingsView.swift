@@ -6,13 +6,12 @@ import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
 
-/// Core General application-level settings across 5 domains (`ADR-022`, `ADR-027`):
-/// Language & Region, Startup & Presence, Window & Displays, Sensory Feedback, and Local Storage & Preferences.
+/// Global Appearance & Personalization settings across 4 domains (`ADR-022`):
+/// Theme & Colors, Layout & Craft, Typography, and Icon & Menu Bar.
 
 struct AppearanceSettingsView: View {
     let controller: ApplicationController
     let appearanceState: ShellAppearanceState
-    var onOpenIslandSettings: (() -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,12 +20,10 @@ struct AppearanceSettingsView: View {
 
     init(
         controller: ApplicationController,
-        appearanceState: ShellAppearanceState? = nil,
-        onOpenIslandSettings: (() -> Void)? = nil
+        appearanceState: ShellAppearanceState? = nil
     ) {
         self.controller = controller
         self.appearanceState = appearanceState ?? controller.appearanceState
-        self.onOpenIslandSettings = onOpenIslandSettings
     }
 
     var body: some View {
@@ -36,8 +33,8 @@ struct AppearanceSettingsView: View {
         let hasActiveA11yOverrides = reduceMotion || reduceTransparency || colorSchemeContrast == .increased
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
-            // MARK: 1. Theme & Atmosphere
-            JadeSectionHeader(appearanceState.text("settings.appearance.themeSection"), showsRule: true)
+            // MARK: 1. Theme & Colors
+            JadeSectionHeader(controller.text("settings.appearance.themeSection"), showsRule: true)
             VStack(alignment: .leading, spacing: density.rowSpacing + 2) {
                 HStack(spacing: 10) {
                     ForEach(AppearanceThemeMode.allCases) { mode in
@@ -57,12 +54,12 @@ struct AppearanceSettingsView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 10) {
-                        Text(appearanceState.text("settings.appearance.accent"))
+                        Text(controller.text("settings.appearance.accent"))
                             .font(JadeTypography.label)
                             .foregroundStyle(JadePalette.ink)
                         Spacer(minLength: 4)
                         JadeTagPill(
-                            title: appearanceState.text("jade.material.\(accent.rawValue)"),
+                            title: controller.text("jade.material.\(accent.rawValue)"),
                             material: accent
                         )
                     }
@@ -71,7 +68,7 @@ struct AppearanceSettingsView: View {
                             JadeColorSwatch(
                                 material: stone,
                                 selected: accent == stone,
-                                tooltipLabel: appearanceState.text("jade.material.\(stone.rawValue)")
+                                tooltipLabel: controller.text("jade.material.\(stone.rawValue)")
                             ) {
                                 controller.setAccentMaterial(stone)
                             }
@@ -281,94 +278,6 @@ struct AppearanceSettingsView: View {
             .padding(density.cardPadding)
             .jadeSurface(.card, radius: 16)
 
-            // MARK: 5. Golden Weft & Weave Island Shortcut
-            JadeSectionHeader(controller.text("settings.weft.section"), showsRule: true)
-            VStack(spacing: density.rowSpacing) {
-                if let onOpenIslandSettings {
-                    HStack(spacing: 10) {
-                        JadeIcon(name: .weaveIsland, size: 18, style: .duoJade, useSemanticMaterial: true)
-                        Text(controller.text("settings.island.customizeEntry"))
-                            .font(JadeTypography.label)
-                            .foregroundStyle(JadePalette.ink)
-                        Spacer(minLength: 8)
-                        JadePill(
-                            controller.text("settings.island.openCustomization"),
-                            icon: .arrowRight,
-                            emphasis: .soft,
-                            height: 30,
-                            action: onOpenIslandSettings
-                        )
-                    }
-
-                    JadeDivider(opacity: 0.22)
-                }
-
-                SettingsToggleCardRow(
-                    title: appearanceState.text("settings.weft.hoverReveal"),
-                    isOn: Binding(
-                        get: { appearanceState.weftHoverEnabled },
-                        set: { enabled in
-                            controller.updateIslandPreferences { $0.hoverAction = enabled ? .revealWeft : .peekIsland }
-                        }
-                    )
-                )
-
-                SettingsToggleCardRow(
-                    title: appearanceState.text("settings.weft.hoverZoom"),
-                    isOn: Binding(
-                        get: { appearanceState.weftHoverZoomEnabled },
-                        set: { enabled in
-                            var updated = controller.currentUserSettings
-                            updated.weftHoverZoomEnabled = enabled
-                            controller.updateClipboardSettings(updated)
-                        }
-                    )
-                )
-
-                SettingsSegmentedRow(
-                    title: appearanceState.text("settings.weft.size"),
-                    options: WeaveWeftSize.allCases.map(weftSizeDisplayName),
-                    selection: Binding(
-                        get: { WeaveWeftSize.allCases.firstIndex(of: appearanceState.weftSize) ?? 1 },
-                        set: { idx in
-                            guard WeaveWeftSize.allCases.indices.contains(idx) else { return }
-                            var updated = controller.currentUserSettings
-                            updated.weftSize = WeaveWeftSize.allCases[idx]
-                            controller.updateClipboardSettings(updated)
-                        }
-                    ),
-                    controlMaxWidth: 224
-                )
-
-                SettingsSegmentedRow(
-                    title: controller.text("settings.appearance.weftLayout"),
-                    options: WeftLayoutStyle.allCases.map(weftLayoutLabel),
-                    selection: Binding(
-                        get: { WeftLayoutStyle.allCases.firstIndex(of: appearance.weftLayoutStyle) ?? 0 },
-                        set: { idx in
-                            guard WeftLayoutStyle.allCases.indices.contains(idx) else { return }
-                            controller.updateAppearance { $0.weftLayoutStyle = WeftLayoutStyle.allCases[idx] }
-                        }
-                    ),
-                    controlMaxWidth: 224
-                )
-
-                SettingsSegmentedRow(
-                    title: controller.text("settings.appearance.weftCardStyle"),
-                    options: WeftCardStyle.allCases.map(weftCardStyleLabel),
-                    selection: Binding(
-                        get: { WeftCardStyle.allCases.firstIndex(of: appearance.weftCardStyle) ?? 0 },
-                        set: { idx in
-                            guard WeftCardStyle.allCases.indices.contains(idx) else { return }
-                            controller.updateAppearance { $0.weftCardStyle = WeftCardStyle.allCases[idx] }
-                        }
-                    ),
-                    controlMaxWidth: 224
-                )
-            }
-            .padding(density.cardPadding)
-            .jadeSurface(.card, radius: 16)
-
             if hasActiveA11yOverrides {
                 JadeSectionHeader(controller.text("settings.appearance.accessibilitySection"), showsRule: true)
                 HStack(spacing: 8) {
@@ -513,28 +422,6 @@ struct AppearanceSettingsView: View {
         switch style {
         case .monochromeTemplate: controller.text("settings.appearance.menuBarIcon.monochrome")
         case .celadonTinted: controller.text("settings.appearance.menuBarIcon.celadon")
-        }
-    }
-
-    private func weftLayoutLabel(_ layout: WeftLayoutStyle) -> String {
-        switch layout {
-        case .catenary: controller.text("settings.appearance.weftLayout.catenary")
-        case .flat: controller.text("settings.appearance.weftLayout.flat")
-        }
-    }
-
-    private func weftCardStyleLabel(_ style: WeftCardStyle) -> String {
-        switch style {
-        case .artifact: controller.text("settings.appearance.weftCardStyle.artifact")
-        case .classic: controller.text("settings.appearance.weftCardStyle.classic")
-        }
-    }
-
-    private func weftSizeDisplayName(_ size: WeaveWeftSize) -> String {
-        switch size {
-        case .small: controller.text("settings.weft.size.small")
-        case .medium: controller.text("settings.weft.size.medium")
-        case .large: controller.text("settings.weft.size.large")
         }
     }
 }

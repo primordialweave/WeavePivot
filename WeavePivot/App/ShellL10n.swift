@@ -4,7 +4,7 @@ import WeavePluginKit
 enum ShellL10n {
     private static let pluginTablePrefixes = [
         "clipboard.", "capture.", "flow.", "desk.",
-        "plugin.", "calendar.", "media.", "island.",
+        "plugin.", "calendar.", "media.", "zhiwei.",
     ]
 
     /// Routes localization keys to their domain String Catalog (`*.xcstrings`) in O(1)

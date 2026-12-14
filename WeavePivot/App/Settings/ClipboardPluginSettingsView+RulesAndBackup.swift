@@ -296,11 +296,11 @@ extension ClipboardPluginSettingsView {
         let scope = backupScopeDraft
         let type = UTType(filenameExtension: ClipboardBackupService.fileExtension)
         let name = "WeavePivot-Clipboard.\(ClipboardBackupService.fileExtension)"
-        guard let destinationURL = JadeFileDialog.save(suggestedName: name, types: type.map { [$0] } ?? []) else { return }
 
-        isRunningBackup = true
-        backupErrorMessage = nil
         Task { @MainActor in
+            guard let destinationURL = await JadeFileDialog.save(suggestedName: name, types: type.map { [$0] } ?? []) else { return }
+            isRunningBackup = true
+            backupErrorMessage = nil
             defer { isRunningBackup = false }
             do {
                 let report = try await controller.clipboardStore.exportEncryptedBackup(
@@ -330,11 +330,11 @@ extension ClipboardPluginSettingsView {
     func runBackupImport() {
         let password = backupPasswordDraft
         let type = UTType(filenameExtension: ClipboardBackupService.fileExtension)
-        guard let sourceURL = JadeFileDialog.open(types: type.map { [$0] } ?? []).first else { return }
 
-        isRunningBackup = true
-        backupErrorMessage = nil
         Task { @MainActor in
+            guard let sourceURL = await JadeFileDialog.open(types: type.map { [$0] } ?? []).first else { return }
+            isRunningBackup = true
+            backupErrorMessage = nil
             defer { isRunningBackup = false }
             do {
                 let report = try await controller.clipboardStore.importEncryptedBackup(

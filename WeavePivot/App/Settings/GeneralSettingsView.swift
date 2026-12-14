@@ -6,12 +6,12 @@ import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
 
-/// Core General application-level settings across 5 domains (`ADR-022`, `ADR-027`):
-/// Language & Region, Startup & Presence, Window & Displays, Sensory Feedback, and Local Storage & Preferences.
-
+/// Core General application-level settings across 5 domains (`ADR-022`, `ADR-027`, `ADR-028`):
+/// General & Startup, Main Window, Sound & Haptics, Storage & Backup, and Software Update.
 /// Module-specific Desk preferences live on `DeskPlugin`'s own settings page.
 struct GeneralSettingsView: View {
     let controller: ApplicationController
+    var hostsUpdateDialog = true
 
     @State private var isCleaningOrphans = false
     @State private var showingResetConfirm = false
@@ -21,89 +21,33 @@ struct GeneralSettingsView: View {
     var body: some View {
         let appearanceState = controller.appearanceState
         let runtimeState = controller.runtimeState
+        let updater = controller.appUpdater
         let general = runtimeState.generalPreferences
         let density = appearanceState.appearancePreferences.density
         let softLimitBytes = Self.normalizedSoftLimit(runtimeState.clipboardManagedBlobSoftLimitBytes)
+        let availableTabs = controller.availableDefaultHubTabs()
+        let selectedDefaultTab = availableTabs.contains(general.defaultHubTab) ? general.defaultHubTab : .desk
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
-            // MARK: 1. Language & Region
-            JadeSectionHeader(appearanceState.text("settings.general.language.section"), showsRule: true)
+            // MARK: 1. General & Startup
+            JadeSectionHeader(controller.text("settings.general.startup.section"), showsRule: true)
             VStack(spacing: 12) {
                 SettingsDropdownRow(
-                    title: appearanceState.text("settings.language"),
+                    title: controller.text("settings.language"),
                     selection: Binding(
                         get: { languageDisplayName(appearanceState.language) },
                         set: { selected in
                             controller.apply(.chooseLanguage(languageFromDisplayName(selected)))
                         }
                     ),
-                    options: [appearanceState.text("language.system"), "简体中文", "English"]
-                )
-            }
-            .padding(density.cardPadding)
-            .jadeSurface(.card, radius: 16)
-
-            // MARK: 2. Startup & Presence
-            JadeSectionHeader(controller.text("settings.general.startup.section"), showsRule: true)
-            VStack(spacing: 12) {
-                SettingsDropdownRow(
-                    title: controller.text("settings.general.startup.defaultTab"),
-                    selection: Binding(
-                        get: { defaultHubTabLabel(general.defaultHubTab) },
-                        set: { selected in
-                            let chosen = GeneralDefaultHubTab.allCases.first { defaultHubTabLabel($0) == selected } ?? .rememberLast
-                            controller.updateGeneralPreferences { $0.defaultHubTab = chosen }
-                        }
-                    ),
-                    options: GeneralDefaultHubTab.allCases.map(defaultHubTabLabel),
+                    options: [controller.text("language.system"), "简体中文", "English"],
                     controlMaxWidth: 220
                 )
 
                 JadeDivider()
 
-                SettingsSegmentedRow(
-                    title: controller.text("settings.general.startup.presenceMode"),
-                    options: AppPresenceMode.allCases.map(presenceModeLabel),
-                    selection: Binding(
-                        get: { AppPresenceMode.allCases.firstIndex(of: general.appPresenceMode) ?? 0 },
-                        set: { idx in
-                            guard AppPresenceMode.allCases.indices.contains(idx) else { return }
-                            controller.updateGeneralPreferences { $0.appPresenceMode = AppPresenceMode.allCases[idx] }
-                        }
-                    ),
-                    controlMaxWidth: 264
-                )
-
-                JadeDivider()
-
                 SettingsToggleCardRow(
-                    title: controller.text("settings.general.startup.openHubOnLaunch"),
-                    isOn: Binding(
-                        get: { general.openHubWindowOnLaunch },
-                        set: { flag in
-                            controller.updateGeneralPreferences { $0.openHubWindowOnLaunch = flag }
-                        }
-                    )
-                )
-
-                JadeDivider()
-
-                SettingsToggleCardRow(
-                    title: controller.text("settings.update.automaticCheck"),
-                    isOn: Binding(
-                        get: { general.automaticallyChecksForUpdates },
-                        set: { flag in
-                            controller.updateGeneralPreferences { $0.automaticallyChecksForUpdates = flag }
-                        }
-                    )
-                )
-                .accessibilityHint(controller.text("settings.update.automaticCheckHint"))
-                .accessibilityIdentifier("settings.general.automaticallyChecksForUpdates")
-
-                JadeDivider()
-
-                SettingsToggleCardRow(
-                    title: appearanceState.text("settings.general.startup.launchAtLogin"),
+                    title: controller.text("settings.general.startup.launchAtLogin"),
                     isOn: Binding(
                         get: { runtimeState.launchAtLoginState.isEffectivelyEnabled || general.launchAtLoginEnabled },
                         set: { enabled in
@@ -130,11 +74,66 @@ struct GeneralSettingsView: View {
                         }
                     }
                 }
+
+                JadeDivider()
+
+                SettingsToggleCardRow(
+                    title: controller.text("settings.general.startup.openHubOnLaunch"),
+                    isOn: Binding(
+                        get: { general.openHubWindowOnLaunch },
+                        set: { flag in
+                            controller.updateGeneralPreferences { $0.openHubWindowOnLaunch = flag }
+                        }
+                    )
+                )
+
+                JadeDivider()
+
+                SettingsDropdownRow(
+                    title: controller.text("settings.general.startup.defaultTab"),
+                    selection: Binding(
+                        get: { defaultHubTabLabel(selectedDefaultTab) },
+                        set: { selected in
+                            let chosen = availableTabs.first { defaultHubTabLabel($0) == selected } ?? .rememberLast
+                            controller.updateGeneralPreferences { $0.defaultHubTab = chosen }
+                        }
+                    ),
+                    options: availableTabs.map(defaultHubTabLabel),
+                    controlMaxWidth: 220
+                )
+
+                JadeDivider()
+
+                SettingsToggleCardRow(
+                    title: controller.text("settings.general.startup.showInDock"),
+                    isOn: Binding(
+                        get: { general.appPresenceMode == .dockAndMenuBar },
+                        set: { showInDock in
+                            controller.updateGeneralPreferences {
+                                $0.appPresenceMode = showInDock ? .dockAndMenuBar : .islandAndMenuBar
+                            }
+                        }
+                    )
+                )
+                .accessibilityIdentifier("settings.general.showInDock")
+
+                JadeDivider()
+
+                SettingsToggleCardRow(
+                    title: controller.text("settings.general.startup.confirmBeforeQuit"),
+                    isOn: Binding(
+                        get: { general.confirmBeforeQuit },
+                        set: { flag in
+                            controller.updateGeneralPreferences { $0.confirmBeforeQuit = flag }
+                        }
+                    )
+                )
+                .accessibilityIdentifier("settings.general.confirmBeforeQuit")
             }
             .padding(density.cardPadding)
             .jadeSurface(.card, radius: 16)
 
-            // MARK: 3. Window & Displays
+            // MARK: 2. Main Window
             JadeSectionHeader(controller.text("settings.general.window.section"), showsRule: true)
             VStack(spacing: 12) {
                 SettingsDropdownRow(
@@ -192,7 +191,7 @@ struct GeneralSettingsView: View {
             .padding(density.cardPadding)
             .jadeSurface(.card, radius: 16)
 
-            // MARK: 4. Sensory Feedback
+            // MARK: 3. Sound & Haptics
             JadeSectionHeader(controller.text("settings.general.feedback.section"), showsRule: true)
             VStack(spacing: 12) {
                 SettingsSegmentedRow(
@@ -223,7 +222,7 @@ struct GeneralSettingsView: View {
             .padding(density.cardPadding)
             .jadeSurface(.card, radius: 16)
 
-            // MARK: 5. Local Storage & Preferences Backup
+            // MARK: 4. Storage & Backup
             JadeSectionHeader(controller.text("settings.general.storage.section"), showsRule: true)
             VStack(spacing: 12) {
                 SettingsSegmentedRow(
@@ -279,6 +278,40 @@ struct GeneralSettingsView: View {
             }
             .padding(density.cardPadding)
             .jadeSurface(.card, radius: 16)
+
+            // MARK: 5. Software Update
+            JadeSectionHeader(controller.text("settings.update.title"), showsRule: true)
+            VStack(spacing: 12) {
+                SettingsToggleCardRow(
+                    title: controller.text("settings.update.automaticCheck"),
+                    isOn: Binding(
+                        get: { general.automaticallyChecksForUpdates },
+                        set: { flag in
+                            controller.updateGeneralPreferences { $0.automaticallyChecksForUpdates = flag }
+                        }
+                    )
+                )
+                .accessibilityHint(controller.text("settings.update.automaticCheckHint"))
+                .accessibilityIdentifier("settings.general.automaticallyChecksForUpdates")
+
+                JadeDivider()
+
+                HStack(spacing: 8) {
+                    JadePill(
+                        controller.text("settings.update.check"),
+                        icon: .refresh,
+                        emphasis: .soft,
+                        height: 32
+                    ) {
+                        controller.appUpdater.openDialog()
+                    }
+                    .accessibilityIdentifier("settings.general.checkForUpdates")
+
+                    Spacer(minLength: 8)
+                }
+            }
+            .padding(density.cardPadding)
+            .jadeSurface(.card, radius: 16)
         }
         .task {
             controller.refreshLaunchAtLoginState()
@@ -301,17 +334,36 @@ struct GeneralSettingsView: View {
                 }
             )
         }
+        .jadeModal(
+            isPresented: Binding(
+                get: { hostsUpdateDialog && updater.showsDialog },
+                set: { if !$0 && hostsUpdateDialog { updater.cancelDialogOperation() } }
+            ),
+            isDismissDisabled: updater.phase == .installing || updater.phase == .restarting
+        ) {
+            AppUpdateDialog(updater: updater, localize: controller.text)
+        }
     }
 
     @ViewBuilder
     private func storageUsageBar(usedBytes: Int64, limitBytes: Int64) -> some View {
         let ratio = min(1.0, max(0.0, Double(usedBytes) / Double(max(1, limitBytes))))
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Text("\(WeaveAssetFormatting.formattedByteCount(usedBytes)) / \(storageLimitLabel(limitBytes))")
                     .font(JadeTypography.caption.monospacedDigit())
                     .foregroundStyle(JadePalette.secondaryInk)
                 Spacer(minLength: 8)
+                JadePill(
+                    controller.text("settings.general.storage.openInFinder"),
+                    icon: .folderOpen,
+                    emphasis: .soft,
+                    height: 29
+                ) {
+                    controller.revealApplicationDataDirectoryInFinder()
+                }
+                .accessibilityIdentifier("settings.general.openDataDir")
+
                 JadePill(
                     controller.text("settings.general.storage.cleanOrphans"),
                     icon: .broom,
@@ -352,18 +404,20 @@ struct GeneralSettingsView: View {
     }
 
     private func runExportPreferences() {
-        guard let destinationURL = JadeFileDialog.save(suggestedName: "WeavePivot-Preferences.json", types: [.json]) else { return }
-        do {
-            try controller.exportPortablePreferences(to: destinationURL)
-            JadeToastPresenter.shared.show(controller.text("settings.general.backup.exportSuccess"), tone: .success)
-        } catch {
-            JadeToastPresenter.shared.show(controller.text("settings.general.backup.failed"), tone: .error)
+        Task { @MainActor in
+            guard let destinationURL = await JadeFileDialog.save(suggestedName: "WeavePivot-Preferences.json", types: [.json]) else { return }
+            do {
+                try controller.exportPortablePreferences(to: destinationURL)
+                JadeToastPresenter.shared.show(controller.text("settings.general.backup.exportSuccess"), tone: .success)
+            } catch {
+                JadeToastPresenter.shared.show(controller.text("settings.general.backup.failed"), tone: .error)
+            }
         }
     }
 
     private func runImportPreferences() {
-        guard let sourceURL = JadeFileDialog.open(types: [.json]).first else { return }
         Task { @MainActor in
+            guard let sourceURL = await JadeFileDialog.open(types: [.json]).first else { return }
             do {
                 try await controller.importPortablePreferences(from: sourceURL)
                 JadeToastPresenter.shared.show(controller.text("settings.general.backup.importSuccess"), tone: .success)
@@ -406,13 +460,8 @@ struct GeneralSettingsView: View {
         case .desk: controller.text("island.action.desk")
         case .clipboard: controller.text("island.action.clipboard")
         case .flow: controller.text("flow.sidebar.title")
-        }
-    }
-
-    private func presenceModeLabel(_ mode: AppPresenceMode) -> String {
-        switch mode {
-        case .islandAndMenuBar: controller.text("settings.general.startup.presenceMode.islandOnly")
-        case .dockAndMenuBar: controller.text("settings.general.startup.presenceMode.dockAndMenuBar")
+        case .captures: controller.text("capture.sidebar.title")
+        case .toolbox: controller.text("toolbox.sidebar.title")
         }
     }
 
@@ -439,6 +488,3 @@ struct GeneralSettingsView: View {
         }
     }
 }
-
-/// Appearance settings owning Theme Mode (青玉浅色 / 玄墨深色 / 跟随系统), Jade material & atmosphere,
-/// layout craft, typography, app & menu bar icons, and Weave Island / Golden Weft styling (`ADR-021`, `ADR-022`).

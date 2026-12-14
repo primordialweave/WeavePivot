@@ -29,7 +29,7 @@ struct GalleryFoundationView: View {
     }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
             JadeSegmentedControl(
                 titles: [text("gallery.base.actionFamily"), text("gallery.base.navigationFamily")],
                 jadeIcons: [.sliders, .layoutSplit],
@@ -97,8 +97,7 @@ private struct GalleryFoundationActions: View {
             VStack(alignment: .leading, spacing: 10) {
                 ViewThatFits(in: .horizontal) {
                     HStack { actionButtons }
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading,
-                              spacing: 7) { actionButtons }
+                    JadeUniformGridLayout(.fixed(2), columnSpacing: 8, rowSpacing: 7) { actionButtons }
                 }
                 if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.muted) }
             }.onDisappear { task?.cancel(); busy = false }

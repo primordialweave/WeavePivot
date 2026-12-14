@@ -1,5 +1,7 @@
 import AppKit
+import CoreLocation
 import Foundation
+import MapKit
 import os
 import WeavePluginKit
 import WeaveKernelCore
@@ -13,7 +15,9 @@ import WeaveClipboardPlugin
 import WeaveDeskPlugin
 import WeaveFlowPlugin
 import WeaveMediaControlPlugin
+import WeaveMenuBarPlugin
 import WeaveQuickNotePlugin
+import WeaveZhiweiPlugin
 
 // MARK: - Capability-Gated Plugin Service Brokers (`PLUGIN_ARCHITECTURE.md §6`, `ADR-016`, `ADR-022`)
 
@@ -318,7 +322,7 @@ private final class LivePluginPermissionBroker: @unchecked Sendable, PluginPermi
 
     func openSystemSettings(for permission: OSPermissionKind) async {
         await MainActor.run {
-            self.controller?.openSystemPrivacySettings(for: permission)
+            self.controller?.presentPermissionCenter(focusing: permission, openSystemSettings: true)
         }
     }
 }
@@ -489,7 +493,8 @@ private final class LivePluginPinBroker: @unchecked Sendable, PluginPinBroker {
 
     func pinText(assetID: UUID, title: String, body: String) async {
         await MainActor.run {
-            guard let controller = self.controller else { return }
+            guard let controller = self.controller,
+                  !controller.clipboardStore.mistEnabled else { return }
             controller.jadePinManager.pin(
                 assetID: assetID,
                 payload: .text(
@@ -507,6 +512,7 @@ private final class LivePluginPinBroker: @unchecked Sendable, PluginPinBroker {
     func pinImageData(assetID: UUID, pngData: Data) async -> Bool {
         await MainActor.run {
             guard let controller = self.controller,
+                  !controller.clipboardStore.mistEnabled,
                   let image = NSImage(data: pngData) else { return false }
             controller.jadePinManager.pin(
                 assetID: assetID,
@@ -550,6 +556,141 @@ private struct LivePluginLogger: PluginLogger {
         case .error:
             logger.error("\(safe, privacy: .public)")
         }
+    }
+}
+
+/// One-shot `@MainActor` CoreLocation + MapKit reverse-geocoding helper (`ADR-026`, privacy-first).
+/// Requests coarse city-level accuracy (`kCLLocationAccuracyKilometer`) only on explicit user click,
+/// cleans up its delegate immediately, and bounds waiting to 8 seconds.
+@MainActor
+private final class SingleShotLocationFetcher: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<CLLocation, Error>?
+    private var timeoutTask: Task<Void, Never>?
+
+    isolated deinit {
+        timeoutTask?.cancel()
+    }
+
+    func fetchLocation() async throws -> CLLocation {
+        let status = manager.authorizationStatus
+        switch status {
+        case .denied, .restricted:
+            throw PluginLocationError.permissionDenied
+        default:
+            break
+        }
+
+        return try await withCheckedThrowingContinuation { cont in
+            self.continuation = cont
+            self.manager.desiredAccuracy = kCLLocationAccuracyKilometer
+            self.manager.delegate = self
+
+            self.timeoutTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(8))
+                self?.finish(with: .failure(PluginLocationError.timeout))
+            }
+
+            if status == .notDetermined {
+                self.manager.requestWhenInUseAuthorization()
+            } else {
+                self.manager.requestLocation()
+            }
+        }
+    }
+
+    private func finish(with result: Result<CLLocation, Error>) {
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        manager.delegate = nil
+        manager.stopUpdatingLocation()
+        guard let cont = continuation else { return }
+        continuation = nil
+        cont.resume(with: result)
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor [weak self] in
+            guard let self, self.continuation != nil else { return }
+            switch status {
+            case .authorizedAlways:
+                self.manager.requestLocation()
+            case .denied, .restricted:
+                self.finish(with: .failure(PluginLocationError.permissionDenied))
+            case .notDetermined:
+                break
+            @unknown default:
+                self.manager.requestLocation()
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let latest = locations.last else { return }
+        Task { @MainActor [weak self] in
+            self?.finish(with: .success(latest))
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let nsError = error as NSError
+        if nsError.domain == kCLErrorDomain && nsError.code == CLError.locationUnknown.rawValue {
+            return
+        }
+        let mapped: Error = (nsError.domain == kCLErrorDomain && nsError.code == CLError.denied.rawValue)
+            ? PluginLocationError.permissionDenied
+            : PluginLocationError.unavailable
+        Task { @MainActor [weak self] in
+            self?.finish(with: .failure(mapped))
+        }
+    }
+}
+
+/// Host-side explicit-action location broker injected into plugin contexts (`ADR-026`).
+private final class LivePluginLocationBroker: @unchecked Sendable, PluginLocationBroker {
+    private weak var controller: ApplicationController?
+
+    init(controller: ApplicationController) {
+        self.controller = controller
+    }
+
+    func requestCurrentLocation(isUserInitiated: Bool) async throws -> PluginLocationReading {
+        guard isUserInitiated else {
+            throw PluginLocationError.userInteractionRequired
+        }
+        let allowed = await MainActor.run(body: { () -> Result<Void, PluginLocationError> in
+            guard let controller = self.controller else { return .failure(.unavailable) }
+            if controller.clipboardStore.mistEnabled { return .failure(.blockedByMistShield) }
+            if controller.automated { return .failure(.unavailable) }
+            return .success(())
+        })
+        if case .failure(let error) = allowed {
+            throw error
+        }
+
+        let location = try await MainActor.run {
+            SingleShotLocationFetcher()
+        }.fetchLocation()
+
+        var cityName: String?
+        var regionName: String?
+        var countryCode: String?
+        if let request = MKReverseGeocodingRequest(location: location) {
+            if let items = try? await request.mapItems, let first = items.first {
+                cityName = first.addressRepresentations?.cityName ?? first.name
+                regionName = first.addressRepresentations?.cityWithContext
+                countryCode = first.addressRepresentations?.region?.identifier
+            }
+        }
+
+        return PluginLocationReading(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            city: cityName,
+            region: regionName,
+            country: countryCode
+        )
     }
 }
 
@@ -598,7 +739,8 @@ extension ApplicationController {
             eventBus: eventBus,
             logger: LivePluginLogger(pluginID: pid),
             network: networkBroker,
-            secrets: secretStore.broker(for: pid)
+            secrets: secretStore.broker(for: pid),
+            location: LivePluginLocationBroker(controller: self)
         )
     }
 }
@@ -771,9 +913,25 @@ extension ApplicationController {
 
     func makeCalendarHostActions() -> CalendarPluginHostActions {
         let mistBox = pluginMistStateBox
+        let isAutomated = automated
         return CalendarPluginHostActions(
             isMistEnabled: { mistBox.isEnabled },
-            localize: makeBuiltInPluginLocalize()
+            localize: makeBuiltInPluginLocalize(),
+            openURL: { url in
+                guard !isAutomated, url.scheme?.lowercased() == "https" else { return }
+                Task { @MainActor in
+                    NSWorkspace.shared.open(url)
+                }
+            },
+            openCalendarApp: {
+                guard !isAutomated else { return }
+                Task { @MainActor in
+                    if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.iCal") {
+                        let config = NSWorkspace.OpenConfiguration()
+                        NSWorkspace.shared.openApplication(at: appURL, configuration: config)
+                    }
+                }
+            }
         )
     }
 
@@ -787,6 +945,219 @@ extension ApplicationController {
                     guard let self else { return }
                     self.islandHost.refreshActiveIslandWidgetSnapshots()
                     self.islandHost.refreshIslandLiveWings()
+                }
+            }
+        )
+    }
+
+    func makeMenuBarHostActions() -> MenuBarPluginHostActions {
+        let mistBox = pluginMistStateBox
+        let localizeKey = makeBuiltInPluginLocalize()
+        return MenuBarPluginHostActions(
+            isMistEnabled: { mistBox.isEnabled },
+            currentWorkspaceProfileID: { [weak self] in
+                guard let self else { return nil }
+                if let customID = self.pluginState.activeCustomProfileID {
+                    return customID.uuidString
+                }
+                return self.pluginState.activeWorkspaceProfile?.rawValue
+            },
+            localize: { key, fallback in
+                let resolved = localizeKey(key)
+                return resolved == key ? fallback : resolved
+            },
+            openAccessibilitySettings: { [weak self] in
+                guard let self, !self.automated else { return }
+                self.presentPermissionCenter(focusing: .accessibility, openSystemSettings: true)
+            },
+            showToast: { [weak self] message, isWarning in
+                guard let self, !self.automated else { return }
+                let visible = self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : message
+                JadeToastPresenter.shared.show(visible, tone: isWarning ? .warning : .info)
+            },
+            refreshIslandWidgets: { [weak self] in
+                self?.islandHost.refreshActiveIslandWidgetSnapshots()
+            },
+            openCompartment: { [weak self] in
+                guard let self, !self.automated else { return }
+                self.islandHost.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
+            },
+            openQuickSearch: { [weak self] in
+                guard let self, !self.automated else { return }
+                if !self.menus.presentPinnedMenuBarDeckPopover(autoFocusSearch: true) {
+                    self.islandHost.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
+                }
+            },
+            onGestureRevealConfigChanged: { [weak self] hoverRevealPopover, scrollRevealTopBar in
+                self?.menus.updateMenuBarGestureReveal(
+                    hoverRevealPopover: hoverRevealPopover,
+                    scrollRevealTopBar: scrollRevealTopBar
+                )
+            }
+        )
+    }
+
+    func makeZhiweiHostActions() -> ZhiweiPluginHostActions {
+        let mistBox = pluginMistStateBox
+        let isAutomated = automated
+        return ZhiweiPluginHostActions(
+            isMistEnabled: { mistBox.isEnabled },
+            localize: makeBuiltInPluginLocalize(),
+            onLiveStateChanged: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.islandHost.refreshActiveIslandWidgetSnapshots()
+                    self.islandHost.refreshIslandLiveWings()
+                }
+            },
+            onTransientPulse: { [weak self] pulse in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.islandHost.presentTransientPulse(pulse)
+                }
+            },
+            onDismissTransientPulses: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.islandHost.dismissTransientPulses(forPluginID: WeaveZhiweiPlugin.pluginID)
+                }
+            },
+            onOpenCompartment: { [weak self] in
+                guard let self, !isAutomated else { return }
+                Task { @MainActor [weak self] in
+                    self?.islandHost.selectPluginCompartment(WeaveZhiweiPlugin.widgetID)
+                }
+            },
+            openFile: { url in
+                let targetURL = url.standardizedFileURL
+                let exists = targetURL.isFileURL && FileManager.default.fileExists(atPath: targetURL.path)
+                let log = Logger(subsystem: "com.willxue.pw.weavepivot", category: "ZhiweiBroker")
+                guard !isAutomated, exists else {
+                    log.notice("openFile skipped automated=\(isAutomated, privacy: .public) exists=\(exists, privacy: .public)")
+                    return false
+                }
+                Task { @MainActor in
+                    if let appURL = NSWorkspace.shared.urlForApplication(toOpen: targetURL) {
+                        if let bundleID = Bundle(url: appURL)?.bundleIdentifier,
+                           let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                            NSApp?.yieldActivation(to: running)
+                        }
+                        let config = NSWorkspace.OpenConfiguration()
+                        config.activates = true
+                        config.hidesOthers = false
+                        NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: config) { _, error in
+                            if error != nil {
+                                Task { @MainActor in
+                                    NSWorkspace.shared.open(targetURL)
+                                }
+                            }
+                        }
+                    } else {
+                        let openConfig = NSWorkspace.OpenConfiguration()
+                        openConfig.activates = true
+                        openConfig.hidesOthers = false
+                        NSWorkspace.shared.open(targetURL, configuration: openConfig, completionHandler: nil)
+                    }
+                    log.notice("openFile dispatched")
+                }
+                return true
+            },
+            revealInFinder: { url in
+                let targetURL = url.standardizedFileURL
+                let exists = targetURL.isFileURL && FileManager.default.fileExists(atPath: targetURL.path)
+                let log = Logger(subsystem: "com.willxue.pw.weavepivot", category: "ZhiweiBroker")
+                guard !isAutomated, exists else {
+                    log.notice("revealInFinder skipped automated=\(isAutomated, privacy: .public) exists=\(exists, privacy: .public)")
+                    return
+                }
+                Task { @MainActor in
+                    if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+                        if finder.isHidden {
+                            finder.unhide()
+                        }
+                        if NSApp?.isActive == true {
+                            NSApp?.yieldActivation(to: finder)
+                        }
+                    }
+                    NSWorkspace.shared.activateFileViewerSelecting([targetURL])
+                    let finderURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
+                        ?? URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = true
+                    config.hidesOthers = false
+                    NSWorkspace.shared.openApplication(at: finderURL, configuration: config) { runningApp, error in
+                        let ok = (error == nil)
+                        log.notice("revealInFinder openApplication ok=\(ok, privacy: .public) pid=\(runningApp?.processIdentifier ?? -1, privacy: .public)")
+                    }
+                }
+            },
+            collectFileToDesk: { [weak self] url in
+                guard let self, url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
+                    return false
+                }
+                return await Task { @MainActor in
+                    let ingested = await self.deskStore.ingestDroppedURLs([url])
+                    await self.deskStore.reload()
+                    self.syncIslandShelf()
+                    self.syncWeftAssets()
+                    if !isAutomated && !ingested.isEmpty {
+                        JadeToastPresenter.shared.show(
+                            self.localizedPluginText("zhiwei.downloads.collectedToast", pluginID: WeaveZhiweiPlugin.pluginID),
+                            tone: .success
+                        )
+                    }
+                    return !ingested.isEmpty
+                }.value
+            },
+            ejectVolume: { [weak self] url in
+                guard !isAutomated, url.isFileURL else { return false }
+                let target = url.standardizedFileURL
+                return await Task.detached(priority: .userInitiated) {
+                    do {
+                        try NSWorkspace.shared.unmountAndEjectDevice(at: target)
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            JadeToastPresenter.shared.show(
+                                self.localizedPluginText("zhiwei.disk.ejectedToast", pluginID: WeaveZhiweiPlugin.pluginID),
+                                tone: .success
+                            )
+                        }
+                        return true
+                    } catch {
+                        await MainActor.run { [weak self] in
+                            guard let self else { return }
+                            JadeToastPresenter.shared.show(
+                                self.localizedPluginText("zhiwei.disk.ejectFailedToast", pluginID: WeaveZhiweiPlugin.pluginID),
+                                tone: .warning
+                            )
+                        }
+                        return false
+                    }
+                }.value
+            },
+            setAutoMistEnabled: { [weak self] enabled in
+                Task { @MainActor [weak self] in
+                    self?.setMistEnabled(enabled)
+                }
+            },
+            copyTextToClipboard: { [weak self] text in
+                guard !isAutomated, !text.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(text, forType: .string)
+                    if let self {
+                        JadeToastPresenter.shared.show(
+                            self.localizedPluginText("zhiwei.agent.hookCopiedToast", pluginID: WeaveZhiweiPlugin.pluginID),
+                            tone: .success
+                        )
+                    }
+                }
+            },
+            playCompletionFeedback: {
+                guard !isAutomated else { return }
+                Task { @MainActor in
+                    NSSound(named: NSSound.Name("Glass"))?.play()
+                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
                 }
             }
         )

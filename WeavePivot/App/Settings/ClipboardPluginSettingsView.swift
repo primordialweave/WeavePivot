@@ -374,7 +374,7 @@ struct ClipboardPluginSettingsView: View {
                                 height: 30,
                                 horizontalPadding: 11
                             ) {
-                                _ = store.directPasteService.requestAccessibilityPermission()
+                                controller.presentPermissionCenter(focusing: .accessibility, openSystemSettings: true)
                                 updateClipboardAccessibilityState()
                             }
                         }
@@ -513,8 +513,8 @@ struct ClipboardPluginSettingsView: View {
                 height: 32,
                 clearLabel: controller.text("component.search.clear")
             )
-            ScrollView {
-                LazyVStack(spacing: 4) {
+            JadeScrollViewport {
+                VStack(spacing: 4) {
                     ForEach(filtered) { app in
                         let selected = currentSettings.clipboardPlainTextBundleIDs.contains(app.bundleID)
                         let info = SourceAppMetadataResolver.shared.resolve(bundleID: app.bundleID, fallbackName: app.displayName)

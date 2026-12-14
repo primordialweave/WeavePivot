@@ -30,6 +30,9 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
     let controller = ApplicationController(automated: false)
     #endif
 
+    private var hasFinishedLaunching = false
+    private var deferredOpenURLs: [URL] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let safeModeRequested: Bool = {
             if CommandLine.arguments.contains("--safe-mode") { return true }
@@ -37,6 +40,16 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             return NSEvent.modifierFlags.contains(.option)
         }()
         controller.launch(safeMode: safeModeRequested)
+        hasFinishedLaunching = true
+        if !deferredOpenURLs.isEmpty {
+            let queued = deferredOpenURLs
+            deferredOpenURLs.removeAll()
+            for url in queued {
+                Task { @MainActor in
+                    _ = await controller.handleIncomingOpenURL(url)
+                }
+            }
+        }
         #if DEBUG
         if CommandLine.arguments.contains("--negative-control") {
             ShellSmokeHarness.emit(["intentionalNegativeControl": true, "total": 1, "passed": 0, "failed": 1, "skipped": 0])
@@ -65,16 +78,20 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard hasFinishedLaunching else {
+            deferredOpenURLs.append(contentsOf: urls)
+            return
+        }
         for url in urls {
             Task { @MainActor in
-                _ = await controller.handleDeepLinkURL(url)
+                _ = await controller.handleIncomingOpenURL(url)
             }
         }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !controller.automated else { return false }
-        if !flag {
+        if !flag || !controller.hasVisibleForegroundInteractiveWindow() {
             controller.openHubAtPreferredTab()
         }
         return true
@@ -82,6 +99,7 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
 
     private var terminationScheduled = false
     private var terminationReplied = false
+    private var quitConfirmationActive = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !controller.automated else {
@@ -89,6 +107,31 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
         guard !terminationScheduled else { return .terminateLater }
+        if quitConfirmationActive, controller.windows.bringQuitConfirmationToFrontIfPresent() {
+            return .terminateLater
+        }
+        if controller.shouldConfirmBeforeQuit(appleEvent: NSAppleEventManager.shared().currentAppleEvent) {
+            quitConfirmationActive = true
+            controller.windows.presentQuitConfirmation(
+                onConfirm: { [weak self] in
+                    guard let self else { return }
+                    self.quitConfirmationActive = false
+                    self.beginAsyncTermination(sender)
+                },
+                onCancel: { [weak self] in
+                    guard let self else { return }
+                    self.quitConfirmationActive = false
+                    sender.reply(toApplicationShouldTerminate: false)
+                }
+            )
+            return .terminateLater
+        }
+        beginAsyncTermination(sender)
+        return .terminateLater
+    }
+
+    private func beginAsyncTermination(_ sender: NSApplication) {
+        guard !terminationScheduled else { return }
         terminationScheduled = true
         let finishTermination: @MainActor () -> Void = { [weak self] in
             guard let self, !self.terminationReplied else { return }
@@ -103,7 +146,6 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             try? await Task.sleep(for: .seconds(2))
             finishTermination()
         }
-        return .terminateLater
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {

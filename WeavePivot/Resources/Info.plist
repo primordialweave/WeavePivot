@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CFBundleDisplayName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Will (willxue) and respective contributors · Primordial Weave · Licensed under GPL-3.0-only</string>
 	<key>NSCalendarsUsageDescription</key>
@@ -10,6 +14,54 @@
 	<string>WeavePivot reads your local calendar events on-device only when you enable the Calendar widget on Weave Island. Calendar data is never uploaded or modified.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>WeavePivot sends local playback commands to Apple Music or Spotify only when you click playback controls inside the Now Playing widget on Weave Island. Playback data stays 100% on-device.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>WeavePivot reads your approximate city location on-device only when you explicitly click Locate in a weather plugin. Location data is never collected in the background.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>WeavePivot reads nearby AirPods, Beats, and Bluetooth headset model, per-earbud/case battery, and charging status on-device to display live headset cards on Weave Island. Bluetooth data never leaves your Mac.</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeExtensions</key>
+			<array>
+				<string>weaveflow</string>
+			</array>
+			<key>CFBundleTypeName</key>
+			<string>WeavePivot Flow Recipe</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.willxue.pw.weavepivot.weaveflow</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>WeavePivot Flow Recipe</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.willxue.pw.weavepivot.weaveflow</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>weaveflow</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/vnd.weavepivot.flow+json</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

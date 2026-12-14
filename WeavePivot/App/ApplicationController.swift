@@ -18,7 +18,9 @@ import WeaveClipboardPlugin
 import WeaveDeskPlugin
 import WeaveFlowPlugin
 import WeaveMediaControlPlugin
+import WeaveMenuBarPlugin
 import WeaveQuickNotePlugin
+import WeaveZhiweiPlugin
 
 struct AppBuildInfo {
     let version: String?
@@ -112,6 +114,10 @@ final class ApplicationController: NSObject {
     var pluginSecretRevision: UInt64 {
         get { pluginState.pluginSecretRevision }
         set { pluginState.pluginSecretRevision = newValue }
+    }
+    var pluginAutoRefreshRevision: UInt64 {
+        get { pluginState.pluginAutoRefreshRevision }
+        set { pluginState.pluginAutoRefreshRevision = newValue }
     }
     var activeWorkspaceProfile: WorkspaceProfile? {
         get { pluginState.activeWorkspaceProfile }
@@ -242,8 +248,20 @@ final class ApplicationController: NSObject {
 
     @ObservationIgnored var pinnedMenuRefreshGeneration: UInt64 = 0
     @ObservationIgnored var pluginEcosystemConfiguration: Task<Void, Never>?
+    @ObservationIgnored var pluginAutoRefreshTasks: [String: (intervalMinutes: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored var workspacePluginSearchQuery = ""
     @ObservationIgnored var workspacePluginSearchGeneration: UInt64 = 0
+    @ObservationIgnored private var bypassQuitConfirmationOnce = false
+
+    func quitSkippingConfirmation() {
+        bypassQuitConfirmationOnce = true
+        quit(nil)
+    }
+
+    func consumeBypassQuitConfirmation() -> Bool {
+        defer { bypassQuitConfirmationOnce = false }
+        return bypassQuitConfirmationOnce
+    }
 
     var appearancePreferences: AppearancePreferences {
         appearanceState.appearancePreferences
@@ -257,7 +275,7 @@ final class ApplicationController: NSObject {
 
     var showsDesignSystemSettings: Bool {
         #if DEBUG || WEAVE_DEV_UI
-        return true
+        return runtimeState.developerModeEnabled
         #else
         return false
         #endif
@@ -351,6 +369,7 @@ final class ApplicationController: NSObject {
             : PluginSettingsStore.makeProductionPersistent()
     }()
     @ObservationIgnored lazy var windows = ShellWindowController(controller: self)
+    @ObservationIgnored lazy var permissionCenter = PermissionCenterWindowController(controller: self)
     @ObservationIgnored lazy var menus = ShellMenuController(controller: self)
 
     @ObservationIgnored lazy var clipboardStore: ClipboardStore = {
@@ -628,6 +647,123 @@ final class ApplicationController: NSObject {
         provider: smokeMockMediaProvider ?? LiveAppleEventsMediaProvider(),
         hostActions: makeMediaHostActions()
     )
+    @ObservationIgnored lazy var smokeMockMenuBarScanner: MockMenuBarScanner? = automated
+        ? MockMenuBarScanner(trusted: true)
+        : nil
+    @ObservationIgnored lazy var smokeMockMenuBarAssessment: MockMenuBarAssessmentController? = automated
+        ? MockMenuBarAssessmentController(loaded: false, compatible: false, detail: "automated-mock")
+        : nil
+    @ObservationIgnored lazy var smokeMockMenuBarSpacer: MockMenuBarSpacerController? = automated
+        ? MockMenuBarSpacerController()
+        : nil
+    @ObservationIgnored lazy var menuBarPlugin: WeaveMenuBarPlugin = makeMenuBarPlugin()
+    @ObservationIgnored lazy var smokeMockZhiweiPowerProvider: MockZhiweiPowerProvider? = automated
+        ? MockZhiweiPowerProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiAudioProvider: MockZhiweiAudioProvider? = automated
+        ? MockZhiweiAudioProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiCameraProvider: MockZhiweiCameraProvider? = automated
+        ? MockZhiweiCameraProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiDownloadProvider: MockZhiweiDownloadProvider? = automated
+        ? MockZhiweiDownloadProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiPeripheralBatteryProvider: MockZhiweiPeripheralBatteryProvider? = automated
+        ? MockZhiweiPeripheralBatteryProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiHeadsetProvider: MockZhiweiBluetoothHeadsetProvider? = automated
+        ? MockZhiweiBluetoothHeadsetProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiNetworkProvider: MockZhiweiNetworkProvider? = automated
+        ? MockZhiweiNetworkProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiDisplayProvider: MockZhiweiDisplayProvider? = automated
+        ? MockZhiweiDisplayProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiInputProvider: MockZhiweiInputProvider? = automated
+        ? MockZhiweiInputProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiExternalVolumeProvider: MockZhiweiExternalVolumeProvider? = automated
+        ? MockZhiweiExternalVolumeProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiAgentHookProvider: MockZhiweiAgentHookProvider? = automated
+        ? MockZhiweiAgentHookProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiScreenShareProvider: MockZhiweiScreenShareProvider? = automated
+        ? MockZhiweiScreenShareProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiFinderCopyProvider: MockZhiweiFinderCopyProvider? = automated
+        ? MockZhiweiFinderCopyProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiBrightnessProvider: MockZhiweiBrightnessProvider? = automated
+        ? MockZhiweiBrightnessProvider()
+        : nil
+    @ObservationIgnored lazy var smokeMockZhiweiVolumeKeyInterceptor: MockZhiweiHardwareVolumeKeyInterceptor? = automated
+        ? MockZhiweiHardwareVolumeKeyInterceptor()
+        : nil
+    @ObservationIgnored lazy var zhiweiPlugin: WeaveZhiweiPlugin = makeZhiweiPlugin()
+
+    func applySystemFocusFilter(isActive: Bool, quietPulses: Bool, enableMistShield: Bool) {
+        zhiweiPlugin.applySystemFocusFilter(
+            ZhiweiSystemFocusFilterState(
+                isActive: isActive,
+                quietPulses: quietPulses,
+                enableMistShield: enableMistShield
+            )
+        )
+    }
+
+    private func makeZhiweiPlugin() -> WeaveZhiweiPlugin {
+        WeaveZhiweiPlugin(
+            powerProvider: smokeMockZhiweiPowerProvider ?? LiveIOKitPowerProvider(),
+            audioProvider: smokeMockZhiweiAudioProvider ?? LiveCoreAudioProvider(),
+            cameraProvider: smokeMockZhiweiCameraProvider ?? LiveCoreMediaIOCameraProvider(),
+            downloadProvider: smokeMockZhiweiDownloadProvider ?? LiveDownloadsMonitorProvider(),
+            peripheralBatteryProvider: smokeMockZhiweiPeripheralBatteryProvider ?? LiveIOKitPeripheralBatteryProvider(),
+            headsetProvider: smokeMockZhiweiHeadsetProvider ?? LiveBluetoothHeadsetProvider(),
+            networkProvider: smokeMockZhiweiNetworkProvider ?? LiveNetworkPathProvider(),
+            displayProvider: smokeMockZhiweiDisplayProvider ?? LiveDisplayConfigProvider(),
+            inputProvider: smokeMockZhiweiInputProvider ?? LiveInputAndCapsLockProvider(),
+            externalVolumeProvider: smokeMockZhiweiExternalVolumeProvider ?? LiveDiskArbitrationVolumeProvider(),
+            agentHookProvider: smokeMockZhiweiAgentHookProvider ?? LiveAgentHookProvider(),
+            screenShareProvider: smokeMockZhiweiScreenShareProvider ?? LiveScreenShareProvider(),
+            finderCopyProvider: smokeMockZhiweiFinderCopyProvider ?? LiveFinderCopyProgressProvider(),
+            brightnessProvider: smokeMockZhiweiBrightnessProvider ?? LiveDisplayBrightnessProvider(),
+            volumeKeyInterceptor: smokeMockZhiweiVolumeKeyInterceptor ?? LiveHardwareVolumeKeyInterceptor(),
+            hostActions: makeZhiweiHostActions()
+        )
+    }
+
+    private func makeMenuBarPlugin() -> WeaveMenuBarPlugin {
+        let scanner: any MenuBarScanning = if let mock = smokeMockMenuBarScanner {
+            mock
+        } else {
+            LiveAXMenuBarScanner()
+        }
+        let assessment: any MenuBarAssessmentControlling = if let mock = smokeMockMenuBarAssessment {
+            mock
+        } else {
+            LiveMenuBarAssessmentController()
+        }
+        let spacer: any MenuBarSpacerControlling = if let mock = smokeMockMenuBarSpacer {
+            mock
+        } else {
+            LiveStatusItemSpacerController()
+        }
+        let isAutomated = automated
+        let eligibilityProvider: @Sendable () -> MenuBarInstallEligibility = {
+            isAutomated ? .outsideApplications : MenuBarInstallLocation.currentProcessEligibility()
+        }
+        return WeaveMenuBarPlugin(
+            hostActions: makeMenuBarHostActions(),
+            scanner: scanner,
+            assessmentController: assessment,
+            spacerController: spacer,
+            eligibilityProvider: eligibilityProvider,
+            observeWorkspaceNotifications: !isAutomated
+        )
+    }
     @ObservationIgnored lazy var voiceOverAnnouncer = VoiceOverAnnouncer(
         isVoiceOverEnabled: { [weak self] in
             !(self?.automated ?? true) && NSWorkspace.shared.isVoiceOverEnabled
@@ -636,6 +772,8 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var taskStreamObserver: Task<Void, Never>?
     @ObservationIgnored var lastWeftTopUpdatedAt: Date?
     @ObservationIgnored var lastExternalApplication: NSRunningApplication?
+    @ObservationIgnored var foregroundYieldGeneration: UInt64 = 0
+    @ObservationIgnored var foregroundYieldConfirmTask: Task<Void, Never>?
     @ObservationIgnored var activeAppObserver: NSObjectProtocol?
     @ObservationIgnored var systemThemeObserver: NSObjectProtocol?
     @ObservationIgnored lazy var weftHost = WeaveWeftHost(
@@ -648,6 +786,7 @@ final class ApplicationController: NSObject {
         localize: { [weak self] key in self?.text(key) ?? key }
     )
     @ObservationIgnored lazy var screenshotWatcher = SystemScreenshotWatcher()
+    @ObservationIgnored lazy var flowFolderWatchService = FlowFolderWatchService()
 
     @ObservationIgnored lazy var islandHost: IslandStageHost = makeIslandHost()
 
@@ -782,8 +921,13 @@ final class ApplicationController: NSObject {
         taskStreamObserver?.cancel()
         mistDragCleanupTask?.cancel()
         mistSideEffectsTask?.cancel()
+        foregroundYieldConfirmTask?.cancel()
         pluginEcosystemConfiguration?.cancel()
         pendingPluginNetworkAuthSyncTask?.cancel()
+        for entry in pluginAutoRefreshTasks.values {
+            entry.task.cancel()
+        }
+        pluginAutoRefreshTasks.removeAll()
         if let activeAppObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
         }
@@ -845,6 +989,9 @@ final class ApplicationController: NSObject {
             : settingsStore.current.developerModeEnabled
         disabledPluginIDs = settingsStore.current.disabledPluginIDs
         activeWorkspaceProfile = settingsStore.current.activeProfile
+        let initialProfileID = settingsStore.current.activeCustomProfileID?.uuidString
+            ?? settingsStore.current.activeProfile?.rawValue
+        workflowOrchestrator.setActiveWorkspaceProfile(initialProfileID)
         accentMaterial = JadeMaterial(rawValue: settingsStore.current.accentMaterialRawValue) ?? .imperialEmerald
         islandHost.setAccentMaterial(accentMaterial)
         weftHost.setAccentMaterial(accentMaterial)
@@ -871,6 +1018,32 @@ final class ApplicationController: NSObject {
         )
         flowWorkspaceMode = FlowWorkspaceMode(rawValue: savedPrefs.flowWorkspaceModeRawValue) ?? .studio
         deskStore.copyExternalFilesOnImport = savedSettings.deskCopyExternalFilesOnImport
+        deskStore.doubleClickAction = savedSettings.deskDoubleClickAction
+        deskStore.removeUnpinnedAfterDragOut = savedSettings.deskRemoveUnpinnedAfterDragOut
+        deskStore.setUnpinnedCleanupReminderDays(savedSettings.deskUnpinnedCleanupReminderDays)
+        // Keep plugin settings mirror aligned with authoritative `settingsStore` before plugin activation.
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "launch.syncDeskPluginSettings") {
+            let viewModeValue = PluginSettingValue.string(deskStore.viewMode.rawValue)
+            if pluginSettingsStore.value(forKey: "deskDefaultViewMode", pluginID: DeskPlugin.pluginID) != viewModeValue {
+                try pluginSettingsStore.setValue(viewModeValue, forKey: "deskDefaultViewMode", pluginID: DeskPlugin.pluginID)
+            }
+            let doubleClickValue = PluginSettingValue.string(savedSettings.deskDoubleClickAction.rawValue)
+            if pluginSettingsStore.value(forKey: "deskDoubleClickAction", pluginID: DeskPlugin.pluginID) != doubleClickValue {
+                try pluginSettingsStore.setValue(doubleClickValue, forKey: "deskDoubleClickAction", pluginID: DeskPlugin.pluginID)
+            }
+            let copyValue = PluginSettingValue.bool(savedSettings.deskCopyExternalFilesOnImport)
+            if pluginSettingsStore.value(forKey: "deskCopyExternalFilesOnImport", pluginID: DeskPlugin.pluginID) != copyValue {
+                try pluginSettingsStore.setValue(copyValue, forKey: "deskCopyExternalFilesOnImport", pluginID: DeskPlugin.pluginID)
+            }
+            let removeAfterDragValue = PluginSettingValue.bool(savedSettings.deskRemoveUnpinnedAfterDragOut)
+            if pluginSettingsStore.value(forKey: "deskRemoveUnpinnedAfterDragOut", pluginID: DeskPlugin.pluginID) != removeAfterDragValue {
+                try pluginSettingsStore.setValue(removeAfterDragValue, forKey: "deskRemoveUnpinnedAfterDragOut", pluginID: DeskPlugin.pluginID)
+            }
+            let reminderValue = PluginSettingValue.string(savedSettings.deskUnpinnedCleanupReminderDays.map(String.init) ?? "off")
+            if pluginSettingsStore.value(forKey: "deskUnpinnedCleanupReminderDays", pluginID: DeskPlugin.pluginID) != reminderValue {
+                try pluginSettingsStore.setValue(reminderValue, forKey: "deskUnpinnedCleanupReminderDays", pluginID: DeskPlugin.pluginID)
+            }
+        }
         deskStore.prepareWorksetStorage = { [weak self] in
             guard let self else { return false }
             if let bootstrap = self.storageBootstrapTask { await bootstrap.value }
@@ -889,6 +1062,7 @@ final class ApplicationController: NSObject {
         refreshLaunchAtLoginState()
         selectedHubTab = resolvedPreferredHubTab()
         syncScreenshotWatcher(enabled: savedSettings.watchSystemScreenshotsEnabled)
+        syncFlowFolderWatch()
         let initialLanguage = settingsStore.current.language
         if initialLanguage != state.language {
             _ = state.apply(.chooseLanguage(initialLanguage))
@@ -904,8 +1078,11 @@ final class ApplicationController: NSObject {
         islandHost.install(liveMonitoring: !automated)
         weftHost.install(liveMonitoring: !automated)
         quickMenuHost.install(liveMonitoring: !automated)
-        if !settingsStore.current.shortcutBindings.isEmpty {
-            islandHost.applyCustomShortcutBindings(settingsStore.current.shortcutBindings)
+        if !settingsStore.current.shortcutBindings.isEmpty || !settingsStore.current.clearedShortcutActionIDs.isEmpty {
+            islandHost.applyCustomShortcutBindings(
+                settingsStore.current.shortcutBindings,
+                clearedActionIDs: settingsStore.current.clearedShortcutActionIDs
+            )
         }
         if !automated && savedSettings.general.openHubWindowOnLaunch {
             openHubAtPreferredTab()
@@ -922,7 +1099,10 @@ final class ApplicationController: NSObject {
             await self.activateCorePlugins()
             await self.refreshManagedStorageUsageAsync()
             guard !self.automated else { return }
-            try? await Task.sleep(nanoseconds: 800_000_000)
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self.windows.prewarmHubIfNeeded()
+            try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             AppleVisionOCRService().warmUpIfNeeded()
         }

@@ -6,8 +6,7 @@ import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
 
-/// Core General application-level settings across 5 domains (`ADR-022`, `ADR-027`):
-/// Language & Region, Startup & Presence, Window & Displays, Sensory Feedback, and Local Storage & Preferences.
+/// Visual picker cards and the read-only live preview column for Appearance settings (`ADR-022`).
 
 // MARK: - Visual Picker Cards
 
@@ -53,7 +52,7 @@ struct ThemeStyleCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.985))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.theme.\(mode.rawValue)")
@@ -132,7 +131,7 @@ struct BackdropStyleCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.backdrop.\(style.rawValue)")
@@ -173,7 +172,7 @@ struct AppIconStyleCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.icon.\(style.rawValue)")
@@ -263,11 +262,16 @@ struct AppearancePreviewColumn: View {
             .scrollIndicators(.hidden)
             .scrollClipDisabled(false)
             .clipped()
+            .padding(.bottom, 8)
         }
         .padding(.horizontal, 14)
         .padding(.top, 16)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(appearanceState.text("settings.appearance.preview"))

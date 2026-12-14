@@ -58,6 +58,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         source: WindowLaunchSource? = nil
     ) {
         lastController = controller
+        controller.cancelPendingForegroundYield()
         let key = Key(repository: repository, scope: scope, assetID: asset.id)
         let launchSource = source ?? WindowLaunchSource.fallback(id: "asset.\(asset.id.uuidString)")
         let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -109,8 +110,6 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                 defer: false
             )
             window.animationBehavior = .none
-            window.isOpaque = false
-            window.backgroundColor = .clear
             window.title = latest.preferredDisplayTitle
             window.contentMinSize = CGSize(width: min(520, size.width), height: min(380, size.height))
             window.isReleasedWhenClosed = false
@@ -142,6 +141,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                 window.center()
             }
             self.windows[key] = window
+            controller.cancelPendingForegroundYield()
             let liveReduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             controller.windowPortalCoordinator.present(
                 window: window,
@@ -249,6 +249,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
         (window as? AssetImageWindow)?.onBundleNavigate = nil
         window.contentViewController = nil
         window.contentView = nil
+        lastController?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: window)
     }
 
     struct EditableImage: Sendable {
@@ -507,6 +508,11 @@ final class AssetBundleNavigation {
     func showOverview() {
         selection = nil
     }
+
+    func jumpToOverviewOffset(_ offset: Int) {
+        selection = nil
+        overviewOffset = min(max(0, offset), maxOverviewOffset)
+    }
 }
 
 struct BoundedAnnotationDocumentCache {
@@ -562,6 +568,8 @@ private struct AssetBundleWorkspace: View {
             entries: indices.map {
                 AssetBundlePreviewEntry(index: $0, url: navigation.urls[$0], thumbnail: thumbnails[$0])
             },
+            totalCount: navigation.urls.count,
+            overviewOffset: navigation.overviewOffset,
             selectedIndex: navigation.selection,
             canMovePrevious: navigation.canMovePrevious,
             canMoveNext: navigation.canMoveNext,
@@ -569,6 +577,7 @@ private struct AssetBundleWorkspace: View {
             onPreview: navigation.select,
             onMovePrevious: { navigation.move(by: -1) },
             onMoveNext: { navigation.move(by: 1) },
+            onJumpToOverviewOffset: navigation.jumpToOverviewOffset,
             onShowOverview: navigation.showOverview
         ) {
             if let url = navigation.selectedURL {
@@ -740,10 +749,6 @@ private struct AssetInlineSourcePreview: View {
     }
 }
 
-private struct SendableAttributedText: @unchecked Sendable {
-    let value: NSAttributedString
-}
-
 private struct AssetBambooWorkspace: View {
     let document: AssetSourceDocument
 
@@ -752,13 +757,13 @@ private struct AssetBambooWorkspace: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
-    @State private var renderedText: (presentation: AssetSourceTextPreview.Presentation, attributed: SendableAttributedText)?
+    @State private var renderedText: (presentation: JadeReadOnlyTextView.Presentation, attributed: JadeSendableAttributedText)?
 
     private var isDark: Bool { colorScheme == .dark }
     private var highContrast: Bool { contrast == .increased }
     private var useOpaqueSurface: Bool { reduceTransparency || forceOpaqueFallback || highContrast }
-    private var currentPresentation: AssetSourceTextPreview.Presentation {
-        AssetSourceTextPreview.Presentation(
+    private var currentPresentation: JadeReadOnlyTextView.Presentation {
+        JadeReadOnlyTextView.Presentation(
             documentID: document.id,
             fontSize: typography.pointSize(base: 13, isCode: true),
             isDark: isDark,
@@ -772,9 +777,10 @@ private struct AssetBambooWorkspace: View {
         VStack(alignment: .trailing, spacing: 5) {
             Group {
                 if let renderedText {
-                    AssetSourceTextPreview(
+                    JadeReadOnlyTextView(
                         presentation: renderedText.presentation,
-                        attributedText: renderedText.attributed
+                        attributedText: renderedText.attributed,
+                        accessibilityIdentifier: "asset.source.text"
                     )
                 } else {
                     Color.clear.accessibilityHidden(true)
@@ -802,7 +808,7 @@ private struct AssetBambooWorkspace: View {
             let doc = document
             let target = presentation
             let worker = Task.detached(priority: .userInitiated) {
-                SendableAttributedText(value: SourceSyntaxHighlighter.buildAttributedString(
+                JadeSendableAttributedText(value: SourceSyntaxHighlighter.buildAttributedString(
                     text: doc.text,
                     tokens: doc.tokens,
                     fontSize: target.fontSize,
@@ -818,67 +824,6 @@ private struct AssetBambooWorkspace: View {
             guard !Task.isCancelled else { return }
             renderedText = (target, built)
         }
-    }
-}
-
-private struct AssetSourceTextPreview: NSViewRepresentable {
-    let presentation: Presentation
-    let attributedText: SendableAttributedText
-
-    struct Presentation: Equatable, Sendable {
-        let documentID: UUID
-        let fontSize: CGFloat
-        let isDark: Bool
-        let highContrast: Bool
-    }
-
-    final class Coordinator {
-        var presentation: Presentation?
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
-        scrollView.drawsBackground = false
-        if let textView = scrollView.documentView as? NSTextView {
-            textView.drawsBackground = false
-            textView.isEditable = false
-            textView.isSelectable = true
-            textView.isRichText = false
-            textView.isAutomaticLinkDetectionEnabled = false
-            textView.textContainerInset = NSSize(width: 20, height: 16)
-            textView.setAccessibilityIdentifier("asset.source.text")
-        }
-        return scrollView
-    }
-
-    func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard context.coordinator.presentation != presentation,
-              let textView = scrollView.documentView as? NSTextView,
-              let storage = textView.textStorage else { return }
-
-        let previous = context.coordinator.presentation
-        let selection = textView.selectedRanges
-        let sameDocument = previous?.documentID == presentation.documentID
-
-        storage.beginEditing()
-        storage.setAttributedString(attributedText.value)
-        storage.endEditing()
-
-        if sameDocument {
-            let maxLength = storage.length
-            let clamped = selection.compactMap { rangeValue -> NSValue? in
-                let range = rangeValue.rangeValue
-                let loc = min(max(0, range.location), maxLength)
-                let len = min(max(0, range.length), maxLength - loc)
-                return NSValue(range: NSRange(location: loc, length: len))
-            }
-            if !clamped.isEmpty {
-                textView.selectedRanges = clamped
-            }
-        }
-        context.coordinator.presentation = presentation
     }
 }
 

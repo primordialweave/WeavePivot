@@ -104,12 +104,96 @@ struct DesignSystemIconsView: View {
     var onCopySnippet: ((String) -> Void)? = nil
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeLanguage) private var language
     @State private var styleIndex = 0
     @State private var query = ""
     @State private var filter = JadeIconFilter()
     @State private var selectedIcon: JadeIconName = .brand
+    @State private var hydratedIconLimit: Int = Self.iconHydrationPlan.initialCount
+    @State private var snapshotCache = AtlasSnapshotCache()
 
-    private let columns = [GridItem(.adaptive(minimum: 94), spacing: 8, alignment: .top)]
+    private static let iconHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 18,
+        batchSize: 18,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 24
+    )
+
+    private struct FilterCacheKey: Equatable {
+        let filter: JadeIconFilter
+        let accentMaterial: JadeMaterial
+        let language: ShellLanguage
+    }
+
+    private struct FilteredAtlasSnapshot {
+        let key: FilterCacheKey
+        let jade: [JadeIconName]
+        let groupedJade: [(header: JadeIconName.Category, items: [JadeIconName])]
+        let brands: [DesignSystemBrandAsset]
+        let badges: [DesignSystemBadge]
+        let titlesByIcon: [JadeIconName: String]
+        let motionTitlesByKind: [JadeIconMotionKind: String]
+    }
+
+    /// Non-observable reference cache so Frame 0 caches the computed atlas snapshot inline
+    /// without triggering an `.onAppear` `@State` write and second full `body` pass.
+    @MainActor
+    private final class AtlasSnapshotCache {
+        var snapshot: FilteredAtlasSnapshot?
+    }
+
+    private func buildSnapshot(for key: FilterCacheKey) -> FilteredAtlasSnapshot {
+        var titlesByIcon: [JadeIconName: String] = [:]
+        titlesByIcon.reserveCapacity(JadeIconName.allCases.count)
+        var jade: [JadeIconName] = []
+        jade.reserveCapacity(JadeIconName.allCases.count)
+        var byCategory: [JadeIconName.Category: [JadeIconName]] = [:]
+
+        for icon in JadeIconName.allCases {
+            let localized = text("designSystem.icon.\(icon.rawValue)")
+            if filter.matches(icon, localizedTitle: localized, accentMaterial: key.accentMaterial) {
+                titlesByIcon[icon] = localized
+                jade.append(icon)
+                byCategory[icon.category, default: []].append(icon)
+            }
+        }
+
+        var motionTitlesByKind: [JadeIconMotionKind: String] = [:]
+        for kind in JadeIconMotionKind.allCases {
+            motionTitlesByKind[kind] = text(kind.localizationKey)
+        }
+
+        let groupedJade: [(header: JadeIconName.Category, items: [JadeIconName])] =
+            JadeIconName.Category.allCases.compactMap { category in
+                guard let items = byCategory[category], !items.isEmpty else { return nil }
+                return (header: category, items: items)
+            }
+
+        let brands = DesignSystemBrandAsset.allCases.filter {
+            filter.matchesAuxiliary(
+                key: "designSystem.brand.\($0.rawValue)",
+                identifier: $0.rawValue,
+                localizedTitle: text("designSystem.brand.\($0.rawValue)")
+            )
+        }
+        let badges = DesignSystemBadge.allCases.filter {
+            filter.matchesAuxiliary(
+                key: $0.titleKey,
+                identifier: $0.searchIdentifier,
+                localizedTitle: text($0.titleKey)
+            )
+        }
+
+        return FilteredAtlasSnapshot(
+            key: key,
+            jade: jade,
+            groupedJade: groupedJade,
+            brands: brands,
+            badges: badges,
+            titlesByIcon: titlesByIcon,
+            motionTitlesByKind: motionTitlesByKind
+        )
+    }
 
     private var style: JadeIconStyle { JadeIconStyle.allCases[styleIndex] }
 
@@ -174,31 +258,31 @@ struct DesignSystemIconsView: View {
     }
 
     var body: some View {
-        let jade = JadeIconName.allCases.filter {
-            filter.matches(
-                $0,
-                localizedTitle: text("designSystem.icon.\($0.rawValue)"),
-                accentMaterial: accentMaterial
-            )
-        }
-        let brands = DesignSystemBrandAsset.allCases.filter {
-            filter.matchesAuxiliary(
-                key: "designSystem.brand.\($0.rawValue)",
-                identifier: $0.rawValue,
-                localizedTitle: text("designSystem.brand.\($0.rawValue)")
-            )
-        }
-        let badges = DesignSystemBadge.allCases.filter {
-            filter.matchesAuxiliary(
-                key: $0.titleKey,
-                identifier: $0.searchIdentifier,
-                localizedTitle: text($0.titleKey)
-            )
-        }
+        let snapshotKey = FilterCacheKey(filter: filter, accentMaterial: accentMaterial, language: language)
+        let snapshot: FilteredAtlasSnapshot = {
+            if let cached = snapshotCache.snapshot, cached.key == snapshotKey {
+                return cached
+            }
+            let built = buildSnapshot(for: snapshotKey)
+            snapshotCache.snapshot = built
+            return built
+        }()
+        let jade = snapshot.jade
+        let brands = snapshot.brands
+        let badges = snapshot.badges
         let empty = jade.isEmpty && brands.isEmpty && badges.isEmpty
         let inspectedIcon = jade.contains(selectedIcon) ? selectedIcon : (jade.first ?? selectedIcon)
+        let effectiveLimit = Self.iconHydrationPlan.clampedLimit(
+            currentLimit: hydratedIconLimit,
+            totalCount: jade.count
+        )
+        let visibleSections = JadeProgressiveHydrationPlan.sliceSections(
+            snapshot.groupedJade,
+            limit: effectiveLimit
+        )
+        let showsAuxiliarySections = effectiveLimit >= jade.count
 
-        LazyVStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 12) {
                     WeaveSearchField(
@@ -320,11 +404,13 @@ struct DesignSystemIconsView: View {
                 )
             }
 
-            ForEach(JadeIconName.Category.allCases) { category in
-                gallerySection(category.titleKey, items: jade.filter { $0.category == category }) { icon in
+            ForEach(visibleSections, id: \.header) { section in
+                gallerySection(section.header.titleKey, items: section.items) { icon in
                     let key = "designSystem.icon.\(icon.rawValue)"
+                    let localizedTitle = snapshot.titlesByIcon[icon] ?? text(key)
+                    let motionTitle = snapshot.motionTitlesByKind[icon.motionKind] ?? text(icon.motionKind.localizationKey)
                     IconSpecimenTile(
-                        title: text(key),
+                        title: localizedTitle,
                         identifier: key,
                         isSelected: inspectedIcon == icon,
                         onSelect: { selectedIcon = icon }
@@ -336,32 +422,40 @@ struct DesignSystemIconsView: View {
                         }
                     }
                     .jadeTooltip(
-                        text(key),
-                        detail: "\(icon.rawValue) · \(text(icon.motionKind.localizationKey)) · \(icon.artifactMotif)",
+                        localizedTitle,
+                        detail: "\(icon.rawValue) · \(motionTitle) · \(icon.artifactMotif)",
                         icon: icon
                     )
                 }
             }
 
-            gallerySection("designSystem.brandAssets", items: brands) { asset in
-                let key = "designSystem.brand.\(asset.rawValue)"
-                specimen(title: text(key), identifier: key) {
-                    asset.image
-                        .resizable()
-                        .scaledToFit()
-                        .foregroundStyle(JadePalette.ink)
-                        .frame(maxWidth: 92, maxHeight: 40)
+            if showsAuxiliarySections {
+                gallerySection("designSystem.brandAssets", items: brands) { asset in
+                    let key = "designSystem.brand.\(asset.rawValue)"
+                    specimen(title: text(key), identifier: key) {
+                        asset.image
+                            .resizable()
+                            .scaledToFit()
+                            .foregroundStyle(JadePalette.ink)
+                            .frame(maxWidth: 92, maxHeight: 40)
+                    }
+                    .jadeTooltip(text(key), detail: asset.rawValue)
                 }
-                .jadeTooltip(text(key), detail: asset.rawValue)
-            }
 
-            gallerySection("designSystem.badges", items: badges) { badge in
-                specimen(title: text(badge.titleKey), identifier: badge.titleKey) {
-                    badge.graphic
+                gallerySection("designSystem.badges", items: badges) { badge in
+                    specimen(title: text(badge.titleKey), identifier: badge.titleKey) {
+                        badge.graphic
+                    }
+                    .jadeTooltip(text(badge.titleKey), detail: badge.searchIdentifier)
                 }
-                .jadeTooltip(text(badge.titleKey), detail: badge.searchIdentifier)
             }
         }
+        .jadeProgressiveHydration(
+            visibleLimit: $hydratedIconLimit,
+            totalCount: jade.count,
+            resetKey: snapshotKey,
+            plan: Self.iconHydrationPlan
+        )
         .onChange(of: accentMaterial) { _, newAccent in
             if let selected = filter.material,
                !JadeIconFilter.populatedStones(accentMaterial: newAccent).contains(selected) {
@@ -379,7 +473,7 @@ struct DesignSystemIconsView: View {
                     JadeSectionHeader(text(titleKey), showsRule: true)
                     JadeBadge(count: items.count, compact: true)
                 }
-                LazyVGrid(columns: columns, spacing: 12) {
+                JadeUniformGridLayout(.adaptive(minWidth: 94), columnSpacing: 8, rowSpacing: 12) {
                     ForEach(items, id: \.self, content: item)
                 }
             }
@@ -451,24 +545,45 @@ struct JadeIconInspectorCard: View {
         )
     }
 
-    var body: some View {
+    private struct RestTelemetry {
+        let bounds: CGRect
+        let layerCount: Int
+        let keyline: JadeIconScene.KeylineFit
+    }
+
+    @MainActor
+    private static var restTelemetryCache: [JadeIconName: RestTelemetry] = [:]
+
+    @MainActor
+    private static func restTelemetry(for icon: JadeIconName) -> RestTelemetry {
+        if let cached = restTelemetryCache[icon] {
+            return cached
+        }
         let restScene = JadeIconScene.forIcon(icon, progress: 0)
-        let restBounds = restScene.contentBounds
-        let layerCount = restScene.flattenedLayerCount
-        let keyline = restScene.inferredKeyline
+        let telemetry = RestTelemetry(
+            bounds: restScene.contentBounds,
+            layerCount: restScene.flattenedLayerCount,
+            keyline: restScene.inferredKeyline
+        )
+        restTelemetryCache[icon] = telemetry
+        return telemetry
+    }
 
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 14) {
-                stagePanel
-                    .frame(width: 226)
-                controlsPanel(restBounds: restBounds, layerCount: layerCount, keyline: keyline)
-                    .frame(minWidth: 340, maxWidth: .infinity, alignment: .topLeading)
-            }
+    var body: some View {
+        let telemetry = Self.restTelemetry(for: icon)
 
-            VStack(alignment: .leading, spacing: 12) {
-                stagePanel
-                controlsPanel(restBounds: restBounds, layerCount: layerCount, keyline: keyline)
-            }
+        JadeAdaptiveTwoColumnLayout(
+            breakpoint: 580,
+            leadingWidth: 226,
+            horizontalSpacing: 14,
+            verticalSpacing: 12
+        ) {
+            stagePanel
+            controlsPanel(
+                restBounds: telemetry.bounds,
+                layerCount: telemetry.layerCount,
+                keyline: telemetry.keyline
+            )
         }
         .padding(14)
         .jadeSurface(.card, radius: 18)
@@ -883,7 +998,7 @@ private struct IconSpecimenTile<Graphic: View>: View {
             }
         }
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
 
         if let onSelect {
             Button(action: onSelect) {
@@ -1032,21 +1147,19 @@ struct DesignSystemMaterialsView: View {
     private var material: JadeMaterial { selected ?? accentMaterial }
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 14) {
-                stonePicker(columns: [GridItem(.flexible())])
-                    .frame(width: 194)
-                inspector.frame(minWidth: 390)
-            }
-            VStack(alignment: .leading, spacing: 14) {
-                stonePicker(columns: [GridItem(.adaptive(minimum: 154), spacing: 6)])
-                inspector
-            }
+        JadeAdaptiveTwoColumnLayout(
+            breakpoint: 600,
+            leadingWidth: 194,
+            horizontalSpacing: 14,
+            verticalSpacing: 14
+        ) {
+            stonePicker(columns: .adaptive(minWidth: 154))
+            inspector
         }
     }
 
-    private func stonePicker(columns: [GridItem]) -> some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
+    private func stonePicker(columns: JadeUniformGridLayout.Columns) -> some View {
+        JadeUniformGridLayout(columns, columnSpacing: 6, rowSpacing: 4) {
             ForEach(JadeMaterial.allCases) { stone in
                 let title = text("jade.material.\(stone.rawValue)")
                 JadeSelectableRow(

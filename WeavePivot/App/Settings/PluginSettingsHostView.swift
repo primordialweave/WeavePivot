@@ -52,6 +52,10 @@ struct PluginSettingsHostView: View {
                                 )
                             }
                         }
+                        if pluginID == BuiltInPluginID.menuBar {
+                            MenuBarSettingsExtrasSection(controller: controller)
+                                .id("menubar.extras.\(pluginID)")
+                        }
                         if let manifest {
                             PluginMenuBarPinRow(
                                 controller: controller,
@@ -82,9 +86,14 @@ struct PluginSettingsHostView: View {
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled(false)
                 .clipped()
+                .padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .jadeSurface(.shell, radius: 21)
+            .background {
+                Color.clear.jadeSurface(.shell, radius: 21)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         } else {
             SettingsPanelShell(icon: .plugins, title: controller.text("settings.tab.plugins")) {
                 Text(controller.text("settings.plugins.notEnabledNotice"))
@@ -144,6 +153,10 @@ struct PluginMenuBarPinRow: View {
     let pluginID: String
     @State private var isSaving = false
 
+    static func shouldShow(supportsPinning: Bool, canPin: Bool, isPinned: Bool) -> Bool {
+        supportsPinning || canPin || isPinned
+    }
+
     var body: some View {
         let pluginState = controller.pluginState
         let title = controller.text("settings.plugins.pinToMenuBar")
@@ -153,39 +166,26 @@ struct PluginMenuBarPinRow: View {
             $0.id == pluginID && $0.supportsMenuBarPin
         }
 
-        Group {
-            if supportsPinning || canPin || isPinned {
-                SettingsToggleCardRow(
-                    title: title,
-                    isOn: Binding(
-                        get: { pluginState.isPluginPinnedToMenuBar(pluginID) },
-                        set: { pinned in
-                            guard !isSaving else { return }
-                            isSaving = true
-                            Task {
-                                _ = await controller.setPluginPinnedToMenuBar(pinned, pluginID: pluginID)
-                                isSaving = false
-                            }
+        if Self.shouldShow(supportsPinning: supportsPinning, canPin: canPin, isPinned: isPinned) {
+            SettingsToggleCardRow(
+                title: title,
+                isOn: Binding(
+                    get: { pluginState.isPluginPinnedToMenuBar(pluginID) },
+                    set: { pinned in
+                        guard !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            _ = await controller.setPluginPinnedToMenuBar(pinned, pluginID: pluginID)
+                            isSaving = false
                         }
-                    )
+                    }
                 )
-                .disabled(isSaving || (!canPin && !isPinned))
-            } else {
-                HStack {
-                    Text(title)
-                        .font(JadeTypography.label)
-                        .foregroundStyle(JadePalette.ink)
-                    Spacer(minLength: 8)
-                    Text(controller.text("settings.plugins.pinToMenuBarUnavailable"))
-                        .font(JadeTypography.label)
-                        .foregroundStyle(JadePalette.secondaryInk)
-                }
-                .accessibilityElement(children: .combine)
-            }
+            )
+            .disabled(isSaving || (!canPin && !isPinned))
+            .accessibilityIdentifier("settings.plugins.pinToMenuBar")
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
         }
-        .accessibilityIdentifier("settings.plugins.pinToMenuBar")
-        .padding(14)
-        .jadeSurface(.card, radius: 16)
     }
 }
 
@@ -215,7 +215,10 @@ struct JadeSchemaSettingsRenderer: View {
                     VStack(alignment: .leading, spacing: 10) {
                         JadeSectionHeader(pText(section.titleKey), showsRule: true)
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(fields) { field in
+                            ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+                                if index > 0 {
+                                    JadeDivider(opacity: 0.22)
+                                }
                                 renderField(field)
                             }
                         }
@@ -353,8 +356,10 @@ struct JadeSchemaSettingsRenderer: View {
                     .foregroundStyle(JadePalette.muted)
                     .lineLimit(1)
                 JadePill(controller.text("flow.studio.param.chooseFolder"), icon: .folderOpen, emphasis: .soft, height: 30, horizontalPadding: 10) {
-                    if let url = JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
-                        controller.setDeclarativeSettingValue(.string(url.path), for: field, pluginID: pluginID)
+                    Task { @MainActor in
+                        if let url = await JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
+                            controller.setDeclarativeSettingValue(.string(url.path), for: field, pluginID: pluginID)
+                        }
                     }
                 }
             }
@@ -396,6 +401,188 @@ struct JadeSchemaSettingsRenderer: View {
                 field: field,
                 placeholderKey: placeholderKey
             )
+        }
+    }
+}
+
+/// Phase 4 settings extras for 敛星 (`MB-P4-01` JSON transfer & `MB-P4-02` read-only Control Center guide).
+/// Communicates exclusively through `ApplicationController` bridge methods (`BKD-08`).
+private struct MenuBarSettingsExtrasSection: View {
+    let controller: ApplicationController
+    @State private var isTransferring = false
+    @State private var isScanningIndicators = false
+    @State private var systemIndicators: [MenuBarSystemIndicatorViewItem] = []
+
+    private func pText(_ key: String) -> String {
+        controller.localizedPluginText(key, pluginID: BuiltInPluginID.menuBar)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            transferCard
+            if controller.menuBarShowSystemIndicatorsGuideEnabled {
+                systemIndicatorsCard
+                    .task {
+                        await reloadSystemIndicators()
+                    }
+            }
+        }
+    }
+
+    private var transferCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(pText("plugin.menubar.settings.transferSection"))
+                .font(JadeTypography.sectionHeader)
+                .foregroundStyle(JadePalette.ink)
+
+            HStack(spacing: 10) {
+                JadePill(
+                    pText("plugin.menubar.settings.exportJSON"),
+                    icon: .export,
+                    emphasis: .soft,
+                    height: 30,
+                    horizontalPadding: 12
+                ) {
+                    exportConfiguration()
+                }
+                .disabled(isTransferring)
+
+                JadePill(
+                    pText("plugin.menubar.settings.importJSON"),
+                    icon: .importFile,
+                    emphasis: .soft,
+                    height: 30,
+                    horizontalPadding: 12
+                ) {
+                    importConfiguration()
+                }
+                .disabled(isTransferring)
+
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jadeSurface(.card, radius: 16)
+    }
+
+    private var systemIndicatorsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(pText("plugin.menubar.settings.systemIndicatorsSection"))
+                    .font(JadeTypography.sectionHeader)
+                    .foregroundStyle(JadePalette.ink)
+                Spacer(minLength: 8)
+                JadePill(
+                    pText("plugin.menubar.settings.refreshSystemIndicators"),
+                    icon: .refresh,
+                    emphasis: .soft,
+                    height: 28,
+                    horizontalPadding: 10
+                ) {
+                    Task {
+                        await reloadSystemIndicators()
+                    }
+                }
+                .disabled(isScanningIndicators)
+
+                JadePill(
+                    pText("plugin.menubar.settings.openControlCenter"),
+                    icon: .openExternal,
+                    emphasis: .prominent,
+                    height: 28,
+                    horizontalPadding: 10
+                ) {
+                    controller.openControlCenterSystemSettings()
+                }
+            }
+
+            if systemIndicators.isEmpty {
+                Text(pText("plugin.menubar.settings.systemIndicatorsEmpty"))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.muted)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(systemIndicators) { indicator in
+                        HStack(spacing: 8) {
+                            Text(indicator.displayName)
+                                .font(JadeTypography.label)
+                                .foregroundStyle(JadePalette.ink)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            if let widthPoints = indicator.widthPoints {
+                                JadeTagPill(
+                                    title: "\(widthPoints) pt",
+                                    material: .celadonJade,
+                                    emphasis: .soft
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .jadeSurface(.inset, radius: 10)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .jadeSurface(.card, radius: 16)
+    }
+
+    private func reloadSystemIndicators() async {
+        guard !isScanningIndicators else { return }
+        isScanningIndicators = true
+        defer { isScanningIndicators = false }
+        systemIndicators = await controller.refreshMenuBarReadOnlySystemIndicators()
+    }
+
+    private func exportConfiguration() {
+        Task { @MainActor in
+            guard let destinationURL = await JadeFileDialog.save(
+                suggestedName: "weavepivot-menubar-config.json",
+                types: [.json]
+            ) else {
+                return
+            }
+            isTransferring = true
+            defer { isTransferring = false }
+            do {
+                let data = try await controller.exportMenuBarConfigurationJSONData()
+                try data.write(to: destinationURL, options: .atomic)
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.exportSucceeded"),
+                    tone: .success
+                )
+            } catch {
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.exportFailed"),
+                    tone: .error
+                )
+            }
+        }
+    }
+
+    private func importConfiguration() {
+        Task { @MainActor in
+            guard let sourceURL = await JadeFileDialog.open(types: [.json]).first else {
+                return
+            }
+            isTransferring = true
+            defer { isTransferring = false }
+            do {
+                let data = try Data(contentsOf: sourceURL)
+                _ = try await controller.importMenuBarConfigurationJSONData(data)
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.importSucceeded"),
+                    tone: .success
+                )
+            } catch {
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.importFailed"),
+                    tone: .error
+                )
+            }
         }
     }
 }

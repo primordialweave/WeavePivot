@@ -176,6 +176,23 @@ enum ShellSmokeHarness {
                 && toolboxSnapshot?.state == .active
                 && !controller.captureCoordinator.hasActiveOverlays
         )
+        // Exercise the compiled catalogs and ShellL10n table routing, including titles supplied by descriptors.
+        let plugins = await controller.pluginRegistry.snapshots()
+        let widgets = await controller.pluginRegistry.activeIslandWidgetDescriptors()
+        let commands = await controller.pluginRegistry.activeQuickCommands()
+        var nameKeys = Set(plugins.map(\.manifest.displayNameKey))
+        nameKeys.formUnion((IslandSystemWidgetID.allDescriptors + widgets).map(\.displayNameKey))
+        nameKeys.formUnion(commands.map(\.titleKey))
+        for language in [ShellLanguage.zhHans, .en] {
+            let missing = nameKeys.filter { key in
+                let name = ShellL10n.text(key, language: language)
+                return name == key || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            if !missing.isEmpty {
+                emit(["language": language.rawValue, "missingNameKeys": missing.sorted()])
+            }
+            check("plugin-widget-command-names-\(language.rawValue)", missing.isEmpty)
+        }
         let flowID = FlowPlugin.pluginID
         check("plugin-menu-bar-pin-default-off",
               controller.canPinPluginToMenuBar(flowID) && !controller.isPluginPinnedToMenuBar(flowID)
@@ -960,8 +977,17 @@ enum ShellSmokeHarness {
                 && controller.islandHost.detachedCapsulePosition == .trailing
             controller.resetAppearanceToDefaults()
             await controller.waitUntilStorageReady()
-            let resetClean = controller.appearancePreferences == .defaults
-                && controller.resolvedColorScheme == .light
+            let appearanceResetPreservesIsland = controller.resolvedColorScheme == .light
+                && controller.appearancePreferences.themeMode == .celadonLight
+                && controller.appearancePreferences.backdropStyle == .landscape
+                && controller.appearancePreferences.sidebarStyle == .expanded
+                && controller.appearancePreferences.fontScale == .standard
+                && controller.weftHost.layoutStyle == .flat
+                && controller.islandHost.detachedCapsulePosition == .trailing
+            controller.resetIslandPreferencesToDefaults()
+            await controller.waitUntilStorageReady()
+            let resetClean = appearanceResetPreservesIsland
+                && controller.appearancePreferences == .defaults
                 && controller.weftHost.layoutStyle == .catenary
                 && controller.islandHost.detachedCapsulePosition == .center
             check(
@@ -1423,11 +1449,12 @@ enum ShellSmokeHarness {
                 let proofHost = IslandStageHost(localize: { controller.text($0) }, onOpenHub: {}, onOpenSettings: {})
                 defer { proofHost.shutDown() }
                 proofHost.updateRegisteredIslandWidgets(controller.islandHost.registeredIslandWidgets)
-                proofHost.onRenderIslandWidget = { pluginID, widgetID, size, isComp in
+                proofHost.onRenderIslandWidget = { pluginID, widgetID, size, mode, isComp in
                     await controller.pluginRegistry.renderIslandWidget(
                         pluginID: pluginID,
                         widgetID: widgetID,
                         size: size,
+                        mode: mode,
                         isCompartment: isComp
                     )
                 }

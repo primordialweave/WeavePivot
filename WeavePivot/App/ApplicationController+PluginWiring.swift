@@ -73,10 +73,19 @@ extension ApplicationController {
             }
         }
         deskStore.onViewPreferencesChanged = { [weak self] mode, reversed in
-            guard let self, !self.automated else { return }
-            _ = try? self.settingsStore.update { prefs in
-                prefs.deskViewModeRawValue = mode.rawValue
-                prefs.deskSortReversed = reversed
+            guard let self else { return }
+            self.pluginSettingsRevision &+= 1
+            guard !self.automated else { return }
+            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "desk.saveViewPreferences") {
+                try self.settingsStore.update { prefs in
+                    prefs.deskViewModeRawValue = mode.rawValue
+                    prefs.deskSortReversed = reversed
+                }
+                try self.pluginSettingsStore.setValue(
+                    .string(mode.rawValue),
+                    forKey: "deskDefaultViewMode",
+                    pluginID: BuiltInPluginID.desk
+                )
             }
         }
         clipboardStore.onPassiveCaptureChanged = { [weak self] in
@@ -94,11 +103,20 @@ extension ApplicationController {
         islandHost.onWeftDismissRequested = { [weak self] in
             self?.weftHost.dismiss()
         }
+        let handleExternalOverlayWillPresent: @MainActor (NSWindow?) -> Void = { [weak self] hostWindow in
+            guard let self else { return }
+            self.islandHost.cancelPendingHoverWake(forExternalOverlayHost: hostWindow)
+            if self.weftHost.isRevealed && !self.weftHost.isHostingWindow(hostWindow) {
+                self.weftHost.dismiss()
+            }
+        }
+        JadePopoverPresenter.shared.onWillPresent = handleExternalOverlayWillPresent
+        JadeMenuPresenter.shared.onWillPresent = handleExternalOverlayWillPresent
         islandHost.onPointerSampledForWeft = { [weak self] location, insideIsland in
             self?.weftHost.handlePointerSample(location: location, insideIslandZone: insideIsland)
         }
         islandHost.isWeftOutboundDragActive = { [weak self] in
-            self?.weftHost.isDraggingCard == true
+            self?.weftHost.isDraggingCard == true || self?.permissionCenter.model.isDraggingAppIcon == true
         }
         islandHost.onFilesHungToWeft = { [weak self] urls in
             guard let self else { return }
@@ -189,12 +207,13 @@ extension ApplicationController {
         islandHost.onQuickUpdateIslandPreferences = { [weak self] transform in
             self?.updateIslandPreferences(transform)
         }
-        islandHost.onRenderIslandWidget = { [weak self] pluginID, widgetID, size, isCompartment in
+        islandHost.onRenderIslandWidget = { [weak self] pluginID, widgetID, size, mode, isCompartment in
             guard let self else { return nil }
             return await self.pluginRegistry.renderIslandWidget(
                 pluginID: pluginID,
                 widgetID: widgetID,
                 size: size,
+                mode: mode,
                 isCompartment: isCompartment
             )
         }
@@ -207,6 +226,23 @@ extension ApplicationController {
                 isCompartment: isCompartment
             )
         }
+        islandHost.onHandleTransientPulseAction = { [weak self] pulse, action in
+            guard let self else { return }
+            let widgetID = pulse.widgetID ?? pulse.pluginID
+            let event = JadeDeclarativeActionEvent(
+                pluginID: pulse.pluginID,
+                surfaceID: widgetID,
+                actionID: action.actionID
+            )
+            _ = await self.pluginRegistry.handleIslandWidgetAction(
+                event,
+                widgetID: widgetID,
+                size: .wide2x1,
+                isCompartment: false
+            )
+            self.islandHost.refreshActiveIslandWidgetSnapshots()
+            self.islandHost.refreshIslandLiveWings()
+        }
         islandHost.onFetchIslandLiveWingSnapshots = { [weak self] in
             guard let self else { return [] }
             let entries = await self.pluginRegistry.activeIslandLiveWingSnapshots()
@@ -215,6 +251,16 @@ extension ApplicationController {
         islandHost.localizeForPlugin = { [weak self] key, pluginID in
             guard let self else { return key }
             return self.localizedPluginText(key, pluginID: pluginID)
+        }
+        islandHost.resolvePluginDisplayName = { [weak self] pluginID in
+            guard let self else { return nil }
+            if pluginID == "builtin.system" {
+                return self.text("island.widget.plugin.system")
+            }
+            if let snapshot = self.pluginSnapshots.first(where: { $0.id == pluginID }) {
+                return self.localizedPluginText(snapshot.manifest.displayNameKey, pluginID: pluginID)
+            }
+            return nil
         }
         jadePinManager.onHeldAssetIDsChanged = { [weak self] ids in
             self?.weftHost.setHeldAssetIDs(ids)
@@ -483,6 +529,7 @@ extension ApplicationController {
         flowRunner.clipboardInputRepository = { [weak self] in self?.clipboardStore.repository }
         workflowOrchestrator.clipboardInputRepository = { [weak self] in self?.clipboardStore.repository }
         workflowOrchestrator.isMistShieldActive = { [weak self] in self?.clipboardStore.mistEnabled ?? false }
+        workflowOrchestrator.isSafeModeActive = { [weak self] in self?.pluginState.isSafeModeActive ?? false }
         workflowOrchestrator.captureOperatorProvider = capturePlugin.flowOperatorProvider
         flowRunner.onWritePasteboardText = { [weak self] text in
             if let self {
@@ -538,6 +585,29 @@ extension ApplicationController {
                 )
             }
         }
+        workflowOrchestrator.currentClipboardTextProvider = { [weak self] in
+            guard let self, !self.clipboardStore.mistEnabled else { return nil }
+            return self.clipboardStore.items.first(where: { $0.kind == .text })?.readableText
+        }
+        workflowOrchestrator.onFolderWatchRulesChanged = { [weak self] _ in
+            self?.syncFlowFolderWatch()
+        }
+        workflowOrchestrator.onCustomAutoRulesChanged = { [weak self] _ in
+            guard let self else { return }
+            Task { @MainActor [weak self] in
+                await self?.flowPlugin.refreshMenuBarSnapshot()
+            }
+        }
+        workflowOrchestrator.onExportedFilesPublished = { [weak self] urls in
+            self?.flowFolderWatchService.recordInternalExports(urls)
+        }
+        flowFolderWatchService.onTrigger = { [weak self] event in
+            self?.handleFlowFolderWatchEvent(event)
+        }
+        deskStore.customFlowRulesProvider = { [weak self] in
+            guard let self else { return ([], []) }
+            return (self.workflowOrchestrator.customAutoRules, self.workflowOrchestrator.workflows)
+        }
         workflowOrchestrator.onWorkflowsChanged = { [weak self] _ in
             guard let self else { return }
             self.syncIslandDropFlows()
@@ -548,7 +618,8 @@ extension ApplicationController {
                 self.islandHost.syncPluginShortcuts(
                     activeDescriptors: activeShortcuts,
                     disabledOwnerIDs: self.disabledPluginIDs,
-                    persistedBindings: self.settingsStore.current.shortcutBindings
+                    persistedBindings: self.settingsStore.current.shortcutBindings,
+                    clearedActionIDs: self.settingsStore.current.clearedShortcutActionIDs
                 )
                 await self.syncDynamicPluginContributions()
             }

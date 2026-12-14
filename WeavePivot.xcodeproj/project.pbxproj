@@ -12,6 +12,7 @@
 		B0000000000000000000000C /* Plugins.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000E /* Plugins.xcstrings */; };
 		B0000000000000000000000D /* Toolbox.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000F /* Toolbox.xcstrings */; };
 		B0000000000000000000000E /* Gallery.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010 /* Gallery.xcstrings */; };
+		B0000000000000000000000F /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000011 /* InfoPlist.xcstrings */; };
 		B0000000000000000000002D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000020 /* Assets.xcassets */; };
 		B02700000000000000000005 /* WeaveJSCWorker in Embed Worker */ = {isa = PBXBuildFile; fileRef = F02700000000000000000004 /* WeaveJSCWorker */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		PF1000000000000000000001 /* WeavePluginKit in Frameworks */ = {isa = PBXBuildFile; productRef = P10000000000000000000001 /* WeavePluginKit */; };
@@ -28,6 +29,8 @@
 		PF100000000000000000000C /* WeaveFlowPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P1000000000000000000000C /* WeaveFlowPlugin */; };
 		PF100000000000000000000D /* WeaveMediaControlPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P1000000000000000000000D /* WeaveMediaControlPlugin */; };
 		PF100000000000000000000E /* WeaveQuickNotePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P1000000000000000000000E /* WeaveQuickNotePlugin */; };
+		PF100000000000000000000F /* WeaveMenuBarPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P1000000000000000000000F /* WeaveMenuBarPlugin */; };
+		PF1000000000000000000010 /* WeaveZhiweiPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P10000000000000000000010 /* WeaveZhiweiPlugin */; };
 		PF2000000000000000000001 /* WeavePluginKit in Frameworks */ = {isa = PBXBuildFile; productRef = P20000000000000000000001 /* WeavePluginKit */; };
 		PF2000000000000000000002 /* WeaveKernelCore in Frameworks */ = {isa = PBXBuildFile; productRef = P20000000000000000000002 /* WeaveKernelCore */; };
 		PF2000000000000000000003 /* WeaveServices in Frameworks */ = {isa = PBXBuildFile; productRef = P20000000000000000000003 /* WeaveServices */; };
@@ -42,6 +45,8 @@
 		PF200000000000000000000C /* WeaveFlowPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P2000000000000000000000C /* WeaveFlowPlugin */; };
 		PF200000000000000000000D /* WeaveMediaControlPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P2000000000000000000000D /* WeaveMediaControlPlugin */; };
 		PF200000000000000000000E /* WeaveQuickNotePlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P2000000000000000000000E /* WeaveQuickNotePlugin */; };
+		PF200000000000000000000F /* WeaveMenuBarPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P2000000000000000000000F /* WeaveMenuBarPlugin */; };
+		PF2000000000000000000010 /* WeaveZhiweiPlugin in Frameworks */ = {isa = PBXBuildFile; productRef = P20000000000000000000010 /* WeaveZhiweiPlugin */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -76,9 +81,11 @@
 		F0000000000000000000000E /* Plugins.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Plugins.xcstrings; sourceTree = "<group>"; };
 		F0000000000000000000000F /* Toolbox.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Toolbox.xcstrings; sourceTree = "<group>"; };
 		F00000000000000000000010 /* Gallery.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Gallery.xcstrings; sourceTree = "<group>"; };
+		F00000000000000000000011 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		F00000000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F02700000000000000000004 /* WeaveJSCWorker */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = WeaveJSCWorker; sourceTree = BUILT_PRODUCTS_DIR; };
 		F09000000000000000000010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		F09000000000000000000011 /* WeavePivot.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WeavePivot.entitlements; sourceTree = "<group>"; };
 		F09000000000000000000020 /* WeavePivot.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = WeavePivot.xctestplan; sourceTree = "<group>"; };
 		F09000000000000000000021 /* WeavePivot-Coverage.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "WeavePivot-Coverage.xctestplan"; sourceTree = "<group>"; };
 		F09000000000000000000022 /* WeavePivot-TSan.xctestplan */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "WeavePivot-TSan.xctestplan"; sourceTree = "<group>"; };
@@ -149,6 +156,8 @@
 				PF100000000000000000000C /* WeaveFlowPlugin in Frameworks */,
 				PF100000000000000000000D /* WeaveMediaControlPlugin in Frameworks */,
 				PF100000000000000000000E /* WeaveQuickNotePlugin in Frameworks */,
+				PF100000000000000000000F /* WeaveMenuBarPlugin in Frameworks */,
+				PF1000000000000000000010 /* WeaveZhiweiPlugin in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -170,6 +179,8 @@
 				PF200000000000000000000C /* WeaveFlowPlugin in Frameworks */,
 				PF200000000000000000000D /* WeaveMediaControlPlugin in Frameworks */,
 				PF200000000000000000000E /* WeaveQuickNotePlugin in Frameworks */,
+				PF200000000000000000000F /* WeaveMenuBarPlugin in Frameworks */,
+				PF2000000000000000000010 /* WeaveZhiweiPlugin in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -232,8 +243,10 @@
 				F0000000000000000000000E /* Plugins.xcstrings */,
 				F0000000000000000000000F /* Toolbox.xcstrings */,
 				F00000000000000000000010 /* Gallery.xcstrings */,
+				F00000000000000000000011 /* InfoPlist.xcstrings */,
 				F00000000000000000000020 /* Assets.xcassets */,
 				F09000000000000000000010 /* Info.plist */,
+				F09000000000000000000011 /* WeavePivot.entitlements */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -249,6 +262,7 @@
 				A00000000000000000000011 /* Frameworks */,
 				A00000000000000000000031 /* Resources */,
 				A02700000000000000000002 /* Embed Worker */,
+				A03200000000000000000001 /* Build MediaRemote Bridge */,
 			);
 			buildRules = (
 			);
@@ -275,6 +289,8 @@
 				P1000000000000000000000C /* WeaveFlowPlugin */,
 				P1000000000000000000000D /* WeaveMediaControlPlugin */,
 				P1000000000000000000000E /* WeaveQuickNotePlugin */,
+				P1000000000000000000000F /* WeaveMenuBarPlugin */,
+				P10000000000000000000010 /* WeaveZhiweiPlugin */,
 			);
 			productName = WeavePivot;
 			productReference = F0000000000000000000000C /* WeavePivot.app */;
@@ -313,6 +329,8 @@
 				P2000000000000000000000C /* WeaveFlowPlugin */,
 				P2000000000000000000000D /* WeaveMediaControlPlugin */,
 				P2000000000000000000000E /* WeaveQuickNotePlugin */,
+				P2000000000000000000000F /* WeaveMenuBarPlugin */,
+				P20000000000000000000010 /* WeaveZhiweiPlugin */,
 			);
 			productName = WeavePivotTests;
 			productReference = F0000000000000000000000D /* WeavePivotTests.xctest */;
@@ -395,6 +413,7 @@
 				B0000000000000000000000C /* Plugins.xcstrings in Resources */,
 				B0000000000000000000000D /* Toolbox.xcstrings in Resources */,
 				B0000000000000000000000E /* Gallery.xcstrings in Resources */,
+				B0000000000000000000000F /* InfoPlist.xcstrings in Resources */,
 				B0000000000000000000002D /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -407,6 +426,30 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A03200000000000000000001 /* Build MediaRemote Bridge */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 0;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/WeavePivot/Helpers/WeaveMediaRemoteBridge/WeaveMediaRemoteBridge.m",
+			);
+			name = "Build MediaRemote Bridge";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libWeaveMediaRemoteBridge.dylib",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/zsh;
+			shellScript = "set -euo pipefail\nSRC=\"${SRCROOT}/WeavePivot/Helpers/WeaveMediaRemoteBridge/WeaveMediaRemoteBridge.m\"\nOUT_DIR=\"${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}\"\nOUT=\"${OUT_DIR}/libWeaveMediaRemoteBridge.dylib\"\nmkdir -p \"${OUT_DIR}\"\nARCH_FLAGS=()\nfor a in ${=ARCHS:-$(uname -m)}; do\n  ARCH_FLAGS+=(\"-arch\" \"${a}\")\ndone\n/usr/bin/clang \\\n  -dynamiclib \\\n  -fobjc-arc \\\n  -O2 \\\n  -Wall -Wextra -Werror \\\n  \"${ARCH_FLAGS[@]}\" \\\n  -isysroot \"${SDKROOT}\" \\\n  -mmacosx-version-min=\"${MACOSX_DEPLOYMENT_TARGET:-26.0}\" \\\n  -install_name \"@rpath/libWeaveMediaRemoteBridge.dylib\" \\\n  -framework Foundation \\\n  \"${SRC}\" \\\n  -o \"${OUT}\"\nif [[ \"${CODE_SIGNING_ALLOWED:-NO}\" == \"YES\" ]]; then\n  SIGN_ID=\"${EXPANDED_CODE_SIGN_IDENTITY:-${CODE_SIGN_IDENTITY:--}}\"\n  if [[ -z \"${SIGN_ID}\" ]]; then\n    SIGN_ID=\"-\"\n  fi\n  /usr/bin/codesign --force --options runtime --timestamp=none --sign \"${SIGN_ID}\" \"${OUT}\"\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A00000000000000000000021 /* Sources */ = {
@@ -498,6 +541,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WeavePivot/Resources/WeavePivot.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -524,6 +568,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = WeavePivot/Resources/WeavePivot.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
@@ -755,6 +800,16 @@
 			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
 			productName = WeaveQuickNotePlugin;
 		};
+		P1000000000000000000000F /* WeaveMenuBarPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = WeaveMenuBarPlugin;
+		};
+		P10000000000000000000010 /* WeaveZhiweiPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = WeaveZhiweiPlugin;
+		};
 		P20000000000000000000001 /* WeavePluginKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
@@ -824,6 +879,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
 			productName = WeaveQuickNotePlugin;
+		};
+		P2000000000000000000000F /* WeaveMenuBarPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = WeaveMenuBarPlugin;
+		};
+		P20000000000000000000010 /* WeaveZhiweiPlugin */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = P00000000000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = WeaveZhiweiPlugin;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -120,8 +120,8 @@ extension ClipboardPluginSettingsView {
                 height: 32,
                 clearLabel: controller.text("component.search.clear")
             )
-            ScrollView {
-                LazyVStack(spacing: 4) {
+            JadeScrollViewport {
+                VStack(spacing: 4) {
                     ForEach(filtered) { app in
                         let excluded = currentSettings.excludedClipboardBundleIDs.contains(app.bundleID)
                         let info = SourceAppMetadataResolver.shared.resolve(bundleID: app.bundleID, fallbackName: app.displayName)

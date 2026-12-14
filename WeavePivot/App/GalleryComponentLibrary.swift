@@ -1,5 +1,6 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeavePluginKit
 import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
@@ -20,53 +21,109 @@ enum GalleryCategory: String, CaseIterable, Identifiable {
 }
 
 struct GalleryComponentLibrary: View {
+    private enum SlotKey: Hashable {
+        case category(GalleryCategory)
+        case form
+
+        var orderIndex: Int {
+            switch self {
+            case .category(.foundation): 0
+            case .category(.hints): 1
+            case .category(.feedback): 2
+            case .category(.overlays): 3
+            case .category(.scenes): 4
+            case .form: 5
+            }
+        }
+    }
+
+    private struct LibraryDeckToken: Equatable {
+        let language: ShellLanguage
+        let accent: JadeMaterial
+        let colorScheme: ColorScheme
+        let appearance: AppearancePreferences
+        let reduceMotion: Bool
+        let formWidthBucket: Int
+    }
+
     let text: (String) -> String
     let width: CGFloat
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.jadeLanguage) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var railNamespace
     @State private var category = GalleryCategory.foundation
     @State private var showingForm = false
+    @State private var slotDirection = 1
+
+    private var activeSlot: SlotKey {
+        showingForm ? .form : .category(category)
+    }
 
     var body: some View {
+        let deckSignature = "\(colorScheme == .dark ? "d" : "l")|\(appearance.backdropStyle.rawValue)|\(language.rawValue)"
+        let formWidth = max(320, width - 40)
+        let deckToken = LibraryDeckToken(
+            language: language,
+            accent: accentMaterial,
+            colorScheme: colorScheme,
+            appearance: appearance,
+            reduceMotion: reduceMotion,
+            formWidthBucket: showingForm ? Int((formWidth / 24).rounded()) : 0
+        )
+
         VStack(alignment: .leading, spacing: 14) {
-            categoryRail
+            railContents(compact: width < 720)
                 .padding(.horizontal, 20)
                 .padding(.top, 14)
 
-            ScrollView {
-                Group {
-                    if showingForm {
-                        DesignSystemFieldsView(text: text, width: max(320, width - 40))
-                    } else {
-                        categoryContent
-                    }
+            JadeWarmTabDeck(
+                activeKey: activeSlot,
+                direction: slotDirection,
+                evictionSignature: deckSignature,
+                invalidationToken: deckToken,
+                rhythm: appearance.motionRhythm,
+                disableMotion: reduceMotion,
+                maxCachedSlots: 6
+            ) { slot in
+                JadeScrollViewport {
+                    slotContent(for: slot, formWidth: formWidth)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 20)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
+                .scrollClipDisabled(false)
+                .clipped()
+                .foregroundStyle(JadePalette.ink)
+                .tint(accentMaterial.resolvedSpec(for: colorScheme).body)
+                .environment(\.jadeAccentMaterial, accentMaterial)
+                .environment(\.jadeAppearance, appearance)
+                .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+                .environment(\.jadeLanguage, language)
+                .environment(\.colorScheme, colorScheme)
+                .fontDesign(appearance.fontStyle.swiftUIDesign)
             }
-            .scrollClipDisabled(false)
-            .clipped()
-            .id(showingForm ? "form" : category.rawValue)
-            .transition(.identity)
-            .animation(nil, value: category)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
-    @ViewBuilder private var categoryContent: some View {
-        switch category {
-        case .foundation: GalleryFoundationView(text: text)
-        case .hints: GalleryHintsView(text: text)
-        case .feedback: GalleryFeedbackView(text: text)
-        case .overlays: GalleryOverlaysView(text: text)
-        case .scenes: GalleryScenarioPicker(text: text)
-        }
-    }
-
-    private var categoryRail: some View {
-        ViewThatFits(in: .horizontal) {
-            railContents(compact: false)
-            railContents(compact: true)
+    @ViewBuilder
+    private func slotContent(for slot: SlotKey, formWidth: CGFloat) -> some View {
+        switch slot {
+        case .form:
+            DesignSystemFieldsView(text: text, width: formWidth)
+        case .category(.foundation):
+            GalleryFoundationView(text: text)
+        case .category(.hints):
+            GalleryHintsView(text: text)
+        case .category(.feedback):
+            GalleryFeedbackView(text: text)
+        case .category(.overlays):
+            GalleryOverlaysView(text: text)
+        case .category(.scenes):
+            GalleryScenarioPicker(text: text)
         }
     }
 
@@ -96,6 +153,8 @@ struct GalleryComponentLibrary: View {
                 compact: compact,
                 namespace: railNamespace
             ) {
+                let target: SlotKey = showingForm ? .category(category) : .form
+                slotDirection = JadeSharedAxisSpec.direction(from: activeSlot.orderIndex, to: target.orderIndex)
                 showingForm.toggle()
             }
             .accessibilityIdentifier("gallery.library.formPreview")
@@ -105,6 +164,8 @@ struct GalleryComponentLibrary: View {
     }
 
     private func select(_ entry: GalleryCategory) {
+        let target: SlotKey = .category(entry)
+        slotDirection = JadeSharedAxisSpec.direction(from: activeSlot.orderIndex, to: target.orderIndex)
         category = entry
         showingForm = false
     }
@@ -147,7 +208,6 @@ private struct GalleryRailTab: View {
             .background {
                 if selected {
                     JadeSelectionLozenge(radius: compact ? 15 : 16, hovered: isHovered)
-                        .matchedGeometryEffect(id: "gallery-rail-selection", in: namespace)
                 } else if isHovered {
                     Capsule().fill(JadePalette.celadonMist.opacity(0.62))
                 }
@@ -156,7 +216,7 @@ private struct GalleryRailTab: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

@@ -152,6 +152,55 @@ extension ApplicationController {
         islandHost.updatePinnedDropFlows(slots)
     }
 
+    func syncFlowFolderWatch() {
+        guard !automated, !isSafeModeActive, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else {
+            flowFolderWatchService.setPaused(true)
+            return
+        }
+        flowFolderWatchService.setPaused(false)
+        flowFolderWatchService.updateRules(workflowOrchestrator.folderWatchRules)
+    }
+
+    func handleFlowFolderWatchEvent(_ event: FlowFolderWatchEvent) {
+        guard !clipboardStore.mistEnabled, isPluginEnabled(FlowPlugin.pluginID),
+              let workflow = workflowOrchestrator.workflows.first(where: { $0.id == event.workflowID }) else {
+            return
+        }
+        let fileURLs = event.fileURLs
+        guard !fileURLs.isEmpty else { return }
+
+        switch event.triggerMode {
+        case .autoRun:
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = await self.workflowOrchestrator.runWorkflowRequest(
+                    id: workflow.id,
+                    fileURLs: fileURLs
+                )
+                self.showDirectFlowCompletion(result)
+            }
+        case .confirmToast:
+            guard !automated else { return }
+            let message = "\(event.folderName) · \(fileURLs.count) → \(workflow.name)"
+            JadeToastPresenter.shared.show(
+                message,
+                tone: .info,
+                duration: 8,
+                actionTitle: text("flow.action.run")
+            ) { [weak self] in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.workflowOrchestrator.runWorkflowRequest(
+                        id: workflow.id,
+                        fileURLs: fileURLs
+                    )
+                    self.showDirectFlowCompletion(result)
+                }
+            }
+        }
+    }
+
     func openShortcutSettings() {
         selectedDynamicPluginTabID = nil
         requestedSettingsDestination = .shortcuts
@@ -194,8 +243,13 @@ extension ApplicationController {
         let ids = Set(suggestion.assetIDs)
         flowRunner.stageAssets(ids, from: .deskResident)
         workflowOrchestrator.stageAssets(ids, from: .deskResident)
-        flowRunner.selectedPreset = suggestion.targetPreset
-        selectOrCloneFlowRecipe(suggestion.targetRecipe)
+        if let targetWorkflowID = suggestion.targetWorkflowID,
+           workflowOrchestrator.workflows.contains(where: { $0.id == targetWorkflowID }) {
+            workflowOrchestrator.selectedWorkflowID = targetWorkflowID
+        } else {
+            flowRunner.selectedPreset = suggestion.targetPreset
+            selectOrCloneFlowRecipe(suggestion.targetRecipe)
+        }
         guard isPluginEnabled(FlowPlugin.pluginID) else { return }
         selectedDynamicPluginTabID = nil
         selectedHubTab = .flow
@@ -349,6 +403,9 @@ extension ApplicationController {
             if let previous = lastWeftTopUpdatedAt, newestDate > previous {
                 islandHost.triggerGoldRimPulse()
                 weftHost.triggerBreeze()
+                if !islandHost.mistEnabled && islandHost.context.state != .error {
+                    islandHost.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.6)
+                }
             }
             lastWeftTopUpdatedAt = newestDate
         }
@@ -360,6 +417,7 @@ extension ApplicationController {
             jadePinManager.unpin(assetID: asset.id)
             return
         }
+        guard !clipboardStore.mistEnabled else { return }
         if asset.kind == .image {
             var resolvedImage: NSImage?
             if case .managedBlob(let blobID, let ext) = asset.payloadLocation,
@@ -370,10 +428,12 @@ extension ApplicationController {
                 resolvedImage = clipboardStore.thumbnails[asset.id] ?? deskStore.thumbnails[asset.id]
             }
             if let resolvedImage {
+                guard !clipboardStore.mistEnabled else { return }
                 jadePinManager.pin(assetID: asset.id, payload: .image(resolvedImage), presentWindow: !automated)
                 return
             }
         }
+        guard !clipboardStore.mistEnabled else { return }
         let body = asset.readableText ?? asset.defaultSearchableText
         jadePinManager.pin(
             assetID: asset.id,
@@ -398,7 +458,9 @@ extension ApplicationController {
             archiveConvertPlugin,
             quickNotePlugin,
             calendarPlugin,
-            mediaControlPlugin
+            mediaControlPlugin,
+            menuBarPlugin,
+            zhiweiPlugin
         ] {
             do {
                 try await pluginRegistry.register(plugin)
@@ -869,6 +931,8 @@ extension ApplicationController {
         islandHost.setMistEnabled(enabled)
         weftHost.setMistEnabled(enabled)
         quickMenuHost.setMistEnabled(enabled)
+        jadePinManager.setMistEnabled(enabled)
+        syncFlowFolderWatch()
         if changed {
             if enabled {
                 invalidateWorkspacePluginSearch()
@@ -1162,7 +1226,101 @@ extension ApplicationController {
         }
         apply(.openSettings)
     }
-    @objc func quit(_ sender: Any?) { apply(.quit) }
+    @objc func openAbout(_ sender: Any?) {
+        openSettingsDestination(.about, fromMenu: sender is NSMenuItem)
+    }
+    @objc func openShortcutsSettings(_ sender: Any?) {
+        openSettingsDestination(.shortcuts, fromMenu: sender is NSMenuItem)
+    }
+    @objc func openPrivacySettings(_ sender: Any?) {
+        openSettingsDestination(.privacy, fromMenu: sender is NSMenuItem)
+    }
+    @objc func openPluginsSettings(_ sender: Any?) {
+        openSettingsDestination(.plugins, fromMenu: sender is NSMenuItem)
+    }
+    private func openSettingsDestination(_ destination: SettingsDestination, fromMenu: Bool) {
+        if fromMenu {
+            pendingSettingsLaunchSource = makeMenuBarLaunchSource()
+        }
+        requestedSettingsDestination = destination
+        apply(.openSettings)
+    }
+    @objc func checkForUpdatesFromMenu(_ sender: Any?) {
+        guard !automated else { return }
+        appUpdater.openDialog()
+    }
+    @objc func toggleMistFromMenu(_ sender: Any?) {
+        guard !automated else { return }
+        setMistEnabled(!clipboardStore.mistEnabled)
+    }
+    @objc func pasteToDeskFromMenu(_ sender: Any?) {
+        guard !automated else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let added = await self.deskStore.pasteFromSystemPasteboard()
+            if let first = added.first {
+                self.islandHost.triggerDeliberateCollect(
+                    summary: first.defaultDisplayTitle,
+                    sourcePoint: nil,
+                    sourceScreenID: nil
+                )
+            }
+        }
+    }
+    @objc func openDeskTab(_ sender: Any?) {
+        openHubTab(.desk, fromMenu: sender is NSMenuItem)
+    }
+    @objc func openFlowTab(_ sender: Any?) {
+        guard isPluginEnabled(BuiltInPluginID.flow) else { return }
+        openHubTab(.flow, fromMenu: sender is NSMenuItem)
+    }
+    @objc func openCapturesTab(_ sender: Any?) {
+        guard isPluginEnabled(BuiltInPluginID.capture) else { return }
+        openHubTab(.captures, fromMenu: sender is NSMenuItem)
+    }
+    @objc func openToolboxTab(_ sender: Any?) {
+        guard isPluginEnabled(BuiltInPluginID.archiveConvert) else { return }
+        openHubTab(.toolbox, fromMenu: sender is NSMenuItem)
+    }
+    private func openHubTab(_ tab: ShellHubSidebarTab, fromMenu: Bool) {
+        if fromMenu {
+            pendingHubLaunchSource = makeMenuBarLaunchSource()
+        }
+        selectedHubTab = tab
+        apply(.openHub)
+    }
+    @objc func openWeftFromMenu(_ sender: Any?) {
+        guard !automated else { return }
+        if weftHost.isRevealed {
+            weftHost.dismiss()
+        } else {
+            weftHost.reveal(on: NSScreen.main, openSearch: false, ignoreFullScreenCheck: true)
+        }
+    }
+    @objc func toggleClipboardQuickMenuFromMenu(_ sender: Any?) {
+        guard !automated, isPluginEnabled(BuiltInPluginID.clipboard) else { return }
+        toggleClipboardQuickMenu()
+    }
+    @objc func copyRedactedDiagnosticsFromMenu(_ sender: Any?) {
+        guard !automated else { return }
+        Task { @MainActor [weak self] in
+            await self?.copyRedactedDiagnostics()
+        }
+    }
+    @objc func revealDataDirectoryFromMenu(_ sender: Any?) {
+        guard !automated else { return }
+        revealApplicationDataDirectoryInFinder()
+    }
+    @objc func openPermissionCenter(_ sender: Any?) {
+        presentPermissionCenter(focusing: nil, openSystemSettings: false)
+    }
+    @objc func quit(_ sender: Any?) {
+        if automated {
+            apply(.quit)
+        } else {
+            NSApp?.terminate(nil)
+        }
+    }
 
     func cleanUp() {
         performSynchronousCleanup()
@@ -1191,6 +1349,7 @@ extension ApplicationController {
     func performSynchronousCleanup() {
         guard !hasCleanedUpSync else { return }
         hasCleanedUpSync = true
+        _ = state.apply(.quit)
         appUpdater.stop()
         storageBootstrapGeneration &+= 1
         storageBootstrapTask?.cancel()
@@ -1206,6 +1365,7 @@ extension ApplicationController {
         mistDragCleanupTask = nil
         mistSideEffectsTask?.cancel()
         mistSideEffectsTask = nil
+        cancelPendingForegroundYield()
         if let activeAppObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
             self.activeAppObserver = nil
@@ -1222,12 +1382,14 @@ extension ApplicationController {
         flowRunner.stopObservingTasks()
         archiveConvertStore.stopObservingTasks()
         screenshotWatcher.stop()
+        flowFolderWatchService.stopAll()
         weftHost.shutDown()
         quickMenuHost.shutDown()
         jadePinManager.dismissAll()
         windowPortalCoordinator.cancelAllImmediately()
         assetWindows.closeAll()
         islandHost.shutDown()
+        permissionCenter.shutDown()
         windows.shutDown()
         menus.uninstall()
         settingsStore.flushPendingPersistence()
@@ -1290,6 +1452,137 @@ extension ApplicationController {
         }
     }
 
+    func cancelPendingForegroundYield() {
+        foregroundYieldGeneration &+= 1
+        foregroundYieldConfirmTask?.cancel()
+        foregroundYieldConfirmTask = nil
+    }
+
+    func hasVisibleForegroundInteractiveWindow(excluding excluded: NSWindow? = nil) -> Bool {
+        guard let app = NSApp else { return false }
+        let modalWindow = app.modalWindow
+        for window in app.windows {
+            if let excluded, window === excluded { continue }
+            let isOwnedInteractive = (window === windows.hub)
+                || (window === windows.settings)
+                || assetWindows.isActiveWindow(window)
+            let className = NSStringFromClass(type(of: window))
+            let snapshot = ForegroundWindowSnapshot(
+                isVisible: window.isVisible,
+                isMiniaturized: window.isMiniaturized,
+                isNonActivatingPanel: window.styleMask.contains(.nonactivatingPanel),
+                canBecomeKey: window.canBecomeKey,
+                isExcludedFromWindowsMenu: window.isExcludedFromWindowsMenu,
+                isStatusBarWindow: className.contains("StatusBar"),
+                isInteractiveOwnedWindow: isOwnedInteractive,
+                isModalOrSheet: window.isSheet || (modalWindow != nil && window === modalWindow)
+            )
+            if ForegroundActivationYieldPolicy.isForegroundInteractiveWindow(snapshot) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding closingWindow: NSWindow? = nil) {
+        guard !automated, !hasCleanedUpSync else { return }
+        guard NSApp?.isActive == true else { return }
+        guard !hasVisibleForegroundInteractiveWindow(excluding: closingWindow) else { return }
+
+        foregroundYieldGeneration &+= 1
+        let generation = foregroundYieldGeneration
+        foregroundYieldConfirmTask?.cancel()
+        foregroundYieldConfirmTask = nil
+
+        DispatchQueue.main.async { [weak self, weak closingWindow] in
+            self?.performForegroundYieldIfStillNeeded(generation: generation, excluding: closingWindow)
+        }
+    }
+
+    private func performForegroundYieldIfStillNeeded(generation: UInt64, excluding closingWindow: NSWindow?) {
+        guard generation == foregroundYieldGeneration,
+              !automated,
+              !hasCleanedUpSync,
+              NSApp?.isActive == true,
+              !hasVisibleForegroundInteractiveWindow(excluding: closingWindow),
+              let target = resolveYieldTargetApplication() else {
+            return
+        }
+
+        NSApp?.yieldActivation(to: target)
+        _ = target.activate(from: NSRunningApplication.current, options: [])
+
+        foregroundYieldConfirmTask?.cancel()
+        foregroundYieldConfirmTask = Task { @MainActor [weak self, weak closingWindow] in
+            try? await Task.sleep(for: .milliseconds(50))
+            guard !Task.isCancelled,
+                  let self,
+                  generation == self.foregroundYieldGeneration,
+                  !self.hasCleanedUpSync,
+                  NSApp?.isActive == true,
+                  !self.hasVisibleForegroundInteractiveWindow(excluding: closingWindow),
+                  !target.isTerminated else {
+                return
+            }
+            NSApp?.yieldActivation(to: target)
+            _ = target.activate(from: NSRunningApplication.current, options: [])
+        }
+    }
+
+    private func resolveYieldTargetApplication() -> NSRunningApplication? {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let runningApps = NSWorkspace.shared.runningApplications
+        var appsByPID: [pid_t: NSRunningApplication] = [:]
+        var candidatesByPID: [pid_t: ExternalAppCandidate] = [:]
+        var finderPID: pid_t?
+
+        for app in runningApps {
+            let pid = app.processIdentifier
+            appsByPID[pid] = app
+            candidatesByPID[pid] = ExternalAppCandidate(
+                pid: pid,
+                isRegularActivationPolicy: app.activationPolicy == .regular,
+                isTerminated: app.isTerminated,
+                isHidden: app.isHidden
+            )
+            if app.bundleIdentifier == "com.apple.finder" {
+                finderPID = pid
+            }
+        }
+
+        let lastCandidate = lastExternalApplication.map { app in
+            ExternalAppCandidate(
+                pid: app.processIdentifier,
+                isRegularActivationPolicy: app.activationPolicy == .regular,
+                isTerminated: app.isTerminated,
+                isHidden: app.isHidden
+            )
+        }
+
+        let windowInfoList = (CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]]) ?? []
+        let onScreenPIDs: [pid_t] = windowInfoList.compactMap { info in
+            guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                  let pid = info[kCGWindowOwnerPID as String] as? pid_t else {
+                return nil
+            }
+            return pid
+        }
+
+        guard let targetPID = ForegroundActivationYieldPolicy.resolveYieldTargetPID(
+            selfPID: selfPID,
+            lastExternal: lastCandidate,
+            frontmostOnScreenWindowPIDs: onScreenPIDs,
+            runningAppsByPID: candidatesByPID,
+            finderPID: finderPID
+        ) else {
+            return nil
+        }
+        return appsByPID[targetPID]
+    }
+
     func startObservingTaskEngine() {
         guard taskStreamObserver == nil else { return }
         let stream = taskEngine.snapshots()
@@ -1344,4 +1637,35 @@ extension ApplicationController {
         overlayAssets.first { $0.id == id }
     }
 
+}
+
+extension ApplicationController: NSMenuItemValidation {
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard !automated else { return false }
+        switch menuItem.action {
+        case #selector(captureRegion(_:)),
+             #selector(captureRepeatLast(_:)),
+             #selector(captureFullscreen(_:)),
+             #selector(captureDelayed(_:)),
+             #selector(captureScrolling(_:)),
+             #selector(captureQuickRecord(_:)),
+             #selector(openCapturesTab(_:)):
+            return isPluginEnabled(BuiltInPluginID.capture)
+        case #selector(openClipboardHistory(_:)),
+             #selector(pauseClipboardFromMenu(_:)),
+             #selector(resumeClipboardFromMenu(_:)),
+             #selector(skipNextClipboardCopy(_:)),
+             #selector(cancelSkippingClipboardCopy(_:)),
+             #selector(startClipboardFromMenu(_:)),
+             #selector(openClipboardAccessSettings(_:)),
+             #selector(toggleClipboardQuickMenuFromMenu(_:)):
+            return isPluginEnabled(BuiltInPluginID.clipboard)
+        case #selector(openFlowTab(_:)):
+            return isPluginEnabled(BuiltInPluginID.flow)
+        case #selector(openToolboxTab(_:)):
+            return isPluginEnabled(BuiltInPluginID.archiveConvert)
+        default:
+            return true
+        }
+    }
 }

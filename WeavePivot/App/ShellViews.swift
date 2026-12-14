@@ -250,6 +250,10 @@ struct ShellHubView: View {
                         )
                     }
                     let deckKey = activeDeckKey
+                    let prewarmDeckKeys: [ShellHubDeckKey] = [.desk, .clipboard, .captures]
+                        .filter { primaryTabs.contains($0) }
+                        .map { .builtIn($0) }
+                        .filter { $0 != deckKey }
                     let deckToken = ShellHubDeckInvalidationToken(
                         languageCode: appearanceState.language.rawValue,
                         accent: accent,
@@ -268,7 +272,9 @@ struct ShellHubView: View {
                         evictionSignature: currentThemeSignature,
                         invalidationToken: deckToken,
                         rhythm: appearance.motionRhythm,
-                        disableMotion: disableMotion
+                        disableMotion: disableMotion,
+                        maxCachedSlots: 6,
+                        prewarmKeys: prewarmDeckKeys
                     ) { key in
                         Group {
                             switch key {
@@ -358,6 +364,24 @@ struct ShellHubView: View {
             if NSApp?.keyWindow?.firstResponder is NSTextView {
                 searchResignFocusRequest += 1
             }
+        }
+        .task(id: "\(resolvedScheme == .dark ? "d" : "l")|\(accent.rawValue)") {
+            guard !controller.automated else { return }
+            try? await Task.sleep(for: .milliseconds(700), tolerance: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let coreWorkspaceIcons: [JadeIconName] = [
+                .pin, .pinFilled, .copy, .trash, .search, .list, .grid, .sortOrder,
+                .plus, .clipboard, .capture, .scrollCapture, .screenRecord, .pinOnScreen,
+                .export, .saveToDesk, .document, .image, .text, .link, .files, .video
+            ]
+            JadeIconPrewarmer.prewarm(
+                icons: coreWorkspaceIcons,
+                size: 22,
+                style: .duoJade,
+                accentMaterial: accent,
+                useSemanticMaterial: false,
+                colorScheme: resolvedScheme
+            )
         }
         .disabled(controller.automated)
     }
@@ -455,7 +479,7 @@ struct ShellHubView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(controller.text("app.name")) WeavePivot")
+            .accessibilityLabel(controller.text("app.name"))
             .padding(.top, compact ? 6 : 2)
             .padding(.bottom, compact ? 10 : 12)
 
@@ -619,6 +643,10 @@ private struct ShellWarmTabSlot: View, Equatable {
                     controller.setFlowWorkspaceMode(mode)
                 },
                 activePluginIDs: Set(controller.pluginState.pluginSnapshots.filter(\.state.isActive).map(\.id)),
+                disabledPluginIDs: Set(controller.pluginState.pluginSnapshots.filter { !$0.state.isActive }.map(\.id)),
+                pluginCapabilitiesByID: Dictionary(
+                    uniqueKeysWithValues: controller.pluginState.pluginSnapshots.map { ($0.id, Array($0.manifest.allDeclaredCapabilities)) }
+                ),
                 localize: { key in controller.localizedPluginText(key) },
                 onCopyText: { text in
                     controller.writeSuppressedTextToPasteboard(text)
@@ -635,6 +663,9 @@ private struct ShellWarmTabSlot: View, Equatable {
                 onOpenShortcutSettings: {
                     controller.openShortcutSettings()
                 },
+                onOpenPluginSettings: {
+                    controller.openPluginsSettings(nil)
+                },
                 shortcutDisplayForWorkflow: { workflowID in
                     controller.shortcutDisplayString(forWorkflowID: workflowID)
                 },
@@ -643,7 +674,14 @@ private struct ShellWarmTabSlot: View, Equatable {
                 },
                 onOpenDeskRun: controller.isPluginEnabled(DeskPlugin.pluginID)
                     ? { @MainActor in controller.openDeskRunResult($0) }
-                    : nil
+                    : nil,
+                workspaceProfileOptions:
+                    WorkspaceProfile.allCases
+                        .filter { $0 != .allRound }
+                        .map { FlowWorkspaceProfileOption(id: $0.rawValue, title: controller.text($0.localizationKey)) }
+                    + controller.pluginState.customWorkspaceProfiles.map {
+                        FlowWorkspaceProfileOption(id: $0.id.uuidString, title: $0.name)
+                    }
             )
         case .clipboard:
             ClipboardHubView(
@@ -734,7 +772,7 @@ private struct ShellWarmTabSlot: View, Equatable {
                     await controller.captureCoordinator.revertAssetToOriginal(asset)
                 },
                 onExportProject: { _, originalImage, document in
-                    controller.captureCoordinator.exportRenderedCapture(
+                    await controller.captureCoordinator.exportRenderedCapture(
                         originalImage: originalImage,
                         document: document,
                         options: controller.captureCoordinator.outputOptions
@@ -1055,6 +1093,16 @@ private struct DynamicPluginHubPane: View {
 
     @State private var snapshot: JadeDeclarativeViewSnapshot?
 
+    private var title: String {
+        if let title = snapshot?.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return controller.localizedPluginText(title, pluginID: pluginID)
+        }
+        if let manifest = controller.pluginSettingsManifest(for: pluginID) {
+            return controller.localizedPluginText(manifest.displayNameKey, pluginID: pluginID)
+        }
+        return controller.text("settings.tab.plugins")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -1063,7 +1111,7 @@ private struct DynamicPluginHubPane: View {
                     size: 38
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(controller.localizedPluginText(snapshot?.title ?? pluginID, pluginID: pluginID))
+                    Text(title)
                         .font(JadeTypography.panelTitle)
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle = snapshot?.subtitle {
@@ -1073,7 +1121,67 @@ private struct DynamicPluginHubPane: View {
                     }
                 }
                 Spacer(minLength: 8)
-                JadeTagPill(title: pluginID, material: .blueWater, emphasis: .soft)
+                if let autoRefresh = controller.pluginAutoRefreshSettingFields(for: pluginID) {
+                    let autoEnabled = controller.isPluginAutoRefreshEnabled(for: pluginID)
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Text(controller.localizedPluginText(autoRefresh.toggle.titleKey, pluginID: pluginID))
+                                .font(JadeTypography.captionMedium)
+                                .foregroundStyle(JadePalette.secondaryInk)
+                                .lineLimit(1)
+                            Toggle(
+                                controller.localizedPluginText(autoRefresh.toggle.titleKey, pluginID: pluginID),
+                                isOn: Binding(
+                                    get: { controller.isPluginAutoRefreshEnabled(for: pluginID) },
+                                    set: { next in
+                                        controller.setPluginAutoRefresh(enabled: next, pluginID: pluginID)
+                                    }
+                                )
+                            )
+                            .toggleStyle(.jadeSwitch)
+                            .labelsHidden()
+                        }
+
+                        if autoEnabled, let intervalField = autoRefresh.interval,
+                           let options = intervalDropdownOptions(for: intervalField) {
+                            let currentMinutes = "\(controller.pluginAutoRefreshIntervalMinutes(for: pluginID))"
+                            let optionTitles = options.map { controller.localizedPluginText($0.titleKey, pluginID: pluginID) }
+                            let currentIndex = options.firstIndex(where: { $0.id == currentMinutes }) ?? 0
+                            let currentTitle = optionTitles.indices.contains(currentIndex) ? optionTitles[currentIndex] : (optionTitles.first ?? "")
+                            JadeDropdown(
+                                label: controller.localizedPluginText(intervalField.titleKey, pluginID: pluginID),
+                                value: Binding(
+                                    get: { currentTitle },
+                                    set: { picked in
+                                        if let idx = optionTitles.firstIndex(of: picked),
+                                           options.indices.contains(idx),
+                                           let minutes = Int(options[idx].id) {
+                                            controller.setPluginAutoRefresh(
+                                                enabled: true,
+                                                intervalMinutes: minutes,
+                                                pluginID: pluginID
+                                            )
+                                        }
+                                    }
+                                ),
+                                options: optionTitles,
+                                height: 28,
+                                radius: 14,
+                                fontSize: 12.5,
+                                maxWidth: 108
+                            )
+                        }
+                    }
+                }
+                if controller.pluginSettingsDescriptor(for: pluginID) != nil {
+                    JadeIconButton(
+                        icon: .settings,
+                        title: controller.text("settings.tab.plugins"),
+                        size: 30
+                    ) {
+                        controller.openPluginSettings(pluginID: pluginID)
+                    }
+                }
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
@@ -1108,8 +1216,17 @@ private struct DynamicPluginHubPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .jadeSurface(.shell, radius: 21)
-        .task(id: "\(pluginID)::\(searchQuery)") {
+        .task(id: "\(pluginID)::\(searchQuery)::\(controller.pluginSettingsRevision)::\(controller.pluginNetworkRevision)::\(controller.pluginAutoRefreshRevision)") {
             snapshot = await controller.renderDeclarativeHubView(pluginID: pluginID, searchQuery: searchQuery)
+        }
+    }
+
+    private func intervalDropdownOptions(for field: PluginSettingField) -> [PluginSettingOption]? {
+        switch field.control {
+        case .dropdown(let options, _), .segmented(let options, _):
+            return options.isEmpty ? nil : options
+        default:
+            return nil
         }
     }
 }
