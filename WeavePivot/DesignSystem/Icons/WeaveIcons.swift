@@ -201,7 +201,9 @@ public enum WeaveIcons {
         ) {
             return Image(nsImage: image).renderingMode(.template)
         }
-        return Image(systemName: "circle")
+        let fallback = NSImage(size: NSSize(width: 14, height: 14))
+        fallback.isTemplate = true
+        return Image(nsImage: fallback).renderingMode(.template)
     }
 
     public static func system(

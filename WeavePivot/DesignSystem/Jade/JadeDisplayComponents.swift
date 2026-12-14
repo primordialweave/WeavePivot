@@ -64,7 +64,7 @@ public struct JadeGlyph: View {
                     .padding(1)
             }
         }
-        .onHover { localHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &localHovered) }
         .accessibilityHidden(true)
     }
 }
@@ -113,27 +113,31 @@ public struct JadeCheckBadge: View {
                 case .circle:
                     Circle()
                         .fill(
-                            JadePalette.milky.opacity(0.90)
-                                .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                            LinearGradient(
+                                colors: [JadePalette.recessedWell.opacity(0.70), JadePalette.milky.opacity(0.92)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
                         .overlay {
-                            Circle().strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 1.1)
+                            Circle().strokeBorder(JadePalette.deep.opacity(0.34), lineWidth: 1.1)
                         }
                         .frame(width: size * 0.86, height: size * 0.86)
-                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
 
                 case .roundedSquare:
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(
-                            JadePalette.milky.opacity(0.92)
-                                .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                            LinearGradient(
+                                colors: [JadePalette.recessedWell.opacity(0.70), JadePalette.milky.opacity(0.94)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
                         .overlay {
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
                                 .strokeBorder(JadePalette.deep.opacity(0.36), lineWidth: 1.1)
                         }
                         .frame(width: size * 0.84, height: size * 0.84)
-                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
                 }
             }
         }
@@ -210,6 +214,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
     public var horizontalPadding: CGFloat = 10
     public var spacing: CGFloat = 9
     public var titleLineLimit: Int = 1
+    public var subtitle: String? = nil
     public var raised = false
     public var selectionNamespace: Namespace.ID? = nil
     public var selectionMatchID: String = "jade-row-selection"
@@ -226,6 +231,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         horizontalPadding: CGFloat = 10,
         spacing: CGFloat = 9,
         titleLineLimit: Int = 1,
+        subtitle: String? = nil,
         raised: Bool = false,
         selectionNamespace: Namespace.ID? = nil,
         selectionMatchID: String = "jade-row-selection",
@@ -241,6 +247,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         self.horizontalPadding = horizontalPadding
         self.spacing = spacing
         self.titleLineLimit = titleLineLimit
+        self.subtitle = subtitle
         self.raised = raised
         self.selectionNamespace = selectionNamespace
         self.selectionMatchID = selectionMatchID
@@ -253,11 +260,20 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         Button(action: action) {
             HStack(spacing: spacing) {
                 leading
-                Text(title)
-                    .font(.system(size: fontSize * JadeTypography.currentUIScale, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground : JadePalette.ink)
-                    .lineLimit(titleLineLimit)
-                    .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: fontSize * JadeTypography.currentUIScale, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? accentMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground : JadePalette.ink)
+                        .lineLimit(titleLineLimit)
+                        .multilineTextAlignment(.leading)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(JadeTypography.micro.monospacedDigit())
+                            .foregroundStyle(JadePalette.muted)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
                 Spacer(minLength: 2)
                 trailing
             }
@@ -266,7 +282,6 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
             .background {
                 if selected {
                     JadeSelectionLozenge(radius: radius, hovered: isHovered)
-                        .modifier(OptionalMatchedGeometryModifier(id: selectionMatchID, namespace: selectionNamespace))
                 } else if raised {
                     JadeStoneSurface(
                         shape: RoundedRectangle(cornerRadius: radius, style: .continuous),
@@ -283,26 +298,13 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
             .environment(\.jadeIconHovered, isHovered)
         }
         .buttonStyle(JadePressableStyle(scale: 0.985))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .animation(
-            selectionNamespace != nil ? JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion) : nil,
+            JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion),
             value: selected
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct OptionalMatchedGeometryModifier: ViewModifier {
-    let id: String
-    let namespace: Namespace.ID?
-
-    func body(content: Content) -> some View {
-        if let namespace {
-            content.matchedGeometryEffect(id: id, in: namespace)
-        } else {
-            content
-        }
     }
 }
 
@@ -624,6 +626,90 @@ public struct JadeTagPill: View {
     }
 }
 
+#if canImport(WeavePluginKit)
+/// Deterministic jade-stone tag palette for plugin identity pills and capability pills across
+/// Privacy & Permissions, Permission Center, and Plugins settings.
+/// Ensures identical plugins or capabilities always share the exact same color while different peers stay distinct.
+public enum JadePluginTagPalette {
+    private static let fallbackMaterials: [JadeMaterial] = [
+        .celadonJade,
+        .blueWater,
+        .roseHibiscus,
+        .amberHoney,
+        .lavenderViolet,
+        .cinnabarRed,
+        .obsidianGold,
+        .obsidianInk
+    ]
+
+    /// Stable color for a plugin identity tag. All 9 built-in plugins have unique stones;
+    /// external plugins map deterministically via FNV-1a so colors stay stable across launches.
+    public static func material(forPluginID pluginID: String) -> JadeMaterial {
+        switch pluginID {
+        case BuiltInPluginID.desk:
+            return .celadonJade
+        case BuiltInPluginID.clipboard:
+            return .blueWater
+        case BuiltInPluginID.capture:
+            return .roseHibiscus
+        case BuiltInPluginID.flow:
+            return .imperialEmerald
+        case BuiltInPluginID.archiveConvert:
+            return .amberHoney
+        case BuiltInPluginID.quickNote:
+            return .obsidianGold
+        case BuiltInPluginID.calendar:
+            return .cinnabarRed
+        case BuiltInPluginID.mediaControl:
+            return .lavenderViolet
+        case BuiltInPluginID.menuBar:
+            return .obsidianInk
+        default:
+            var hash: UInt64 = 14_695_981_039_346_656_037
+            for byte in pluginID.utf8 {
+                hash ^= UInt64(byte)
+                hash &*= 1_099_511_628_211
+            }
+            return fallbackMaterials[Int(hash % UInt64(fallbackMaterials.count))]
+        }
+    }
+
+    /// Stable color for a declared capability tag, independent of required vs. optional status.
+    public static func material(for capability: PluginCapability) -> JadeMaterial {
+        switch capability {
+        case .assetStoreReadWrite:
+            return .celadonJade
+        case .pasteboardWrite:
+            return .amberHoney
+        case .pasteboardObserve:
+            return .blueWater
+        case .accessibilityEventPost:
+            return .roseHibiscus
+        case .localVision:
+            return .lavenderViolet
+        case .externalFileBookmark:
+            return .obsidianInk
+        case .screenCapture:
+            return .cinnabarRed
+        case .calendarRead:
+            return .cinnabarRed
+        case .mediaAutomation:
+            return .lavenderViolet
+        case .networkOutbound:
+            return .amberHoney
+        case .localTranslation:
+            return .blueWater
+        case .overlayPinWindow:
+            return .obsidianGold
+        case .hapticsAndShader:
+            return .roseHibiscus
+        case .localProcessStatus:
+            return .obsidianInk
+        }
+    }
+}
+#endif
+
 public struct JadeStatusPill: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
 
@@ -760,7 +846,7 @@ public struct JadeFolderGlyph: View {
         )
         .environment(\.jadeIconHovered, localHovered || parentHovered)
         .frame(width: width, height: height)
-        .onHover { localHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &localHovered) }
         .accessibilityHidden(true)
     }
 }

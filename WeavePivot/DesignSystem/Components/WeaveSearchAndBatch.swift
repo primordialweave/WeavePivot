@@ -70,7 +70,7 @@ public struct WeaveSearchField: View {
             if let noResultsMessage, !query.isEmpty {
                 Text(noResultsMessage)
                     .font(WeaveTypography.caption.font)
-                    .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : Color.secondary)
+                    .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : JadePalette.secondaryInk)
                     .padding(.horizontal, CGFloat(WeaveSpacing.xs.rawValue))
             }
         }
@@ -81,7 +81,7 @@ public struct WeaveSearchField: View {
             .textFieldStyle(.plain)
             .focusEffectDisabled()
             .font(presentation == .jade ? JadeTypography.caption : WeaveTypography.caption.font)
-            .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : Color.primary))
+            .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : JadePalette.ink))
             .focused(isFocusedBinding)
             .onChange(of: query) { _, newValue in
                 if newValue.isEmpty {
@@ -100,7 +100,7 @@ public struct WeaveSearchField: View {
                 style: .engraved,
                 monochromeColor: darkObsidian
                     ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
-                    : (isCurrentlyFocused ? Color.primary : Color.secondary)
+                    : (isCurrentlyFocused ? JadePalette.ink : JadePalette.secondaryInk)
             )
 
             editor
@@ -197,6 +197,7 @@ public struct JadeSearchCapsule<Editor: View>: View {
         .padding(.horizontal, 11)
         .frame(minHeight: 35)
         .jadeSurface(.inset, radius: radius, filigree: !isObsidianGold)
+        .jadeCursor(.text)
         .overlay {
             if isObsidianGold {
                 obsidianGoldBorder(radius: radius, highContrast: highContrast)
@@ -401,7 +402,7 @@ public struct BatchActionBar: View {
                         JadeCheckBadge(selected: true, size: 16)
                         Text(selectedLabel)
                             .font(WeaveTypography.caption.monospacedDigitFont.weight(.semibold))
-                            .foregroundStyle(Color.primary)
+                            .foregroundStyle(JadePalette.ink)
                     }
 
                     JadeDivider(orientation: .vertical)

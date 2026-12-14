@@ -12,7 +12,6 @@ final class JadeContextMenuRegistry {
         let accent: JadeMaterial
         let palette: JadeSurfacePalette
         let depth: Int
-        let windowNumber: Int
         let provider: @MainActor () -> [JadeMenuEntry]
     }
 
@@ -33,7 +32,6 @@ final class JadeContextMenuRegistry {
         depth: Int,
         provider: @escaping @MainActor () -> [JadeMenuEntry]
     ) {
-        let hoveredWindowNumber = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
         hoveredStack.removeAll { $0.token == token }
         hoveredStack.append(
             Registration(
@@ -41,7 +39,6 @@ final class JadeContextMenuRegistry {
                 accent: accent,
                 palette: palette,
                 depth: depth,
-                windowNumber: hoveredWindowNumber,
                 provider: provider
             )
         )
@@ -50,9 +47,6 @@ final class JadeContextMenuRegistry {
 
     func leave(token: UUID) {
         hoveredStack.removeAll { $0.token == token }
-        if hoveredStack.isEmpty {
-            tearDownMonitors()
-        }
     }
 
     private func clearAllHovered() {
@@ -90,10 +84,7 @@ final class JadeContextMenuRegistry {
             let isControlClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
             guard isRightClick || isControlClick else { return event }
             guard let eventWindow = event.window else { return event }
-            let matches = self.hoveredStack.reversed().filter {
-                $0.windowNumber == 0 || $0.windowNumber == eventWindow.windowNumber
-            }
-            guard let top = matches.max(by: { $0.depth < $1.depth }) else { return event }
+            guard let top = self.hoveredStack.reversed().max(by: { $0.depth < $1.depth }) else { return event }
             let entries = top.provider()
             guard !entries.isEmpty else { return event }
             JadeMenuPresenter.shared.presentContextMenu(

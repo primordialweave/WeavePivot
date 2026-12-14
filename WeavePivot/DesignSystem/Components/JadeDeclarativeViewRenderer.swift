@@ -257,6 +257,178 @@ public struct JadeDeclarativeViewRenderer: View {
                 .padding(16)
                 .jadeSurface(.inset, radius: 14)
             )
+
+        case .metric(_, let value, let label, let detail, let iconName, let tone):
+            let toneColor = material(for: tone).spec.crown
+            return AnyView(
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        if let iconName, !iconName.isEmpty {
+                            JadeIcon(
+                                name: JadeIconName.resolve(iconName, fallback: .plugins),
+                                size: 15,
+                                style: .duoJade,
+                                monochromeColor: toneColor
+                            )
+                        }
+                        Text(resolveText(value))
+                            .font(.system(size: 20, weight: .bold).monospacedDigit())
+                            .foregroundStyle(JadePalette.ink)
+                            .lineLimit(1)
+                    }
+                    if let label, !label.isEmpty {
+                        Text(resolveText(label))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .lineLimit(1)
+                    }
+                    if let detail, !detail.isEmpty {
+                        Text(resolveText(detail))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(toneColor)
+                            .lineLimit(1)
+                    }
+                }
+            )
+
+        case .grid(_, let columns, let spacing, let children):
+            let count = min(4, max(1, columns))
+            let gridColumns = Array(repeating: GridItem(.flexible(), spacing: CGFloat(spacing)), count: count)
+            return AnyView(
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: CGFloat(spacing)) {
+                    ForEach(children) { child in
+                        renderNode(child)
+                    }
+                }
+            )
+
+        case .spacer:
+            return AnyView(Spacer(minLength: 0))
+
+        case .mediaDeck(_, let model):
+            return AnyView(
+                JadeObsidianMediaDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            )
+
+        case .noteDeck(_, let model):
+            return AnyView(
+                JadeObsidianNoteDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            )
+
+        case .menuBarDeck(_, let model):
+            return AnyView(
+                JadeObsidianMenuBarDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity)
+            )
+
+        case .calendarDeck(_, let model):
+            return AnyView(
+                JadeObsidianCalendarDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .padding(model.layout == .compartment ? 0 : 12)
+                .frame(maxWidth: .infinity, minHeight: model.layout == .compartment ? 244 : 168)
+                .background(
+                    model.layout == .compartment
+                        ? Color.clear
+                        : Color(red: 0.06, green: 0.065, blue: 0.062),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+            )
+
+        case .weatherDeck(_, let model):
+            let framedModel = JadeWeatherDeckModel(
+                layout: model.layout,
+                status: model.status,
+                locationName: model.locationName,
+                regionSubtitle: model.regionSubtitle,
+                condition: model.condition,
+                conditionLabel: model.conditionLabel,
+                temperatureLabel: model.temperatureLabel,
+                feelsLikeLabel: model.feelsLikeLabel,
+                highLowLabel: model.highLowLabel,
+                statusBadge: model.statusBadge,
+                updatedLabel: model.updatedLabel,
+                solarProgress: model.solarProgress,
+                sunriseLabel: model.sunriseLabel,
+                sunsetLabel: model.sunsetLabel,
+                hourly: model.hourly,
+                daily: model.daily,
+                metrics: model.metrics,
+                cities: model.cities,
+                refreshActionID: model.refreshActionID,
+                nextCityActionID: model.nextCityActionID,
+                cycleSceneActionID: model.cycleSceneActionID,
+                toggleUnitActionID: model.toggleUnitActionID,
+                locateActionID: model.locateActionID,
+                showsCardFrame: true
+            )
+            return AnyView(
+                JadeObsidianWeatherDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: framedModel,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity)
+            )
+
+        case .livePulseDeck(_, let model):
+            return AnyView(
+                JadeObsidianLivePulseDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            )
+
+        case .flowDeck(_, let model):
+            return AnyView(
+                JadeObsidianFlowDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            )
         }
     }
 

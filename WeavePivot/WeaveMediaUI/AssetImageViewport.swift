@@ -337,6 +337,8 @@ public final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnaly
         drawsBackground = false
         hasVerticalScroller = true
         hasHorizontalScroller = true
+        verticalScroller = JadeOverlayScroller()
+        horizontalScroller = JadeOverlayScroller()
         autohidesScrollers = true
         usesPredominantAxisScrolling = false
         horizontalScrollElasticity = .none

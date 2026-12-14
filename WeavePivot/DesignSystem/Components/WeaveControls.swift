@@ -21,6 +21,7 @@ public struct WeavePressableButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(shouldScale ? pressedScale : 1.0)
             .opacity(shouldDim ? 0.84 : 1.0)
+            .jadeCursor(.pointer)
             .animation(
                 reduceMotion ? nil : .easeOut(duration: 0.12),
                 value: configuration.isPressed
@@ -408,12 +409,12 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                     HStack(spacing: 5) {
                         Text(item.title)
                             .font(WeaveTypography.caption.font.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? Color.primary : (isHovered ? Color.primary : Color.secondary))
+                            .foregroundStyle(isSelected ? JadePalette.ink : (isHovered ? JadePalette.ink : JadePalette.secondaryInk))
                             .lineLimit(1)
                         if let count = item.count {
                             Text("\(count)")
                                 .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                                .foregroundStyle(Color.secondary)
+                                .foregroundStyle(JadePalette.secondaryInk)
                         }
                     }
                     .padding(.horizontal, 11)
@@ -427,10 +428,9 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                                     Capsule().fill(WeaveColorToken.surfacePanelSubtle.color)
                                 }
                             }
-                            .matchedGeometryEffect(id: "weave.filter.active", in: chipNamespace)
                         } else if isHovered {
                             Capsule()
-                                .fill(Color.primary.opacity(0.05))
+                                .fill(JadePalette.ink.opacity(0.05))
                         }
                     }
                 }

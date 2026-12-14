@@ -57,7 +57,7 @@ public struct JadeAssetAnnotationControls<Tool: Hashable>: View {
         VStack(alignment: .leading, spacing: 12) {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { toolButtons }.fixedSize(horizontal: true, vertical: false)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) { toolButtons }
+                JadeUniformGridLayout(.fixed(2), columnSpacing: 6, rowSpacing: 6) { toolButtons }
             }
             HStack(spacing: 8) {
                 ForEach(Self.palette, id: \.0) { hex, name in

@@ -336,9 +336,12 @@ public enum JadeTypography {
     public static var code: Font { currentScale.code }
 }
 
-/// Single-source Perceptual Spring motion tokens (MOTION_STANDARD V2.0, 灵动轻弹 profile).
-/// Every preset is an interruptible `Spring(duration:bounce:)` that automatically scales with
-/// user `MotionRhythm` and collapses cleanly under `accessibilityReduceMotion`.
+/// Single-source Frequency × Spatial Tiered Motion tokens (MOTION_STANDARD V3.0).
+/// Every preset is an interruptible `Spring(duration:bounce:)` aligned to Tier 0–3:
+/// - Tier 0 (`instant`): 0 ms for 100+/day high-frequency keyboard/context/scroll actions.
+/// - Tier 1 (`micro` / `tactile` / `selection`): 110–160 ms, zero overshoot (subtle 0.08 only on tactile toggles/presses).
+/// - Tier 2 (`deckSwitch` / `surfaceEnter` / `surfaceExit` / `spatial`): 135–240 ms, strictly critically damped (`bounce: 0.0`).
+/// - Tier 3 (`Hero`): Signature Golden Weft, iPhone-like Window Portal, Weave Island morph, and circular theme reveal.
 public enum JadeMotion {
     private static let rhythmLock = OSAllocatedUnfairLock(initialState: MotionRhythm.spring)
 
@@ -350,32 +353,35 @@ public enum JadeMotion {
         rhythmLock.withLock { $0 }
     }
 
+    /// Tier 0 instant transition (`0 ms`, zero animation) for high-frequency actions.
+    public static let instant: Animation? = nil
+
     public enum Preset: String, CaseIterable, Sendable {
         case hover, interactive, selection, page, enter, sheet, exit, spatial
 
         public var milliseconds: Int {
             switch self {
-            case .hover: 140
-            case .interactive: 180
-            case .selection: 240
-            case .page: 210
-            case .enter: 240
-            case .sheet: 250
-            case .exit: 160
-            case .spatial: 300
+            case .hover: 110
+            case .interactive: 150
+            case .selection: 160
+            case .page: 170
+            case .enter: 200
+            case .sheet: 200
+            case .exit: 135
+            case .spatial: 240
             }
         }
 
         public var bounce: Double {
             switch self {
-            case .hover: 0.06
-            case .interactive: 0.18
-            case .selection: 0.16
+            case .hover: 0.0
+            case .interactive: 0.08
+            case .selection: 0.0
             case .page: 0.0
-            case .enter: 0.16
-            case .sheet: 0.15
+            case .enter: 0.0
+            case .sheet: 0.0
             case .exit: 0.0
-            case .spatial: 0.18
+            case .spatial: 0.0
             }
         }
 
@@ -388,44 +394,95 @@ public enum JadeMotion {
         }
     }
 
-    /// Snappy tactile micro-spring for hover lift and luster highlights (`140 ms`, `bounce 0.06`).
-    public static let hover = Preset.hover.animation
-    /// Lively spring for toggles, checkboxes, pressables, and chevron rotations (`180 ms`, `bounce 0.18`).
-    public static let interactive = Preset.interactive.animation
-    /// Buoyant selection spring for sidebar `matchedGeometryEffect` pill and segmented thumb (`240 ms`, `bounce 0.16`).
+    /// Tier 3 Signature Hero Physics tokens — 100% preserved expressive brand curves.
+    public enum Hero {
+        /// Golden Weft hanging strip drop-in (`340 ms`, `bounce: 0.16`).
+        public static let weftRevealSpring = Spring(duration: 0.34, bounce: 0.16)
+        /// Golden Weft hanging strip fast clean retract (`170 ms`, `bounce: 0.0`).
+        public static let weftDismissSpring = Spring(duration: 0.17, bounce: 0.0)
+        public static let weftReveal = Animation.spring(weftRevealSpring)
+        public static let weftDismiss = Animation.spring(weftDismissSpring)
+
+        /// Cross-window iPhone-style portal launch spring (`360 ms`, subtle `0.14` lift).
+        public static let portalOpenSpring = Spring(duration: 0.36, bounce: 0.14)
+        /// Asymmetric critically-damped cross-window portal return spring (`250 ms`, zero wobble on dock-in).
+        public static let portalCloseSpring = Spring(duration: 0.25, bounce: 0.0)
+        public static let portalOpen = Animation.spring(portalOpenSpring)
+        public static let portalClose = Animation.spring(portalCloseSpring)
+
+        /// Origin-anchored circular theme reveal (`380 ms`, critically damped smooth radial glide).
+        public static let themeRevealSpring = Spring(duration: 0.38, bounce: 0.0)
+        /// Lightweight secondary-window theme crossfade (`220 ms`, critically damped).
+        public static let themeCrossfadeSpring = Spring(duration: 0.22, bounce: 0.0)
+        public static let themeReveal = Animation.spring(themeRevealSpring)
+        public static let themeCrossfade = Animation.spring(themeCrossfadeSpring)
+
+        /// Grid-to-List layout morph item flight (`response: 0.62, dampingFraction: 0.74` ≡ `duration: 0.62, bounce: 0.26`).
+        public static let layoutMorphFlightSpring = Spring(duration: 0.62, bounce: 0.26)
+        /// Grid-to-List layout morph control & header transition (`response: 0.40, dampingFraction: 0.80` ≡ `duration: 0.40, bounce: 0.20`).
+        public static let layoutMorphControlSpring = Spring(duration: 0.40, bounce: 0.20)
+        /// Grid-to-List tactile card press spring (`response: 0.26, dampingFraction: 0.70` ≡ `duration: 0.26, bounce: 0.30`).
+        public static let layoutMorphPressSpring = Spring(duration: 0.26, bounce: 0.30)
+        /// Per-item stagger interval (`55 ms`, forward for Grid → List, reversed for List → Grid).
+        public static let layoutMorphStaggerNanoseconds: UInt64 = 55_000_000
+        public static let layoutMorphFlight = Animation.spring(layoutMorphFlightSpring)
+        public static let layoutMorphControl = Animation.spring(layoutMorphControlSpring)
+        public static let layoutMorphPress = Animation.spring(layoutMorphPressSpring)
+    }
+
+    // MARK: V3.0 Tier 1–2 Canonical Semantic Aliases
+
+    /// Tier 1 crisp micro feedback for non-scrolling hover highlights and state tints (`110 ms`, `bounce: 0.0`).
+    public static let micro = Preset.hover.animation
+    /// Tier 1 tactile control feedback for toggles, checkboxes, and press releases (`150 ms`, `bounce: 0.08`).
+    public static let tactile = Preset.interactive.animation
+    /// Tier 2 warm tab & compartment deck transition (`170 ms`, `bounce: 0.0`).
+    public static let deckSwitch = Preset.page.animation
+    /// Tier 2 anchored floating surface entrance for popovers, dropdown menus, toasts, and banners (`200 ms`, `bounce: 0.0`).
+    public static let surfaceEnter = Preset.sheet.animation
+    /// Tier 2 asymmetric fast exit for menus, popovers, and toasts (`135 ms`, `bounce: 0.0`).
+    public static let surfaceExit = Preset.exit.animation
+
+    // MARK: Backward-Compatible Token Aliases
+
+    /// Tier 1 hover micro feedback (`110 ms`, `bounce: 0.0`).
+    public static let hover = micro
+    /// Tier 1 tactile control feedback (`150 ms`, `bounce: 0.08`).
+    public static let interactive = tactile
+    /// Tier 1 GPU-offset segmented thumb & sidebar selection (`160 ms`, `bounce: 0.0`, zero overshoot).
     public static let selection = Preset.selection.animation
-    /// Critically damped page / tab crossfade (`210 ms`, zero overshoot).
-    public static let page = Preset.page.animation
-    /// Lively entrance spring for banners, floating action bars, and toasts (`240 ms`, `bounce 0.16`).
+    /// Tier 2 critically damped warm-deck page crossfade (`170 ms`, `bounce: 0.0`).
+    public static let page = deckSwitch
+    /// Tier 2 entrance for banners, floating action bars, and toasts (`200 ms`, `bounce: 0.0`).
     public static let enter = Preset.enter.animation
-    /// Anchored floating surface reveal for popovers, menus, and quick-zoom sheets (`250 ms`, `bounce 0.15`).
-    public static let sheet = Preset.sheet.animation
-    /// Fast, strictly critically damped asymmetric dismiss (`160 ms`, `bounce 0.0`, zero overshoot).
-    public static let exit = Preset.exit.animation
-    /// Structural spatial morph for satellite orbs, drawers, and floating carriers (`300 ms`, `bounce 0.18`).
+    /// Tier 2 anchored floating surface reveal for popovers, dropdowns, and quick-zoom panels (`200 ms`, `bounce: 0.0`).
+    public static let sheet = surfaceEnter
+    /// Tier 2 fast asymmetric dismiss (`135 ms`, `bounce: 0.0`).
+    public static let exit = surfaceExit
+    /// Tier 2–3 structural displacement for drawers and layout transitions (`240 ms`, `bounce: 0.0`).
     public static let spatial = Preset.spatial.animation
-    /// Golden Weft hanging strip drop-in (`340 ms`, `bounce 0.16`).
-    public static let weftReveal = Animation.spring(duration: 0.34, bounce: 0.16)
-    /// Golden Weft hanging strip fast clean retract (`170 ms`, `bounce 0.0`).
-    public static let weftDismiss = Animation.spring(duration: 0.17, bounce: 0.0)
-    /// Direction-aware Shared-Axis incoming page settle (`260 ms`, critically damped, zero wobble).
-    public static let pageEnterSpring = Spring(duration: 0.26, bounce: 0.0)
-    /// Fast Fade-Through outgoing page clear (`120 ms`, critically damped, prevents double-exposure ghosting).
-    public static let pageExitSpring = Spring(duration: 0.12, bounce: 0.0)
+    /// Tier 3 Golden Weft hanging strip drop-in (`340 ms`, `bounce: 0.16`).
+    public static let weftReveal = Hero.weftReveal
+    /// Tier 3 Golden Weft hanging strip retract (`170 ms`, `bounce: 0.0`).
+    public static let weftDismiss = Hero.weftDismiss
+    /// Direction-aware Shared-Axis incoming page settle (`200 ms`, critically damped, zero wobble).
+    public static let pageEnterSpring = Spring(duration: 0.20, bounce: 0.0)
+    /// Fast Fade-Through outgoing page clear (`110 ms`, critically damped, prevents double-exposure ghosting).
+    public static let pageExitSpring = Spring(duration: 0.11, bounce: 0.0)
     public static let pageEnter = Animation.spring(pageEnterSpring)
     public static let pageExit = Animation.spring(pageExitSpring)
     /// Origin-anchored circular theme reveal (`380 ms`, critically damped smooth radial glide).
-    public static let themeRevealSpring = Spring(duration: 0.38, bounce: 0.0)
+    public static let themeRevealSpring = Hero.themeRevealSpring
     /// Lightweight secondary-window theme crossfade (`220 ms`, critically damped).
-    public static let themeCrossfadeSpring = Spring(duration: 0.22, bounce: 0.0)
-    public static let themeReveal = Animation.spring(themeRevealSpring)
-    public static let themeCrossfade = Animation.spring(themeCrossfadeSpring)
+    public static let themeCrossfadeSpring = Hero.themeCrossfadeSpring
+    public static let themeReveal = Hero.themeReveal
+    public static let themeCrossfade = Hero.themeCrossfade
     /// Cross-window portal launch spring (`360 ms`, subtle `0.14` lift matching iPhone-style app launch).
-    public static let portalOpenSpring = Spring(duration: 0.36, bounce: 0.14)
+    public static let portalOpenSpring = Hero.portalOpenSpring
     /// Asymmetric critically-damped cross-window portal return spring (`250 ms`, zero wobble on dock-in).
-    public static let portalCloseSpring = Spring(duration: 0.25, bounce: 0.0)
-    public static let portalOpen = Animation.spring(portalOpenSpring)
-    public static let portalClose = Animation.spring(portalCloseSpring)
+    public static let portalCloseSpring = Hero.portalCloseSpring
+    public static let portalOpen = Hero.portalOpen
+    public static let portalClose = Hero.portalClose
 
     public static func resolve(
         _ animation: Animation,
@@ -736,10 +793,14 @@ public struct JadeWallpaper: View {
         return thumb
     }
 
-    /// Pre-decodes a backdrop asset into native BGRA8888 off the main thread so the first Light <-> Dark
-    /// theme flip incurs zero synchronous HEIC decoding cost.
+    /// Pre-decodes a backdrop asset into native BGRA8888 off the main thread so the first Hub open
+    /// and first Light <-> Dark theme flip incur zero synchronous HEIC decoding cost.
     @MainActor
-    public static func prewarmBackdrop(style: WindowBackdropStyle, isDark: Bool) {
+    public static func prewarmBackdrop(
+        style: WindowBackdropStyle,
+        isDark: Bool,
+        priority: TaskPriority = .utility
+    ) {
         guard let name = style.assetName(isDark: isDark) else { return }
         let key = name as NSString
         if fullBackdropCache.object(forKey: key) != nil { return }
@@ -748,7 +809,7 @@ public struct JadeWallpaper: View {
         guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
             return
         }
-        Task.detached(priority: .utility) {
+        Task.detached(priority: priority) {
             let cacheKey = name as NSString
             if fullBackdropCache.object(forKey: cacheKey) != nil { return }
             let decoded = forceDecodeBGRA(sourceCG, maxPixelDimension: nil)

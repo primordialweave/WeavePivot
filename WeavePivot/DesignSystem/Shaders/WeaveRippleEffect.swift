@@ -100,6 +100,11 @@ public struct IslandAccentOptics: Sendable, Equatable {
     }
 }
 
+private enum WeaveRippleMetalLibraryCache {
+    static let hasDefaultMetalLibrary: Bool =
+        Bundle.main.url(forResource: "default", withExtension: "metallib") != nil
+}
+
 /// SIG-04 Jade Ripple view modifier (`ADR-018`, `ADR-024`).
 /// Uses `ShaderLibrary.weaveJadeRipple` whenever `default.metallib` is bundled, and falls back to
 /// a GPU-composited SwiftUI radial multi-jade ring when Xcode's optional MetalToolchain is absent.
@@ -146,7 +151,7 @@ public struct WeaveJadeRippleModifier<ClipShape: Shape>: ViewModifier, Animatabl
     }
 
     private static var hasDefaultMetalLibrary: Bool {
-        Bundle.main.url(forResource: "default", withExtension: "metallib") != nil
+        WeaveRippleMetalLibraryCache.hasDefaultMetalLibrary
     }
 
     @ViewBuilder

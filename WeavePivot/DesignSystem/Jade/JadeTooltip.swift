@@ -255,8 +255,7 @@ public struct JadeTooltipBubble: View {
                         )
                         .allowsHitTesting(false)
                     }
-                    .shadow(color: Color.black.opacity(reduceTransparency ? 0.25 : 0.54), radius: reduceTransparency ? 4 : 11, y: reduceTransparency ? 2 : 4.5)
-                    .shadow(color: Color.black.opacity(reduceTransparency ? 0 : 0.28), radius: 2.2, y: 1.0)
+                    .shadow(color: Color.black.opacity(reduceTransparency ? 0.25 : 0.50), radius: reduceTransparency ? 4 : 10, y: reduceTransparency ? 2 : 4)
             } else {
                 innerBody
                     .jadeCalloutChrome(metrics: metrics, arrow: arrow, elevation: .tooltip)
@@ -312,7 +311,8 @@ public final class JadeTooltipPresenter {
     public static let shared = JadeTooltipPresenter()
 
     static let coldDelayNanoseconds: UInt64 = 340_000_000
-    static let warmDelayNanoseconds: UInt64 = 70_000_000
+    /// MOTION_STANDARD V3.0 Tier 0 warm tooltip group handoff: 0 ms delay + 0 ms animation when moving across adjacent toolbar controls.
+    static let warmDelayNanoseconds: UInt64 = 0
     static let warmHandoffWindowSeconds: TimeInterval = 0.42
     private static let shadowInset: CGFloat = 16
 
@@ -337,22 +337,32 @@ public final class JadeTooltipPresenter {
         removeMonitors()
     }
 
+    var isWarmHandoffActive: Bool {
+        let now = Date()
+        return isVisible || (lastDismissedAt.map { now.timeIntervalSince($0) <= Self.warmHandoffWindowSeconds } ?? false)
+    }
+
+    var nextHoverDelayNanoseconds: UInt64 {
+        isWarmHandoffActive ? Self.warmDelayNanoseconds : Self.coldDelayNanoseconds
+    }
+
     func scheduleShow(
         token: UUID,
         from anchorView: NSView,
         content: JadeTooltipContent,
         accentMaterial: JadeMaterial,
-        visualStyle: JadeTooltipVisualStyle = .celadonJade
+        visualStyle: JadeTooltipVisualStyle = .celadonJade,
+        delayOverride: UInt64? = nil
     ) {
         guard !content.isEmpty,
               !JadePopoverPresenter.shared.isVisible,
-              !JadeMenuPresenter.shared.isVisible else { return }
+              !JadeMenuPresenter.shared.isVisible,
+              anchorView.jadeIsTooltipAnchorEligible(checkingPointer: true) else { return }
         pendingTask?.cancel()
         activeToken = token
 
-        let now = Date()
-        let isWarm = isVisible || (lastDismissedAt.map { now.timeIntervalSince($0) <= Self.warmHandoffWindowSeconds } ?? false)
-        let delay = isWarm ? Self.warmDelayNanoseconds : Self.coldDelayNanoseconds
+        let isWarm = isWarmHandoffActive
+        let delay = delayOverride ?? (isWarm ? Self.warmDelayNanoseconds : Self.coldDelayNanoseconds)
 
         pendingTask = Task { @MainActor [weak self, weak anchorView] in
             if delay > 0 {
@@ -361,22 +371,22 @@ public final class JadeTooltipPresenter {
             guard !Task.isCancelled,
                   let self,
                   self.activeToken == token,
+                  !JadeScrollActivity.shared.isScrolling,
                   !JadePopoverPresenter.shared.isVisible,
                   !JadeMenuPresenter.shared.isVisible,
                   let anchorView,
                   let hostWindow = anchorView.window,
-                  hostWindow.isVisible,
-                  !hostWindow.ignoresMouseEvents,
-                  hostWindow.occlusionState.contains(.visible),
-                  !anchorView.visibleRect.isEmpty else {
+                  anchorView.jadeIsTooltipAnchorEligible(checkingPointer: true) else {
                 return
             }
-            let anchorInWindow = anchorView.convert(anchorView.visibleRect, to: nil)
-            let anchorInScreen = hostWindow.convertToScreen(anchorInWindow)
-            guard anchorInScreen.contains(NSEvent.mouseLocation) else {
-                return
-            }
-            self.present(from: anchorView, in: hostWindow, content: content, accentMaterial: accentMaterial, visualStyle: visualStyle)
+            self.present(
+                from: anchorView,
+                in: hostWindow,
+                content: content,
+                accentMaterial: accentMaterial,
+                visualStyle: visualStyle,
+                animatedEntry: !isWarm
+            )
         }
     }
 
@@ -387,12 +397,21 @@ public final class JadeTooltipPresenter {
         accentMaterial: JadeMaterial,
         visualStyle: JadeTooltipVisualStyle = .celadonJade
     ) {
-        guard isVisible, activeToken == token, let hostWindow = anchorView.window, hostWindow.isVisible else { return }
-        if content.isEmpty {
+        guard isVisible, activeToken == token else { return }
+        guard let hostWindow = anchorView.window,
+              !content.isEmpty,
+              anchorView.jadeIsTooltipAnchorEligible(checkingPointer: false) else {
             dismiss(token: token)
-        } else {
-            present(from: anchorView, in: hostWindow, content: content, accentMaterial: accentMaterial, visualStyle: visualStyle)
+            return
         }
+        present(
+            from: anchorView,
+            in: hostWindow,
+            content: content,
+            accentMaterial: accentMaterial,
+            visualStyle: visualStyle,
+            animatedEntry: false
+        )
     }
 
     public func dismiss(token: UUID) {
@@ -425,7 +444,8 @@ public final class JadeTooltipPresenter {
         in hostWindow: NSWindow,
         content: JadeTooltipContent,
         accentMaterial: JadeMaterial,
-        visualStyle: JadeTooltipVisualStyle = .celadonJade
+        visualStyle: JadeTooltipVisualStyle = .celadonJade,
+        animatedEntry: Bool = true
     ) {
         let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
         let anchorInScreen = hostWindow.convertToScreen(anchorInWindow)
@@ -519,7 +539,8 @@ public final class JadeTooltipPresenter {
             hiddenScale: directional.scale,
             enterAnimation: JadeMotion.hover,
             enterSpring: JadeMotion.Preset.hover.springSpec,
-            isRetargetingVisiblePanel: wasPanelVisible
+            isRetargetingVisiblePanel: wasPanelVisible,
+            animatedEntry: animatedEntry
         )
 
         isVisible = true
@@ -719,6 +740,49 @@ extension EnvironmentValues {
     }
 }
 
+@MainActor
+internal extension NSView {
+    /// Returns `true` only when `self` is visibly rendered in a live, interactive window, not inside
+    /// a resting-hidden or exiting `JadeWarmTabDeck` slot, and (when `checkingPointer` is `true`)
+    /// the pointer actually rests inside `visibleRect` without being occluded by another warm tab slot.
+    func jadeIsTooltipAnchorEligible(checkingPointer: Bool) -> Bool {
+        // macOS 14+ defaults `NSView.clipsToBounds` to `false`, so `visibleRect` extends beyond `bounds`
+        // to the entire window unless explicitly intersected with `bounds`.
+        let clippedVisibleRect = bounds.intersection(visibleRect)
+        guard jadeIsEffectivelyVisibleInHierarchy,
+              let hostWindow = window,
+              hostWindow.isVisible,
+              !hostWindow.ignoresMouseEvents,
+              hostWindow.occlusionState.contains(.visible),
+              !clippedVisibleRect.isNull,
+              !clippedVisibleRect.isEmpty else {
+            return false
+        }
+
+        guard checkingPointer else { return true }
+
+        let screenPoint = NSEvent.mouseLocation
+        let windowPoint = hostWindow.convertPoint(fromScreen: screenPoint)
+        let localPoint = convert(windowPoint, from: nil)
+        guard clippedVisibleRect.contains(localPoint) else { return false }
+
+        // Prevent hidden/background warm-tab slots (mounted with `isHidden = false` and `layer.opacity = 0`)
+        // from ever showing tooltips through the currently active tab.
+        if let myStage = jadeEnclosingWarmTabStage {
+            guard !myStage.isRestingHidden else { return false }
+            if let contentView = hostWindow.contentView {
+                let pointInContent = contentView.convert(windowPoint, from: nil)
+                if let hitView = contentView.hitTest(pointInContent),
+                   let hitStage = hitView.jadeEnclosingWarmTabStage,
+                   hitStage !== myStage {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+}
+
 // MARK: - Zero-Idle-Overhead SwiftUI Hover Anchor Modifier
 
 /// Only mounts the tiny transparent `NSView` probe while actively hovered on regular windows
@@ -728,7 +792,9 @@ private struct JadeTooltipModifier: ViewModifier {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeTooltipActiveAlways) private var activeAlways
     @Environment(\.jadeTooltipVisualStyle) private var visualStyle
-    @State private var isHovered = false
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @State private var mountProbe = false
+    @State private var dwellTask: Task<Void, Never>?
     @State private var token = UUID()
 
     let content: JadeTooltipContent
@@ -742,11 +808,12 @@ private struct JadeTooltipModifier: ViewModifier {
                             token: token,
                             content: self.content,
                             accentMaterial: accentMaterial,
-                            visualStyle: visualStyle
+                            visualStyle: visualStyle,
+                            warmTabActivity: warmTabActivity
                         )
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                    } else if isHovered {
+                    } else if mountProbe {
                         JadeTooltipAnchorProbe(
                             token: token,
                             content: self.content,
@@ -760,13 +827,45 @@ private struct JadeTooltipModifier: ViewModifier {
             }
             .onHover { hovering in
                 guard !activeAlways else { return }
-                isHovered = hovering
-                if !hovering {
+                dwellTask?.cancel()
+                dwellTask = nil
+                if hovering {
+                    guard warmTabActivity.isActive,
+                          !self.content.isEmpty,
+                          !JadeScrollActivity.shared.isScrolling else { return }
+                    let delay = JadeTooltipPresenter.shared.nextHoverDelayNanoseconds
+                    dwellTask = Task { @MainActor in
+                        if delay > 0 {
+                            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+                        }
+                        guard !Task.isCancelled,
+                              warmTabActivity.isActive,
+                              !JadeScrollActivity.shared.isScrolling else { return }
+                        mountProbe = true
+                    }
+                } else {
+                    if mountProbe {
+                        mountProbe = false
+                    }
+                    JadeTooltipPresenter.shared.dismiss(token: token)
+                }
+            }
+            .onJadeWarmTabActiveChange { isActive in
+                if !isActive {
+                    dwellTask?.cancel()
+                    dwellTask = nil
+                    if mountProbe {
+                        mountProbe = false
+                    }
                     JadeTooltipPresenter.shared.dismiss(token: token)
                 }
             }
             .onDisappear {
-                isHovered = false
+                dwellTask?.cancel()
+                dwellTask = nil
+                if mountProbe {
+                    mountProbe = false
+                }
                 JadeTooltipPresenter.shared.dismiss(token: token)
             }
     }
@@ -777,6 +876,7 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
     let content: JadeTooltipContent
     let accentMaterial: JadeMaterial
     let visualStyle: JadeTooltipVisualStyle
+    let warmTabActivity: JadeWarmTabSlotActivity?
 
     func makeNSView(context: Context) -> ActiveAlwaysTrackingView {
         let view = ActiveAlwaysTrackingView()
@@ -784,6 +884,7 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         view.tooltipContent = content
         view.accentMaterial = accentMaterial
         view.visualStyle = visualStyle
+        view.bindWarmTabActivity(warmTabActivity)
         return view
     }
 
@@ -792,7 +893,8 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         view.tooltipContent = content
         view.accentMaterial = accentMaterial
         view.visualStyle = visualStyle
-        if content.isEmpty {
+        view.bindWarmTabActivity(warmTabActivity)
+        if content.isEmpty || !warmTabActivity.isActive {
             JadeTooltipPresenter.shared.dismiss(token: token)
         } else {
             JadeTooltipPresenter.shared.updateIfVisible(
@@ -817,14 +919,64 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         var visualStyle: JadeTooltipVisualStyle = .celadonJade
         private var trackingArea: NSTrackingArea?
         private var isPointerInside = false
+        private weak var boundActivity: JadeWarmTabSlotActivity?
+        private var activitySubscriptionToken: UUID?
+        private var isSlotActive = true
+
+        isolated deinit {
+            teardown()
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func bindWarmTabActivity(_ activity: JadeWarmTabSlotActivity?) {
+            if boundActivity === activity {
+                let active = activity.isActive
+                if isSlotActive != active {
+                    handleSlotActivityChanged(active)
+                }
+                return
+            }
+            if let existingToken = activitySubscriptionToken {
+                boundActivity?.unsubscribe(existingToken)
+                activitySubscriptionToken = nil
+            }
+            boundActivity = activity
+            if let activity {
+                activitySubscriptionToken = activity.subscribe(initial: true) { [weak self] active in
+                    self?.handleSlotActivityChanged(active)
+                }
+            } else {
+                handleSlotActivityChanged(true)
+            }
+        }
+
+        private func handleSlotActivityChanged(_ active: Bool) {
+            isSlotActive = active
+            if !active {
+                if isPointerInside, let token {
+                    JadeTooltipPresenter.shared.dismiss(token: token)
+                }
+                isPointerInside = false
+                if let existing = trackingArea {
+                    removeTrackingArea(existing)
+                    trackingArea = nil
+                }
+            } else if window != nil && trackingArea == nil {
+                updateTrackingAreas()
+            }
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let existing = trackingArea {
                 removeTrackingArea(existing)
+                trackingArea = nil
             }
+            guard isSlotActive else { return }
+            // Keep `visibleRect` bounded to `bounds` on macOS 14+ (`clipsToBounds` defaults to `false`),
+            // otherwise `.inVisibleRect` tracks the entire window instead of just this anchor.
+            clipsToBounds = true
             let area = NSTrackingArea(
                 rect: .zero,
                 options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -836,8 +988,15 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         }
 
         override func mouseEntered(with event: NSEvent) {
+            guard isSlotActive,
+                  let token,
+                  let content = tooltipContent,
+                  !content.isEmpty,
+                  jadeIsTooltipAnchorEligible(checkingPointer: true) else {
+                isPointerInside = false
+                return
+            }
             isPointerInside = true
-            guard let token, let content = tooltipContent, !content.isEmpty else { return }
             JadeTooltipPresenter.shared.scheduleShow(
                 token: token,
                 from: self,
@@ -862,6 +1021,11 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         }
 
         func teardown() {
+            if let existingToken = activitySubscriptionToken {
+                boundActivity?.unsubscribe(existingToken)
+                activitySubscriptionToken = nil
+            }
+            boundActivity = nil
             if isPointerInside, let token {
                 JadeTooltipPresenter.shared.dismiss(token: token)
             }
@@ -937,7 +1101,8 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
                     from: self,
                     content: content,
                     accentMaterial: self.accentMaterial,
-                    visualStyle: self.visualStyle
+                    visualStyle: self.visualStyle,
+                    delayOverride: 0
                 )
             }
         }

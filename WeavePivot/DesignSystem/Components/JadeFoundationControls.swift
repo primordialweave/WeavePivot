@@ -62,8 +62,11 @@ public struct JadeScopeCheckbox<ID: Hashable>: View {
                     if state == .empty {
                         shape
                             .fill(
-                                JadePalette.milky
-                                    .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                                LinearGradient(
+                                    colors: [JadePalette.recessedWell.opacity(0.65), JadePalette.milky],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
                             )
                             .overlay {
                                 shape.strokeBorder(JadePalette.deep.opacity(isHovered ? 0.52 : 0.32), lineWidth: 1)
@@ -93,7 +96,7 @@ public struct JadeScopeCheckbox<ID: Hashable>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .disabled(scope.isEmpty)
         .accessibilityRepresentation {
             Toggle(sources: Array(scope).map { id in
@@ -139,8 +142,11 @@ public struct JadeRadioChoices<ID: Hashable>: View {
                         } else {
                             Circle()
                                 .fill(
-                                    JadePalette.milky
-                                        .shadow(.inner(color: JadePalette.deep.opacity(0.18), radius: 2, x: 0, y: 1.5))
+                                    LinearGradient(
+                                        colors: [JadePalette.recessedWell.opacity(0.65), JadePalette.milky],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
                                 .overlay {
                                     Circle()
@@ -165,6 +171,7 @@ public struct JadeRadioChoices<ID: Hashable>: View {
                 .opacity(choice.enabled ? 1 : 0.48)
                 .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .onHover { hovering in
+                    if hovering, JadeScrollActivity.shared.isScrolling { return }
                     hoveredID = hovering ? choice.id : (hoveredID == choice.id ? nil : hoveredID)
                 }
                 .onTapGesture {
@@ -298,7 +305,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
             .contentShape(Capsule())
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .focused($triggerFocused)
         .jadeFocusRing(isTriggerFocused, in: Capsule())
         .accessibilityLabel(label)
@@ -315,7 +322,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
                 }
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 3) {
+                        VStack(spacing: 3) {
                             ForEach(visible) { choice in
                                 let isChosen = selection == choice.id
                                 JadeSelectableRow(choice.title, selected: choice.id == highlighted, height: 34, action: {

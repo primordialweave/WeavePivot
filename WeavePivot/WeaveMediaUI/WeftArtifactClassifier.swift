@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 #if canImport(WeavePluginKit)
 import WeavePluginKit
 #endif
@@ -9,25 +10,29 @@ import WeaveKernelCore
 import WeaveServices
 #endif
 
-/// Eight sculpted traditional Eastern artifact categories suspended from the Golden Weft (`金纬器物分形`),
+/// Ten sculpted traditional Eastern artifact categories suspended from the Golden Weft (`金纬器物分形`),
 /// plus Mist Shield cloud-silk veil (`云纱素屏`) which preserves outer silhouette while concealing all content.
 public enum WeftArtifactKind: String, CaseIterable, Sendable, Equatable {
-    /// 宋画立轴（图片 / 截图）
+    /// 宋画立轴 / 手卷（图片 / 截图）
     case scrollPainting
-    /// 乌丝栏宣纸花笺（文本 / 富文本）
+    /// 乌丝栏宣纸花笺 / 泥金笺（文本 / 富文本）
     case xuanPaperNote
-    /// 墨竹简牍（代码 / JSON / 技术片段）
+    /// 青竹简牍 / 玄木金简（代码 / JSON / 技术片段）
     case bambooCodeSlip
-    /// 丹青颜料碟（色值 HEX / RGB / OKLCH）
+    /// 葵口宋瓷丹青碟（色值 HEX / RGB / OKLCH）
     case pigmentColorDish
-    /// 削肩青玉牌（链接 / 网页）
+    /// 云首青玉牌 / 玄金牌（链接 / 网页）
     case jadeLinkPlaque
-    /// 线装书匣（单个本地文件 / 文件夹）
+    /// 线装古籍 / 弧耳卷宗（单个本地文件 / 文件夹）
     case threadBoundFolio
-    /// 玉别书函 · 一函多册（多文件原子文件组）
+    /// 玉别四合书函 · 一函多册（多文件原子文件组）
     case folioSlipcase
-    /// 封缄锦匣（压缩归档包）
+    /// 八棱封缄宝匣（压缩归档包）
     case sealedArchiveCasket
+    /// 影戏胶片光匣（视频文件）
+    case filmReelFrame
+    /// 律吕黑胶玉盘（音频文件）
+    case acousticJadeDisc
 }
 
 /// Resolved traditional artifact form & craft metadata for a single hanging Golden Weft asset.
@@ -40,6 +45,8 @@ public enum WeftArtifactForm: Equatable, Sendable {
     case threadBoundFolio(isDirectory: Bool)
     case folioSlipcase(fileCount: Int)
     case sealedArchiveCasket(extensionLabel: String)
+    case filmReelFrame(extensionLabel: String)
+    case acousticJadeDisc(extensionLabel: String)
 
     public var kind: WeftArtifactKind {
         switch self {
@@ -51,6 +58,8 @@ public enum WeftArtifactForm: Equatable, Sendable {
         case .threadBoundFolio: .threadBoundFolio
         case .folioSlipcase: .folioSlipcase
         case .sealedArchiveCasket: .sealedArchiveCasket
+        case .filmReelFrame: .filmReelFrame
+        case .acousticJadeDisc: .acousticJadeDisc
         }
     }
 }
@@ -62,12 +71,27 @@ public enum WeftArtifactClassifier {
         "zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "jar", "cbz", "epub"
     ]
 
+    /// Unambiguous video container extensions (`.ts` / `.mts` intentionally excluded so TypeScript
+    /// source files classify as `.bambooCodeSlip`, only falling back to film frame on binary MPEG detection).
+    public static let videoExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "mkv", "avi", "webm", "m2ts", "flv", "wmv", "ogv", "3gp"
+    ]
+
+    /// Audio container extensions rendered as sculpted acoustic obsidian/jade discs.
+    public static let audioExtensions: Set<String> = [
+        "mp3", "wav", "m4a", "flac", "aac", "ogg", "aiff", "aif", "opus", "alac", "wma"
+    ]
+
     public static func classify(
         _ asset: WeaveAsset,
         isDirectoryOverride: Bool? = nil
     ) -> WeftArtifactForm {
         switch asset.kind {
         case .image:
+            let ext = resolvedFileExtension(for: asset)
+            if !ext.isEmpty, isVideoExtension(ext) {
+                return .filmReelFrame(extensionLabel: ext.uppercased())
+            }
             return .scrollPainting(isScreenshot: isLikelyScreenshot(asset))
 
         case .link:
@@ -78,7 +102,13 @@ public enum WeftArtifactClassifier {
                 return .folioSlipcase(fileCount: asset.bundledFilePaths.count)
             }
             let path = resolvedFilePath(for: asset)
-            let ext = URL(fileURLWithPath: path).pathExtension.lowercased()
+            let ext = resolvedFileExtension(for: asset)
+            if isDirectoryOverride != true, !ext.isEmpty, isVideoExtension(ext) {
+                return .filmReelFrame(extensionLabel: ext.uppercased())
+            }
+            if isDirectoryOverride != true, !ext.isEmpty, isAudioExtension(ext) {
+                return .acousticJadeDisc(extensionLabel: ext.uppercased())
+            }
             if isDirectoryOverride != true, let language = SourceCodeLanguage.infer(for: asset) {
                 return .bambooCodeSlip(languageTag: language.tag)
             }
@@ -139,6 +169,48 @@ public enum WeftArtifactClassifier {
             return lastKnownPath
         }
         return asset.defaultDisplayTitle
+    }
+
+    /// Resolves the lowercase file extension from external paths, managed blobs (`.managedBlob(_, ext)`),
+    /// custom aliases, or display titles so recordings and managed media classify identically to Finder files.
+    public static func resolvedFileExtension(for asset: WeaveAsset) -> String {
+        let trimSet = CharacterSet(charactersIn: ". \t\r\n")
+        switch asset.payloadLocation {
+        case .externalReference(_, let lastKnownPath):
+            let ext = URL(fileURLWithPath: lastKnownPath).pathExtension
+                .trimmingCharacters(in: trimSet)
+                .lowercased()
+            if !ext.isEmpty { return ext }
+        case .managedBlob(_, let fileExtension):
+            let cleaned = fileExtension
+                .trimmingCharacters(in: trimSet)
+                .lowercased()
+            if !cleaned.isEmpty { return cleaned }
+        case .inlineText:
+            break
+        }
+        if let alias = asset.customAlias {
+            let aliasExt = URL(fileURLWithPath: alias).pathExtension
+                .trimmingCharacters(in: trimSet)
+                .lowercased()
+            if !aliasExt.isEmpty { return aliasExt }
+        }
+        return URL(fileURLWithPath: asset.defaultDisplayTitle).pathExtension
+            .trimmingCharacters(in: trimSet)
+            .lowercased()
+    }
+
+    private static func isVideoExtension(_ ext: String) -> Bool {
+        if videoExtensions.contains(ext) { return true }
+        // Keep `.ts` / `.mts` reserved for TypeScript detection unless binary media fallback triggers.
+        guard ext != "ts", ext != "mts", let utType = UTType(filenameExtension: ext) else { return false }
+        return utType.conforms(to: .movie) || utType.conforms(to: .video)
+    }
+
+    private static func isAudioExtension(_ ext: String) -> Bool {
+        if audioExtensions.contains(ext) { return true }
+        guard let utType = UTType(filenameExtension: ext) else { return false }
+        return utType.conforms(to: .audio)
     }
 
     public static func inferCodeTag(from raw: String) -> String {

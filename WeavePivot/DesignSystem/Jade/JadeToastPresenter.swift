@@ -118,14 +118,12 @@ struct JadeToastBubble: View {
                 shape.fill(
                     LinearGradient(
                         colors: [
-                            JadePalette.milky.opacity(0.985),
+                            JadePalette.milky.opacity(0.99),
                             softSpec.crown.opacity(0.55)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.95), radius: 1.5, x: 0, y: 1.1))
-                    .shadow(.inner(color: softSpec.deepEdge.opacity(isDark ? 0.36 : 0.16), radius: 2.4, x: 0, y: -1.4))
                 )
             }
         }
@@ -134,7 +132,7 @@ struct JadeToastBubble: View {
                 LinearGradient(
                     colors: flat
                         ? [JadePalette.deep.opacity(0.55), JadePalette.deep.opacity(0.55)]
-                        : [.white.opacity(isDark ? 0.16 : 0.94), item.tone.material.spec.body.opacity(0.32), JadePalette.deep.opacity(0.18)],
+                        : [.white.opacity(isDark ? 0.18 : 0.94), item.tone.material.spec.body.opacity(0.32), JadePalette.deep.opacity(0.18)],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
@@ -142,8 +140,7 @@ struct JadeToastBubble: View {
             )
             .allowsHitTesting(false)
         }
-        .shadow(color: JadePalette.deep.opacity(flat ? 0.14 : 0.20), radius: flat ? 6 : 16, y: flat ? 3 : 6)
-        .shadow(color: JadePalette.deep.opacity(flat ? 0 : 0.08), radius: 2.5, y: 1)
+        .shadow(color: JadePalette.deep.opacity(flat ? 0.14 : 0.20), radius: flat ? 6 : 14, y: flat ? 3 : 5)
         .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 }

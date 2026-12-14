@@ -129,6 +129,7 @@ public struct JadeCommandMenu: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .jadeCursor(.pointer)
                 .focused($primaryFocused)
                 .jadeFocusRing(
                     isPrimaryFocused,
@@ -141,7 +142,7 @@ public struct JadeCommandMenu: View {
                     ),
                     outset: 1
                 )
-                .onHover { isPrimaryHovered = $0 }
+                .onHover { JadeScrollActivity.shared.applyHover($0, to: &isPrimaryHovered) }
 
                 Rectangle()
                     .fill(foreground.opacity(0.18))
@@ -198,13 +199,14 @@ public struct JadeCommandMenu: View {
                 }
             }
             .buttonStyle(.plain)
+            .jadeCursor(.pointer)
             .focused($triggerFocused)
             .jadeFocusRing(
                 isTriggerFocused,
                 in: Capsule(),
                 outset: 1.5
             )
-            .onHover { isHovered = $0 }
+            .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
             .jadeTooltip(iconOnly ? title : (primary != nil ? optionsLabel : ""), icon: iconOnly ? icon : .chevronDown)
             .accessibilityLabel(primary == nil ? title : (optionsLabel.isEmpty ? title : optionsLabel))
         }
@@ -312,8 +314,9 @@ public struct JadeInlineAction: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .jadeCursor(.pointer)
         .foregroundStyle(JadePalette.deep)
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .focused($focused)
         .jadeFocusRing(isFocused, in: Capsule(), outset: 1.5)
         .accessibilityHint(destination ?? "")
@@ -369,6 +372,209 @@ public struct JadeAdaptiveFormRow<Control: View>: View {
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(JadeTypography.captionMedium)
                 control()
+            }
+        }
+    }
+}
+
+/// Single-instantiation adaptive two-column `Layout` that places two children side-by-side
+/// when available width reaches `breakpoint` and stacks them vertically below `breakpoint`.
+///
+/// Unlike `ViewThatFits(in: .horizontal)`, this layout instantiates each child subtree exactly
+/// once — eliminating 2× view construction, icon rendering, and control layout on dense pages.
+public struct JadeAdaptiveTwoColumnLayout: Layout {
+    public var breakpoint: CGFloat
+    public var leadingWidth: CGFloat?
+    public var horizontalSpacing: CGFloat
+    public var verticalSpacing: CGFloat
+    public var verticalAlignment: VerticalAlignment
+    public var trailingAlignedWhenSideBySide: Bool
+
+    public init(
+        breakpoint: CGFloat = 580,
+        leadingWidth: CGFloat? = nil,
+        horizontalSpacing: CGFloat = 14,
+        verticalSpacing: CGFloat = 12,
+        verticalAlignment: VerticalAlignment = .top,
+        trailingAlignedWhenSideBySide: Bool = false
+    ) {
+        self.breakpoint = breakpoint
+        self.leadingWidth = leadingWidth
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+        self.verticalAlignment = verticalAlignment
+        self.trailingAlignedWhenSideBySide = trailingAlignedWhenSideBySide
+    }
+
+    public func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let availableWidth = proposal.width ?? breakpoint
+        if subviews.count == 2, availableWidth >= breakpoint {
+            let leading = subviews[0]
+            let trailing = subviews[1]
+            let leadSize: CGSize
+            let trailSize: CGSize
+            if let fixedLead = leadingWidth {
+                let clampedLead = min(fixedLead, availableWidth)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: clampedLead, height: nil))
+                let rem = max(0, availableWidth - clampedLead - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: rem, height: nil))
+                return CGSize(
+                    width: proposal.width ?? (clampedLead + horizontalSpacing + trailSize.width),
+                    height: max(leadSize.height, trailSize.height)
+                )
+            } else {
+                let naturalTrail = trailing.sizeThatFits(.unspecified)
+                let remLead = max(0, availableWidth - naturalTrail.width - horizontalSpacing)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: remLead, height: nil))
+                let remTrail = max(0, availableWidth - leadSize.width - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: remTrail, height: nil))
+                return CGSize(
+                    width: proposal.width ?? (leadSize.width + horizontalSpacing + trailSize.width),
+                    height: max(leadSize.height, trailSize.height)
+                )
+            }
+        }
+
+        var totalHeight: CGFloat = 0
+        var maxWidth: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            totalHeight += size.height
+            if index > 0 { totalHeight += verticalSpacing }
+            maxWidth = max(maxWidth, size.width)
+        }
+        return CGSize(width: proposal.width ?? maxWidth, height: totalHeight)
+    }
+
+    public func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+        if subviews.count == 2, bounds.width >= breakpoint {
+            let leading = subviews[0]
+            let trailing = subviews[1]
+            let leadWidth: CGFloat
+            let leadSize: CGSize
+            let trailProposalWidth: CGFloat
+            let trailSize: CGSize
+
+            if let fixedLead = leadingWidth {
+                leadWidth = min(fixedLead, bounds.width)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: leadWidth, height: nil))
+                trailProposalWidth = max(0, bounds.width - leadWidth - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: trailProposalWidth, height: nil))
+            } else {
+                let naturalTrail = trailing.sizeThatFits(.unspecified)
+                let remLead = max(0, bounds.width - naturalTrail.width - horizontalSpacing)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: remLead, height: nil))
+                leadWidth = leadSize.width
+                trailProposalWidth = max(0, bounds.width - leadWidth - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: trailProposalWidth, height: nil))
+            }
+
+            let rowHeight = max(leadSize.height, trailSize.height)
+            let leadY: CGFloat
+            let trailY: CGFloat
+            switch verticalAlignment {
+            case .center:
+                leadY = bounds.minY + (rowHeight - leadSize.height) / 2
+                trailY = bounds.minY + (rowHeight - trailSize.height) / 2
+            case .bottom:
+                leadY = bounds.minY + (rowHeight - leadSize.height)
+                trailY = bounds.minY + (rowHeight - trailSize.height)
+            default:
+                leadY = bounds.minY
+                trailY = bounds.minY
+            }
+
+            leading.place(
+                at: CGPoint(x: bounds.minX, y: leadY),
+                proposal: ProposedViewSize(width: leadWidth, height: leadSize.height)
+            )
+            let trailX: CGFloat
+            let finalTrailWidth: CGFloat
+            if trailingAlignedWhenSideBySide {
+                finalTrailWidth = min(trailSize.width, trailProposalWidth)
+                trailX = bounds.maxX - finalTrailWidth
+            } else {
+                trailX = bounds.minX + leadWidth + horizontalSpacing
+                finalTrailWidth = trailProposalWidth
+            }
+            trailing.place(
+                at: CGPoint(x: trailX, y: trailY),
+                proposal: ProposedViewSize(width: finalTrailWidth, height: trailSize.height)
+            )
+            return
+        }
+
+        var y = bounds.minY
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                proposal: ProposedViewSize(width: bounds.width, height: size.height)
+            )
+            y += size.height + verticalSpacing
+        }
+    }
+}
+
+public struct JadeCompactDisclosure<Content: View>: View {
+    public let title: String
+    @Binding public var expanded: Bool
+    public let expandedLabel: String
+    public let collapsedLabel: String
+    @ViewBuilder public var content: () -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        title: String,
+        expanded: Binding<Bool>,
+        expandedLabel: String,
+        collapsedLabel: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self._expanded = expanded
+        self.expandedLabel = expandedLabel
+        self.collapsedLabel = collapsedLabel
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    JadeSectionHeader(title, showsRule: true)
+                    JadeIcon(
+                        name: expanded ? .chevronDown : .chevronRight,
+                        size: 11,
+                        style: .engraved,
+                        monochromeColor: JadePalette.muted
+                    )
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(JadePressableStyle(scale: 0.99))
+            .jadeCursor(.pointer)
+            .accessibilityLabel(title)
+            .accessibilityValue(expanded ? expandedLabel : collapsedLabel)
+
+            if expanded {
+                content()
             }
         }
     }
@@ -529,7 +735,7 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                 .contentShape(containerShape)
             }
             .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
+            .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
             .focused($headerFocused)
             .jadeFocusRing(isHeaderFocused, in: containerShape, outset: 1.5)
             .accessibilityValue(expanded ? expandedLabel : collapsedLabel)
@@ -554,12 +760,10 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                 } else {
                     containerShape.fill(
                         LinearGradient(
-                            colors: [JadePalette.milky.opacity(0.96), JadePalette.pearl.opacity(0.92)],
+                            colors: [JadePalette.milky.opacity(0.97), JadePalette.pearl.opacity(0.92)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .shadow(.inner(color: .white.opacity(isDark ? 0.12 : 0.92), radius: 1.4, x: 0, y: 1))
-                        .shadow(.inner(color: JadePalette.deep.opacity(0.06), radius: 2, x: 0, y: -1))
                     )
                 }
             } else {
@@ -570,14 +774,12 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                             : AnyShapeStyle(
                                 LinearGradient(
                                     colors: [
-                                        JadePalette.recessedWell.opacity(0.62),
-                                        JadePalette.milky.opacity(0.76)
+                                        JadePalette.recessedWell.opacity(0.66),
+                                        JadePalette.milky.opacity(0.78)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
-                                .shadow(.inner(color: JadePalette.deep.opacity(0.07), radius: 2.2, x: 0, y: 1.2))
-                                .shadow(.inner(color: .white.opacity(isDark ? 0.10 : 0.82), radius: 1.2, x: 0, y: -1))
                             )
                     )
             }
@@ -655,7 +857,7 @@ public struct JadeSortHeader: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityValue(active ? (ascending ? ascendingLabel : descendingLabel) : "")
     }
 }

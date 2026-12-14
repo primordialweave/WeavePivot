@@ -226,39 +226,45 @@ public struct NotchIslandShape: InsettableShape, Equatable {
 /// Single source of truth for dormant gold rim colors and stroke weights (`ADR-021`, `CLP-12`, `ISL-MT-23`).
 /// Tuned for clear legibility along both vertical notch sides and bottom edge over bright white apps
 /// and light menu bars while remaining refined and seamless on dark wallpapers.
-private enum DormantGoldRimPalette {
-    static let burnishedGoldRGB: (CGFloat, CGFloat, CGFloat) = (181.0 / 255.0, 126.0 / 255.0, 34.0 / 255.0)
-    static let richWarmGoldRGB: (CGFloat, CGFloat, CGFloat) = (216.0 / 255.0, 162.0 / 255.0, 54.0 / 255.0)
-    static let bronzeUnderCasingRGB: (CGFloat, CGFloat, CGFloat) = (78.0 / 255.0, 50.0 / 255.0, 10.0 / 255.0)
-    static let deepGoldTrailRGB: (CGFloat, CGFloat, CGFloat) = (196.0 / 255.0, 130.0 / 255.0, 24.0 / 255.0)
-    static let luminousGoldRGB: (CGFloat, CGFloat, CGFloat) = (255.0 / 255.0, 230.0 / 255.0, 153.0 / 255.0)
+public enum DormantGoldRimPalette {
+    public static let burnishedGoldRGB: (CGFloat, CGFloat, CGFloat) = (181.0 / 255.0, 126.0 / 255.0, 34.0 / 255.0)
+    public static let richWarmGoldRGB: (CGFloat, CGFloat, CGFloat) = (216.0 / 255.0, 162.0 / 255.0, 54.0 / 255.0)
+    public static let bronzeUnderCasingRGB: (CGFloat, CGFloat, CGFloat) = (78.0 / 255.0, 50.0 / 255.0, 10.0 / 255.0)
+    public static let deepGoldTrailRGB: (CGFloat, CGFloat, CGFloat) = (196.0 / 255.0, 130.0 / 255.0, 24.0 / 255.0)
+    public static let luminousGoldRGB: (CGFloat, CGFloat, CGFloat) = (255.0 / 255.0, 230.0 / 255.0, 153.0 / 255.0)
 
-    static let baseLineWidth: CGFloat = 1.5
-    static let highContrastFlatLineWidth: CGFloat = 1.75
-    static let underCasingLineWidth: CGFloat = 2.6
-    static let shimmerGlowLineWidth: CGFloat = 3.4
-    static let shimmerCoreLineWidth: CGFloat = 2.0
+    public static let baseLineWidth: CGFloat = 1.5
+    public static let highContrastFlatLineWidth: CGFloat = 1.75
+    public static let underCasingLineWidth: CGFloat = 2.6
+    public static let shimmerGlowLineWidth: CGFloat = 3.4
+    public static let shimmerCoreLineWidth: CGFloat = 2.0
 
-    static let sideAlpha: CGFloat = 0.88
-    static let centerAlpha: CGFloat = 0.96
-    static let underCasingAlpha: CGFloat = 0.28
+    public static let sideAlpha: CGFloat = 0.88
+    public static let centerAlpha: CGFloat = 0.96
+    public static let underCasingAlpha: CGFloat = 0.28
 
-    static func cgColor(_ rgb: (CGFloat, CGFloat, CGFloat), alpha: CGFloat = 1.0) -> CGColor {
+    /// Calm idle golden silk sweep period (seconds).
+    public static let ambientDefaultDuration: CFTimeInterval = 5.4
+    /// Accelerated golden silk sweep period while audio playback is active (seconds).
+    public static let ambientMediaPlaybackDuration: CFTimeInterval = 1.65
+
+    public static func cgColor(_ rgb: (CGFloat, CGFloat, CGFloat), alpha: CGFloat = 1.0) -> CGColor {
         NSColor(srgbRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: alpha).cgColor
     }
 
-    static func swiftUIColor(_ rgb: (CGFloat, CGFloat, CGFloat), opacity: Double = 1.0) -> Color {
+    public static func swiftUIColor(_ rgb: (CGFloat, CGFloat, CGFloat), opacity: Double = 1.0) -> Color {
         Color(red: rgb.0, green: rgb.1, blue: rgb.2, opacity: opacity)
     }
 }
 
 /// GPU-composited CoreAnimation ambient gold silk shimmer (`ISL-MT-23`).
-/// Runs the repeating 5.4 s sweep + one-shot 1.2 s pulse purely inside WindowServer's compositor
-/// using `CAGradientLayer` masked by `CAShapeLayer(openRimPath)` — zero timers, zero SwiftUI body
-/// invalidations, and near-0% idle CPU in WeavePivot.
+/// Runs the repeating sweep (5.4 s calm / 1.65 s audio playback) + one-shot 1.2 s pulse purely inside
+/// WindowServer's compositor using `CAGradientLayer` masked by `CAShapeLayer(openRimPath)` — zero timers,
+/// zero SwiftUI body invalidations, and near-0% idle CPU in WeavePivot.
 public struct DormantGoldRimLayerView: NSViewRepresentable {
     public let shape: NotchIslandShape
     public let ambientActive: Bool
+    public let ambientCycleDuration: CFTimeInterval
     public let pulseToken: UInt64
     public let reduceMotion: Bool
     public let flat: Bool
@@ -270,6 +276,7 @@ public struct DormantGoldRimLayerView: NSViewRepresentable {
     public init(
         shape: NotchIslandShape,
         ambientActive: Bool,
+        ambientCycleDuration: CFTimeInterval = DormantGoldRimPalette.ambientDefaultDuration,
         pulseToken: UInt64,
         reduceMotion: Bool,
         flat: Bool,
@@ -280,6 +287,7 @@ public struct DormantGoldRimLayerView: NSViewRepresentable {
     ) {
         self.shape = shape
         self.ambientActive = ambientActive
+        self.ambientCycleDuration = ambientCycleDuration
         self.pulseToken = pulseToken
         self.reduceMotion = reduceMotion
         self.flat = flat
@@ -294,6 +302,7 @@ public struct DormantGoldRimLayerView: NSViewRepresentable {
         view.update(
             shape: shape,
             ambientActive: ambientActive,
+            ambientCycleDuration: ambientCycleDuration,
             pulseToken: pulseToken,
             reduceMotion: reduceMotion,
             flat: flat,
@@ -310,6 +319,7 @@ public struct DormantGoldRimLayerView: NSViewRepresentable {
         nsView.update(
             shape: shape,
             ambientActive: ambientActive,
+            ambientCycleDuration: ambientCycleDuration,
             pulseToken: pulseToken,
             reduceMotion: reduceMotion,
             flat: flat,
@@ -342,6 +352,7 @@ public final class DormantGoldRimNSView: NSView {
 
     private var lastPulseToken: UInt64 = 0
     private var isAmbientRunning = false
+    private var activeAmbientDuration: CFTimeInterval = DormantGoldRimPalette.ambientDefaultDuration
     private var cachedGeometryKey: String = ""
 
     private static let ambientLocationKey = "weave.goldRim.ambientLocations"
@@ -506,6 +517,7 @@ public final class DormantGoldRimNSView: NSView {
     func update(
         shape: NotchIslandShape,
         ambientActive: Bool,
+        ambientCycleDuration: CFTimeInterval = DormantGoldRimPalette.ambientDefaultDuration,
         pulseToken: UInt64,
         reduceMotion: Bool,
         flat: Bool,
@@ -637,9 +649,11 @@ public final class DormantGoldRimNSView: NSView {
         }
 
         let wantAmbient = ambientActive
-        if wantAmbient != isAmbientRunning {
+        let clampedDuration = max(0.6, ambientCycleDuration)
+        let durationChanged = abs(activeAmbientDuration - clampedDuration) > 0.01
+        if wantAmbient != isAmbientRunning || (wantAmbient && durationChanged) {
             if wantAmbient {
-                startAmbientAnimation()
+                startAmbientAnimation(duration: clampedDuration)
             } else {
                 stopAmbientAnimation()
             }
@@ -666,20 +680,23 @@ public final class DormantGoldRimNSView: NSView {
         }
     }
 
-    private func startAmbientAnimation() {
+    private func startAmbientAnimation(duration: CFTimeInterval) {
         isAmbientRunning = true
+        activeAmbientDuration = duration
+        let isAccelerated = duration < 3.0
+
         let locAnim = CABasicAnimation(keyPath: "locations")
         locAnim.fromValue = [-0.42, -0.24, -0.14, -0.04, 0.14]
         locAnim.toValue = [0.86, 1.04, 1.14, 1.24, 1.42]
-        locAnim.duration = 5.4
+        locAnim.duration = duration
         locAnim.repeatCount = .infinity
         locAnim.timingFunction = CAMediaTimingFunction(name: .linear)
         locAnim.isRemovedOnCompletion = false
 
         let opAnim = CAKeyframeAnimation(keyPath: "opacity")
-        opAnim.values = [0.0, 0.78, 0.85, 0.78, 0.0]
+        opAnim.values = isAccelerated ? [0.0, 0.88, 0.98, 0.88, 0.0] : [0.0, 0.78, 0.85, 0.78, 0.0]
         opAnim.keyTimes = [0.0, 0.13, 0.5, 0.87, 1.0]
-        opAnim.duration = 5.4
+        opAnim.duration = duration
         opAnim.repeatCount = .infinity
         opAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         opAnim.isRemovedOnCompletion = false
@@ -734,7 +751,10 @@ public final class DormantGoldRimNSView: NSView {
 /// - Mounts untinted macOS 26 `.glassEffect(.regular)` continuously while expanded (zero 120 ms glass pop-in,
 ///   never calls `Glass.regular.tint(...)` so `NSView.cacheDisplay` stays safe).
 /// - Renders soft downward ambient elevation shadow + interactive `cursorSpecularX` jade rim tracking.
-public struct IslandObsidianSurface: View, Animatable {
+/// - Intentionally does NOT conform to `Animatable` so SwiftUI delegates `.frame`, `.offset`,
+///   `RoundedRectangle`, `GlassEffectContainer`, and `NotchIslandShape` collar morphing directly to
+///   CoreAnimation / WindowServer GPU instead of re-evaluating `body` 35× on CPU at 120 Hz.
+public struct IslandObsidianSurface: View {
     public var shape: NotchIslandShape
     public var bloomAmount: CGFloat
     public let safeAreaTop: CGFloat
@@ -751,6 +771,7 @@ public struct IslandObsidianSurface: View, Animatable {
     public let goldShimmerIntensity: Double
     public let useGPUAmbientGoldRim: Bool
     public let goldRimAmbientActive: Bool
+    public let goldRimAmbientCycleDuration: CFTimeInterval
     public let goldRimPulseToken: UInt64
     public let reduceMotion: Bool
     public let reduceTransparency: Bool
@@ -777,6 +798,7 @@ public struct IslandObsidianSurface: View, Animatable {
         goldShimmerIntensity: Double = 0,
         useGPUAmbientGoldRim: Bool = false,
         goldRimAmbientActive: Bool = false,
+        goldRimAmbientCycleDuration: CFTimeInterval = DormantGoldRimPalette.ambientDefaultDuration,
         goldRimPulseToken: UInt64 = 0,
         reduceMotion: Bool,
         reduceTransparency: Bool,
@@ -798,16 +820,12 @@ public struct IslandObsidianSurface: View, Animatable {
         self.goldShimmerIntensity = goldShimmerIntensity
         self.useGPUAmbientGoldRim = useGPUAmbientGoldRim
         self.goldRimAmbientActive = goldRimAmbientActive
+        self.goldRimAmbientCycleDuration = goldRimAmbientCycleDuration
         self.goldRimPulseToken = goldRimPulseToken
         self.reduceMotion = reduceMotion
         self.reduceTransparency = reduceTransparency
         self.accentColor = accentColor
         self.accentHighlightColor = accentHighlightColor
-    }
-
-    public nonisolated var animatableData: NotchIslandShape.AnimatableData {
-        get { shape.animatableData }
-        set { shape.animatableData = newValue }
     }
 
     private var translucencyOpacityOffset: Double {
@@ -864,13 +882,17 @@ public struct IslandObsidianSurface: View, Animatable {
             }
         }()
 
-        let safeCanvasHeight = max(canvasHeight, 1)
-        let collarRatio = min(1, safeAreaTop / safeCanvasHeight)
-        let featherEndRatio = min(1, (safeAreaTop + 14) / safeCanvasHeight)
-        let gradientStops: [Gradient.Stop] = (safeAreaTop > 0 && shape.isNotchFused) ? [
+        let bodyOverlap = shape.isNotchFused ? min(glassCorner, safeAreaTop) : 0
+        let bodyStartY = shape.isNotchFused ? (safeAreaTop - bodyOverlap) : bodyBox.minY
+        let bodyHeight = max(0, bodyBox.maxY - bodyStartY)
+        let effectiveCorner = min(glassCorner, min(bodyBox.width, bodyHeight) / 2)
+        let bodyRoundedRect = RoundedRectangle(cornerRadius: effectiveCorner, style: .continuous)
+        let belowCollarHeight = max(0, bodyBox.maxY - (shape.isNotchFused ? safeAreaTop : bodyBox.minY))
+        let collarStopLoc = bodyHeight > 0 ? min(0.95, bodyOverlap / bodyHeight) : 0
+        let belowCollarStops: [Gradient.Stop] = shape.isNotchFused && safeAreaTop > 0 ? [
             .init(color: .black, location: 0),
-            .init(color: .black, location: collarRatio),
-            .init(color: bodyTopColor, location: featherEndRatio),
+            .init(color: .black, location: collarStopLoc),
+            .init(color: bodyTopColor, location: min(1.0, collarStopLoc + 14.0 / max(bodyHeight, 1))),
             .init(color: bodyBottomColor, location: 1)
         ] : [
             .init(color: bodyTopColor, location: 0),
@@ -878,66 +900,50 @@ public struct IslandObsidianSurface: View, Animatable {
         ]
 
         ZStack(alignment: .topLeading) {
-            // Soft ambient downward elevation shadow below the notch collar (zero `.mask` offscreen pass).
+            // Soft ambient downward elevation shadow below the notch collar (pure-GPU `CALayer.shadowPath`).
             if showSheen && !flat && bodyBox.width > 0 && bodyBox.height > safeAreaTop + 8 {
-                let collarTop = shape.isNotchFused ? (safeAreaTop + 4) : bodyBox.minY
-                let shadowHeight = max(0, bodyBox.maxY - collarTop)
+                let shadowTop = shape.isNotchFused ? (safeAreaTop + 4) : bodyBox.minY
+                let shadowHeight = max(0, bodyBox.maxY - shadowTop)
                 if shadowHeight > 0 {
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: shape.isNotchFused ? 0 : glassCorner,
-                        bottomLeadingRadius: glassCorner,
-                        bottomTrailingRadius: glassCorner,
-                        topTrailingRadius: shape.isNotchFused ? 0 : glassCorner,
-                        style: .continuous
-                    )
-                    .fill(Color.black.opacity(0.28))
-                    .frame(width: bodyBox.width, height: shadowHeight)
-                    .shadow(color: Color.black.opacity(0.34), radius: 13, x: 0, y: 7)
-                    .offset(x: bodyBox.minX, y: collarTop)
+                    RoundedRectangle(cornerRadius: min(glassCorner, shadowHeight / 2), style: .continuous)
+                        .fill(Color.black.opacity(0.28))
+                        .frame(width: bodyBox.width, height: shadowHeight)
+                        .shadow(color: Color.black.opacity(0.34), radius: 13, x: 0, y: 7)
+                        .offset(x: bodyBox.minX, y: shadowTop)
                 }
             }
 
             // Native macOS 26 untinted Liquid Glass framed strictly to the below-collar island body
             // (or notchless floating capsule) inside a `GlassEffectContainer` for topological morphing.
             // Never calls `.tint(...)` so `NSView.cacheDisplay` stays safe.
-            if enableNativeGlass && bodyBox.width > 0 && bodyBox.height > 0 {
-                let collarTop = shape.isNotchFused ? safeAreaTop : 0
-                let glassHeight = max(0, bodyBox.maxY - collarTop)
-                if glassHeight > 0 {
-                    GlassEffectContainer(spacing: 12) {
-                        Color.clear
-                            .frame(width: bodyBox.width, height: glassHeight)
-                            .glassEffect(
-                                .regular,
-                                in: UnevenRoundedRectangle(
-                                    topLeadingRadius: shape.isNotchFused ? 0 : glassCorner,
-                                    bottomLeadingRadius: glassCorner,
-                                    bottomTrailingRadius: glassCorner,
-                                    topTrailingRadius: shape.isNotchFused ? 0 : glassCorner,
-                                    style: .continuous
-                                )
-                            )
-                            .glassEffectID("weave.island.glassBody", in: glassMorphNamespace)
-                    }
-                    .opacity(surfaceStyle == .celadonLustre ? 0.88 : 0.84)
-                    .offset(x: bodyBox.minX, y: shape.isNotchFused ? collarTop : bodyBox.minY)
-                    .clipShape(shape)
+            if enableNativeGlass && bodyBox.width > 0 && belowCollarHeight > 0 && bodyHeight > 0 {
+                GlassEffectContainer(spacing: 12) {
+                    Color.clear
+                        .frame(width: bodyBox.width, height: bodyHeight)
+                        .glassEffect(.regular, in: bodyRoundedRect)
+                        .glassEffectID("weave.island.glassBody", in: glassMorphNamespace)
                 }
+                .opacity(surfaceStyle == .celadonLustre ? 0.88 : 0.84)
+                .offset(x: bodyBox.minX, y: bodyStartY)
             }
 
-            // Smoked obsidian-celadon optical body glaze + soft collar feathering.
-            // Fast path (`ADR-015`): when dormant & notch-fused (`!showSheen && shape.isNotchFused`),
-            // the entire surface is #000000 pure optical black — render directly as a GPU CAShapeLayer
-            // instead of wrapping a LinearGradient Rectangle in `.clipShape(shape)` (which creates an
-            // RBLayer SharedSurfaceGroup that synchronously blocks on CA::Context::synchronize per frame).
+            // Smoked obsidian-celadon optical body glaze + pure-GPU hardware notch collar.
+            // Uses native `CAGradientLayer` clipped by `CALayer.cornerRadius` (`RoundedRectangle`) for
+            // the body and a solid-color `CAShapeLayer` on top for the concave notch collar, avoiding all
+            // CPU `PaintShapeLayer` (`rgba64_shade`) rasterizations and `RBLayer` morph stalls.
             if !showSheen && shape.isNotchFused {
                 shape.fill(Color.black)
             } else if !showSheen {
-                shape.fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
+                if bodyBox.width > 0 && bodyBox.height > 0 {
+                    LinearGradient(stops: belowCollarStops, startPoint: .top, endPoint: .bottom)
+                        .frame(width: bodyBox.width, height: bodyBox.height)
+                        .clipShape(RoundedRectangle(cornerRadius: glassCorner, style: .continuous))
+                        .offset(x: bodyBox.minX, y: bodyBox.minY)
+                }
             } else {
-                Rectangle()
-                    .fill(LinearGradient(stops: gradientStops, startPoint: .top, endPoint: .bottom))
-                    .overlay(alignment: .bottom) {
+                if bodyBox.width > 0 && belowCollarHeight > 0 && bodyHeight > 0 {
+                    ZStack {
+                        LinearGradient(stops: belowCollarStops, startPoint: .top, endPoint: .bottom)
                         if !flat {
                             let sheenStrength: Double = switch surfaceStyle {
                             case .obsidianGlass: 0.16
@@ -955,145 +961,79 @@ public struct IslandObsidianSurface: View, Animatable {
                             )
                         }
                     }
+                    .frame(width: bodyBox.width, height: bodyHeight)
+                    .clipShape(bodyRoundedRect)
                     .overlay {
-                        // Subtle Fresnel jade inner glow for `.celadonLustre` (layered translucent strokes, zero offscreen `.blur`/`.mask`).
                         if !flat && surfaceStyle == .celadonLustre {
-                            let collarFrac = shape.isNotchFused
-                                ? min(0.95, max(0.0, (safeAreaTop + 2) / max(1, canvasHeight)))
-                                : 0.0
-                            let glowGradient = LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: .clear, location: collarFrac),
-                                    .init(color: accentHighlightColor.opacity(0.14), location: min(1, collarFrac + 0.06)),
-                                    .init(color: accentHighlightColor.opacity(0.22), location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            ZStack {
-                                shape.stroke(glowGradient, lineWidth: 7)
-                                shape.stroke(glowGradient, lineWidth: 3)
-                            }
+                            bodyRoundedRect
+                                .strokeBorder(accentHighlightColor.opacity(0.16), lineWidth: 3)
                         }
                     }
-                    .overlay(alignment: .bottom) {
-                        // Delicate Eastern filigree hairline motif near bottom arc when `.celadonLustre` + `showsFiligree`.
-                        if !flat && surfaceStyle == .celadonLustre && showsFiligree && bodyBox.height > safeAreaTop + 34 {
-                            Capsule(style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [.clear, accentHighlightColor.opacity(0.45), .clear],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: min(bodyBox.width * 0.46, 160), height: 1)
-                                .offset(x: bodyBox.midX - min(bodyBox.width * 0.46, 160) / 2, y: -(canvasHeight - bodyBox.maxY) - 4)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .overlay {
+                        if !showDormantGoldRim {
+                            expandedJadeRimOverlay(flat: flat, bodyRoundedRect: bodyRoundedRect)
                         }
                     }
-                    // Gradient dithering is never exact `#000000`; solid fill locks hardware notch collar (`ADR-015`).
-                    .overlay(alignment: .top) {
-                        if safeAreaTop > 0 && shape.isNotchFused {
-                            Color.black.frame(height: safeAreaTop)
-                        }
-                    }
-                    .clipShape(shape)
+                    .offset(x: bodyBox.minX, y: bodyStartY)
+                }
+
+                // Pure `#000000` notch collar drawn ON TOP so the top overlap of the rounded body/rim
+                // vanishes seamlessly into the hardware camera bezel with zero `.mask` offscreen passes.
+                if shape.isNotchFused && safeAreaTop > 0 {
+                    let collarHeight = min(shape.height, safeAreaTop + 1)
+                    let collarBottomRadius: CGFloat = (shape.height <= safeAreaTop + 2) ? shape.bottomRadius : 0
+                    NotchIslandShape(
+                        midX: shape.midX,
+                        width: shape.width,
+                        height: collarHeight,
+                        earRadius: shape.earRadius,
+                        bottomRadius: collarBottomRadius,
+                        isNotchFused: true
+                    )
+                    .fill(Color.black)
+                }
+
+                // Delicate Eastern filigree hairline motif near bottom arc when `.celadonLustre` + `showsFiligree`.
+                if !flat && surfaceStyle == .celadonLustre && showsFiligree && bodyBox.height > safeAreaTop + 34 {
+                    let filigreeWidth = min(bodyBox.width * 0.46, 160)
+                    LinearGradient(
+                        colors: [.clear, accentHighlightColor.opacity(0.45), .clear],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: filigreeWidth, height: 1)
+                    .offset(x: bodyBox.midX - filigreeWidth / 2, y: max(0, bodyBox.maxY - 5))
+                }
             }
 
-            if showSheen {
-                expandedJadeRimOverlay(flat: flat, bodyBox: bodyBox)
-            } else if showDormantGoldRim {
+            if showDormantGoldRim {
                 dormantGoldRimOverlay(flat: flat)
             }
         }
         .accessibilityHidden(true)
     }
 
-    /// Optical jade rim with optional interactive pointer specular tracking (`青玉拂光`).
+    /// Pure-GPU solid `CALayer` fallback border rim when the unified gold rim is hidden
+    /// (`strokeBorder(Color)` compiles directly to `CALayer.borderColor` with zero CPU
+    /// `PaintShapeLayer` backing-store synchronization during 120 Hz spring morphs).
     @ViewBuilder
-    private func expandedJadeRimOverlay(flat: Bool, bodyBox: CGRect) -> some View {
-        let baseRimColors: [Color] = {
-            switch surfaceStyle {
-            case .obsidianGlass:
-                [
-                    Color.white.opacity(flat ? 0.22 : 0.14),
-                    accentHighlightColor.opacity(flat ? 0.55 : 0.34),
-                    accentColor.opacity(flat ? 0.65 : 0.50)
-                ]
-            case .pureObsidian:
-                [
-                    Color.white.opacity(0.10),
-                    Color.white.opacity(0.16),
-                    accentHighlightColor.opacity(0.24)
-                ]
-            case .celadonLustre:
-                [
-                    Color.white.opacity(0.20),
-                    accentHighlightColor.opacity(0.55),
-                    accentColor.opacity(0.72)
-                ]
-            }
-        }()
-
-        let collarFrac = shape.isNotchFused
-            ? min(0.95, max(0.0, (safeAreaTop + 1) / max(1, canvasHeight)))
-            : 0.0
-        let rimStops: [Gradient.Stop] = {
-            if collarFrac > 0.001 {
-                let midFrac = collarFrac + (1.0 - collarFrac) * 0.5
-                return [
-                    .init(color: .clear, location: 0),
-                    .init(color: .clear, location: collarFrac),
-                    .init(color: baseRimColors[0], location: min(1.0, collarFrac + 0.015)),
-                    .init(color: baseRimColors[1], location: midFrac),
-                    .init(color: baseRimColors[2], location: 1.0)
-                ]
-            }
-            return [
-                .init(color: baseRimColors[0], location: 0.0),
-                .init(color: baseRimColors[1], location: 0.5),
-                .init(color: baseRimColors[2], location: 1.0)
-            ]
-        }()
-
-        ZStack(alignment: .topLeading) {
-            shape
-                .stroke(
-                    LinearGradient(
-                        stops: rimStops,
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: surfaceStyle == .pureObsidian ? 0.85 : 1.0
-                )
-
-            // Interactive specular glint gliding smoothly along the lower jade rim under the cursor.
-            if !flat, !reduceMotion, let rawX = cursorSpecularX, bodyBox.width > 20 {
-                let focus = min(0.95, max(0.05, Double(rawX)))
-                let startLoc = max(0, focus - 0.20)
-                let endLoc = min(1, focus + 0.20)
-                shape
-                    .stroke(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0),
-                                .init(color: .clear, location: startLoc),
-                                .init(color: accentHighlightColor.opacity(0.85), location: focus),
-                                .init(color: .clear, location: endLoc),
-                                .init(color: .clear, location: 1)
-                            ],
-                            startPoint: UnitPoint(x: bodyBox.minX / max(bodyBox.maxX, 1), y: 1),
-                            endPoint: UnitPoint(x: 1, y: 1)
-                        ),
-                        lineWidth: 1.4
-                    )
-                    .mask(alignment: .top) {
-                        Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 2 : 0)
-                    }
-            }
+    private func expandedJadeRimOverlay(
+        flat: Bool,
+        bodyRoundedRect: RoundedRectangle
+    ) -> some View {
+        let rimColor: Color = switch surfaceStyle {
+        case .obsidianGlass:
+            RuyiStaffCanvasRenderer.burnishedGold.opacity(flat ? 0.58 : 0.40)
+        case .pureObsidian:
+            RuyiStaffCanvasRenderer.burnishedGold.opacity(0.20)
+        case .celadonLustre:
+            accentHighlightColor.opacity(flat ? 0.64 : 0.54)
         }
+        bodyRoundedRect
+            .strokeBorder(
+                rimColor,
+                lineWidth: surfaceStyle == .pureObsidian ? 0.85 : 1.0
+            )
     }
 
     @ViewBuilder
@@ -1138,6 +1078,7 @@ public struct IslandObsidianSurface: View, Animatable {
             DormantGoldRimLayerView(
                 shape: shape,
                 ambientActive: goldRimAmbientActive,
+                ambientCycleDuration: goldRimAmbientCycleDuration,
                 pulseToken: goldRimPulseToken,
                 reduceMotion: reduceMotion,
                 flat: flat,
@@ -1326,27 +1267,26 @@ public struct IslandObsidianSlotBackground: View {
                 material: .obsidianGold
             )
         } else {
+            // Pure-GPU carved obsidian gradient + crisp rim stroke (zero `.shadow(.inner)` offscreen blurs).
             let stoneGradient = LinearGradient(
-                colors: [
-                    Color(red: 0.136, green: 0.128, blue: 0.118),
-                    Color(red: 0.090, green: 0.085, blue: 0.080)
+                stops: [
+                    .init(color: Color(red: 0.165, green: 0.153, blue: 0.136), location: 0.0),
+                    .init(color: Color(red: 0.128, green: 0.120, blue: 0.111), location: 0.24),
+                    .init(color: Color(red: 0.088, green: 0.083, blue: 0.078), location: 0.82),
+                    .init(color: Color(red: 0.068, green: 0.064, blue: 0.060), location: 1.0)
                 ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                startPoint: .top,
+                endPoint: .bottom
             )
             shape
-                .fill(
-                    stoneGradient
-                        .shadow(.inner(color: Color(red: 0.985, green: 0.895, blue: 0.685).opacity(0.14), radius: 1.8, x: 0, y: 1.2))
-                        .shadow(.inner(color: .black.opacity(0.55), radius: 2.8, x: 0, y: -1.6))
-                )
+                .fill(stoneGradient)
                 .overlay(
                     shape.strokeBorder(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.965, green: 0.875, blue: 0.665).opacity(0.20),
-                                Color.white.opacity(0.05),
-                                Color(red: 0.875, green: 0.720, blue: 0.420).opacity(0.13)
+                                Color(red: 0.965, green: 0.875, blue: 0.665).opacity(0.24),
+                                Color.white.opacity(0.06),
+                                Color(red: 0.875, green: 0.720, blue: 0.420).opacity(0.14)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing

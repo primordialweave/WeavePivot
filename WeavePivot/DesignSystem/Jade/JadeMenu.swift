@@ -595,6 +595,7 @@ struct JadeMenuSurface: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
             .buttonStyle(.plain)
+            .jadeCursor(.pointer)
             .focusEffectDisabled()
             .disabled(!isEnabled)
             .onHover { hovering in
@@ -656,6 +657,7 @@ struct JadeMenuSurface: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
             .buttonStyle(.plain)
+            .jadeCursor(.pointer)
             .focusEffectDisabled()
             .disabled(!isEnabled || children.isEmpty)
             .onHover { hovering in
@@ -797,6 +799,9 @@ public final class JadeMenuPresenter {
     private var resignAppObserver: NSObjectProtocol?
 
     public private(set) var isVisible = false
+    /// Optional host hook invoked synchronously right before any Jade menu presents (e.g. to cancel
+    /// pending notch hover-wake timers or dismiss unrelated top-edge overlays).
+    public var onWillPresent: (@MainActor (_ hostWindow: NSWindow?) -> Void)?
 
     private init() {}
 
@@ -806,6 +811,12 @@ public final class JadeMenuPresenter {
 
     public func isShowing(token: UUID) -> Bool {
         isVisible && activeToken == token
+    }
+
+    /// Returns whether the currently visible menu is anchored to `window`.
+    public func isAnchored(to window: NSWindow?) -> Bool {
+        guard isVisible, let window else { return false }
+        return hostWindow === window
     }
 
     public func presentDropdown(
@@ -909,6 +920,7 @@ public final class JadeMenuPresenter {
             entries: entries,
             accentMaterial: accentMaterial,
             surfacePalette: surfacePalette,
+            animatedEntry: false,
             viewportHeight: surfacePalette == .obsidianGold ? max(100, boundingFrame.height - 48) : nil,
             layoutResolver: { bodySize in
                 JadeMenuPlacement.resolveContext(
@@ -955,6 +967,7 @@ public final class JadeMenuPresenter {
             submenuMotion.snapHidden(panel: submenuPanel)
             rootMotion.snapHidden(panel: panel)
         }
+        JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
         callback?()
     }
 
@@ -966,6 +979,7 @@ public final class JadeMenuPresenter {
         accentMaterial: JadeMaterial,
         surfacePalette: JadeSurfacePalette,
         fromMenuBar: Bool = false,
+        animatedEntry: Bool = true,
         viewportHeight: CGFloat? = nil,
         layoutResolver: (CGSize) -> JadeMenuLayout,
         onDismiss: (@MainActor () -> Void)?
@@ -982,6 +996,7 @@ public final class JadeMenuPresenter {
             previousDismiss?()
         }
         JadeTooltipPresenter.shared.hideImmediate()
+        onWillPresent?(hostWindow)
 
         self.activeToken = token
         self.activeTriggerView = triggerView
@@ -1024,6 +1039,7 @@ public final class JadeMenuPresenter {
                 .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
                 .environment(\.jadeSurfacePalette, surfacePalette)
                 .environment(\.colorScheme, scheme)
+                .environment(\.jadeCursorActiveAlways, true)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -1069,7 +1085,8 @@ public final class JadeMenuPresenter {
             hiddenScale: directional.scale,
             enterAnimation: JadeMotion.sheet,
             enterSpring: JadeMotion.Preset.sheet.springSpec,
-            isRetargetingVisiblePanel: wasPanelVisible
+            isRetargetingVisiblePanel: wasPanelVisible,
+            animatedEntry: animatedEntry
         )
 
         isVisible = true
@@ -1104,6 +1121,7 @@ public final class JadeMenuPresenter {
                 .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
                 .environment(\.jadeSurfacePalette, self.currentPalette)
                 .environment(\.colorScheme, self.currentPalette == .obsidianGold ? .dark : JadeAppearanceRuntime.shared.resolvedColorScheme)
+                .environment(\.jadeCursorActiveAlways, true)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }

@@ -154,8 +154,14 @@ struct JadeCalloutShadowPadding: Sendable, Equatable {
 /// so clicks in transparent shadow margins never swallow hits intended for underlying toolbar controls.
 final class JadeCalloutHostingView<Content: View>: NSHostingView<Content> {
     var interactiveRect: CGRect = .zero
+    var onIntrinsicContentSizeChanged: (@MainActor () -> Void)?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        onIntrinsicContentSizeChanged?()
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard interactiveRect.isEmpty || interactiveRect.contains(point) else { return nil }
@@ -596,13 +602,13 @@ private struct JadeCalloutChromeModifier: ViewModifier {
         let obsidianBase = Color(red: 0.068, green: 0.064, blue: 0.060)
         let gold = JadeMaterial.obsidianGold.resolvedIconBackSpec(for: .dark).crown
 
-        let (primaryShadowRadius, primaryShadowY, primaryShadowOpacity, secondaryShadowRadius, secondaryShadowY): (CGFloat, CGFloat, Double, CGFloat, CGFloat) = switch elevation {
+        let (primaryShadowRadius, primaryShadowY, primaryShadowOpacity): (CGFloat, CGFloat, Double) = switch elevation {
         case .popover:
-            (flat ? 7 : 18, flat ? 3 : 8, flat ? 0.14 : (isDark ? 0.44 : 0.21), 3.5, 1.5)
+            (flat ? 7 : 18, flat ? 3 : 8, flat ? 0.14 : (isDark ? 0.44 : 0.21))
         case .menu:
-            (flat ? 6 : 16, flat ? 3 : 7, flat ? 0.14 : (isDark ? 0.42 : 0.20), 3.0, 1.5)
+            (flat ? 6 : 16, flat ? 3 : 7, flat ? 0.14 : (isDark ? 0.42 : 0.20))
         case .tooltip:
-            (flat ? 4 : 10, flat ? 2 : 4, flat ? 0.12 : (isDark ? 0.36 : 0.18), 2.0, 1.0)
+            (flat ? 4 : 10, flat ? 2 : 4, flat ? 0.12 : (isDark ? 0.36 : 0.18))
         }
 
         let shadowColor = isDark || isObsidianGold ? Color.black : JadePalette.deep
@@ -626,15 +632,14 @@ private struct JadeCalloutChromeModifier: ViewModifier {
                 } else {
                     shape.fill(
                         LinearGradient(
-                            colors: [
-                                JadePalette.milky.opacity(elevation == .tooltip ? 0.985 : 0.99),
-                                JadePalette.pearl.opacity(elevation == .tooltip ? 0.96 : 0.97)
+                            stops: [
+                                .init(color: JadePalette.milky.opacity(elevation == .tooltip ? 0.99 : 0.995), location: 0.0),
+                                .init(color: JadePalette.pearl.opacity(elevation == .tooltip ? 0.96 : 0.97), location: 0.85),
+                                .init(color: softSpec.crown.opacity(isDark ? 0.24 : 0.36), location: 1.0)
                             ],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .shadow(.inner(color: .white.opacity(isDark ? 0.16 : 0.98), radius: elevation == .tooltip ? 1.4 : 1.7, x: 0, y: 1.2))
-                        .shadow(.inner(color: softSpec.deepEdge.opacity(isDark ? 0.38 : 0.15), radius: elevation == .tooltip ? 2.2 : 2.8, x: 0, y: -1.5))
                     )
                 }
             }
@@ -647,7 +652,7 @@ private struct JadeCalloutChromeModifier: ViewModifier {
                             ? [JadePalette.deep.opacity(0.58), JadePalette.deep.opacity(0.58)]
                             : (isDark
                                 ? [
-                                    .white.opacity(0.22),
+                                    .white.opacity(0.24),
                                     accentSpec.crown.opacity(0.24),
                                     .white.opacity(0.10)
                                 ]
@@ -665,7 +670,6 @@ private struct JadeCalloutChromeModifier: ViewModifier {
                 .accessibilityHidden(true)
             }
             .shadow(color: shadowColor.opacity(primaryShadowOpacity), radius: primaryShadowRadius, y: primaryShadowY)
-            .shadow(color: shadowColor.opacity(flat ? 0 : (isDark ? 0.22 : 0.08)), radius: secondaryShadowRadius, y: secondaryShadowY)
     }
 }
 

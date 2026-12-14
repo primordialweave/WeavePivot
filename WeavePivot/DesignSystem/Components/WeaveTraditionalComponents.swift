@@ -109,7 +109,7 @@ public struct BegoniaMedallion<Content: View>: View {
             .frame(width: size, height: size)
             .weaveGlassSurface(in: shape, tinted: tinted, interactive: false)
             .overlay(
-                shape.strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.75)
+                shape.strokeBorder(JadePalette.ink.opacity(0.12), lineWidth: 0.75)
             )
     }
 }
@@ -132,7 +132,7 @@ public struct JadeCornerFrame: View {
         Canvas { context, size in
             guard size.width > (inset + armLength) * 2,
                   size.height > (inset + armLength) * 2 else { return }
-            let strokeColor = Color.primary.opacity(reduceTransparency ? opacity * 0.7 : opacity)
+            let strokeColor = JadePalette.ink.opacity(reduceTransparency ? opacity * 0.7 : opacity)
             let style = StrokeStyle(lineWidth: 1.0, lineCap: .square, lineJoin: .miter)
             let step: CGFloat = 4.5
 
@@ -177,7 +177,7 @@ public struct RuyiKnotDivider: View {
             Rectangle()
                 .fill(
                     LinearGradient(
-                        colors: [Color.primary.opacity(0.02), Color.primary.opacity(0.11)],
+                        colors: [JadePalette.ink.opacity(0.02), JadePalette.ink.opacity(0.11)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -194,18 +194,18 @@ public struct RuyiKnotDivider: View {
                 diamond.addLine(to: CGPoint(x: midX, y: midY + r))
                 diamond.addLine(to: CGPoint(x: midX - r, y: midY))
                 diamond.closeSubpath()
-                context.stroke(diamond, with: .color(Color.primary.opacity(0.24)), lineWidth: 0.9)
+                context.stroke(diamond, with: .color(JadePalette.ink.opacity(0.24)), lineWidth: 0.9)
 
                 let inner = r * 0.45
                 let dotRect = CGRect(x: midX - inner / 2, y: midY - inner / 2, width: inner, height: inner)
-                context.fill(Path(ellipseIn: dotRect), with: .color(Color.primary.opacity(0.22)))
+                context.fill(Path(ellipseIn: dotRect), with: .color(JadePalette.ink.opacity(0.22)))
             }
             .frame(width: knotSize + 4, height: knotSize + 4)
 
             Rectangle()
                 .fill(
                     LinearGradient(
-                        colors: [Color.primary.opacity(0.11), Color.primary.opacity(0.02)],
+                        colors: [JadePalette.ink.opacity(0.11), JadePalette.ink.opacity(0.02)],
                         startPoint: .leading,
                         endPoint: .trailing
                     )
@@ -281,7 +281,7 @@ public struct CeladonAmbientBackdrop: View {
 
                 // Whisper-subtle traditional concentric water rings (`曲水环纹`)
                 Canvas { context, size in
-                    let stroke = Color.primary.opacity(colorScheme == .dark ? 0.035 : 0.03)
+                    let stroke = JadePalette.ink.opacity(colorScheme == .dark ? 0.035 : 0.03)
                     let center = CGPoint(x: size.width * 0.86, y: size.height * 0.14)
                     for idx in 1...4 {
                         let radius = CGFloat(idx) * 58

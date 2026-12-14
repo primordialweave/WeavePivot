@@ -9,7 +9,7 @@ import WeavePluginKit
 /// for any `JadeMaterial` and `InsettableShape`.
 ///
 /// Five optical layers give authentic stone roundness & depth:
-/// 1. Pillowed stone volume gradient with native `.shadow(.inner)` top-lip light & bottom belly roll-off
+/// 1. Pillowed stone volume gradient with pure-GPU multi-stop top-lip light & bottom belly roll-off
 /// 2. Lower subsurface caustic glow pool (light refracting through translucent jade)
 /// 3. Softly blurred inset cabochon specular crown (wet-polished rounded bevel sheen)
 /// 4. Delicate directional rim catch-light
@@ -69,49 +69,50 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
     public var body: some View {
         let spec = self.spec
         let flat = self.flat
+        let castOpacity = flat ? 0.10 : ((pressed ? 0.15 : (hovered ? 0.36 : 0.25)) * elevation)
         return ZStack {
-            // 1. Pillowed 3D jade body with true inner rounded curvature shadows
+            // 1. Pillowed 3D jade body rendered with a single-pass 4-stop vertical bevel gradient
+            // plus one analytic shape shadow (zero `.shadow(.inner)` / ZStack offscreen Gaussian blurs).
             if flat {
                 shape.fill(
                     spec.isLight
                         ? spec.crown.mix(with: spec.body, by: 0.65, in: .perceptual)
                         : spec.body
                 )
+                .shadow(
+                    color: spec.castShadow.opacity(castOpacity),
+                    radius: 4.5 * elevation,
+                    y: 2.2 * elevation
+                )
             } else {
+                let topLip = spec.crown.mix(
+                    with: spec.rimLight,
+                    by: pressed ? 0.14 : (spec.isLight ? 0.36 : 0.26),
+                    in: .perceptual
+                )
+                let lowerBody = spec.isLight
+                    ? spec.body.mix(with: spec.deepEdge, by: pressed ? 0.34 : 0.28, in: .perceptual)
+                    : spec.body.mix(with: spec.deepEdge, by: pressed ? 0.62 : 0.50, in: .perceptual)
+                let bottomBevel = spec.isLight
+                    ? spec.body.mix(with: spec.deepEdge, by: 0.44, in: .perceptual)
+                    : spec.deepEdge
                 shape.fill(
                     LinearGradient(
                         stops: [
-                            .init(color: spec.crown, location: 0.0),
-                            .init(color: spec.body, location: 0.56),
-                            .init(color: spec.isLight ? spec.body.mix(with: spec.deepEdge, by: 0.34, in: .perceptual) : spec.deepEdge, location: 1.0)
+                            .init(color: topLip, location: 0.0),
+                            .init(color: spec.crown, location: 0.18),
+                            .init(color: spec.body, location: 0.58),
+                            .init(color: lowerBody, location: 0.88),
+                            .init(color: bottomBevel, location: 1.0)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .shadow(
-                        .inner(
-                            color: spec.rimLight.opacity(spec.isLight ? 0.96 : 0.72),
-                            radius: pressed ? 1.5 : 2.6,
-                            x: 0,
-                            y: pressed ? 1.0 : 2.0
-                        )
-                    )
-                    .shadow(
-                        .inner(
-                            color: spec.deepEdge.opacity(spec.isLight ? 0.38 : 0.62),
-                            radius: pressed ? 4.4 : 3.6,
-                            x: 0,
-                            y: pressed ? -1.8 : -2.8
-                        )
-                    )
-                    .shadow(
-                        .inner(
-                            color: spec.deepEdge.opacity(spec.isLight ? 0.14 : 0.24),
-                            radius: 2.2,
-                            x: -1.4,
-                            y: 0
-                        )
-                    )
+                )
+                .shadow(
+                    color: spec.castShadow.opacity(castOpacity),
+                    radius: 4.5 * elevation,
+                    y: 2.2 * elevation
                 )
             }
 
@@ -174,18 +175,6 @@ public struct JadeStoneSurface<Surface: InsettableShape>: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        // 5. Dual-layer grounded shadow: constant radius/offset (zero per-frame shadow re-rasterization),
-        // modulating opacity only for crisp hover/press depth at 120 Hz.
-        .shadow(
-            color: spec.castShadow.opacity(flat ? 0.10 : ((pressed ? 0.15 : (hovered ? 0.36 : 0.25)) * elevation)),
-            radius: 6.5 * elevation,
-            y: 3.2 * elevation
-        )
-        .shadow(
-            color: spec.deepEdge.opacity(flat ? 0 : (0.16 * elevation)),
-            radius: 1.6 * elevation,
-            y: 1.0 * elevation
-        )
     }
 }
 
@@ -342,14 +331,19 @@ private struct JadeSurfaceModifier: ViewModifier {
                 )
                 .overlay {
                     if showFiligree {
-                        JadeFiligreeBorder(
+                        JadeFiligreeCanvas(
                             tier: .floatingGlass,
                             radius: resolvedRadius,
                             selected: selected,
                             hovered: hovered,
-                            skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                            skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
+                            isTitlePlaque: false,
+                            allowsCompactInset: false,
+                            usesPolishedGold: false,
+                            isDark: colorScheme == .dark,
+                            flat: flat,
+                            spec: accentMaterial.resolvedSpec(for: colorScheme)
                         )
-                        .clipShape(shape)
                     }
                 }
             if flat {
@@ -378,38 +372,34 @@ private struct JadeSurfaceModifier: ViewModifier {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            let shellTopInner = isObsidianGold
-                ? Color(red: 0.985, green: 0.895, blue: 0.685).opacity(0.16)
-                : Color.white.opacity(isDark ? 0.14 : 0.85)
             content
                 .clipShape(shape)
                 .background {
-                    ZStack {
-                        if flat {
-                            shape.fill(shellGradient)
-                        } else {
-                            shape.fill(
-                                shellGradient
-                                    .shadow(.inner(color: shellTopInner, radius: 2.5, x: 0, y: 2))
-                                    .shadow(.inner(color: (isDark ? Color.black : JadePalette.deep).opacity(isDark ? 0.48 : 0.08), radius: 4, x: 0, y: -2.5))
-                            )
-                        }
-                    }
-                    .shadow(color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? (isDark ? 0.30 : 0.08) : (isDark ? 0.44 : 0.13)), radius: 11, y: 4.5)
-                    .shadow(color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? 0 : (isDark ? 0.24 : 0.06)), radius: 2, y: 1)
+                    shape.fill(shellGradient)
+                        .shadow(
+                            color: (isDark ? Color.black : JadePalette.deep)
+                                .opacity(flat ? (isDark ? 0.30 : 0.08) : (isDark ? 0.44 : 0.14)),
+                            radius: 9.5,
+                            y: 4.0
+                        )
                 }
                 .overlay {
                     ZStack {
                         bevelStroke(shape: shape, highlighted: false, activeHover: hovered, isDark: isDark, isObsidianGold: isObsidianGold, accentSpec: accentSpec)
                         if showFiligree {
-                            JadeFiligreeBorder(
+                            JadeFiligreeCanvas(
                                 tier: .shell,
                                 radius: resolvedRadius,
                                 selected: selected,
                                 hovered: hovered,
-                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
+                                isTitlePlaque: false,
+                                allowsCompactInset: false,
+                                usesPolishedGold: false,
+                                isDark: colorScheme == .dark,
+                                flat: flat,
+                                spec: accentMaterial.resolvedSpec(for: colorScheme)
                             )
-                            .clipShape(shape)
                         }
                     }
                 }
@@ -437,75 +427,51 @@ private struct JadeSurfaceModifier: ViewModifier {
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            let topLipColor = isObsidianGold
-                ? Color(red: 0.985, green: 0.895, blue: 0.685).opacity(activeHover ? 0.22 : 0.15)
-                : Color.white.opacity(isDark ? 0.13 : 0.92)
             content
                 .background {
+                    // Single analytic shadow directly on the filled shape (zero `.shadow(.inner)`
+                    // and zero offscreen `ZStack` shadow rasterization while scrolling dense grids).
                     ZStack {
-                        if flat {
-                            shape.fill(cardGradient)
-                        } else {
-                            shape.fill(
-                                cardGradient
-                                    .shadow(
-                                        .inner(
-                                            color: topLipColor,
-                                            radius: 2.2,
-                                            x: 0,
-                                            y: 1.7
-                                        )
-                                    )
-                                    .shadow(
-                                        .inner(
-                                            color: (selected ? softSpec.deepEdge : stoneCardSpec.deepEdge)
-                                                .opacity(isObsidianGold ? 0.68 : (isDark ? 0.50 : (selected ? 0.24 : 0.26))),
-                                            radius: 3.5,
-                                            x: 0,
-                                            y: -2.2
-                                        )
-                                    )
+                        shape.fill(cardGradient)
+                            .shadow(
+                                color: (selected ? accentSpec.castShadow : (isDark ? Color.black : JadePalette.deep))
+                                    .opacity(flat ? (isDark ? 0.28 : 0.08) : (selected ? (isDark ? 0.42 : 0.26) : (activeHover ? (isDark ? 0.38 : 0.18) : (isDark ? 0.28 : 0.12)))),
+                                radius: 6.5,
+                                y: 3.0
                             )
-                        }
 
                         if !flat && (selected || (isObsidianGold && activeHover)) {
-                            RadialGradient(
-                                colors: [
-                                    softSpec.caustic.opacity(selected ? (isDark ? 0.28 : 0.45) : 0.11),
-                                    .clear
-                                ],
-                                center: UnitPoint(x: 0.5, y: 1.0),
-                                startRadius: 2,
-                                endRadius: 115
+                            shape.fill(
+                                RadialGradient(
+                                    colors: [
+                                        softSpec.caustic.opacity(selected ? (isDark ? 0.28 : 0.45) : 0.11),
+                                        .clear
+                                    ],
+                                    center: UnitPoint(x: 0.5, y: 1.0),
+                                    startRadius: 2,
+                                    endRadius: 115
+                                )
                             )
-                            .clipShape(shape)
                         }
                     }
-                    // Constant shadow radius/offset avoids per-frame Gaussian blur re-rasterization on hover/select.
-                    .shadow(
-                        color: (selected ? accentSpec.castShadow : (isDark ? Color.black : JadePalette.deep))
-                            .opacity(flat ? (isDark ? 0.28 : 0.08) : (selected ? (isDark ? 0.42 : 0.26) : (activeHover ? (isDark ? 0.38 : 0.18) : (isDark ? 0.28 : 0.11)))),
-                        radius: 7.0,
-                        y: 3.2
-                    )
-                    .shadow(
-                        color: (isDark ? Color.black : JadePalette.deep).opacity(flat ? 0 : (isDark ? 0.24 : 0.06)),
-                        radius: 1.6,
-                        y: 1
-                    )
                 }
                 .overlay {
                     ZStack {
                         bevelStroke(shape: shape, highlighted: selected, activeHover: activeHover, isDark: isDark, isObsidianGold: isObsidianGold, accentSpec: accentSpec)
                         if showFiligree {
-                            JadeFiligreeBorder(
+                            JadeFiligreeCanvas(
                                 tier: .card,
                                 radius: resolvedRadius,
                                 selected: selected,
                                 hovered: activeHover,
-                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree
+                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
+                                isTitlePlaque: false,
+                                allowsCompactInset: false,
+                                usesPolishedGold: false,
+                                isDark: colorScheme == .dark,
+                                flat: flat,
+                                spec: accentMaterial.resolvedSpec(for: colorScheme)
                             )
-                            .clipShape(shape)
                         }
                     }
                 }
@@ -517,34 +483,44 @@ private struct JadeSurfaceModifier: ViewModifier {
             let gold = JadeMaterial.obsidianGold.resolvedSoftSelectionSpec(for: .dark)
             let isEmphasized = selected || hovered || envHovered
             let insetGradient = LinearGradient(
-                colors: isObsidianGold
+                stops: isObsidianGold
                     ? (flat
-                        ? [Color(red: 0.060, green: 0.056, blue: 0.053), Color(red: 0.084, green: 0.078, blue: 0.072)]
-                        : [Color(red: 0.052, green: 0.049, blue: 0.046).opacity(0.92), Color(red: 0.080, green: 0.075, blue: 0.070).opacity(0.86)])
+                        ? [
+                            .init(color: Color(red: 0.060, green: 0.056, blue: 0.053), location: 0.0),
+                            .init(color: Color(red: 0.084, green: 0.078, blue: 0.072), location: 1.0)
+                        ]
+                        : [
+                            .init(color: Color(red: 0.042, green: 0.039, blue: 0.036).opacity(0.95), location: 0.0),
+                            .init(color: Color(red: 0.056, green: 0.052, blue: 0.049).opacity(0.92), location: 0.20),
+                            .init(color: Color(red: 0.082, green: 0.077, blue: 0.071).opacity(0.88), location: 1.0)
+                        ])
                     : (flat
                         ? (isDark
-                            ? [JadePalette.recessedWell, JadePalette.celadonMist]
-                            : [JadePalette.pearl, JadePalette.milky])
+                            ? [
+                                .init(color: JadePalette.recessedWell, location: 0.0),
+                                .init(color: JadePalette.celadonMist, location: 1.0)
+                            ]
+                            : [
+                                .init(color: JadePalette.pearl, location: 0.0),
+                                .init(color: JadePalette.milky, location: 1.0)
+                            ])
                         : (isDark
-                            ? [JadePalette.recessedWell.opacity(0.86), JadePalette.celadonMist.opacity(0.76)]
-                            : [JadePalette.recessedWell.opacity(0.56), JadePalette.milky.opacity(0.62)])),
+                            ? [
+                                .init(color: Color.black.opacity(0.36), location: 0.0),
+                                .init(color: JadePalette.recessedWell.opacity(0.88), location: 0.18),
+                                .init(color: JadePalette.celadonMist.opacity(0.78), location: 1.0)
+                            ]
+                            : [
+                                .init(color: JadePalette.recessedWell.opacity(0.68), location: 0.0),
+                                .init(color: JadePalette.recessedWell.opacity(0.56), location: 0.22),
+                                .init(color: JadePalette.milky.opacity(0.66), location: 1.0)
+                            ])),
                 startPoint: .top,
                 endPoint: .bottom
             )
-            let bottomCatchLip = isObsidianGold
-                ? Color(red: 0.965, green: 0.845, blue: 0.565).opacity(0.09)
-                : Color.white.opacity(isDark ? 0.08 : 0.85)
             content
                 .background {
-                    if flat {
-                        shape.fill(insetGradient)
-                    } else {
-                        shape.fill(
-                            insetGradient
-                                .shadow(.inner(color: (isDark ? Color.black : JadePalette.deep).opacity(isObsidianGold ? 0.66 : (isDark ? 0.45 : 0.13)), radius: 3.2, x: 0, y: 2.0))
-                                .shadow(.inner(color: bottomCatchLip, radius: 2.0, x: 0, y: -1.5))
-                        )
-                    }
+                    shape.fill(insetGradient)
                 }
                 .overlay {
                     ZStack {
@@ -585,16 +561,19 @@ private struct JadeSurfaceModifier: ViewModifier {
                             )
                         }
                         if showFiligree {
-                            JadeFiligreeBorder(
+                            JadeFiligreeCanvas(
                                 tier: .inset,
                                 radius: resolvedRadius,
                                 selected: selected,
                                 hovered: hovered,
                                 skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
+                                isTitlePlaque: false,
                                 allowsCompactInset: allowsCompactFiligree,
-                                usesPolishedGold: usesGoldWidgetRim
+                                usesPolishedGold: usesGoldWidgetRim,
+                                isDark: colorScheme == .dark,
+                                flat: flat,
+                                spec: usesGoldWidgetRim ? gold : accentMaterial.resolvedSpec(for: colorScheme)
                             )
-                            .clipShape(shape)
                         }
                     }
                     .allowsHitTesting(false)
@@ -747,6 +726,7 @@ public struct JadePressableStyle: ButtonStyle {
             .scaleEffect(shouldScale ? scale : 1.0)
             .brightness(configuration.isPressed && isEnabled ? -0.02 : 0)
             .opacity(isEnabled ? (shouldDim ? 0.86 : 1.0) : 0.48)
+            .jadeCursor(.pointer)
             .animation(
                 JadeMotion.resolve(
                     configuration.isPressed
@@ -778,6 +758,16 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
             lineWidth: highContrast ? 2.5 : 1.8,
             shadowRadius: highContrast ? 0 : 3.5
         )
+    }
+
+    /// Minimum symmetric bleed (`pt`) a clipping `ScrollView` needs around its inner content
+    /// (paired with equal negative outer padding on the `ScrollView`) so focused controls keep
+    /// their entire focus stroke and soft halo unclipped on all four edges.
+    public static func scrollViewportBleed(outset: CGFloat = 2) -> CGFloat {
+        let standard = resolvedParameters(highContrast: false)
+        let highContrast = resolvedParameters(highContrast: true)
+        let halo = max(standard.shadowRadius, highContrast.lineWidth)
+        return ceil(outset + halo + 1)
     }
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
@@ -819,6 +809,152 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
     }
 }
 
+/// Eager equal-width multi-column grid layout replacing `LazyVGrid` on bounded pages/lists
+/// (<= 200 items) so macOS 26 scrolling never instantiates cells synchronously mid-frame.
+public struct JadeUniformGridLayout: Layout {
+    public enum Columns: Sendable, Equatable {
+        case fixed(Int)
+        case adaptive(minWidth: CGFloat)
+    }
+
+    public var columns: Columns
+    public var columnSpacing: CGFloat
+    public var rowSpacing: CGFloat
+
+    public init(
+        _ columns: Columns,
+        columnSpacing: CGFloat = 10,
+        rowSpacing: CGFloat = 10
+    ) {
+        self.columns = columns
+        self.columnSpacing = columnSpacing
+        self.rowSpacing = rowSpacing
+    }
+
+    private func metrics(for availableWidth: CGFloat) -> (count: Int, itemWidth: CGFloat) {
+        switch columns {
+        case .fixed(let fixedCount):
+            let count = max(1, fixedCount)
+            let width = availableWidth.isFinite && availableWidth > 0 ? availableWidth : CGFloat(count) * 120
+            let itemWidth = max(1, (width - CGFloat(count - 1) * columnSpacing) / CGFloat(count))
+            return (count, itemWidth)
+        case .adaptive(let minWidth):
+            let clampedMin = max(1, minWidth)
+            let width = availableWidth.isFinite && availableWidth > 0 ? availableWidth : clampedMin
+            let count = max(1, Int(floor((width + columnSpacing) / (clampedMin + columnSpacing))))
+            let itemWidth = max(1, (width - CGFloat(count - 1) * columnSpacing) / CGFloat(count))
+            return (count, itemWidth)
+        }
+    }
+
+    public struct Cache {
+        var measuredWidth: CGFloat = -1
+        var subviewCount: Int = 0
+        var columnCount: Int = 1
+        var itemWidth: CGFloat = 1
+        var rowHeights: [CGFloat] = []
+        var totalHeight: CGFloat = 0
+    }
+
+    public func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    public func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.measuredWidth = -1
+        cache.subviewCount = 0
+        cache.rowHeights.removeAll(keepingCapacity: true)
+    }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard !subviews.isEmpty else { return CGSize(width: proposal.width ?? 0, height: 0) }
+        let fallbackWidth: CGFloat = {
+            switch columns {
+            case .fixed(let count): return CGFloat(max(1, count)) * 140 + CGFloat(max(0, count - 1)) * columnSpacing
+            case .adaptive(let minWidth): return minWidth * 4 + columnSpacing * 3
+            }
+        }()
+        let availableWidth = proposal.width ?? fallbackWidth
+        if cache.subviewCount == subviews.count,
+           abs(cache.measuredWidth - availableWidth) <= 0.5,
+           !cache.rowHeights.isEmpty {
+            return CGSize(width: availableWidth, height: cache.totalHeight)
+        }
+        let (columnCount, itemWidth) = metrics(for: availableWidth)
+        let itemProposal = ProposedViewSize(width: itemWidth, height: nil)
+        var totalHeight: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var rowHeights: [CGFloat] = []
+        rowHeights.reserveCapacity((subviews.count + columnCount - 1) / columnCount)
+
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(itemProposal)
+            rowHeight = max(rowHeight, size.height)
+            let isRowEnd = (index + 1).isMultiple(of: columnCount) || index == subviews.count - 1
+            if isRowEnd {
+                rowHeights.append(rowHeight)
+                totalHeight += rowHeight
+                if index != subviews.count - 1 {
+                    totalHeight += rowSpacing
+                }
+                rowHeight = 0
+            }
+        }
+        cache.measuredWidth = availableWidth
+        cache.subviewCount = subviews.count
+        cache.columnCount = columnCount
+        cache.itemWidth = itemWidth
+        cache.rowHeights = rowHeights
+        cache.totalHeight = totalHeight
+        return CGSize(width: availableWidth, height: totalHeight)
+    }
+
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard !subviews.isEmpty else { return }
+        let canReuseCache = cache.subviewCount == subviews.count
+            && abs(cache.measuredWidth - bounds.width) <= 0.5
+            && !cache.rowHeights.isEmpty
+        let columnCount: Int
+        let itemWidth: CGFloat
+        if canReuseCache {
+            columnCount = cache.columnCount
+            itemWidth = cache.itemWidth
+        } else {
+            (columnCount, itemWidth) = metrics(for: bounds.width)
+        }
+        let itemProposal = ProposedViewSize(width: itemWidth, height: nil)
+        var y = bounds.minY
+        var rowStart = 0
+        var rowIndex = 0
+
+        while rowStart < subviews.count {
+            let rowEnd = min(rowStart + columnCount, subviews.count)
+            let rowHeight: CGFloat
+            if canReuseCache, rowIndex < cache.rowHeights.count {
+                rowHeight = cache.rowHeights[rowIndex]
+            } else {
+                var measured: CGFloat = 0
+                for idx in rowStart..<rowEnd {
+                    measured = max(measured, subviews[idx].sizeThatFits(itemProposal).height)
+                }
+                rowHeight = measured
+            }
+            for idx in rowStart..<rowEnd {
+                let col = idx - rowStart
+                let x = bounds.minX + CGFloat(col) * (itemWidth + columnSpacing)
+                subviews[idx].place(
+                    at: CGPoint(x: x, y: y),
+                    anchor: .topLeading,
+                    proposal: itemProposal
+                )
+            }
+            y += rowHeight + rowSpacing
+            rowStart = rowEnd
+            rowIndex += 1
+        }
+    }
+}
+
 // MARK: - Song-Dynasty Celadon Filigree Surface Border (`宋式青玉嵌丝边饰`)
 
 /// Tier- and geometry-aware vector filigree motif etched directly onto `.floatingGlass`, `.shell`,
@@ -845,11 +981,42 @@ struct JadeFiligreeBorder: View {
     }
 
     var body: some View {
-        let polishedGold = usesPolishedGold
-        let isDark = colorScheme == .dark
-        let spec = polishedGold
+        let spec = usesPolishedGold
             ? JadeMaterial.obsidianGold.resolvedSoftSelectionSpec(for: .dark)
             : accentMaterial.resolvedSpec(for: colorScheme)
+        JadeFiligreeCanvas(
+            tier: tier,
+            radius: radius,
+            selected: selected,
+            hovered: hovered,
+            skipTopLeftCornerFlourish: skipTopLeftCornerFlourish,
+            isTitlePlaque: isTitlePlaque,
+            allowsCompactInset: allowsCompactInset,
+            usesPolishedGold: usesPolishedGold,
+            isDark: colorScheme == .dark,
+            flat: flat,
+            spec: spec
+        )
+    }
+}
+
+/// Environment-free vector filigree canvas so `.jadeSurface` avoids 5 redundant `@Environment`
+/// attribute-graph edges per card/inset and batches corner arcs & diamond beads into unified paths.
+private struct JadeFiligreeCanvas: View {
+    let tier: JadeSurfaceTier
+    let radius: CGFloat
+    let selected: Bool
+    let hovered: Bool
+    let skipTopLeftCornerFlourish: Bool
+    let isTitlePlaque: Bool
+    let allowsCompactInset: Bool
+    let usesPolishedGold: Bool
+    let isDark: Bool
+    let flat: Bool
+    let spec: JadeMaterial.OpticalSpec
+
+    var body: some View {
+        let polishedGold = usesPolishedGold
         let deepInk = polishedGold ? spec.body : (isDark ? spec.caustic : spec.deepEdge)
         let midJade = polishedGold ? spec.caustic : (isDark ? spec.crown : spec.body)
         let crownJade = polishedGold || isDark ? spec.rimLight : spec.crown
@@ -969,36 +1136,40 @@ struct JadeFiligreeBorder: View {
                 }
                 let arcStyle = StrokeStyle(lineWidth: activeTier == .floatingGlass ? 0.95 : 0.82, lineCap: .round)
 
-                func drawCornerFlourish(cx: CGFloat, cy: CGFloat, startDeg: Double, endDeg: Double, diagX: CGFloat, diagY: CGFloat) {
-                    var arc = Path()
-                    arc.addArc(
+                var arcsPath = Path()
+                var beadsPath = Path()
+                let drawBeads = activeTier != .inset || polishedGold
+                let midDist = cornerR + cornerGap * 0.5
+
+                func addCornerFlourish(cx: CGFloat, cy: CGFloat, startDeg: Double, endDeg: Double, diagX: CGFloat, diagY: CGFloat) {
+                    arcsPath.addArc(
                         center: CGPoint(x: cx, y: cy),
                         radius: cornerR,
                         startAngle: .degrees(startDeg),
                         endAngle: .degrees(endDeg),
                         clockwise: false
                     )
-                    ctx.stroke(arc, with: .color(midJade.opacity(arcOpacity)), style: arcStyle)
-
-                    guard activeTier != .inset || polishedGold else { return }
-                    let midDist = cornerR + cornerGap * 0.5
+                    guard drawBeads else { return }
                     let bx = cx + diagX * midDist * 0.7071
                     let by = cy + diagY * midDist * 0.7071
-                    var bead = Path()
-                    bead.move(to: CGPoint(x: bx, y: by - beadRadius))
-                    bead.addLine(to: CGPoint(x: bx + beadRadius, y: by))
-                    bead.addLine(to: CGPoint(x: bx, y: by + beadRadius))
-                    bead.addLine(to: CGPoint(x: bx - beadRadius, y: by))
-                    bead.closeSubpath()
-                    ctx.fill(bead, with: .color(midJade.opacity(arcOpacity * 1.28)))
+                    beadsPath.move(to: CGPoint(x: bx, y: by - beadRadius))
+                    beadsPath.addLine(to: CGPoint(x: bx + beadRadius, y: by))
+                    beadsPath.addLine(to: CGPoint(x: bx, y: by + beadRadius))
+                    beadsPath.addLine(to: CGPoint(x: bx - beadRadius, y: by))
+                    beadsPath.closeSubpath()
                 }
 
                 if !skipTopLeft {
-                    drawCornerFlourish(cx: cornerOffset + cornerR, cy: cornerOffset + cornerR, startDeg: 186, endDeg: 264, diagX: -1, diagY: -1)
+                    addCornerFlourish(cx: cornerOffset + cornerR, cy: cornerOffset + cornerR, startDeg: 186, endDeg: 264, diagX: -1, diagY: -1)
                 }
-                drawCornerFlourish(cx: w - cornerOffset - cornerR, cy: cornerOffset + cornerR, startDeg: 276, endDeg: 354, diagX: 1, diagY: -1)
-                drawCornerFlourish(cx: w - cornerOffset - cornerR, cy: h - cornerOffset - cornerR, startDeg: 6, endDeg: 84, diagX: 1, diagY: 1)
-                drawCornerFlourish(cx: cornerOffset + cornerR, cy: h - cornerOffset - cornerR, startDeg: 96, endDeg: 174, diagX: -1, diagY: 1)
+                addCornerFlourish(cx: w - cornerOffset - cornerR, cy: cornerOffset + cornerR, startDeg: 276, endDeg: 354, diagX: 1, diagY: -1)
+                addCornerFlourish(cx: w - cornerOffset - cornerR, cy: h - cornerOffset - cornerR, startDeg: 6, endDeg: 84, diagX: 1, diagY: 1)
+                addCornerFlourish(cx: cornerOffset + cornerR, cy: h - cornerOffset - cornerR, startDeg: 96, endDeg: 174, diagX: -1, diagY: 1)
+
+                ctx.stroke(arcsPath, with: .color(midJade.opacity(arcOpacity)), style: arcStyle)
+                if drawBeads {
+                    ctx.fill(beadsPath, with: .color(midJade.opacity(arcOpacity * 1.28)))
+                }
             }
 
             // 3. Top-center & Bottom-center Endless-Weave Finials (`盘长织结印`)
@@ -1121,6 +1292,7 @@ public struct JadeAssetTitlePlaque: View {
     }
 
     @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeTypography) private var typography
 
@@ -1137,22 +1309,45 @@ public struct JadeAssetTitlePlaque: View {
     public var body: some View {
         let radius: CGFloat = size == .compact ? 7 : 9
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let isObsidianGold = surfacePalette == .obsidianGold
+        let warmGold = Color(red: 214.0 / 255.0, green: 174.0 / 255.0, blue: 102.0 / 255.0)
+
         Text(title)
             .font((size == .compact ? typography.micro : typography.control).weight(.semibold))
-            .foregroundStyle(JadePalette.ink)
+            .foregroundStyle(isObsidianGold ? Color(red: 0.96, green: 0.91, blue: 0.80) : JadePalette.ink)
             .lineLimit(1)
             .truncationMode(.middle)
             .padding(.horizontal, size == .compact ? 9 : 14)
             .padding(.vertical, size == .compact ? 3 : 6)
             .frame(maxWidth: maxWidth)
             .background {
-                shape.fill(JadePalette.pearl)
+                if isObsidianGold {
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.115, green: 0.108, blue: 0.098),
+                                Color(red: 0.072, green: 0.068, blue: 0.064)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                } else {
+                    shape.fill(JadePalette.pearl)
+                }
             }
             .overlay {
                 ZStack {
-                    shape.strokeBorder(JadePalette.secondaryInk.opacity(colorScheme == .dark ? 0.48 : 0.32), lineWidth: 0.8)
-                    if appearance.showsFiligree {
-                        JadeFiligreeBorder(tier: .inset, radius: radius, isTitlePlaque: true)
+                    if isObsidianGold {
+                        shape.strokeBorder(warmGold.opacity(0.62), lineWidth: 0.85)
+                        RoundedRectangle(cornerRadius: max(4, radius - 1.8), style: .continuous)
+                            .strokeBorder(warmGold.opacity(0.24), lineWidth: 0.45)
+                            .padding(1.8)
+                    } else {
+                        shape.strokeBorder(JadePalette.secondaryInk.opacity(colorScheme == .dark ? 0.48 : 0.32), lineWidth: 0.8)
+                        if appearance.showsFiligree {
+                            JadeFiligreeBorder(tier: .inset, radius: radius, isTitlePlaque: true)
+                        }
                     }
                 }
                 .allowsHitTesting(false)

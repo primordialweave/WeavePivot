@@ -39,7 +39,7 @@ open class JadeUtilityPanel: NSPanel {
         }
     }
 
-    public override func performClose(_ sender: Any?) {
+    open override func performClose(_ sender: Any?) {
         if delegate?.windowShouldClose?(self) ?? true {
             close()
         }

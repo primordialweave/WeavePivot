@@ -116,20 +116,13 @@ public struct JadeActionBanner: View {
         .background {
             let bannerGradient = LinearGradient(
                 colors: [
-                    softSpec.crown.opacity(flat ? 1.0 : 0.72),
+                    softSpec.crown.opacity(flat ? 1.0 : 0.74),
                     softSpec.body.opacity(flat ? (colorScheme == .dark ? 0.92 : 0.34) : 0.24)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            if flat {
-                shape.fill(bannerGradient)
-            } else {
-                shape.fill(
-                    bannerGradient
-                        .shadow(.inner(color: .white.opacity(colorScheme == .dark ? 0.12 : 0.72), radius: 1.5, x: 0, y: 1))
-                )
-            }
+            shape.fill(bannerGradient)
         }
         .overlay {
             shape.strokeBorder(

@@ -200,6 +200,9 @@ public final class JadePopoverPresenter {
     private var activeCalloutLocalRect: CGRect = .zero
     private var lastPanelSize: CGSize = .zero
     private var lastAnchorScreenRect: CGRect = .zero
+    private weak var activeTargetScreen: NSScreen?
+    private var activeMakeWrapped: (@MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView)?
+    private var isDynamicResizeScheduled = false
     private var onDismiss: (@MainActor () -> Void)?
 
     private var localMouseMonitor: Any?
@@ -210,6 +213,9 @@ public final class JadePopoverPresenter {
     private weak var monitoredHostWindow: NSWindow?
 
     public private(set) var isVisible = false
+    /// Optional host hook invoked synchronously right before any Jade popover presents (e.g. to cancel
+    /// pending notch hover-wake timers or dismiss unrelated top-edge overlays).
+    public var onWillPresent: (@MainActor (_ hostWindow: NSWindow?) -> Void)?
 
     /// Current panel screen frame for geometry verification tests (`panel.frame.maxY <= anchor.minY`).
     public var currentPanelFrame: CGRect? { panel?.frame }
@@ -227,6 +233,12 @@ public final class JadePopoverPresenter {
 
     public func isShowing(token: UUID) -> Bool {
         isVisible && activeToken == token
+    }
+
+    /// Returns whether the currently visible popover is anchored to `window`.
+    public func isAnchored(to window: NSWindow?) -> Bool {
+        guard isVisible, let window else { return false }
+        return hostWindow === window
     }
 
     /// Evicts any warm cached hosting view for a popover trigger whose SwiftUI host disappeared.
@@ -248,6 +260,9 @@ public final class JadePopoverPresenter {
         preferredEdge: JadePopoverEdge,
         accentMaterial: JadeMaterial,
         language: ShellLanguage = JadeAppearanceRuntime.shared.language,
+        colorSchemeOverride: ColorScheme? = nil,
+        surfacePalette: JadeSurfacePalette? = nil,
+        fromMenuBar: Bool = false,
         content: Content,
         onDismiss: @escaping @MainActor () -> Void
     ) {
@@ -259,22 +274,68 @@ public final class JadePopoverPresenter {
         // Validate non-zero anchor geometry BEFORE mutating `isVisible` or ordering the panel front
         // so an unlaid-out `0×0` anchor probe can NEVER wedge the presenter into an invisible state.
         let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
-        let anchorInScreen = window.convertToScreen(anchorInWindow)
+        let rawAnchorInScreen = window.convertToScreen(anchorInWindow)
+        let targetScreen: NSScreen?
+        let anchorInScreen: CGRect
+        if fromMenuBar {
+            let pointer = NSEvent.mouseLocation
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? window.screen ?? NSScreen.main
+            targetScreen = screen
+            if let screen {
+                let thickness = max(NSStatusBar.system.thickness, 22)
+                anchorInScreen = JadeMenuPlacement.menuBarAnchor(
+                    buttonFrame: rawAnchorInScreen,
+                    pointer: pointer,
+                    screenFrame: screen.frame,
+                    thickness: thickness
+                ) ?? rawAnchorInScreen
+            } else {
+                anchorInScreen = rawAnchorInScreen
+            }
+        } else {
+            targetScreen = window.screen ?? NSScreen.main
+            anchorInScreen = rawAnchorInScreen
+        }
         guard anchorInScreen.width > 0, anchorInScreen.height > 0 else {
             return
         }
 
+        let resolvedPalette = surfacePalette ?? .celadon
+        let resolvedAccent: JadeMaterial = resolvedPalette == .obsidianGold ? .obsidianGold : accentMaterial
+        let resolvedScheme = colorSchemeOverride
+            ?? (resolvedPalette == .obsidianGold ? .dark : JadeAppearanceRuntime.shared.resolvedColorScheme)
+        let resolvedTooltipStyle: JadeTooltipVisualStyle = resolvedPalette == .obsidianGold ? .obsidianGold : .celadonJade
         let surfaceMotion = self.surfaceMotion
-        let makeWrapped: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { arrow, padding in
+        let makeWrapped: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { [weak self] arrow, padding in
             AnyView(
                 JadeFloatingSurfaceContainer(motion: surfaceMotion) {
                     JadePopoverSurface(arrow: arrow) { content }
+                        .onGeometryChange(for: CGSize.self) { proxy in
+                            proxy.size
+                        } action: { _, newSize in
+                            guard let self,
+                                  self.isVisible,
+                                  self.activeToken == token,
+                                  newSize.width > 0,
+                                  newSize.height > 0 else {
+                                return
+                            }
+                            let expectedWidth = newSize.width + self.activeShadowPadding.horizontalTotal
+                            let expectedHeight = newSize.height + self.activeShadowPadding.verticalTotal
+                            if abs(expectedWidth - self.lastPanelSize.width) >= 1
+                                || abs(expectedHeight - self.lastPanelSize.height) >= 1 {
+                                self.scheduleDynamicResizeIfNeeded(for: token)
+                            }
+                        }
                 }
                 .padding(padding.edgeInsets)
-                .environment(\.jadeAccentMaterial, accentMaterial)
+                .environment(\.jadeAccentMaterial, resolvedAccent)
+                .environment(\.jadeSurfacePalette, resolvedPalette)
+                .environment(\.jadeTooltipVisualStyle, resolvedTooltipStyle)
                 .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-                .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                .environment(\.colorScheme, resolvedScheme)
                 .environment(\.jadeLanguage, language)
+                .environment(\.jadeCursorActiveAlways, true)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -291,6 +352,8 @@ public final class JadePopoverPresenter {
             self.activeEdge = preferredEdge
             self.activeArrow = seedArrow
             self.activeShadowPadding = seedPadding
+            self.activeTargetScreen = targetScreen
+            self.activeMakeWrapped = makeWrapped
             self.onDismiss = onDismiss
             hosting.rootView = makeWrapped(seedArrow, seedPadding)
             repositionIfNeeded(
@@ -299,6 +362,7 @@ public final class JadePopoverPresenter {
                 hosting: hosting,
                 anchorInScreen: anchorInScreen,
                 in: window,
+                screen: targetScreen,
                 edge: preferredEdge,
                 currentArrow: seedArrow,
                 currentPadding: seedPadding,
@@ -311,11 +375,14 @@ public final class JadePopoverPresenter {
         // Switching directly from another open popover: notify previous owner WITHOUT calling
         // `panel.orderOut(nil)` or tearing down same-window monitors so the live WindowServer
         // IOSurface and cached hosting subviews stay warm with 0ms monitor churn.
-        let reusingSameWindowMonitors = isVisible && monitoredHostWindow === window
+        let reusingSameWindowMonitors = !fromMenuBar && isVisible && monitoredHostWindow === window
         if isVisible {
             let previousDismiss = self.onDismiss
             self.onDismiss = nil
             self.activeToken = nil
+            self.activeMakeWrapped = nil
+            self.activeTargetScreen = nil
+            self.isDynamicResizeScheduled = false
             self.isVisible = false
             if !reusingSameWindowMonitors {
                 removeMonitors()
@@ -323,6 +390,7 @@ public final class JadePopoverPresenter {
             previousDismiss?()
         }
         JadeTooltipPresenter.shared.hideImmediate()
+        onWillPresent?(window)
 
         let initialArrow = JadeCalloutArrow(edge: preferredEdge.initialArrowEdge)
         let initialPadding = JadeCalloutShadowPadding.forElevation(.popover, arrowEdge: initialArrow.edge)
@@ -332,6 +400,9 @@ public final class JadePopoverPresenter {
         self.activeEdge = preferredEdge
         self.activeArrow = initialArrow
         self.activeShadowPadding = initialPadding
+        self.activeTargetScreen = targetScreen
+        self.activeMakeWrapped = makeWrapped
+        self.isDynamicResizeScheduled = false
         self.onDismiss = onDismiss
 
         #if DEBUG
@@ -345,7 +416,7 @@ public final class JadePopoverPresenter {
         #endif
         self.hostingView = hosting
         panel.ignoresMouseEvents = false
-        panel.hidesOnDeactivate = !window.styleMask.contains(.nonactivatingPanel)
+        panel.hidesOnDeactivate = !fromMenuBar && !window.styleMask.contains(.nonactivatingPanel)
         panel.level = NSWindow.Level(rawValue: max(window.level.rawValue + 1, NSWindow.Level.popUpMenu.rawValue))
         panel.minSize = .zero
 
@@ -355,6 +426,7 @@ public final class JadePopoverPresenter {
             hosting: hosting,
             anchorInScreen: anchorInScreen,
             in: window,
+            screen: targetScreen,
             edge: preferredEdge,
             currentArrow: initialArrow,
             currentPadding: initialPadding,
@@ -366,6 +438,9 @@ public final class JadePopoverPresenter {
             self.activeToken = nil
             self.activeAnchorView = nil
             self.hostWindow = nil
+            self.activeTargetScreen = nil
+            self.activeMakeWrapped = nil
+            self.isDynamicResizeScheduled = false
             self.onDismiss = nil
             return
         }
@@ -383,13 +458,16 @@ public final class JadePopoverPresenter {
             enterSpring: JadeMotion.Preset.sheet.springSpec,
             isRetargetingVisiblePanel: false
         )
+        if fromMenuBar {
+            panel.makeKey()
+        }
         #if DEBUG
         let tAfterPresent = ProcessInfo.processInfo.systemUptime
         #endif
 
         isVisible = true
         if !reusingSameWindowMonitors {
-            installMonitors(for: window)
+            installMonitors(for: window, fromMenuBar: fromMenuBar)
         }
         #if DEBUG
         let tEnd = ProcessInfo.processInfo.systemUptime
@@ -413,6 +491,9 @@ public final class JadePopoverPresenter {
         activeToken = nil
         activeAnchorView = nil
         hostWindow = nil
+        activeTargetScreen = nil
+        activeMakeWrapped = nil
+        isDynamicResizeScheduled = false
         activeArrow = JadeCalloutArrow(edge: .top)
         activeCalloutLocalRect = .zero
         lastPanelSize = .zero
@@ -429,6 +510,7 @@ public final class JadePopoverPresenter {
         } else {
             surfaceMotion.snapHidden(panel: panel)
         }
+        JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
         callback?()
     }
 
@@ -439,6 +521,7 @@ public final class JadePopoverPresenter {
         hosting: JadeCalloutHostingView<AnyView>,
         anchorInScreen: CGRect,
         in window: NSWindow,
+        screen: NSScreen?,
         edge: JadePopoverEdge,
         currentArrow: JadeCalloutArrow,
         currentPadding: JadeCalloutShadowPadding,
@@ -468,7 +551,7 @@ public final class JadePopoverPresenter {
         let boundingFrame = JadeCalloutScreenBounds.boundingFrame(
             for: window,
             anchorRect: anchorInScreen,
-            on: window.screen ?? NSScreen.main
+            on: screen ?? window.screen ?? NSScreen.main
         )
         let layout = JadePopoverPlacement.resolve(
             bodySize: bodySize,
@@ -501,8 +584,43 @@ public final class JadePopoverPresenter {
         hosting.interactiveRect = calloutLocal
         stage.mountHostedView(hosting, size: frame.size)
         panel.minSize = .zero
-        panel.setFrame(frame, display: false)
+        panel.setFrame(frame, display: isVisible)
         return true
+    }
+
+    /// Re-measures and resizes the active popover when async SwiftUI state (e.g. cold snapshot load
+    /// or permission/active deck transition) changes the hosted view's intrinsic content size.
+    /// Deferred onto the next main runloop turn so AppKit never triggers re-entrant `NSHostingView` layout.
+    private func scheduleDynamicResizeIfNeeded(for token: UUID) {
+        guard isVisible, activeToken == token, !isDynamicResizeScheduled else { return }
+        isDynamicResizeScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isDynamicResizeScheduled = false
+            guard self.isVisible,
+                  self.activeToken == token,
+                  let panel = self.panel,
+                  let stage = self.stageView,
+                  let hosting = self.hostingView,
+                  let window = self.hostWindow,
+                  window.isVisible,
+                  let makeWrapped = self.activeMakeWrapped else {
+                return
+            }
+            _ = self.repositionIfNeeded(
+                panel: panel,
+                stage: stage,
+                hosting: hosting,
+                anchorInScreen: self.lastAnchorScreenRect,
+                in: window,
+                screen: self.activeTargetScreen,
+                edge: self.activeEdge,
+                currentArrow: self.activeArrow,
+                currentPadding: self.activeShadowPadding,
+                makeWrapped: makeWrapped,
+                force: false
+            )
+        }
     }
 
     private func ensureStageView(on panel: JadeKeyablePanel) -> JadeFloatingStageView {
@@ -533,12 +651,18 @@ public final class JadePopoverPresenter {
             if cached.hosting.superview !== stage.animContainer {
                 stage.animContainer.addSubview(cached.hosting)
             }
+            cached.hosting.onIntrinsicContentSizeChanged = { [weak self] in
+                self?.scheduleDynamicResizeIfNeeded(for: token)
+            }
             cached.hosting.rootView = rootView
             return cached.hosting
         }
         let created = JadeCalloutHostingView(rootView: rootView)
         created.sizingOptions = [.intrinsicContentSize]
         created.wantsLayer = true
+        created.onIntrinsicContentSizeChanged = { [weak self] in
+            self?.scheduleDynamicResizeIfNeeded(for: token)
+        }
         stage.animContainer.addSubview(created)
         cachedHosts[token] = CachedHost(hosting: created, lastUsedOrder: cacheClock)
         if cachedHosts.count > Self.maxCachedHosts {
@@ -572,7 +696,7 @@ public final class JadePopoverPresenter {
         return created
     }
 
-    private func installMonitors(for window: NSWindow) {
+    private func installMonitors(for window: NSWindow, fromMenuBar: Bool = false) {
         removeMonitors()
         monitoredHostWindow = window
 
@@ -594,10 +718,9 @@ public final class JadePopoverPresenter {
             return clickInAnchor && event.type == .leftMouseDown ? nil : event
         }
 
-        // Only non-activating floating panels (Island / Weft) need a WindowServer global mouse tap;
-        // regular windows (Hub / Settings) already dismiss via `didResignActiveNotification` + `hidesOnDeactivate`
-        // without paying the ~9ms synchronous Mach IPC stall of `addGlobalMonitorForEvents`.
-        if window.styleMask.contains(.nonactivatingPanel) {
+        // Non-activating floating panels (Island / Weft) and menu-bar popovers need a WindowServer
+        // global mouse tap so clicks in other applications dismiss cleanly.
+        if fromMenuBar || window.styleMask.contains(.nonactivatingPanel) {
             globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
                 matching: [.leftMouseDown, .rightMouseDown]
             ) { [weak self] _ in
@@ -680,9 +803,11 @@ public final class JadePopoverPresenter {
 private struct JadePopoverModifier<PopoverContent: View>: ViewModifier {
     @Binding var isPresented: Bool
     let edge: JadePopoverEdge
+    let colorSchemeOverride: ColorScheme?
     @ViewBuilder let popoverContent: () -> PopoverContent
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.jadeLanguage) private var jadeLanguage
     @State private var token = UUID()
 
@@ -699,6 +824,8 @@ private struct JadePopoverModifier<PopoverContent: View>: ViewModifier {
                             preferredEdge: edge,
                             accentMaterial: accentMaterial,
                             language: resolvedLanguage,
+                            colorSchemeOverride: colorSchemeOverride,
+                            surfacePalette: surfacePalette,
                             content: popoverContent()
                         ) {
                             if isPresented {
@@ -725,9 +852,17 @@ extension View {
     public func jadePopover<Content: View>(
         isPresented: Binding<Bool>,
         edge: JadePopoverEdge = .bottom,
+        colorScheme: ColorScheme? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) -> some View {
-        modifier(JadePopoverModifier(isPresented: isPresented, edge: edge, popoverContent: content))
+        modifier(
+            JadePopoverModifier(
+                isPresented: isPresented,
+                edge: edge,
+                colorSchemeOverride: colorScheme,
+                popoverContent: content
+            )
+        )
     }
 
     /// Intercepts unmodified Spacebar presses targeting the host window when no text field, sheet,

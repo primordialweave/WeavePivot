@@ -29,7 +29,6 @@ public final class JadeWindowPortalCoordinator {
 
     private static let transformAnimKey = "weave.portal.transform"
     private static let opacityAnimKey = "weave.portal.opacity"
-    private static let cornerRadiusAnimKey = "weave.portal.cornerRadius"
 
     private final class ActiveFlight {
         let windowID: ObjectIdentifier
@@ -43,6 +42,7 @@ public final class JadeWindowPortalCoordinator {
         let savedIgnoresMouseEvents: Bool
         let savedMasksToBounds: Bool
         let savedCornerRadius: CGFloat
+        let savedAllowsGroupOpacity: Bool
         var bridgePanel: PortalFlightBridgePanel?
         var onOpenComplete: (@MainActor () -> Void)?
         var onFinalClose: (@MainActor () -> Void)?
@@ -60,6 +60,7 @@ public final class JadeWindowPortalCoordinator {
             savedIgnoresMouseEvents: Bool,
             savedMasksToBounds: Bool,
             savedCornerRadius: CGFloat,
+            savedAllowsGroupOpacity: Bool,
             bridgePanel: PortalFlightBridgePanel?,
             onOpenComplete: (@MainActor () -> Void)?,
             onFinalClose: (@MainActor () -> Void)?
@@ -75,6 +76,7 @@ public final class JadeWindowPortalCoordinator {
             self.savedIgnoresMouseEvents = savedIgnoresMouseEvents
             self.savedMasksToBounds = savedMasksToBounds
             self.savedCornerRadius = savedCornerRadius
+            self.savedAllowsGroupOpacity = savedAllowsGroupOpacity
             self.bridgePanel = bridgePanel
             self.onOpenComplete = onOpenComplete
             self.onFinalClose = onFinalClose
@@ -110,9 +112,13 @@ public final class JadeWindowPortalCoordinator {
         return PortalFlightBridgePanel()
     }
 
-    private func releaseBridgePanel(_ panel: PortalFlightBridgePanel?) {
+    private func releaseBridgePanel(_ panel: PortalFlightBridgePanel?, immediate: Bool = false) {
         guard let panel else { return }
-        panel.tearDownImmediately()
+        if immediate {
+            panel.tearDownImmediately()
+        } else {
+            panel.hideAndScheduleIdleRelease()
+        }
         if reusableBridgePanel == nil {
             reusableBridgePanel = panel
         }
@@ -200,7 +206,6 @@ public final class JadeWindowPortalCoordinator {
 
             let liveTransform = layer.presentation()?.transform ?? layer.transform
             let liveOpacity = layer.presentation()?.opacity ?? layer.opacity
-            let liveRadius = layer.presentation()?.cornerRadius ?? layer.cornerRadius
 
             nextGeneration &+= 1
             let gen = nextGeneration
@@ -251,12 +256,12 @@ public final class JadeWindowPortalCoordinator {
                 on: layer,
                 fromTransform: liveTransform,
                 fromOpacity: liveOpacity,
-                fromCornerRadius: liveRadius,
                 toCornerRadius: windowCornerRadius,
                 transformSpring: transformSpring,
                 rhythm: rhythm,
                 hasBridge: existing.bridgePanel != nil
             )
+            JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
             existing.completionTask = scheduleCompletion(
                 windowID: windowID,
                 generation: gen,
@@ -286,6 +291,12 @@ public final class JadeWindowPortalCoordinator {
            stageView !== contentView,
            stageView.bounds.size != contentView.bounds.size {
             stageView.frame = contentView.bounds
+        }
+        // Commit any pending initial SwiftUI/AppKit layout BEFORE starting the CoreAnimation spring
+        // clock so cold windows (first Settings/Asset open) animate cleanly from Frame 0 instead of
+        // burning the first 40–80 ms of the spring inside initial layout.
+        if stageView.needsLayout || window.contentView?.needsLayout == true {
+            window.layoutIfNeeded()
         }
 
         let validatedSource = JadeWindowPortalGeometry.validateSourceRect(
@@ -318,6 +329,7 @@ public final class JadeWindowPortalCoordinator {
         let savedIgnoresMouse = window.ignoresMouseEvents
         let savedMasksToBounds = layer.masksToBounds
         let savedCornerRadius = layer.cornerRadius
+        let savedAllowsGroupOpacity = layer.allowsGroupOpacity
 
         // Keep window background transparent & suppress detached rectangular window shadow during flight.
         if window.isOpaque { window.isOpaque = false }
@@ -335,7 +347,10 @@ public final class JadeWindowPortalCoordinator {
         CATransaction.setDisableActions(true)
         layer.masksToBounds = true
         layer.cornerCurve = .continuous
-        layer.cornerRadius = spec.cornerRadius
+        layer.cornerRadius = windowCornerRadius
+        // Avoid allocating a 15 MB per-frame full-window offscreen group-opacity FBO over 300+
+        // sublayers and live Liquid Glass backdrop views during the ~100 ms cross-dissolve.
+        layer.allowsGroupOpacity = false
         layer.transform = fromTransform
         layer.opacity = 0.0
         CATransaction.commit()
@@ -367,12 +382,12 @@ public final class JadeWindowPortalCoordinator {
             on: layer,
             fromTransform: fromTransform,
             fromOpacity: 0.0,
-            fromCornerRadius: spec.cornerRadius,
             toCornerRadius: windowCornerRadius,
             transformSpring: transformSpring,
             rhythm: rhythm,
             hasBridge: bridgePanel != nil
         )
+        JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
 
         nextGeneration &+= 1
         let gen = nextGeneration
@@ -388,6 +403,7 @@ public final class JadeWindowPortalCoordinator {
             savedIgnoresMouseEvents: savedIgnoresMouse,
             savedMasksToBounds: savedMasksToBounds,
             savedCornerRadius: savedCornerRadius,
+            savedAllowsGroupOpacity: savedAllowsGroupOpacity,
             bridgePanel: bridgePanel,
             onOpenComplete: onComplete,
             onFinalClose: nil
@@ -482,7 +498,6 @@ public final class JadeWindowPortalCoordinator {
 
             let liveTransform = layer.presentation()?.transform ?? layer.transform
             let liveOpacity = layer.presentation()?.opacity ?? layer.opacity
-            let liveRadius = layer.presentation()?.cornerRadius ?? layer.cornerRadius
 
             nextGeneration &+= 1
             let gen = nextGeneration
@@ -519,12 +534,12 @@ public final class JadeWindowPortalCoordinator {
                 fromTransform: liveTransform,
                 toTransform: toTransform,
                 fromOpacity: liveOpacity,
-                fromCornerRadius: liveRadius,
-                toCornerRadius: spec.cornerRadius,
+                windowCornerRadius: windowCornerRadius,
                 transformSpring: transformSpring,
                 rhythm: rhythm,
                 hasBridge: existing.bridgePanel != nil
             )
+            JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
             existing.completionTask = scheduleCompletion(
                 windowID: windowID,
                 generation: gen,
@@ -540,6 +555,7 @@ public final class JadeWindowPortalCoordinator {
         let savedIgnoresMouse = window.ignoresMouseEvents
         let savedMasksToBounds = layer.masksToBounds
         let savedCornerRadius = layer.cornerRadius
+        let savedAllowsGroupOpacity = layer.allowsGroupOpacity
 
         window.animationBehavior = .none
         window.ignoresMouseEvents = true
@@ -551,6 +567,8 @@ public final class JadeWindowPortalCoordinator {
         CATransaction.setDisableActions(true)
         layer.masksToBounds = true
         layer.cornerCurve = .continuous
+        layer.cornerRadius = windowCornerRadius
+        layer.allowsGroupOpacity = false
         CATransaction.commit()
 
         var bridgePanel: PortalFlightBridgePanel?
@@ -574,12 +592,12 @@ public final class JadeWindowPortalCoordinator {
             fromTransform: CATransform3DIdentity,
             toTransform: toTransform,
             fromOpacity: 1.0,
-            fromCornerRadius: windowCornerRadius,
-            toCornerRadius: spec.cornerRadius,
+            windowCornerRadius: windowCornerRadius,
             transformSpring: transformSpring,
             rhythm: rhythm,
             hasBridge: bridgePanel != nil
         )
+        JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
 
         nextGeneration &+= 1
         let gen = nextGeneration
@@ -595,6 +613,7 @@ public final class JadeWindowPortalCoordinator {
             savedIgnoresMouseEvents: savedIgnoresMouse,
             savedMasksToBounds: savedMasksToBounds,
             savedCornerRadius: savedCornerRadius,
+            savedAllowsGroupOpacity: savedAllowsGroupOpacity,
             bridgePanel: bridgePanel,
             onOpenComplete: nil,
             onFinalClose: onFinalClose
@@ -622,7 +641,7 @@ public final class JadeWindowPortalCoordinator {
         }
         flight.completionTask?.cancel()
         flight.completionTask = nil
-        releaseBridgePanel(flight.bridgePanel)
+        releaseBridgePanel(flight.bridgePanel, immediate: true)
         flight.bridgePanel = nil
         restoreWindowAndLayer(flight: flight, window: window)
     }
@@ -636,13 +655,14 @@ public final class JadeWindowPortalCoordinator {
         for flight in flights {
             flight.completionTask?.cancel()
             flight.completionTask = nil
-            releaseBridgePanel(flight.bridgePanel)
+            releaseBridgePanel(flight.bridgePanel, immediate: true)
             flight.bridgePanel = nil
             if let window = flight.window {
                 restoreWindowAndLayer(flight: flight, window: window)
             }
         }
         reusableBridgePanel?.tearDownImmediately()
+        JadeTransitionActivity.shared.clear()
     }
 
     // MARK: - CoreAnimation Builders & Completion
@@ -651,7 +671,6 @@ public final class JadeWindowPortalCoordinator {
         on layer: CALayer,
         fromTransform: CATransform3D,
         fromOpacity: Float,
-        fromCornerRadius: CGFloat,
         toCornerRadius: CGFloat,
         transformSpring: CASpringAnimation,
         rhythm: MotionRhythm,
@@ -664,7 +683,7 @@ public final class JadeWindowPortalCoordinator {
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: Self.transformAnimKey)
         layer.removeAnimation(forKey: Self.opacityAnimKey)
-        layer.removeAnimation(forKey: Self.cornerRadiusAnimKey)
+        layer.cornerRadius = toCornerRadius
 
         transformSpring.fromValue = NSValue(caTransform3D: fromTransform)
         transformSpring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
@@ -685,23 +704,6 @@ public final class JadeWindowPortalCoordinator {
         opacityAnim.isRemovedOnCompletion = false
         layer.opacity = 1.0
         layer.add(opacityAnim, forKey: Self.opacityAnimKey)
-
-        if abs(fromCornerRadius - toCornerRadius) > 0.5,
-           let radiusSpring = JadeMotion.makeCASpringAnimation(
-               keyPath: "cornerRadius",
-               spring: JadeMotion.portalOpenSpring,
-               reduceMotion: false,
-               rhythm: rhythm
-           ) {
-            radiusSpring.fromValue = fromCornerRadius
-            radiusSpring.toValue = toCornerRadius
-            radiusSpring.fillMode = .both
-            radiusSpring.isRemovedOnCompletion = false
-            layer.cornerRadius = toCornerRadius
-            layer.add(radiusSpring, forKey: Self.cornerRadiusAnimKey)
-        } else {
-            layer.cornerRadius = toCornerRadius
-        }
         CATransaction.commit()
 
         return max(90, Int((settleDuration * 1000.0).rounded()) + 16)
@@ -712,8 +714,7 @@ public final class JadeWindowPortalCoordinator {
         fromTransform: CATransform3D,
         toTransform: CATransform3D,
         fromOpacity: Float,
-        fromCornerRadius: CGFloat,
-        toCornerRadius: CGFloat,
+        windowCornerRadius: CGFloat,
         transformSpring: CASpringAnimation,
         rhythm: MotionRhythm,
         hasBridge: Bool
@@ -725,7 +726,7 @@ public final class JadeWindowPortalCoordinator {
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: Self.transformAnimKey)
         layer.removeAnimation(forKey: Self.opacityAnimKey)
-        layer.removeAnimation(forKey: Self.cornerRadiusAnimKey)
+        layer.cornerRadius = windowCornerRadius
 
         transformSpring.fromValue = NSValue(caTransform3D: fromTransform)
         transformSpring.toValue = NSValue(caTransform3D: toTransform)
@@ -743,21 +744,6 @@ public final class JadeWindowPortalCoordinator {
         opacityAnim.isRemovedOnCompletion = false
         layer.opacity = 0.0
         layer.add(opacityAnim, forKey: Self.opacityAnimKey)
-
-        if abs(fromCornerRadius - toCornerRadius) > 0.5,
-           let radiusSpring = JadeMotion.makeCASpringAnimation(
-               keyPath: "cornerRadius",
-               spring: JadeMotion.portalCloseSpring,
-               reduceMotion: false,
-               rhythm: rhythm
-           ) {
-            radiusSpring.fromValue = fromCornerRadius
-            radiusSpring.toValue = toCornerRadius
-            radiusSpring.fillMode = .both
-            radiusSpring.isRemovedOnCompletion = false
-            layer.cornerRadius = toCornerRadius
-            layer.add(radiusSpring, forKey: Self.cornerRadiusAnimKey)
-        }
         CATransaction.commit()
 
         return max(85, Int((settleDuration * 1000.0).rounded()) + 14)
@@ -787,9 +773,9 @@ public final class JadeWindowPortalCoordinator {
         case .opening:
             if let window = flight.window {
                 restoreWindowAndLayer(flight: flight, window: window)
-                // Only re-assert key focus if the app is still active and the window is still visible —
-                // prevents stealing focus back from another app if the user switched away mid-flight.
-                if flight.activateOnArrival, NSApp?.isActive == true, window.isVisible {
+                // Only re-assert key focus if the app is still active, the window is visible,
+                // and it is not already key (avoids redundant focus churn on arrival).
+                if flight.activateOnArrival, NSApp?.isActive == true, window.isVisible, !window.isKeyWindow {
                     window.makeKeyAndOrderFront(nil)
                 }
             }
@@ -813,11 +799,11 @@ public final class JadeWindowPortalCoordinator {
             CATransaction.setDisableActions(true)
             layer.removeAnimation(forKey: Self.transformAnimKey)
             layer.removeAnimation(forKey: Self.opacityAnimKey)
-            layer.removeAnimation(forKey: Self.cornerRadiusAnimKey)
             layer.transform = CATransform3DIdentity
             layer.opacity = 1.0
             layer.masksToBounds = flight.savedMasksToBounds
             layer.cornerRadius = flight.savedCornerRadius
+            layer.allowsGroupOpacity = flight.savedAllowsGroupOpacity
             CATransaction.commit()
         }
         if window.isOpaque != flight.savedIsOpaque {

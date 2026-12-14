@@ -14,6 +14,7 @@ public struct JadeResponderSearchField: NSViewRepresentable {
     let onRequestFocus: @MainActor () -> Void
     let onMoveSelection: @MainActor (Int) -> Void
     let onSubmit: @MainActor () -> Void
+    let onSecondarySubmit: (@MainActor () -> Void)?
     let onEscape: @MainActor () -> Void
 
     public init(
@@ -27,6 +28,7 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         onRequestFocus: @escaping @MainActor () -> Void,
         onMoveSelection: @escaping @MainActor (Int) -> Void,
         onSubmit: @escaping @MainActor () -> Void,
+        onSecondarySubmit: (@MainActor () -> Void)? = nil,
         onEscape: @escaping @MainActor () -> Void
     ) {
         self.placeholder = placeholder
@@ -39,6 +41,7 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         self.onRequestFocus = onRequestFocus
         self.onMoveSelection = onMoveSelection
         self.onSubmit = onSubmit
+        self.onSecondarySubmit = onSecondarySubmit
         self.onEscape = onEscape
     }
 
@@ -70,7 +73,10 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         let resetRequested = coordinator.editor.resetToken != resetToken
         coordinator.editor = self
         coordinator.lastQuery = text
-        (field as? SearchField)?.onRequestFocus = onRequestFocus
+        if let searchField = field as? SearchField {
+            searchField.onRequestFocus = onRequestFocus
+            searchField.onSecondarySubmit = onSecondarySubmit
+        }
 
         if field.placeholderString != placeholder {
             field.placeholderString = placeholder
@@ -105,12 +111,26 @@ public struct JadeResponderSearchField: NSViewRepresentable {
 
     private final class SearchField: NSTextField {
         var onRequestFocus: (@MainActor () -> Void)?
+        var onSecondarySubmit: (@MainActor () -> Void)?
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
         override func mouseDown(with event: NSEvent) {
             onRequestFocus?()
             super.mouseDown(with: event)
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            if let onSecondarySubmit,
+               let fieldEditor = currentEditor() as? NSTextView,
+               window?.firstResponder === fieldEditor,
+               !fieldEditor.hasMarkedText(),
+               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+               event.keyCode == 36 || event.keyCode == 76 {
+                onSecondarySubmit()
+                return true
+            }
+            return super.performKeyEquivalent(with: event)
         }
     }
 
@@ -140,7 +160,13 @@ public struct JadeResponderSearchField: NSViewRepresentable {
             switch selector {
             case #selector(NSResponder.moveUp(_:)): editor.onMoveSelection(-1)
             case #selector(NSResponder.moveDown(_:)): editor.onMoveSelection(1)
-            case #selector(NSResponder.insertNewline(_:)): editor.onSubmit()
+            case #selector(NSResponder.insertNewline(_:)):
+                if let onSecondarySubmit = editor.onSecondarySubmit,
+                   NSApplication.shared.currentEvent?.modifierFlags.contains(.command) == true {
+                    onSecondarySubmit()
+                } else {
+                    editor.onSubmit()
+                }
             case #selector(NSResponder.cancelOperation(_:)): editor.onEscape()
             default: return false
             }
@@ -150,6 +176,239 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         @objc func commitAction(_ field: NSTextField) {
             guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
             editor.onSubmit()
+        }
+    }
+}
+
+/// Workspace search editor that refuses unsolicited automatic first-responder focus
+/// while honoring explicit clicks, programmatic focus tokens, click-outside blur, and Esc/Return.
+public struct JadeWorkspaceSearchInput: NSViewRepresentable {
+    public let prompt: String
+    @Binding public var text: String
+    @Binding public var focused: Bool
+    public let focusRequest: Int
+    public let resignFocusRequest: Int
+    public let accessibilityID: String
+
+    public init(
+        prompt: String,
+        text: Binding<String>,
+        focused: Binding<Bool>,
+        focusRequest: Int,
+        resignFocusRequest: Int = 0,
+        accessibilityID: String
+    ) {
+        self.prompt = prompt
+        self._text = text
+        self._focused = focused
+        self.focusRequest = focusRequest
+        self.resignFocusRequest = resignFocusRequest
+        self.accessibilityID = accessibilityID
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(
+            text: $text,
+            focused: $focused,
+            focusRequest: focusRequest,
+            resignFocusRequest: resignFocusRequest
+        )
+    }
+
+    public func makeNSView(context: Context) -> WorkspaceSearchTextField {
+        let field = WorkspaceSearchTextField()
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingTail
+        field.font = .systemFont(ofSize: 14)
+        field.textColor = NSColor(JadePalette.ink)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.updateQuery(_:))
+        field.setAccessibilityIdentifier(accessibilityID)
+        context.coordinator.field = field
+        return field
+    }
+
+    public func updateNSView(_ field: WorkspaceSearchTextField, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.field = field
+        coordinator.text = $text
+        if field.placeholderString != prompt {
+            field.placeholderString = prompt
+            field.setAccessibilityLabel(prompt)
+        }
+        let editor = field.currentEditor() as? NSTextView
+        let editorHasMarkedText = editor?.hasMarkedText() == true
+        if text.isEmpty {
+            if !field.stringValue.isEmpty || editor?.string.isEmpty == false || editorHasMarkedText {
+                editor?.unmarkText()
+                field.stringValue = ""
+                editor?.string = ""
+            }
+        } else if !editorHasMarkedText {
+            if field.stringValue != text {
+                field.stringValue = text
+                editor?.string = text
+            } else if let editor, editor.string != text {
+                editor.string = text
+            }
+        }
+        coordinator.isUpdatingNSView = true
+        defer { coordinator.isUpdatingNSView = false }
+        if coordinator.resignFocusRequest != resignFocusRequest {
+            coordinator.resignFocusRequest = resignFocusRequest
+            field.resignFocusIfEditing()
+        }
+        if coordinator.focusRequest != focusRequest, field.window != nil {
+            coordinator.focusRequest = focusRequest
+            field.focusExplicitly()
+        }
+    }
+
+    public static func dismantleNSView(_ nsView: WorkspaceSearchTextField, coordinator: Coordinator) {
+        coordinator.removeOutsideClickMonitor()
+    }
+
+    @MainActor
+    public final class WorkspaceSearchTextField: NSTextField {
+        private var allowsExplicitFirstResponder = false
+
+        public override var acceptsFirstResponder: Bool {
+            allowsExplicitFirstResponder
+        }
+
+        public override func becomeFirstResponder() -> Bool {
+            guard allowsExplicitFirstResponder else { return false }
+            return super.becomeFirstResponder()
+        }
+
+        public func focusExplicitly() {
+            guard let window else { return }
+            allowsExplicitFirstResponder = true
+            defer { allowsExplicitFirstResponder = false }
+            _ = window.makeFirstResponder(self)
+        }
+
+        public func resignFocusIfEditing() {
+            guard let window else { return }
+            if currentEditor() != nil || window.firstResponder === self {
+                window.makeFirstResponder(nil)
+            }
+        }
+
+        public override func mouseDown(with event: NSEvent) {
+            allowsExplicitFirstResponder = true
+            defer { allowsExplicitFirstResponder = false }
+            if currentEditor() == nil {
+                _ = window?.makeFirstResponder(self)
+            }
+            super.mouseDown(with: event)
+        }
+    }
+
+    @MainActor
+    public final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        let focused: Binding<Bool>
+        var focusRequest: Int
+        var resignFocusRequest: Int
+        var isUpdatingNSView: Bool = false
+        weak var field: WorkspaceSearchTextField?
+        private var outsideClickMonitor: Any?
+
+        init(
+            text: Binding<String>,
+            focused: Binding<Bool>,
+            focusRequest: Int,
+            resignFocusRequest: Int
+        ) {
+            self.text = text
+            self.focused = focused
+            self.focusRequest = focusRequest
+            self.resignFocusRequest = resignFocusRequest
+        }
+
+        isolated deinit {
+            removeOutsideClickMonitor()
+        }
+
+        private func updateFocusedBinding(_ value: Bool) {
+            if isUpdatingNSView {
+                Task { @MainActor [weak self] in
+                    self?.focused.wrappedValue = value
+                }
+            } else {
+                focused.wrappedValue = value
+            }
+        }
+
+        public func controlTextDidBeginEditing(_ notification: Notification) {
+            updateFocusedBinding(true)
+            installOutsideClickMonitor()
+        }
+
+        public func controlTextDidEndEditing(_ notification: Notification) {
+            updateFocusedBinding(false)
+            removeOutsideClickMonitor()
+        }
+
+        public func controlTextDidChange(_ notification: Notification) {
+            if let field = notification.object as? NSTextField { updateQuery(field) }
+        }
+
+        public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard let field = control as? WorkspaceSearchTextField else { return false }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                if !field.stringValue.isEmpty {
+                    field.stringValue = ""
+                    textView.string = ""
+                    text.wrappedValue = ""
+                } else {
+                    field.resignFocusIfEditing()
+                }
+                return true
+            }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                field.resignFocusIfEditing()
+                return true
+            }
+            return false
+        }
+
+        @objc func updateQuery(_ field: NSTextField) {
+            if text.wrappedValue != field.stringValue { text.wrappedValue = field.stringValue }
+        }
+
+        private func installOutsideClickMonitor() {
+            guard outsideClickMonitor == nil else { return }
+            outsideClickMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .rightMouseDown]
+            ) { [weak self] event in
+                guard let self,
+                      let field = self.field,
+                      let window = field.window,
+                      event.window === window else {
+                    return event
+                }
+                let fieldRectInWindow = field.convert(field.bounds, to: nil)
+                let capsuleRectInWindow = fieldRectInWindow.insetBy(dx: -42, dy: -10)
+                if !capsuleRectInWindow.contains(event.locationInWindow) {
+                    field.resignFocusIfEditing()
+                }
+                return event
+            }
+        }
+
+        func removeOutsideClickMonitor() {
+            if let outsideClickMonitor {
+                NSEvent.removeMonitor(outsideClickMonitor)
+                self.outsideClickMonitor = nil
+            }
         }
     }
 }

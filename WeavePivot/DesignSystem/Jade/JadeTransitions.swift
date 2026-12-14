@@ -670,3 +670,170 @@ public final class JadeWindowThemeTransitionCoordinator {
         return result
     }
 }
+
+// MARK: - Global Scroll-Quiet Activity Monitor
+
+/// Tracks active AppKit live-scroll sessions globally with zero SwiftUI `@Observable`
+/// redraw overhead and zero per-frame callbacks. Hover-reactive controls, tooltips,
+/// and tiles consult `isScrolling` inside `.onHover` so fast scrolling never triggers
+/// hover animations, `NSViewRepresentable` mount churn, or offscreen re-rasterization.
+@MainActor
+public final class JadeScrollActivity {
+    public static let shared = JadeScrollActivity()
+
+    private static let anonymousScrollID = ObjectIdentifier(JadeScrollActivity.self)
+
+    private var activeScrollViewIDs: Set<ObjectIdentifier> = []
+    private var observers: [NSObjectProtocol] = []
+    private var failsafeTask: Task<Void, Never>?
+
+    /// `true` while any `NSScrollView` in the application is performing a live scroll
+    /// (including trackpad momentum deceleration).
+    public var isScrolling: Bool { !activeScrollViewIDs.isEmpty }
+
+    private init() {
+        let center = NotificationCenter.default
+        observers.append(
+            center.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let id = (notification.object as? AnyObject).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    self?.handleScrollStart(id: id)
+                }
+            }
+        )
+        observers.append(
+            center.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                let id = (notification.object as? AnyObject).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    self?.handleScrollEnd(id: id)
+                }
+            }
+        )
+    }
+
+    isolated deinit {
+        failsafeTask?.cancel()
+        let center = NotificationCenter.default
+        for observer in observers {
+            center.removeObserver(observer)
+        }
+        observers.removeAll()
+    }
+
+    /// Applies a SwiftUI `.onHover` edge to a boolean state while suppressing hover-enter
+    /// churn during active scrolling. Hover-exit clears immediately (without animation
+    /// while scrolling) so cards and buttons never stay stuck in a hovered state.
+    public func applyHover(_ hovering: Bool, to state: inout Bool) {
+        if hovering {
+            guard !isScrolling else { return }
+            if !state { state = true }
+        } else if state {
+            if isScrolling {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    state = false
+                }
+            } else {
+                state = false
+            }
+        }
+    }
+
+    /// Applies a SwiftUI `.onHover` edge with an optional animation when at rest,
+    /// suppressing hover-enter while scrolling and clearing hover-exit without animation.
+    public func applyHover(_ hovering: Bool, animation: Animation?, to state: inout Bool) {
+        if hovering {
+            guard !isScrolling else { return }
+            guard !state else { return }
+            if let animation {
+                withAnimation(animation) { state = true }
+            } else {
+                state = true
+            }
+        } else if state {
+            if isScrolling || animation == nil {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    state = false
+                }
+            } else if let animation {
+                withAnimation(animation) { state = false }
+            }
+        }
+    }
+
+    private func handleScrollStart(id: ObjectIdentifier?) {
+        let wasScrolling = !activeScrollViewIDs.isEmpty
+        activeScrollViewIDs.insert(id ?? Self.anonymousScrollID)
+        if !wasScrolling {
+            JadeTooltipPresenter.shared.hideImmediate()
+        }
+        armFailsafe()
+    }
+
+    private func handleScrollEnd(id: ObjectIdentifier?) {
+        if let id {
+            activeScrollViewIDs.remove(id)
+        } else {
+            activeScrollViewIDs.removeAll()
+        }
+        if activeScrollViewIDs.isEmpty {
+            failsafeTask?.cancel()
+            failsafeTask = nil
+        }
+    }
+
+    /// Guards against a scroll view being dismantled mid-fling without posting
+    /// `didEndLiveScrollNotification`. Never runs while idle.
+    private func armFailsafe() {
+        failsafeTask?.cancel()
+        failsafeTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(5), tolerance: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.activeScrollViewIDs.removeAll()
+            self.failsafeTask = nil
+        }
+    }
+}
+
+/// Tracks active page/tab entrance transitions globally with zero SwiftUI `@Observable`
+/// redraw overhead. Background idle work (off-screen tab prewarming, progressive hydration,
+/// resting icon rasterization) consults `isTransitioning` so main-thread work never collides
+/// with 120 Hz GPU springs.
+@MainActor
+public final class JadeTransitionActivity {
+    public static let shared = JadeTransitionActivity()
+
+    private var transitionDeadline: CFAbsoluteTime = 0
+
+    private init() {}
+
+    /// `true` while a `JadeWarmTabDeck` or page entrance spring is actively animating.
+    public var isTransitioning: Bool {
+        CFAbsoluteTimeGetCurrent() < transitionDeadline
+    }
+
+    /// Extends the active transition window by `duration` seconds (capped at 1.0 s).
+    public func markTransition(duration: TimeInterval) {
+        guard duration > 0, duration.isFinite else { return }
+        let candidate = CFAbsoluteTimeGetCurrent() + min(duration, 1.0)
+        if candidate > transitionDeadline {
+            transitionDeadline = candidate
+        }
+    }
+
+    /// Immediately clears any active transition window (used in deterministic tests).
+    public func clear() {
+        transitionDeadline = 0
+    }
+}
