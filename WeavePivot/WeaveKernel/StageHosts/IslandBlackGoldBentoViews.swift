@@ -324,7 +324,8 @@ struct IslandBlackGoldBentoDeckView: View {
     }
 
     private var emptyBentoPlaceholder: some View {
-        HStack(spacing: 10) {
+        let isEditing = host.isBentoEditing
+        return HStack(spacing: 10) {
             JadeIcon(name: .componentBlock, size: 19, style: .duoJade, material: .obsidianGold, active: true)
             Text(host.text("island.v4.drawer.emptyHint"))
                 .font(.system(size: 11.5, weight: .medium))
@@ -332,15 +333,20 @@ struct IslandBlackGoldBentoDeckView: View {
                 .lineLimit(1)
             Spacer(minLength: 8)
             Button {
-                if !host.isBentoEditing {
+                if !isEditing {
                     host.setBentoEditing(true)
                 } else {
                     host.resetBentoToDefaultBlackGold()
                 }
             } label: {
                 HStack(spacing: 5) {
-                    JadeIcon(name: .plus, size: 10.5, style: .engraved, monochromeColor: ObsidianGoldPalette.shell)
-                    Text(host.text("island.v4.drawer.mountCTA"))
+                    JadeIcon(
+                        name: isEditing ? .revertOriginal : .plus,
+                        size: 10.5,
+                        style: .engraved,
+                        monochromeColor: ObsidianGoldPalette.shell
+                    )
+                    Text(host.text(isEditing ? "island.v4.drawer.reset" : "island.v4.drawer.mountCTA"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(ObsidianGoldPalette.shell)
                 }

@@ -17,11 +17,15 @@ public struct JadeObsidianMediaDeckView: View {
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var liveClockDate: Date = Date()
     @State private var localScrubFraction: Double?
     @State private var isScrubbing = false
+    @State private var scrubResetTask: Task<Void, Never>?
     @State private var vinylSpinning = false
+    @State private var cachedArtworkImage: NSImage?
+    @State private var cachedAppIconImage: NSImage?
 
     public init(
         pluginID: String,
@@ -37,6 +41,18 @@ public struct JadeObsidianMediaDeckView: View {
         self.crownColor = crownColor
         self.resolveText = resolveText
         self.onAction = onAction
+        _cachedArtworkImage = State(initialValue: Self.resolveArtwork(model.artworkBase64))
+        _cachedAppIconImage = State(initialValue: Self.resolveAppIcon(model.artworkAppPath))
+    }
+
+    private static func resolveArtwork(_ base64: String?) -> NSImage? {
+        guard let base64, !base64.isEmpty else { return nil }
+        return MediaDeckImageCache.shared.artworkImage(for: base64)
+    }
+
+    private static func resolveAppIcon(_ path: String?) -> NSImage? {
+        guard let path, !path.isEmpty else { return nil }
+        return MediaDeckImageCache.shared.appIcon(for: path)
     }
 
     // MARK: - Obsidian Gold Tokens
@@ -46,6 +62,8 @@ public struct JadeObsidianMediaDeckView: View {
     private var primaryInk: Color { Color(red: 0.968, green: 0.953, blue: 0.918) }
     private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
     private var obsidianGlyph: Color { Color(red: 0.055, green: 0.051, blue: 0.047) }
+    private var solidObsidianSurface: Color { Color(red: 0.095, green: 0.090, blue: 0.082) }
+    private var solidTrackSurface: Color { Color(red: 0.240, green: 0.228, blue: 0.208) }
 
     private var accentColor: Color {
         if let hex = model.ambientHex, let parsed = Self.color(fromHex: hex) {
@@ -55,17 +73,15 @@ public struct JadeObsidianMediaDeckView: View {
     }
 
     private var decodedArtworkImage: NSImage? {
-        guard let base64 = model.artworkBase64, !base64.isEmpty else { return nil }
-        return MediaDeckImageCache.shared.artworkImage(for: base64)
+        cachedArtworkImage
     }
 
     private var hasCoverArtwork: Bool {
-        decodedArtworkImage != nil && !model.isAppIconFallback
+        cachedArtworkImage != nil && !model.isAppIconFallback
     }
 
     private var appIconImage: NSImage? {
-        guard let path = model.artworkAppPath, !path.isEmpty else { return nil }
-        return MediaDeckImageCache.shared.appIcon(for: path)
+        cachedAppIconImage
     }
 
     private var isPlaying: Bool { model.status == .playing }
@@ -132,9 +148,13 @@ public struct JadeObsidianMediaDeckView: View {
         return (prev, curr, next)
     }
 
+    private var needsTimedLyricsClock: Bool {
+        isShowingLyrics && model.lyrics.contains(where: { $0.time != nil })
+    }
+
     private var liveTickIdentity: String {
         let shouldTick = isPlaying && (hasPlaybackClock || !model.lyrics.isEmpty)
-        return "\(shouldTick)|\(model.title)|\(model.positionCapturedAtEpoch ?? 0)"
+        return "\(shouldTick)|\(needsTimedLyricsClock)|\(model.title)|\(model.positionCapturedAtEpoch ?? 0)"
     }
 
     public var body: some View {
@@ -154,21 +174,65 @@ public struct JadeObsidianMediaDeckView: View {
         .onAppear {
             syncVinylSpin()
         }
+        .onChange(of: model.artworkBase64) { _, newValue in
+            cachedArtworkImage = Self.resolveArtwork(newValue)
+        }
+        .onChange(of: model.artworkAppPath) { _, newValue in
+            cachedAppIconImage = Self.resolveAppIcon(newValue)
+        }
         .onChange(of: model.status) { _, _ in
-            localScrubFraction = nil
+            isScrubbing = false
+            clearLocalScrub()
             syncVinylSpin()
+        }
+        .onChange(of: model.position) { _, _ in
+            guard !isScrubbing else { return }
+            clearLocalScrub()
+        }
+        .onChange(of: model.positionCapturedAtEpoch) { _, _ in
+            guard !isScrubbing else { return }
+            clearLocalScrub()
+        }
+        .onChange(of: model.title) { _, _ in
+            isScrubbing = false
+            clearLocalScrub()
         }
         .onChange(of: reduceMotion) { _, _ in
             syncVinylSpin()
         }
+        .onDisappear {
+            isScrubbing = false
+            clearLocalScrub()
+        }
         .task(id: liveTickIdentity) {
             guard isPlaying && (hasPlaybackClock || !model.lyrics.isEmpty) else { return }
             liveClockDate = Date()
+            let interval: Duration = needsTimedLyricsClock ? .milliseconds(500) : .seconds(1)
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: interval, tolerance: .milliseconds(50))
                 guard !Task.isCancelled else { break }
                 liveClockDate = Date()
             }
+        }
+    }
+
+    private func clearLocalScrub() {
+        scrubResetTask?.cancel()
+        scrubResetTask = nil
+        if localScrubFraction != nil {
+            localScrubFraction = nil
+            liveClockDate = Date()
+        }
+    }
+
+    private func scheduleScrubFallbackReset() {
+        scrubResetTask?.cancel()
+        scrubResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled, !isScrubbing else { return }
+            localScrubFraction = nil
+            scrubResetTask = nil
+            liveClockDate = Date()
         }
     }
 
@@ -855,10 +919,13 @@ public struct JadeObsidianMediaDeckView: View {
     private var miniEqualizerPill: some View {
         MediaRhythmEqualizerPill(
             isPlaying: isPlaying,
+            animate: model.layout == .compact1x1,
             reduceMotion: reduceMotion,
+            reduceTransparency: reduceTransparency,
             trackKey: model.title,
             champagne: champagne,
-            champagneBright: champagneBright
+            champagneBright: champagneBright,
+            solidSurface: solidObsidianSurface
         )
     }
 
@@ -1052,7 +1119,7 @@ public struct JadeObsidianMediaDeckView: View {
             let width = max(1, proxy.size.width)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.white.opacity(0.12))
+                    .fill(reduceTransparency ? solidTrackSurface : Color.white.opacity(0.12))
                     .frame(height: 2.5)
                 if effectiveDuration > 0 && liveProgressFraction > 0 {
                     Capsule()
@@ -1092,9 +1159,11 @@ public struct JadeObsidianMediaDeckView: View {
                         hasKnownDuration: hasKnownDuration,
                         isPlaying: isPlaying,
                         reduceMotion: reduceMotion,
+                        reduceTransparency: reduceTransparency,
                         trackKey: model.title,
                         champagne: champagne,
-                        champagneBright: champagneBright
+                        champagneBright: champagneBright,
+                        solidUnplayedFill: solidTrackSurface
                     )
 
                     if hasKnownDuration {
@@ -1111,6 +1180,8 @@ public struct JadeObsidianMediaDeckView: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
                             guard interactive else { return }
+                            scrubResetTask?.cancel()
+                            scrubResetTask = nil
                             isScrubbing = true
                             localScrubFraction = max(0, min(1, value.location.x / width))
                         }
@@ -1119,6 +1190,7 @@ public struct JadeObsidianMediaDeckView: View {
                             isScrubbing = false
                             let target = max(0, min(1, value.location.x / width))
                             localScrubFraction = target
+                            scheduleScrubFallbackReset()
                             onAction(
                                 JadeDeclarativeActionEvent(
                                     pluginID: pluginID,
@@ -1131,6 +1203,7 @@ public struct JadeObsidianMediaDeckView: View {
                 )
                 .onDisappear {
                     isScrubbing = false
+                    clearLocalScrub()
                 }
             }
             .frame(height: barHeight + 2)
@@ -1242,343 +1315,5 @@ public struct JadeObsidianMediaDeckView: View {
         let g = Double((value >> 8) & 0xFF) / 255.0
         let b = Double(value & 0xFF) / 255.0
         return Color(red: r, green: g, blue: b)
-    }
-}
-
-// MARK: - Obsidian Vinyl Turntable Platter & Tonearm
-
-private struct ObsidianTurntablePlatter: View {
-    let size: CGFloat
-    let isPlaying: Bool
-    let vinylSpinning: Bool
-    let showTonearm: Bool
-    let appIcon: NSImage?
-    let sourceIconName: String
-    let accentColor: Color
-    let champagne: Color
-    let champagneBright: Color
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            // Spinning vinyl platter
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color(red: 0.140, green: 0.132, blue: 0.122),
-                                Color(red: 0.055, green: 0.052, blue: 0.048),
-                                Color(red: 0.105, green: 0.096, blue: 0.085)
-                            ],
-                            center: .center,
-                            startRadius: size * 0.12,
-                            endRadius: size * 0.52
-                        )
-                    )
-
-                // Diagonal specular vinyl sheen
-                Circle()
-                    .fill(
-                        AngularGradient(
-                            gradient: Gradient(stops: [
-                                .init(color: Color.clear, location: 0.0),
-                                .init(color: champagneBright.opacity(0.11), location: 0.12),
-                                .init(color: Color.clear, location: 0.24),
-                                .init(color: Color.clear, location: 0.50),
-                                .init(color: champagne.opacity(0.09), location: 0.62),
-                                .init(color: Color.clear, location: 0.74),
-                                .init(color: Color.clear, location: 1.0)
-                            ]),
-                            center: .center
-                        )
-                    )
-
-                // Concentric LP micro-grooves
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.55)
-                    .padding(size * 0.10)
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.55)
-                    .padding(size * 0.18)
-                Circle()
-                    .strokeBorder(Color.white.opacity(0.055), lineWidth: 0.55)
-                    .padding(size * 0.26)
-
-                // Burnished gold outer rim
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [champagneBright.opacity(0.55), champagne.opacity(0.16), Color.white.opacity(0.08)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
-
-                // Center label & spindle
-                if let appIcon {
-                    Image(nsImage: appIcon)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: size * 0.44, height: size * 0.44)
-                        .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(champagne.opacity(0.50), lineWidth: 0.75))
-                } else {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [accentColor.opacity(0.30), Color(red: 0.11, green: 0.10, blue: 0.085)],
-                                    center: .center,
-                                    startRadius: 2,
-                                    endRadius: size * 0.24
-                                )
-                            )
-                            .frame(width: size * 0.40, height: size * 0.40)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(champagne.opacity(0.45), lineWidth: 0.7)
-                            )
-
-                        JadeIcon(
-                            name: JadeIconName.resolve(sourceIconName, fallback: .music),
-                            size: max(11, size * 0.20),
-                            style: .engraved,
-                            monochromeColor: champagneBright
-                        )
-                    }
-                }
-            }
-            .frame(width: size, height: size)
-            .rotationEffect(.degrees(vinylSpinning ? 360 : 0))
-            .shadow(color: accentColor.opacity(isPlaying ? 0.24 : 0.08), radius: size > 70 ? 9 : 4, y: 2)
-
-            // Minimalist pivoting champagne-gold tonearm
-            if showTonearm {
-                let pivotSize = max(7, size * 0.11)
-                let armLength = size * 0.44
-                ZStack(alignment: .top) {
-                    // Arm wand + stylus head
-                    VStack(spacing: 0) {
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [champagneBright, champagne.opacity(0.75)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .frame(width: max(1.5, size * 0.022), height: armLength)
-
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(champagneBright)
-                            .frame(width: max(3.5, size * 0.052), height: max(5.5, size * 0.08))
-                            .rotationEffect(.degrees(16))
-                            .offset(x: -1, y: -1)
-                    }
-                    .offset(y: pivotSize * 0.5)
-                    .rotationEffect(.degrees(isPlaying ? 26 : 6), anchor: .top)
-
-                    // Gimbal pivot cap
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [champagneBright, champagne.opacity(0.65)],
-                                center: .topLeading,
-                                startRadius: 1,
-                                endRadius: pivotSize * 0.65
-                            )
-                        )
-                        .frame(width: pivotSize, height: pivotSize)
-                        .overlay(Circle().strokeBorder(Color.black.opacity(0.45), lineWidth: 0.6))
-                }
-                .offset(x: size * 0.04, y: size * 0.03)
-                .allowsHitTesting(false)
-            }
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-private struct OptionalActiveGoldPillModifier: ViewModifier {
-    let active: Bool
-    let goldFill: Color
-
-    func body(content: Content) -> some View {
-        if active {
-            content
-                .background(goldFill, in: Capsule(style: .circular))
-                .overlay(Capsule().strokeBorder(goldFill.opacity(0.6), lineWidth: 0.55))
-        } else {
-            content.jadeSurface(.inset, radius: 9)
-        }
-    }
-}
-
-// MARK: - Stable Image Cache & Isolated Rhythm Leaf Views
-
-/// Bounded main-actor image cache so SwiftUI `Image(nsImage:)` keeps stable object identity across
-/// clock and rhythm ticks (eliminating artwork/app-icon crossfade flicker and repeated JPEG/LaunchServices decodes).
-@MainActor
-private final class MediaDeckImageCache {
-    static let shared = MediaDeckImageCache()
-
-    private let artworkCache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 16
-        cache.totalCostLimit = 8 * 1024 * 1024
-        return cache
-    }()
-
-    private let appIconCache: NSCache<NSString, NSImage> = {
-        let cache = NSCache<NSString, NSImage>()
-        cache.countLimit = 32
-        return cache
-    }()
-
-    func artworkImage(for base64: String) -> NSImage? {
-        let key = base64 as NSString
-        if let cached = artworkCache.object(forKey: key) {
-            return cached
-        }
-        guard let data = Data(base64Encoded: base64),
-              let decoded = NSImage(data: data) else {
-            return nil
-        }
-        artworkCache.setObject(decoded, forKey: key, cost: data.count)
-        return decoded
-    }
-
-    func appIcon(for path: String) -> NSImage? {
-        let key = path as NSString
-        if let cached = appIconCache.object(forKey: key) {
-            return cached
-        }
-        let icon = NSWorkspace.shared.icon(forFile: path)
-        appIconCache.setObject(icon, forKey: key)
-        return icon
-    }
-}
-
-/// Self-contained 3-bar equalizer badge whose 110ms rhythm state never invalidates sibling artwork or header chips.
-private struct MediaRhythmEqualizerPill: View {
-    let isPlaying: Bool
-    let reduceMotion: Bool
-    let trackKey: String
-    let champagne: Color
-    let champagneBright: Color
-
-    @State private var phase: Double = 0
-
-    private var tickIdentity: String {
-        "\(isPlaying && !reduceMotion)|\(trackKey)"
-    }
-
-    var body: some View {
-        let active = isPlaying && !reduceMotion
-        let h0: CGFloat = active ? CGFloat(3.5 + 6.5 * (0.5 + 0.5 * sin(phase * 1.45))) : 5
-        let h1: CGFloat = active ? CGFloat(4.0 + 6.8 * (0.5 + 0.5 * sin(phase * 1.85 + 1.65))) : 8.5
-        let h2: CGFloat = active ? CGFloat(3.5 + 6.2 * (0.5 + 0.5 * cos(phase * 1.60 + 0.85))) : 6.5
-        HStack(alignment: .bottom, spacing: 1.5) {
-            Capsule().fill(champagneBright).frame(width: 2, height: h0)
-            Capsule().fill(champagneBright).frame(width: 2, height: h1)
-            Capsule().fill(champagneBright).frame(width: 2, height: h2)
-        }
-        .frame(height: 11, alignment: .bottom)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2.5)
-        .background(Color.black.opacity(0.68), in: Capsule(style: .circular))
-        .overlay(Capsule().strokeBorder(champagne.opacity(0.32), lineWidth: 0.5))
-        .task(id: tickIdentity) {
-            guard isPlaying && !reduceMotion else {
-                phase = 0
-                return
-            }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(110))
-                guard !Task.isCancelled else { break }
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    phase += 0.52
-                }
-            }
-        }
-    }
-}
-
-/// Self-contained waveform bars leaf whose 110ms rhythm animation stays isolated from artwork, badges, and lyrics.
-private struct MediaRhythmWaveformBars: View {
-    let samples: [Double]
-    let barHeight: CGFloat
-    let fraction: Double
-    let headIndex: Int
-    let hasKnownDuration: Bool
-    let isPlaying: Bool
-    let reduceMotion: Bool
-    let trackKey: String
-    let champagne: Color
-    let champagneBright: Color
-
-    @State private var phase: Double = 0
-
-    private var tickIdentity: String {
-        "\(isPlaying && !reduceMotion)|\(trackKey)"
-    }
-
-    var body: some View {
-        let barCount = samples.count
-        HStack(alignment: .center, spacing: 2) {
-            ForEach(0..<barCount, id: \.self) { index in
-                let barProgress = (Double(index) + 0.5) / Double(max(1, barCount))
-                let isPlayed = hasKnownDuration && fraction > 0 && barProgress <= fraction
-                let isHead = hasKnownDuration && fraction > 0 && index == headIndex
-                let amp = rhythmicBarAmplitude(
-                    base: samples[index],
-                    index: index,
-                    isPlayed: isPlayed || (!hasKnownDuration && isPlaying),
-                    distanceFromHead: hasKnownDuration ? abs(index - headIndex) : 2
-                )
-                let barFill: Color = {
-                    if isHead { return champagneBright }
-                    if isPlayed { return champagne.opacity(0.88) }
-                    if !hasKnownDuration && isPlaying { return champagne.opacity(0.42) }
-                    return Color.white.opacity(0.18)
-                }()
-                Capsule()
-                    .fill(barFill)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: max(2.5, barHeight * amp))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: tickIdentity) {
-            guard isPlaying && !reduceMotion else {
-                phase = 0
-                return
-            }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(110))
-                guard !Task.isCancelled else { break }
-                withAnimation(.easeInOut(duration: 0.14)) {
-                    phase += 0.52
-                }
-            }
-        }
-    }
-
-    private func rhythmicBarAmplitude(
-        base: Double,
-        index: Int,
-        isPlayed: Bool,
-        distanceFromHead: Int
-    ) -> Double {
-        guard isPlaying && !reduceMotion else { return base }
-        let idx = Double(index)
-        let primaryBeat = sin(phase * 1.15 - idx * 0.42)
-        let harmonicRipple = cos(phase * 2.05 + idx * 0.78)
-        let transientShimmer = sin(phase * 3.10 - idx * 1.15)
-        let wave = primaryBeat * 0.52 + harmonicRipple * 0.30 + transientShimmer * 0.18
-        let headBoost: Double = distanceFromHead <= 2 ? (0.16 - Double(distanceFromHead) * 0.04) : 0
-        let modulationScale: Double = isPlayed ? 0.34 : 0.18
-        return max(0.16, min(1.0, base + wave * modulationScale + headBoost))
     }
 }

@@ -993,6 +993,9 @@ extension ApplicationController {
                     hoverRevealPopover: hoverRevealPopover,
                     scrollRevealTopBar: scrollRevealTopBar
                 )
+            },
+            onSettingsChanged: { [weak self] in
+                self?.pluginSettingsRevision &+= 1
             }
         )
     }
@@ -1008,6 +1011,11 @@ extension ApplicationController {
                     guard let self else { return }
                     self.islandHost.refreshActiveIslandWidgetSnapshots()
                     self.islandHost.refreshIslandLiveWings()
+                }
+            },
+            onSettingsChanged: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.pluginSettingsRevision &+= 1
                 }
             },
             onTransientPulse: { [weak self] pulse in

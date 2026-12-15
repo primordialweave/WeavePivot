@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import XCTest
+import WeaveDesignSystem
 import WeavePluginKit
 import WeaveKernelCore
 import WeaveFlowEngine
@@ -478,5 +480,130 @@ final class DeskDiscoveryTests: XCTestCase {
             "Staged drag file must stay intact briefly so asynchronous drop targets can finish reading it"
         )
         await repo.close()
+    }
+
+    func testDeskSelectionClickMistShieldMenuAndLocalizedCopy() async throws {
+        // 1. Unified Grid/List selection click supports plain, Shift-range, and Command-toggle.
+        let ids = [UUID(), UUID(), UUID(), UUID()]
+        var selection = DeskSelectionModel()
+
+        DeskHubView.applySelectionClick(assetID: ids[0], in: ids, selection: &selection, modifiers: [])
+        XCTAssertEqual(selection.selectedIDs, [ids[0]])
+
+        DeskHubView.applySelectionClick(assetID: ids[2], in: ids, selection: &selection, modifiers: [.command])
+        XCTAssertEqual(selection.selectedIDs, [ids[0], ids[2]])
+
+        DeskHubView.applySelectionClick(assetID: ids[0], in: ids, selection: &selection, modifiers: [.command])
+        XCTAssertEqual(selection.selectedIDs, [ids[2]])
+
+        DeskHubView.applySelectionClick(assetID: ids[0], in: ids, selection: &selection, modifiers: [.shift])
+        XCTAssertEqual(selection.selectedIDs, Set(ids[0...2]))
+
+        DeskHubView.applySelectionClick(assetID: ids[3], in: ids, selection: &selection, modifiers: [])
+        XCTAssertEqual(selection.selectedIDs, [ids[3]])
+
+        // 2. Mist Shield hides Reveal in Finder, Copy, Preview, Flow, plugin actions, and extension badges.
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weave-desk-mist-menu-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pdfFile = tmpDir.appendingPathComponent("secret-plan.pdf")
+        try Data("%PDF-1.4".utf8).write(to: pdfFile)
+
+        let repo = try makeRepository()
+        let store = DeskStore(repository: repo, taskEngine: TaskEngine())
+        let asset = try await repo.upsert(WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: pdfFile.path),
+            contentFingerprint: "desk-mist-pdf"
+        ))
+        await store.reload()
+
+        let pluginDescriptor = DeskContextActionDescriptor(
+            id: "sample.action",
+            titleKey: "desk.plugin.sample",
+            supportedTypeIdentifiers: ["public.data"],
+            iconSystemName: "sparkles"
+        )
+        let hub = DeskHubView(
+            store: store,
+            localize: { $0 },
+            onSendToFlow: { _ in },
+            pluginContextActions: { _ in [("sample.plugin", pluginDescriptor)] },
+            onExecutePluginContextAction: { _, _, _ in }
+        )
+
+        func menuTitles(_ entries: [JadeMenuEntry]) -> [String] {
+            entries.compactMap { entry in
+                switch entry.kind {
+                case .action(let title, _, _, _, _, _, _), .submenu(let title, _, _, _):
+                    return title
+                case .divider, .section:
+                    return nil
+                }
+            }
+        }
+
+        store.setMistEnabled(false)
+        XCTAssertEqual(hub.resolvedExtensionBadge(for: asset), "PDF")
+        XCTAssertEqual(hub.jadeIcon(for: asset, masked: false), JadeIconName.filePDF)
+        let normalTitles = menuTitles(hub.assetMenuEntries(asset))
+        XCTAssertTrue(normalTitles.contains("capture.action.copy"))
+        XCTAssertTrue(normalTitles.contains("desk.action.preview"))
+        XCTAssertTrue(normalTitles.contains("desk.preview.revealInFinder"))
+        XCTAssertTrue(normalTitles.contains("desk.batch.sendToFlow"))
+        XCTAssertTrue(normalTitles.contains("desk.plugin.sample"))
+
+        store.setMistEnabled(true)
+        XCTAssertNil(hub.resolvedExtensionBadge(for: asset))
+        XCTAssertEqual(hub.jadeIcon(for: asset, masked: true), JadeIconName.document)
+        let maskedTitles = menuTitles(hub.assetMenuEntries(asset))
+        XCTAssertFalse(maskedTitles.contains("capture.action.copy"))
+        XCTAssertFalse(maskedTitles.contains("desk.action.preview"))
+        XCTAssertFalse(maskedTitles.contains("desk.preview.revealInFinder"))
+        XCTAssertFalse(maskedTitles.contains("desk.batch.sendToFlow"))
+        XCTAssertFalse(maskedTitles.contains("desk.plugin.sample"))
+        XCTAssertTrue(maskedTitles.contains("component.asset.pin"))
+        XCTAssertTrue(maskedTitles.contains("component.asset.removeReference"))
+        await repo.close()
+
+        // 3. Verify updated Desk & shared dialog copy in Localizable.xcstrings and Plugins.xcstrings.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        func loadCatalog(_ filename: String) throws -> [String: Any] {
+            let url = repoRoot.appendingPathComponent("WeavePivot/Resources/\(filename)")
+            let data = try Data(contentsOf: url)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return try XCTUnwrap(json["strings"] as? [String: Any])
+        }
+        func localizedValue(_ strings: [String: Any], key: String, lang: String) -> String? {
+            guard let entry = strings[key] as? [String: Any],
+                  let locs = entry["localizations"] as? [String: Any],
+                  let langEntry = locs[lang] as? [String: Any],
+                  let unit = langEntry["stringUnit"] as? [String: Any] else { return nil }
+            return unit["value"] as? String
+        }
+
+        let localizable = try loadCatalog("Localizable.xcstrings")
+        XCTAssertEqual(localizedValue(localizable, key: "component.action.close", lang: "zh-Hans"), "关闭")
+        XCTAssertEqual(localizedValue(localizable, key: "component.action.close", lang: "en"), "Close")
+        XCTAssertEqual(localizedValue(localizable, key: "component.action.dismiss", lang: "zh-Hans"), "暂不提示")
+        XCTAssertEqual(localizedValue(localizable, key: "component.action.dismiss", lang: "en"), "Dismiss")
+
+        let plugins = try loadCatalog("Plugins.xcstrings")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.action.selectAll", lang: "zh-Hans"), "全选")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.action.selectAll", lang: "en"), "Select All")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.action.clearSelection", lang: "zh-Hans"), "清除选择")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.action.clearSelection", lang: "en"), "Clear Selection")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.badge.zeroCopy", lang: "zh-Hans"), "原文件引用")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.badge.zeroCopy", lang: "en"), "Linked")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.preview.externalRef", lang: "zh-Hans"), "仅引用原文件")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.preview.externalRef", lang: "en"), "Linked Original File")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.preview.managedCopy", lang: "zh-Hans"), "织枢本地副本")
+        XCTAssertEqual(localizedValue(plugins, key: "desk.preview.managedCopy", lang: "en"), "Saved in WeavePivot")
     }
 }

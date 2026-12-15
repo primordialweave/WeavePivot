@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import WeavePluginKit
 
@@ -53,8 +54,24 @@ public struct MediaRemoteBridgeSnapshot: Sendable, Equatable {
         self.artworkBase64 = artworkBase64
     }
 
+    /// Short finite audio clips (`< 3.0s`) from non-dedicated media apps (browsers, IM/Electron clients)
+    /// are typically notification pings or UI sound effects rather than music/video playback.
+    public var isLikelyTransientSoundEffect: Bool {
+        guard let duration, duration.isFinite, duration > 0, duration < 3.0 else {
+            return false
+        }
+        return !CoreAudioProcessResolver.isDedicatedMediaPlayer(bundleID: bundleIdentifier)
+    }
+
     public var hasUsableTrackMetadata: Bool {
-        hasInfo && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard hasInfo, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if !bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           CoreAudioProcessResolver.shouldIgnore(bundleID: bundleIdentifier) {
+            return false
+        }
+        return !isLikelyTransientSoundEffect
     }
 
     /// Computes live elapsed playback time at `now` using MediaRemote's `elapsed + (now - timestamp) * rate` clock,
@@ -202,15 +219,23 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
     private let dylibPathResolver: @Sendable () -> String?
     private let idleGraceSecondsDefault: TimeInterval
 
+    private struct SnapshotWaiter {
+        let id: UUID
+        let continuation: CheckedContinuation<MediaRemoteBridgeSnapshot?, Never>
+        var timeoutTask: Task<Void, Never>?
+    }
+
     private var process: Process?
     private var stdinPipe: Pipe?
     private var stdoutPipe: Pipe?
+    private var stdoutLineContinuation: AsyncStream<Data>.Continuation?
+    private var stdoutConsumerTask: Task<Void, Never>?
     private let lineBuffer = NDJSONLineBuffer()
 
     private var snapshotHandler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?
     private var cachedSnapshot: MediaRemoteBridgeSnapshot?
     private var cachedArtworkByHash: [String: String] = [:]
-    private var pendingFirstSnapshotWaiters: [CheckedContinuation<MediaRemoteBridgeSnapshot?, Never>] = []
+    private var pendingFirstSnapshotWaiters: [SnapshotWaiter] = []
 
     private var idleTeardownTask: Task<Void, Never>?
     private var isStoppingIntentionally: Bool = false
@@ -426,23 +451,31 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
 
         let inPipe = Pipe()
         let outPipe = Pipe()
+        // Prevent SIGPIPE from terminating the host app if the child process exits before a write completes.
+        _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         proc.standardInput = inPipe
         proc.standardOutput = outPipe
         proc.standardError = FileHandle.nullDevice
 
+        let (lineStream, lineContinuation) = AsyncStream<Data>.makeStream()
+        let consumerTask = Task { [weak self] in
+            for await line in lineStream {
+                guard !Task.isCancelled, let self else { break }
+                await self.handleStdoutLine(line, from: proc)
+            }
+        }
+
         let buffer = lineBuffer
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+        outPipe.fileHandleForReading.readabilityHandler = { handle in
             let chunk = handle.availableData
             if chunk.isEmpty {
                 handle.readabilityHandler = nil
+                lineContinuation.finish()
                 return
             }
             let lines = buffer.appendAndExtractLines(chunk)
-            guard !lines.isEmpty, let self else { return }
-            Task {
-                for line in lines {
-                    await self.handleStdoutLine(line)
-                }
+            for line in lines {
+                lineContinuation.yield(line)
             }
         }
 
@@ -458,9 +491,13 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
             self.process = proc
             self.stdinPipe = inPipe
             self.stdoutPipe = outPipe
+            self.stdoutLineContinuation = lineContinuation
+            self.stdoutConsumerTask = consumerTask
             return true
         } catch {
             outPipe.fileHandleForReading.readabilityHandler = nil
+            lineContinuation.finish()
+            consumerTask.cancel()
             recordUnexpectedFailure()
             return false
         }
@@ -480,7 +517,8 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
         }
     }
 
-    private func handleStdoutLine(_ lineData: Data) {
+    private func handleStdoutLine(_ lineData: Data, from sourceProcess: Process) {
+        guard process === sourceProcess else { return }
         if MediaRemoteBridgeSnapshot.isErrorLine(lineData) {
             recordUnexpectedFailure()
             resumeAllWaiters(with: nil)
@@ -530,6 +568,10 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
     private func handleProcessTerminated(exitStatus: Int32, exitedProcess: Process) {
         guard process === exitedProcess else { return }
         stdoutPipe?.fileHandleForReading.readabilityHandler = nil
+        stdoutLineContinuation?.finish()
+        stdoutLineContinuation = nil
+        stdoutConsumerTask?.cancel()
+        stdoutConsumerTask = nil
         process = nil
         stdinPipe = nil
         stdoutPipe = nil
@@ -543,13 +585,26 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
         if let cachedSnapshot {
             return cachedSnapshot
         }
+        let waiterID = UUID()
         return await withCheckedContinuation { continuation in
-            pendingFirstSnapshotWaiters.append(continuation)
-            Task { [weak self] in
+            let timeoutTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(timeoutMilliseconds))
-                await self?.resumeAllWaiters(with: nil)
+                guard !Task.isCancelled else { return }
+                await self?.resumeWaiter(id: waiterID, with: nil)
             }
+            pendingFirstSnapshotWaiters.append(
+                SnapshotWaiter(id: waiterID, continuation: continuation, timeoutTask: timeoutTask)
+            )
         }
+    }
+
+    private func resumeWaiter(id: UUID, with snapshot: MediaRemoteBridgeSnapshot?) {
+        guard let index = pendingFirstSnapshotWaiters.firstIndex(where: { $0.id == id }) else {
+            return
+        }
+        let waiter = pendingFirstSnapshotWaiters.remove(at: index)
+        waiter.timeoutTask?.cancel()
+        waiter.continuation.resume(returning: snapshot ?? cachedSnapshot)
     }
 
     private func resumeAllWaiters(with snapshot: MediaRemoteBridgeSnapshot?) {
@@ -557,13 +612,18 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
         let waiters = pendingFirstSnapshotWaiters
         pendingFirstSnapshotWaiters.removeAll()
         for waiter in waiters {
-            waiter.resume(returning: snapshot ?? cachedSnapshot)
+            waiter.timeoutTask?.cancel()
+            waiter.continuation.resume(returning: snapshot ?? cachedSnapshot)
         }
     }
 
     private func terminateProcessSync() {
         isStoppingIntentionally = true
         stdoutPipe?.fileHandleForReading.readabilityHandler = nil
+        stdoutLineContinuation?.finish()
+        stdoutLineContinuation = nil
+        stdoutConsumerTask?.cancel()
+        stdoutConsumerTask = nil
         if let inHandle = stdinPipe?.fileHandleForWriting {
             if let quitData = "quit\n".data(using: .utf8) {
                 try? inHandle.write(contentsOf: quitData)

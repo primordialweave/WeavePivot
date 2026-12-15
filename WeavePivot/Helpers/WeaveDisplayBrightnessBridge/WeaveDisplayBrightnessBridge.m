@@ -1,8 +1,15 @@
 #import "WeaveDisplayBrightnessBridge.h"
+#import <ctype.h>
 #import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <string.h>
+
+#if __OBJC_BOOL_IS_BOOL
+#define WEAVE_OBJC_BOOL_ENC "B"
+#else
+#define WEAVE_OBJC_BOOL_ENC "c"
+#endif
 
 static const char * const kDisplayServicesPath =
     "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices";
@@ -15,6 +22,7 @@ typedef BOOL (*WeaveDSCanChangeFn)(CGDirectDisplayID);
 typedef void (*WeaveDSBrightnessCallback)(void *observer, CFDictionaryRef info);
 typedef int (*WeaveDSRegisterNotifyFn)(CGDirectDisplayID, void *observer, WeaveDSBrightnessCallback callback);
 typedef int (*WeaveDSUnregisterNotifyFn)(CGDirectDisplayID, void *observer);
+typedef CFTypeRef _Nullable (*WeaveCopyCFObjFn)(id, SEL);
 
 typedef struct {
     BOOL loaded;
@@ -43,8 +51,30 @@ static const WeaveDSFunctions *WeaveLoadDisplayServices(void) {
     return &fns;
 }
 
-static BOOL WeaveVerifyMethodEncoding(Class cls, NSString *selectorName, const char *expectedEncoding) {
-    if (!cls || !selectorName || !expectedEncoding) {
+/// Compares an Objective-C method type encoding ignoring architecture-dependent frame/stack offset digits.
+static BOOL WeaveMethodEncodingMatchesNormalized(const char *actual, const char *expectedNormalized) {
+    if (!actual || !expectedNormalized) {
+        return NO;
+    }
+    const char *p = actual;
+    const char *q = expectedNormalized;
+    while (*p != '\0' || *q != '\0') {
+        while (*p != '\0' && isdigit((unsigned char)*p)) {
+            p++;
+        }
+        if (*p != *q) {
+            return NO;
+        }
+        if (*p != '\0') {
+            p++;
+            q++;
+        }
+    }
+    return YES;
+}
+
+static BOOL WeaveVerifyMethodEncoding(Class cls, NSString *selectorName, const char *expectedNormalized) {
+    if (!cls || !selectorName || !expectedNormalized) {
         return NO;
     }
     Method m = class_getInstanceMethod(cls, NSSelectorFromString(selectorName));
@@ -52,7 +82,7 @@ static BOOL WeaveVerifyMethodEncoding(Class cls, NSString *selectorName, const c
         return NO;
     }
     const char *actual = method_getTypeEncoding(m);
-    return actual != NULL && strcmp(actual, expectedEncoding) == 0;
+    return WeaveMethodEncodingMatchesNormalized(actual, expectedNormalized);
 }
 
 static Class _Nullable WeaveLoadVerifiedKeyboardBrightnessClass(BOOL * _Nullable outSupportsNotifications) {
@@ -68,17 +98,17 @@ static Class _Nullable WeaveLoadVerifiedKeyboardBrightnessClass(BOOL * _Nullable
         if (!cls) {
             return;
         }
-        // Empirically verified ABI encodings on macOS 27.2.1 (26B131) arm64.
-        BOOL coreOK = WeaveVerifyMethodEncoding(cls, @"init", "@16@0:8")
-            && WeaveVerifyMethodEncoding(cls, @"copyKeyboardBacklightIDs", "@16@0:8")
-            && WeaveVerifyMethodEncoding(cls, @"brightnessForKeyboard:", "f24@0:8Q16")
-            && WeaveVerifyMethodEncoding(cls, @"setBrightness:forKeyboard:", "B28@0:8f16Q20");
+        // Architecture-agnostic ABI signature checks (handles both arm64 "B" and x86_64 "c" BOOL encodings).
+        BOOL coreOK = WeaveVerifyMethodEncoding(cls, @"init", "@@:")
+            && WeaveVerifyMethodEncoding(cls, @"copyKeyboardBacklightIDs", "@@:")
+            && WeaveVerifyMethodEncoding(cls, @"brightnessForKeyboard:", "f@:Q")
+            && WeaveVerifyMethodEncoding(cls, @"setBrightness:forKeyboard:", WEAVE_OBJC_BOOL_ENC "@:fQ");
         if (!coreOK) {
             return;
         }
         kbClass = cls;
-        supportsNotify = WeaveVerifyMethodEncoding(cls, @"registerNotificationForKeys:keyboardID:block:", "v40@0:8@16Q24@?32")
-            && WeaveVerifyMethodEncoding(cls, @"unregisterKeyboardNotificationBlock", "v16@0:8");
+        supportsNotify = WeaveVerifyMethodEncoding(cls, @"registerNotificationForKeys:keyboardID:block:", "v@:@Q@?")
+            && WeaveVerifyMethodEncoding(cls, @"unregisterKeyboardNotificationBlock", "v@:");
     });
     if (outSupportsNotifications) {
         *outSupportsNotifications = supportsNotify;
@@ -95,13 +125,15 @@ static id _Nullable WeaveSharedKeyboardBrightnessClient(uint64_t * _Nullable out
         if (!cls) {
             return;
         }
-        id instance = ((id (*)(id, SEL))objc_msgSend)((id)cls, @selector(alloc));
-        instance = ((id (*)(id, SEL))objc_msgSend)(instance, @selector(init));
+        id instance = [[cls alloc] init];
         if (!instance) {
             return;
         }
-        NSArray *ids = ((NSArray *(*)(id, SEL))objc_msgSend)(instance, NSSelectorFromString(@"copyKeyboardBacklightIDs"));
-        if ([ids isKindOfClass:[NSArray class]] && ids.count > 0 && [ids.firstObject respondsToSelector:@selector(unsignedLongLongValue)]) {
+        // `copyKeyboardBacklightIDs` follows the Copy rule (+1); bridge explicitly via CFBridgingRelease under ARC.
+        CFTypeRef rawIDs = ((WeaveCopyCFObjFn)objc_msgSend)(instance, NSSelectorFromString(@"copyKeyboardBacklightIDs"));
+        id idsObj = rawIDs != NULL ? CFBridgingRelease(rawIDs) : nil;
+        NSArray *ids = [idsObj isKindOfClass:[NSArray class]] ? (NSArray *)idsObj : nil;
+        if (ids.count > 0 && [ids.firstObject respondsToSelector:@selector(unsignedLongLongValue)]) {
             primaryKeyboardID = [ids.firstObject unsignedLongLongValue];
         } else {
             primaryKeyboardID = 0;
@@ -115,31 +147,88 @@ static id _Nullable WeaveSharedKeyboardBrightnessClient(uint64_t * _Nullable out
 }
 
 @interface WeaveDisplayBrightnessObserverToken : NSObject
+@property (nonatomic, assign) uintptr_t registrationID;
 @property (nonatomic, assign) CGDirectDisplayID displayID;
-@property (nonatomic, copy) WeaveBrightnessChangeBlock onChange;
+@property (nonatomic, copy, nullable) WeaveBrightnessChangeBlock onChange;
 @property (nonatomic, assign) BOOL active;
 @end
 
+static NSMapTable<NSNumber *, WeaveDisplayBrightnessObserverToken *> *WeaveDisplayObserverRegistry(void) {
+    static NSMapTable<NSNumber *, WeaveDisplayBrightnessObserverToken *> *registry = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        registry = [NSMapTable strongToWeakObjectsMapTable];
+    });
+    return registry;
+}
+
+static uintptr_t WeaveNextDisplayRegistrationID(void) {
+    static uintptr_t nextID = 0;
+    NSMapTable *registry = WeaveDisplayObserverRegistry();
+    @synchronized (registry) {
+        nextID += 1;
+        if (nextID == 0) {
+            nextID = 1;
+        }
+        return nextID;
+    }
+}
+
 @implementation WeaveDisplayBrightnessObserverToken
 - (void)dealloc {
-    if (self.active) {
-        [WeaveDisplayBrightnessBridge stopObservingDisplayBrightness:self];
+    BOOL wasActive = NO;
+    CGDirectDisplayID displayID = kCGNullDirectDisplay;
+    uintptr_t regID = 0;
+    @synchronized (self) {
+        wasActive = _active;
+        displayID = _displayID;
+        regID = _registrationID;
+        _active = NO;
+        _onChange = nil;
+    }
+    if (regID != 0) {
+        NSMapTable *registry = WeaveDisplayObserverRegistry();
+        @synchronized (registry) {
+            [registry removeObjectForKey:@(regID)];
+        }
+    }
+    if (wasActive && regID != 0) {
+        const WeaveDSFunctions *fns = WeaveLoadDisplayServices();
+        if (fns->unregisterNotify != NULL) {
+            fns->unregisterNotify(displayID, (void *)regID);
+        }
     }
 }
 @end
 
 static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef info) {
     (void)info;
-    if (!observer) {
+    uintptr_t regID = (uintptr_t)observer;
+    if (regID == 0) {
         return;
     }
-    WeaveDisplayBrightnessObserverToken *token = (__bridge WeaveDisplayBrightnessObserverToken *)observer;
-    if (!token.active) {
+    WeaveDisplayBrightnessObserverToken *token = nil;
+    NSMapTable *registry = WeaveDisplayObserverRegistry();
+    @synchronized (registry) {
+        token = [registry objectForKey:@(regID)];
+    }
+    if (!token) {
         return;
     }
-    float value = [WeaveDisplayBrightnessBridge displayBrightnessForDisplay:token.displayID];
-    if (value >= 0.0f && token.onChange) {
-        WeaveBrightnessChangeBlock cb = token.onChange;
+    CGDirectDisplayID displayID = kCGNullDirectDisplay;
+    WeaveBrightnessChangeBlock cb = nil;
+    @synchronized (token) {
+        if (!token.active) {
+            return;
+        }
+        displayID = token.displayID;
+        cb = token.onChange;
+    }
+    if (!cb) {
+        return;
+    }
+    float value = [WeaveDisplayBrightnessBridge displayBrightnessForDisplay:displayID];
+    if (value >= 0.0f) {
         cb(value);
     }
 }
@@ -153,8 +242,17 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
 
 @implementation WeaveKeyboardBacklightObserverToken
 - (void)dealloc {
-    if (self.active) {
-        [WeaveDisplayBrightnessBridge stopObservingKeyboardBacklight:self];
+    id clientToUnregister = nil;
+    @synchronized (self) {
+        if (_active) {
+            _active = NO;
+            clientToUnregister = _client;
+            _client = nil;
+            _onChange = nil;
+        }
+    }
+    if (clientToUnregister) {
+        ((void (*)(id, SEL))objc_msgSend)(clientToUnregister, NSSelectorFromString(@"unregisterKeyboardNotificationBlock"));
     }
 }
 @end
@@ -234,13 +332,27 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
     if (!fns->loaded || fns->registerNotify == NULL || fns->unregisterNotify == NULL || displayID == kCGNullDirectDisplay) {
         return nil;
     }
+    uintptr_t regID = WeaveNextDisplayRegistrationID();
     WeaveDisplayBrightnessObserverToken *token = [[WeaveDisplayBrightnessObserverToken alloc] init];
+    token.registrationID = regID;
     token.displayID = displayID;
     token.onChange = onChange;
     token.active = YES;
-    int rc = fns->registerNotify(displayID, (__bridge void *)token, WeaveDisplayBrightnessTrampoline);
+
+    NSMapTable *registry = WeaveDisplayObserverRegistry();
+    @synchronized (registry) {
+        [registry setObject:token forKey:@(regID)];
+    }
+
+    int rc = fns->registerNotify(displayID, (void *)regID, WeaveDisplayBrightnessTrampoline);
     if (rc != 0) {
-        token.active = NO;
+        @synchronized (token) {
+            token.active = NO;
+            token.onChange = nil;
+        }
+        @synchronized (registry) {
+            [registry removeObjectForKey:@(regID)];
+        }
         return nil;
     }
     return token;
@@ -251,13 +363,26 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
         return;
     }
     WeaveDisplayBrightnessObserverToken *obs = (WeaveDisplayBrightnessObserverToken *)token;
-    if (!obs.active) {
-        return;
+    CGDirectDisplayID displayID = kCGNullDirectDisplay;
+    uintptr_t regID = 0;
+    @synchronized (obs) {
+        if (!obs.active) {
+            return;
+        }
+        obs.active = NO;
+        obs.onChange = nil;
+        displayID = obs.displayID;
+        regID = obs.registrationID;
     }
-    obs.active = NO;
-    const WeaveDSFunctions *fns = WeaveLoadDisplayServices();
-    if (fns->unregisterNotify != NULL) {
-        fns->unregisterNotify(obs.displayID, (__bridge void *)obs);
+    if (regID != 0) {
+        NSMapTable *registry = WeaveDisplayObserverRegistry();
+        @synchronized (registry) {
+            [registry removeObjectForKey:@(regID)];
+        }
+        const WeaveDSFunctions *fns = WeaveLoadDisplayServices();
+        if (fns->unregisterNotify != NULL) {
+            fns->unregisterNotify(displayID, (void *)regID);
+        }
     }
 }
 
@@ -271,8 +396,7 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
     if (!WeaveSharedKeyboardBrightnessClient(&kbID) || kbID == 0) {
         return nil;
     }
-    id client = ((id (*)(id, SEL))objc_msgSend)((id)cls, @selector(alloc));
-    client = ((id (*)(id, SEL))objc_msgSend)(client, @selector(init));
+    id client = [[cls alloc] init];
     if (!client) {
         return nil;
     }
@@ -285,22 +409,31 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
     __weak WeaveKeyboardBacklightObserverToken *weakToken = token;
     void (^block)(id, id) = ^(id key, id value) {
         (void)key;
+        (void)value;
         WeaveKeyboardBacklightObserverToken *strongToken = weakToken;
-        if (!strongToken || !strongToken.active || !strongToken.onChange) {
+        if (!strongToken) {
             return;
         }
-        float level = -1.0f;
-        if ([value respondsToSelector:@selector(floatValue)]) {
-            level = [value floatValue];
-        } else {
-            level = [WeaveDisplayBrightnessBridge keyboardBacklightBrightness];
+        WeaveBrightnessChangeBlock cb = nil;
+        @synchronized (strongToken) {
+            if (!strongToken.active) {
+                return;
+            }
+            cb = strongToken.onChange;
         }
+        if (!cb) {
+            return;
+        }
+        // Always read the canonical `[0.0, 1.0]` slider brightness via `brightnessForKeyboard:`.
+        // `KeyboardBacklightLevel` notifications carry raw hardware nits (`0...~16.0`), which would
+        // erroneously clamp to `100%` if interpreted directly as a `[0.0, 1.0]` fraction.
+        float level = [WeaveDisplayBrightnessBridge keyboardBacklightBrightness];
         if (level >= 0.0f) {
-            strongToken.onChange(fminf(1.0f, fmaxf(0.0f, level)));
+            cb(fminf(1.0f, fmaxf(0.0f, level)));
         }
     };
 
-    NSArray<NSString *> *keys = @[@"KeyboardBacklightLevel", @"KeyboardBacklightBrightness"];
+    NSArray<NSString *> *keys = @[@"KeyboardBacklightBrightness", @"KeyboardBacklightLevel"];
     ((void (*)(id, SEL, id, uint64_t, id))objc_msgSend)(
         client,
         NSSelectorFromString(@"registerNotificationForKeys:keyboardID:block:"),
@@ -316,15 +449,19 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
         return;
     }
     WeaveKeyboardBacklightObserverToken *obs = (WeaveKeyboardBacklightObserverToken *)token;
-    if (!obs.active) {
-        return;
-    }
-    obs.active = NO;
-    if (obs.client) {
-        ((void (*)(id, SEL))objc_msgSend)(obs.client, NSSelectorFromString(@"unregisterKeyboardNotificationBlock"));
+    id clientToUnregister = nil;
+    @synchronized (obs) {
+        if (!obs.active) {
+            return;
+        }
+        obs.active = NO;
+        clientToUnregister = obs.client;
         obs.client = nil;
+        obs.onChange = nil;
     }
-    obs.onChange = nil;
+    if (clientToUnregister) {
+        ((void (*)(id, SEL))objc_msgSend)(clientToUnregister, NSSelectorFromString(@"unregisterKeyboardNotificationBlock"));
+    }
 }
 
 @end

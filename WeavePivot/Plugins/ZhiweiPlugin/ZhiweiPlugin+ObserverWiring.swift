@@ -1,0 +1,931 @@
+import Foundation
+import os
+import WeaveKernelCore
+import WeavePluginKit
+
+extension WeaveZhiweiPlugin {
+    // MARK: - Observer Wiring & Diff-Based Transient Pulses
+
+    func reconcileObservers() {
+        let (active, cfg, running, prevBluetoothEnhanced) = lock.withLock {
+            (isActivated, config, activeObservers, activeBluetoothEnhancedMode)
+        }
+        guard active else { return }
+
+        if cfg.powerEnabled {
+            if !running.contains(.power) {
+                let initial = powerProvider.currentSnapshot()
+                lock.withLock {
+                    powerState = initial
+                    activeObservers.insert(.power)
+                }
+                powerProvider.startObserving { [weak self] next in
+                    self?.handlePowerChange(next)
+                }
+            }
+        } else if running.contains(.power) {
+            powerProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.power)
+                powerState = ZhiweiPowerSnapshot()
+                lowBatteryAlertedForDrainCycle = false
+            }
+        }
+
+        let wantsAudio = cfg.volumeEnabled || cfg.mediaHardwareEnabled || cfg.bluetoothEnabled
+        if wantsAudio {
+            if !running.contains(.audio) {
+                let initial = audioProvider.currentSnapshot()
+                lock.withLock {
+                    audioState = initial
+                    activeObservers.insert(.audio)
+                }
+                audioProvider.startObserving { [weak self] next in
+                    self?.handleAudioChange(next, allowPulse: true)
+                }
+            }
+        } else if running.contains(.audio) {
+            audioProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.audio)
+                audioState = ZhiweiAudioSnapshot()
+            }
+        }
+
+        if cfg.bluetoothEnabled {
+            let needsBluetoothStart = !running.contains(.bluetooth)
+            let needsEnhancedRestart = running.contains(.bluetooth) && prevBluetoothEnhanced != cfg.bluetoothEnhancedBridgeEnabled
+            if needsBluetoothStart {
+                let initial = peripheralBatteryProvider.currentEntries()
+                let initialHeadsets = headsetProvider.currentHeadsets()
+                lock.withLock {
+                    peripheralBatteries = initial
+                    connectedHeadsets = initialHeadsets
+                    activeObservers.insert(.bluetooth)
+                    activeBluetoothEnhancedMode = cfg.bluetoothEnhancedBridgeEnabled
+                }
+                peripheralBatteryProvider.startObserving { [weak self] entries in
+                    self?.handlePeripheralBatteriesChange(entries)
+                }
+                headsetProvider.startObserving(
+                    enhancedMode: cfg.bluetoothEnhancedBridgeEnabled,
+                    onHeadsetsChanged: { [weak self] headsets, isInitialBaseline in
+                        self?.handleHeadsetsChange(headsets, isInitialBaseline: isInitialBaseline)
+                    },
+                    onProximityCard: { [weak self] record in
+                        self?.handleProximityHeadsetCard(record)
+                    }
+                )
+            } else if needsEnhancedRestart {
+                lock.withLock {
+                    activeBluetoothEnhancedMode = cfg.bluetoothEnhancedBridgeEnabled
+                }
+                headsetProvider.startObserving(
+                    enhancedMode: cfg.bluetoothEnhancedBridgeEnabled,
+                    onHeadsetsChanged: { [weak self] headsets, isInitialBaseline in
+                        self?.handleHeadsetsChange(headsets, isInitialBaseline: isInitialBaseline)
+                    },
+                    onProximityCard: { [weak self] record in
+                        self?.handleProximityHeadsetCard(record)
+                    }
+                )
+            }
+        } else if running.contains(.bluetooth) {
+            peripheralBatteryProvider.stopObserving()
+            headsetProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.bluetooth)
+                activeBluetoothEnhancedMode = false
+                peripheralBatteries = []
+                connectedHeadsets = []
+            }
+        }
+
+        if cfg.networkEnabled {
+            if !running.contains(.network) {
+                let initial = networkProvider.currentSnapshot()
+                lock.withLock {
+                    networkState = initial
+                    hasReceivedInitialNetworkSnapshot = false
+                    activeObservers.insert(.network)
+                }
+                networkProvider.startObserving { [weak self] next in
+                    self?.handleNetworkChange(next)
+                }
+            }
+        } else if running.contains(.network) {
+            networkProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.network)
+                networkState = ZhiweiNetworkSnapshot()
+                hasReceivedInitialNetworkSnapshot = false
+            }
+        }
+
+        if cfg.displayEnabled {
+            if !running.contains(.display) {
+                let initial = displayProvider.currentSnapshot()
+                lock.withLock {
+                    displayState = initial
+                    activeObservers.insert(.display)
+                }
+                displayProvider.startObserving { [weak self] next in
+                    self?.handleDisplayChange(next)
+                }
+            }
+        } else if running.contains(.display) {
+            displayProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.display)
+                displayState = ZhiweiDisplaySnapshot()
+            }
+        }
+
+        if cfg.inputSourceEnabled {
+            if !running.contains(.input) {
+                let initial = inputProvider.currentSnapshot()
+                lock.withLock {
+                    inputState = initial
+                    activeObservers.insert(.input)
+                }
+                inputProvider.startObserving { [weak self] next in
+                    self?.handleInputChange(next)
+                }
+            }
+        } else if running.contains(.input) {
+            inputProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.input)
+                inputState = ZhiweiInputSnapshot()
+            }
+        }
+
+        if cfg.externalVolumesEnabled {
+            if !running.contains(.externalVolumes) {
+                let initial = externalVolumeProvider.currentVolumes()
+                lock.withLock {
+                    externalVolumes = initial
+                    cacheVolumeURLsLocked(initial)
+                    activeObservers.insert(.externalVolumes)
+                }
+                externalVolumeProvider.startObserving { [weak self] next in
+                    self?.handleExternalVolumesChange(next)
+                }
+            }
+        } else if running.contains(.externalVolumes) {
+            externalVolumeProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.externalVolumes)
+                externalVolumes = []
+            }
+        }
+
+        if cfg.agentHooksEnabled {
+            if !running.contains(.agentHooks) {
+                let initial = agentHookProvider.currentEntries()
+                lock.withLock {
+                    agentEntries = initial
+                    activeObservers.insert(.agentHooks)
+                }
+                agentHookProvider.startObserving { [weak self] next in
+                    self?.handleAgentHooksChange(next)
+                }
+            }
+        } else if running.contains(.agentHooks) {
+            agentHookProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.agentHooks)
+                agentEntries = []
+            }
+        }
+
+        if cfg.autoMistOnScreenShareEnabled {
+            if !running.contains(.screenShare) {
+                let initial = screenShareProvider.currentSnapshot()
+                lock.withLock {
+                    screenShareState = initial
+                    activeObservers.insert(.screenShare)
+                }
+                screenShareProvider.startObserving { [weak self] next in
+                    self?.handleScreenShareChange(next)
+                }
+            }
+        } else if running.contains(.screenShare) {
+            screenShareProvider.stopObserving()
+            let shouldRestoreMist: Bool = lock.withLock {
+                activeObservers.remove(.screenShare)
+                screenShareState = ZhiweiScreenShareSnapshot()
+                let restore = didAutoEnableMistForScreenShare
+                didAutoEnableMistForScreenShare = false
+                return restore
+            }
+            if shouldRestoreMist {
+                hostActions.setAutoMistEnabled(false)
+            }
+        }
+
+        if cfg.finderCopyProgressEnabled {
+            if !running.contains(.finderCopy) {
+                let initial = finderCopyProvider.currentEntries()
+                lock.withLock {
+                    finderCopyEntries = initial
+                    cacheDownloadURLsLocked(initial)
+                    activeObservers.insert(.finderCopy)
+                }
+                finderCopyProvider.startObserving { [weak self] entries, completed in
+                    self?.handleFinderCopyChange(entries, newlyCompleted: completed)
+                }
+            }
+        } else if running.contains(.finderCopy) {
+            finderCopyProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.finderCopy)
+                finderCopyEntries = []
+            }
+        }
+
+        if cfg.brightnessEnabled {
+            if !running.contains(.brightness) {
+                let initial = brightnessProvider.currentSnapshot()
+                lock.withLock {
+                    brightnessState = initial
+                    activeObservers.insert(.brightness)
+                }
+                brightnessProvider.startObserving { [weak self] next in
+                    self?.handleBrightnessChange(next, allowPulse: true)
+                }
+            }
+        } else if running.contains(.brightness) {
+            brightnessProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.brightness)
+                brightnessState = ZhiweiBrightnessSnapshot()
+            }
+        }
+
+        let wantsVolumeKeyHud = cfg.volumeKeyHudTakeoverEnabled && (cfg.volumeEnabled || cfg.brightnessEnabled)
+        if wantsVolumeKeyHud {
+            if !running.contains(.volumeKeyHud) || !volumeKeyInterceptor.isTapActive {
+                let started = volumeKeyInterceptor.startIntercepting(
+                    shouldConsume: { [weak self] cmd in
+                        self?.shouldConsumeHardwareKey(cmd) ?? false
+                    },
+                    onCommand: { [weak self] cmd in
+                        self?.handleHardwareVolumeKey(cmd)
+                    }
+                )
+                lock.withLock {
+                    if started {
+                        activeObservers.insert(.volumeKeyHud)
+                    } else {
+                        activeObservers.remove(.volumeKeyHud)
+                    }
+                }
+            }
+        } else if running.contains(.volumeKeyHud) || volumeKeyInterceptor.isTapActive {
+            volumeKeyInterceptor.stopIntercepting()
+            lock.withLock { _ = activeObservers.remove(.volumeKeyHud) }
+        }
+
+        if cfg.mediaHardwareEnabled {
+            if !running.contains(.camera) {
+                let initial = cameraProvider.currentSnapshot()
+                lock.withLock {
+                    cameraState = initial
+                    activeObservers.insert(.camera)
+                }
+                cameraProvider.startObserving { [weak self] next in
+                    self?.handleCameraChange(next)
+                }
+            }
+        } else if running.contains(.camera) {
+            cameraProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.camera)
+                cameraState = ZhiweiCameraSnapshot()
+            }
+        }
+
+        if cfg.downloadsEnabled {
+            if !running.contains(.downloads) {
+                let initial = downloadProvider.currentEntries()
+                lock.withLock {
+                    downloadEntries = initial
+                    cacheDownloadURLsLocked(initial)
+                    activeObservers.insert(.downloads)
+                }
+                downloadProvider.startObserving { [weak self] entries, completed in
+                    self?.handleDownloadsChange(entries, newlyCompleted: completed)
+                }
+            }
+        } else if running.contains(.downloads) {
+            downloadProvider.stopObserving()
+            lock.withLock {
+                activeObservers.remove(.downloads)
+                downloadEntries = []
+            }
+        }
+
+        if cfg.timerEnabled {
+            if !running.contains(.timer) {
+                lock.withLock { _ = activeObservers.insert(.timer) }
+                timerController.setObserver { [weak self] state, didFinish in
+                    self?.handleTimerUpdate(state, didFinish: didFinish)
+                }
+            }
+        } else if running.contains(.timer) {
+            lock.withLock { _ = activeObservers.remove(.timer) }
+            timerController.setObserver(nil)
+            timerController.stop()
+        }
+    }
+
+    func refreshLiveSnapshotsFromProviders() {
+        let cfg = lock.withLock { config }
+        let p = cfg.powerEnabled ? powerProvider.currentSnapshot() : powerState
+        let a = (cfg.volumeEnabled || cfg.mediaHardwareEnabled || cfg.bluetoothEnabled) ? audioProvider.currentSnapshot() : audioState
+        let c = cfg.mediaHardwareEnabled ? cameraProvider.currentSnapshot() : cameraState
+        let d = cfg.downloadsEnabled ? downloadProvider.currentEntries() : downloadEntries
+        let bt = cfg.bluetoothEnabled ? peripheralBatteryProvider.currentEntries() : peripheralBatteries
+        if cfg.bluetoothEnabled {
+            headsetProvider.requestRefresh(allowEnhancedBridge: cfg.bluetoothEnhancedBridgeEnabled)
+        }
+        let hs = cfg.bluetoothEnabled ? headsetProvider.currentHeadsets() : connectedHeadsets
+        let net = cfg.networkEnabled ? networkProvider.currentSnapshot() : networkState
+        let disp = cfg.displayEnabled ? displayProvider.currentSnapshot() : displayState
+        let inp = cfg.inputSourceEnabled ? inputProvider.currentSnapshot() : inputState
+        let vols = cfg.externalVolumesEnabled ? externalVolumeProvider.currentVolumes() : externalVolumes
+        let agents = cfg.agentHooksEnabled ? agentHookProvider.currentEntries() : agentEntries
+        let share = cfg.autoMistOnScreenShareEnabled ? screenShareProvider.currentSnapshot() : screenShareState
+        let bright = cfg.brightnessEnabled ? brightnessProvider.currentSnapshot() : brightnessState
+        lock.withLock {
+            powerState = p
+            audioState = a
+            cameraState = c
+            downloadEntries = d
+            peripheralBatteries = bt
+            connectedHeadsets = hs
+            networkState = net
+            displayState = disp
+            inputState = inp
+            externalVolumes = vols
+            cacheVolumeURLsLocked(vols)
+            agentEntries = agents
+            screenShareState = share
+            brightnessState = bright
+            revision &+= 1
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handlePowerChange(_ next: ZhiweiPowerSnapshot) {
+        let (prev, cfg, shouldWarnLow): (ZhiweiPowerSnapshot, ZhiweiConfiguration, Bool) = lock.withLock {
+            let old = powerState
+            powerState = next
+            revision &+= 1
+            if next.isCharging || next.isPluggedIn {
+                lowBatteryAlertedForDrainCycle = false
+            }
+            let warn = next.isLowBattery(threshold: config.lowBatteryThreshold) && !lowBatteryAlertedForDrainCycle
+            if warn {
+                lowBatteryAlertedForDrainCycle = true
+            }
+            return (old, config, warn)
+        }
+        guard cfg.powerEnabled else { return }
+
+        if prev.isPluggedIn != next.isPluggedIn || prev.isCharging != next.isCharging {
+            let pctText = next.percentage.map { "\($0)%" }
+            let pctFraction = next.percentage.map { Double($0) / 100.0 }
+            let labelKey = next.isCharging
+                ? "zhiwei.pulse.charging"
+                : (next.isPluggedIn ? "zhiwei.pulse.pluggedIn" : "zhiwei.pulse.onBattery")
+            emitPulseIfEnabled(
+                id: "zhiwei.power",
+                iconName: "batteryCharge",
+                label: hostActions.localize(labelKey),
+                value: pctText,
+                progress: pctFraction,
+                tone: next.isCharging ? .emerald : .amber,
+                duration: 2.3,
+                priority: 26,
+                isSensitive: false
+            )
+        } else if shouldWarnLow, let pct = next.percentage {
+            emitPulseIfEnabled(
+                id: "zhiwei.power.low",
+                iconName: "batteryCharge",
+                label: hostActions.localize("zhiwei.pulse.lowBattery"),
+                value: "\(pct)%",
+                progress: Double(pct) / 100.0,
+                tone: .destructive,
+                duration: 3.0,
+                priority: 30,
+                isSensitive: false,
+                isUrgent: true
+            )
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleAudioChange(_ next: ZhiweiAudioSnapshot, allowPulse: Bool) {
+        let (prev, cfg): (ZhiweiAudioSnapshot, ZhiweiConfiguration) = lock.withLock {
+            let old = audioState
+            audioState = next
+            revision &+= 1
+            return (old, config)
+        }
+        let prevWirelessIDs = Set(prev.outputDevices.filter(\.transport.isWirelessHeadsetOrAudio).map(\.id))
+        let newlyConnectedWireless = next.outputDevices.first {
+            $0.transport.isWirelessHeadsetOrAudio && !prevWirelessIDs.contains($0.id)
+        }
+        if cfg.bluetoothEnabled && newlyConnectedWireless != nil {
+            let latestBatteries = peripheralBatteryProvider.currentEntries()
+            lock.withLock { peripheralBatteries = latestBatteries }
+        }
+
+        if allowPulse {
+            let volumeChanged = abs(prev.outputVolume - next.outputVolume) >= 0.008 || prev.isOutputMuted != next.isOutputMuted
+            let outputSwitched = !prev.defaultOutputDeviceID.isEmpty && prev.defaultOutputDeviceID != next.defaultOutputDeviceID
+            let micUseChanged = prev.isMicrophoneInUse != next.isMicrophoneInUse
+            let micMuteChanged = prev.isMicrophoneMuted != next.isMicrophoneMuted
+            let activeWirelessDefault = next.outputDevices.first {
+                $0.id == next.defaultOutputDeviceID && $0.transport.isWirelessHeadsetOrAudio
+            }
+
+            if cfg.mediaHardwareEnabled && micMuteChanged {
+                emitPulseIfEnabled(
+                    id: "zhiwei.mic.mute",
+                    iconName: next.isMicrophoneMuted ? "microphoneMuted" : "microphone",
+                    label: hostActions.localize(next.isMicrophoneMuted ? "zhiwei.pulse.micMuted" : "zhiwei.pulse.micUnmuted"),
+                    value: hostActions.localize(next.isMicrophoneMuted ? "zhiwei.wing.mutedShort" : "zhiwei.wing.mic"),
+                    progress: nil,
+                    tone: next.isMicrophoneMuted ? .destructive : .emerald,
+                    duration: 2.0,
+                    priority: 28,
+                    isSensitive: false,
+                    isUrgent: true
+                )
+            } else if cfg.mediaHardwareEnabled && micUseChanged && next.isMicrophoneInUse {
+                emitPulseIfEnabled(
+                    id: "zhiwei.mic.live",
+                    iconName: next.isMicrophoneMuted ? "microphoneMuted" : "microphone",
+                    label: hostActions.localize("zhiwei.pulse.micActive"),
+                    value: hostActions.localize(next.isMicrophoneMuted ? "zhiwei.wing.mutedShort" : "zhiwei.wing.mic"),
+                    progress: nil,
+                    tone: .amber,
+                    duration: 2.2,
+                    priority: 27,
+                    isSensitive: false,
+                    isUrgent: true
+                )
+            } else if cfg.bluetoothEnabled, let wireless = newlyConnectedWireless ?? (outputSwitched ? activeWirelessDefault : nil) {
+                headsetProvider.requestRefresh(allowEnhancedBridge: cfg.bluetoothEnhancedBridgeEnabled)
+                let (batteries, headsets) = lock.withLock { (peripheralBatteries, connectedHeadsets) }
+                if let matched = headsets.first(where: {
+                    ZhiweiHeadsetStateReconciler.namesLikelyMatch(wireless.name, $0.name)
+                        || ZhiweiHeadsetStateReconciler.namesLikelyMatch(wireless.name, $0.modelName)
+                }) {
+                    emitHeadsetCardPulse(for: matched, duration: 5.2)
+                } else {
+                    let merged = ZhiweiHeadsetStateReconciler.mergeForDeck(
+                        audioDevices: [wireless],
+                        headsets: headsets,
+                        peripheralBatteries: batteries
+                    ).first
+                    let fallbackTelemetry = ZhiweiBluetoothHeadsetTelemetry(
+                        id: "audio:\(wireless.id)",
+                        address: merged?.address,
+                        name: wireless.name,
+                        modelName: merged?.modelName,
+                        silhouette: merged?.silhouette,
+                        isConnected: true,
+                        singlePercent: merged?.batteryPercent,
+                        leftPercent: merged?.leftPercent,
+                        rightPercent: merged?.rightPercent,
+                        casePercent: merged?.casePercent,
+                        isSingleCharging: merged?.isSingleCharging ?? false,
+                        isLeftCharging: merged?.isLeftCharging ?? false,
+                        isRightCharging: merged?.isRightCharging ?? false,
+                        isCaseCharging: merged?.isCaseCharging ?? false,
+                        supportsANC: merged?.supportsANC ?? false,
+                        listeningMode: merged?.listeningMode
+                    )
+                    emitHeadsetCardPulse(for: fallbackTelemetry, duration: 5.2)
+                }
+            } else if cfg.volumeEnabled && outputSwitched {
+                emitPulseIfEnabled(
+                    id: "zhiwei.audio.route",
+                    iconName: "volume",
+                    label: next.defaultOutputDeviceName,
+                    value: "\(Int((next.outputVolume * 100).rounded()))%",
+                    progress: next.isOutputMuted ? 0 : next.outputVolume,
+                    tone: .blue,
+                    duration: 2.2,
+                    priority: 27,
+                    isSensitive: true
+                )
+            } else if cfg.volumeEnabled && volumeChanged {
+                let pct = Int((next.outputVolume * 100).rounded())
+                let muted = next.isOutputMuted || pct == 0
+                emitPulseIfEnabled(
+                    id: "zhiwei.volume",
+                    iconName: muted ? "volumeMuted" : "volume",
+                    label: hostActions.localize(muted ? "zhiwei.pulse.muted" : "zhiwei.pulse.volume"),
+                    value: muted ? hostActions.localize("zhiwei.wing.mutedShort") : "\(pct)%",
+                    progress: muted ? 0 : next.outputVolume,
+                    tone: muted ? .muted : .blue,
+                    duration: 2.0,
+                    priority: 28,
+                    isSensitive: false
+                )
+            }
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handlePeripheralBatteriesChange(_ entries: [ZhiweiPeripheralBatteryEntry]) {
+        let cfg = lock.withLock { () -> ZhiweiConfiguration in
+            peripheralBatteries = entries
+            revision &+= 1
+            return config
+        }
+        guard cfg.bluetoothEnabled else { return }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleHeadsetsChange(_ next: [ZhiweiBluetoothHeadsetTelemetry], isInitialBaseline: Bool = false) {
+        let (prev, cfg): ([ZhiweiBluetoothHeadsetTelemetry], ZhiweiConfiguration) = lock.withLock {
+            let old = connectedHeadsets
+            connectedHeadsets = next
+            revision &+= 1
+            return (old, config)
+        }
+        guard cfg.bluetoothEnabled else { return }
+        // Cold-start baseline scan only seeds already-connected devices without popping a surprise card on launch.
+        if !isInitialBaseline {
+            let prevIDs = Set(prev.map(\.id))
+            if let newlyConnected = next.first(where: { !prevIDs.contains($0.id) && $0.isConnected }) {
+                emitHeadsetCardPulse(for: newlyConnected, duration: 5.5)
+            }
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleProximityHeadsetCard(_ record: ZhiweiBluetoothHeadsetTelemetry) {
+        let cfg = lock.withLock { config }
+        guard cfg.bluetoothEnabled && cfg.bluetoothEnhancedBridgeEnabled else { return }
+        emitHeadsetCardPulse(for: record, duration: 6.0)
+    }
+
+    func emitHeadsetCardPulse(for headset: ZhiweiBluetoothHeadsetTelemetry, duration: Double) {
+        let card = headset.makeHeadsetCard()
+        let batterySummary: String = {
+            let lBolt = headset.isLeftCharging ? "⚡" : ""
+            let rBolt = headset.isRightCharging ? "⚡" : ""
+            let cBolt = headset.isCaseCharging ? "⚡" : ""
+            let sBolt = headset.isSingleCharging ? "⚡" : ""
+            if let l = headset.leftPercent, let r = headset.rightPercent {
+                if let c = headset.casePercent {
+                    return "L\(l)\(lBolt)·R\(r)\(rBolt)·C\(c)\(cBolt)"
+                }
+                return "L\(l)\(lBolt)·R\(r)\(rBolt)"
+            }
+            if let l = headset.leftPercent { return "L\(l)%\(lBolt)" }
+            if let r = headset.rightPercent { return "R\(r)%\(rBolt)" }
+            if let s = headset.singlePercent { return "\(s)%\(sBolt)" }
+            if let c = headset.casePercent { return "C\(c)%\(cBolt)" }
+            return hostActions.localize("zhiwei.pulse.connectedShort")
+        }()
+        let progress = card.combinedBudsPercent.map { Double($0) / 100.0 }
+        var actions: [IslandTransientPulseAction] = []
+        if headset.supportsANC, let address = headset.address, !address.isEmpty {
+            actions = [
+                IslandTransientPulseAction(
+                    id: "off",
+                    title: hostActions.localize("zhiwei.headset.anc.off"),
+                    iconName: "headphones",
+                    actionID: "\(ActionID.headsetListeningModePrefix)\(address)|\(JadeHeadsetListeningMode.off.rawValue)"
+                ),
+                IslandTransientPulseAction(
+                    id: "anc",
+                    title: hostActions.localize("zhiwei.headset.anc.noiseCancellation"),
+                    iconName: "headphones",
+                    actionID: "\(ActionID.headsetListeningModePrefix)\(address)|\(JadeHeadsetListeningMode.anc.rawValue)"
+                ),
+                IslandTransientPulseAction(
+                    id: "transparency",
+                    title: hostActions.localize("zhiwei.headset.anc.transparency"),
+                    iconName: "headphones",
+                    actionID: "\(ActionID.headsetListeningModePrefix)\(address)|\(JadeHeadsetListeningMode.transparency.rawValue)"
+                ),
+            ]
+        }
+        emitPulseIfEnabled(
+            id: "zhiwei.bluetooth.audio",
+            iconName: "headphones",
+            label: headset.modelName,
+            value: batterySummary,
+            progress: progress,
+            tone: .blue,
+            duration: duration,
+            priority: 29,
+            isSensitive: true,
+            actions: actions,
+            headsetCard: card
+        )
+    }
+
+    func handleNetworkChange(_ next: ZhiweiNetworkSnapshot) {
+        let (prev, hadInitial, cfg): (ZhiweiNetworkSnapshot, Bool, ZhiweiConfiguration) = lock.withLock {
+            let old = networkState
+            let wasInitialized = hasReceivedInitialNetworkSnapshot
+            networkState = next
+            hasReceivedInitialNetworkSnapshot = true
+            revision &+= 1
+            return (old, wasInitialized, config)
+        }
+        guard cfg.networkEnabled else { return }
+        if hadInitial && prev != next {
+            if prev.isOnline && !next.isOnline {
+                emitPulseIfEnabled(
+                    id: "zhiwei.network",
+                    iconName: "wifiOffline",
+                    label: hostActions.localize("zhiwei.pulse.networkOffline"),
+                    value: hostActions.localize("zhiwei.wing.offlineShort"),
+                    progress: nil,
+                    tone: .destructive,
+                    duration: 3.0,
+                    priority: 29,
+                    isSensitive: false,
+                    isUrgent: true
+                )
+            } else if !prev.isOnline && next.isOnline {
+                emitPulseIfEnabled(
+                    id: "zhiwei.network",
+                    iconName: "wifi",
+                    label: hostActions.localize("zhiwei.pulse.networkOnline"),
+                    value: networkShortLabel(next),
+                    progress: nil,
+                    tone: .emerald,
+                    duration: 2.3,
+                    priority: 26,
+                    isSensitive: false
+                )
+            } else if prev.isVPNActive != next.isVPNActive {
+                emitPulseIfEnabled(
+                    id: "zhiwei.network.vpn",
+                    iconName: "shield",
+                    label: hostActions.localize(next.isVPNActive ? "zhiwei.pulse.vpnConnected" : "zhiwei.pulse.vpnDisconnected"),
+                    value: next.isVPNActive ? "VPN" : hostActions.localize("zhiwei.wing.offShort"),
+                    progress: nil,
+                    tone: next.isVPNActive ? .emerald : .muted,
+                    duration: 2.3,
+                    priority: 26,
+                    isSensitive: false
+                )
+            } else if prev.kind != next.kind {
+                emitPulseIfEnabled(
+                    id: "zhiwei.network.kind",
+                    iconName: "wifi",
+                    label: networkMediumLabel(next.kind),
+                    value: networkShortLabel(next),
+                    progress: nil,
+                    tone: .blue,
+                    duration: 2.2,
+                    priority: 24,
+                    isSensitive: false
+                )
+            }
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleDisplayChange(_ next: ZhiweiDisplaySnapshot) {
+        let (prev, cfg): (ZhiweiDisplaySnapshot, ZhiweiConfiguration) = lock.withLock {
+            let old = displayState
+            displayState = next
+            revision &+= 1
+            return (old, config)
+        }
+        guard cfg.displayEnabled else { return }
+        let prevExt = prev.externalDisplays.count
+        let nextExt = next.externalDisplays.count
+        if nextExt > prevExt {
+            emitPulseIfEnabled(
+                id: "zhiwei.display",
+                iconName: "desktop",
+                label: hostActions.localize("zhiwei.pulse.displayConnected"),
+                value: next.externalDisplays.first?.summaryLabel ?? "\(nextExt)",
+                progress: nil,
+                tone: .blue,
+                duration: 2.6,
+                priority: 25,
+                isSensitive: false
+            )
+        } else if nextExt < prevExt {
+            emitPulseIfEnabled(
+                id: "zhiwei.display",
+                iconName: "desktop",
+                label: hostActions.localize("zhiwei.pulse.displayDisconnected"),
+                value: nextExt > 0 ? "\(nextExt)" : nil,
+                progress: nil,
+                tone: .muted,
+                duration: 2.2,
+                priority: 24,
+                isSensitive: false
+            )
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleInputChange(_ next: ZhiweiInputSnapshot) {
+        let (prev, cfg): (ZhiweiInputSnapshot, ZhiweiConfiguration) = lock.withLock {
+            let old = inputState
+            inputState = next
+            revision &+= 1
+            return (old, config)
+        }
+        guard cfg.inputSourceEnabled else { return }
+        if prev.isCapsLockOn != next.isCapsLockOn {
+            emitPulseIfEnabled(
+                id: "zhiwei.input.caps",
+                iconName: "capsLock",
+                label: hostActions.localize(next.isCapsLockOn ? "zhiwei.pulse.capsLockOn" : "zhiwei.pulse.capsLockOff"),
+                value: next.isCapsLockOn ? "CAPS" : hostActions.localize("zhiwei.wing.offShort"),
+                progress: nil,
+                tone: next.isCapsLockOn ? .amber : .muted,
+                duration: 1.5,
+                priority: 25,
+                isSensitive: false
+            )
+        } else if !prev.sourceID.isEmpty && prev.sourceID != next.sourceID {
+            emitPulseIfEnabled(
+                id: "zhiwei.input.source",
+                iconName: "inputMethod",
+                label: next.localizedName.isEmpty ? next.shortBadge : next.localizedName,
+                value: next.shortBadge,
+                progress: nil,
+                tone: .blue,
+                duration: 1.5,
+                priority: 24,
+                isSensitive: false
+            )
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleExternalVolumesChange(_ next: [ZhiweiExternalVolumeEntry]) {
+        let (prev, cfg): ([ZhiweiExternalVolumeEntry], ZhiweiConfiguration) = lock.withLock {
+            let old = externalVolumes
+            externalVolumes = next
+            cacheVolumeURLsLocked(next)
+            revision &+= 1
+            return (old, config)
+        }
+        guard cfg.externalVolumesEnabled else { return }
+        let prevIDs = Set(prev.map(\.id))
+        let nextIDs = Set(next.map(\.id))
+        if let mounted = next.first(where: { !prevIDs.contains($0.id) }) {
+            var actions: [IslandTransientPulseAction] = [
+                IslandTransientPulseAction(
+                    id: "open",
+                    title: hostActions.localize("zhiwei.downloads.openShort"),
+                    iconName: "folderOpen",
+                    actionID: ActionID.volumeOpenPrefix + mounted.id
+                )
+            ]
+            if mounted.isEjectable {
+                actions.append(
+                    IslandTransientPulseAction(
+                        id: "eject",
+                        title: hostActions.localize("zhiwei.disk.ejectShort"),
+                        iconName: "externalDrive",
+                        actionID: ActionID.volumeEjectPrefix + mounted.id
+                    )
+                )
+            }
+            emitPulseIfEnabled(
+                id: "zhiwei.disk.mounted",
+                iconName: "externalDrive",
+                label: mounted.name,
+                value: hostActions.localize("zhiwei.pulse.diskMounted"),
+                progress: nil,
+                tone: .blue,
+                duration: 5.0,
+                priority: 27,
+                isSensitive: true,
+                actions: actions
+            )
+        } else if let unmounted = prev.first(where: { !nextIDs.contains($0.id) }) {
+            emitPulseIfEnabled(
+                id: "zhiwei.disk.ejected",
+                iconName: "externalDrive",
+                label: unmounted.name,
+                value: hostActions.localize("zhiwei.pulse.diskEjected"),
+                progress: nil,
+                tone: .emerald,
+                duration: 2.2,
+                priority: 24,
+                isSensitive: true
+            )
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleAgentHooksChange(_ next: [ZhiweiAgentHookEntry]) {
+        let (prev, cfg): ([ZhiweiAgentHookEntry], ZhiweiConfiguration) = lock.withLock {
+            let old = agentEntries
+            agentEntries = next
+            revision &+= 1
+            return (old, config)
+        }
+        guard cfg.agentHooksEnabled else { return }
+        let prevPhaseByID = Dictionary(uniqueKeysWithValues: prev.map { ($0.id, $0.phase) })
+        if let waiting = next.first(where: { $0.phase == .waitingApproval && prevPhaseByID[$0.id] != .waitingApproval }) {
+            emitPulseIfEnabled(
+                id: "zhiwei.agent.waiting",
+                iconName: "agentBot",
+                label: waiting.summary ?? waiting.agentName,
+                value: hostActions.localize("zhiwei.agent.waitingShort"),
+                progress: waiting.progress,
+                tone: .amber,
+                duration: 4.5,
+                priority: 31,
+                isSensitive: true,
+                isUrgent: true
+            )
+            if cfg.completionChimeEnabled {
+                hostActions.playCompletionFeedback()
+            }
+        } else if let done = next.first(where: { $0.phase == .done && prevPhaseByID[$0.id] != .done }) {
+            emitPulseIfEnabled(
+                id: "zhiwei.agent.done",
+                iconName: "agentBot",
+                label: done.summary ?? done.agentName,
+                value: hostActions.localize("zhiwei.agent.doneShort"),
+                progress: 1.0,
+                tone: .emerald,
+                duration: 3.6,
+                priority: 30,
+                isSensitive: true,
+                isUrgent: true
+            )
+            if cfg.completionChimeEnabled {
+                hostActions.playCompletionFeedback()
+            }
+        } else if let failed = next.first(where: { $0.phase == .error && prevPhaseByID[$0.id] != .error }) {
+            emitPulseIfEnabled(
+                id: "zhiwei.agent.error",
+                iconName: "agentBot",
+                label: failed.summary ?? failed.agentName,
+                value: hostActions.localize("zhiwei.agent.errorShort"),
+                progress: nil,
+                tone: .destructive,
+                duration: 3.6,
+                priority: 30,
+                isSensitive: true,
+                isUrgent: true
+            )
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleScreenShareChange(_ next: ZhiweiScreenShareSnapshot) {
+        let (prev, cfg): (ZhiweiScreenShareSnapshot, ZhiweiConfiguration) = lock.withLock {
+            let old = screenShareState
+            screenShareState = next
+            revision &+= 1
+            return (old, config)
+        }
+        guard cfg.autoMistOnScreenShareEnabled else { return }
+        if !prev.isActive && next.isActive {
+            if !hostActions.isMistEnabled() {
+                lock.withLock { didAutoEnableMistForScreenShare = true }
+                hostActions.setAutoMistEnabled(true)
+                emitPulseIfEnabled(
+                    id: "zhiwei.screenshare.mist",
+                    iconName: "mistVeil",
+                    label: hostActions.localize("zhiwei.pulse.screenShareAutoMist"),
+                    value: hostActions.localize("zhiwei.wing.mistOnShort"),
+                    progress: nil,
+                    tone: .amber,
+                    duration: 3.0,
+                    priority: 30,
+                    isSensitive: false,
+                    isUrgent: true
+                )
+            }
+        } else if prev.isActive && !next.isActive {
+            let shouldRestore: Bool = lock.withLock {
+                let restore = didAutoEnableMistForScreenShare
+                didAutoEnableMistForScreenShare = false
+                return restore
+            }
+            if shouldRestore {
+                hostActions.setAutoMistEnabled(false)
+            }
+        }
+        hostActions.onLiveStateChanged()
+    }
+}

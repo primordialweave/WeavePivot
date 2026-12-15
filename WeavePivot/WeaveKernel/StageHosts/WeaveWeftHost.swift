@@ -87,6 +87,9 @@ public final class WeaveWeftHost {
 
     @ObservationIgnored var liveMonitoring = false
     @ObservationIgnored var panel: WeaveWeftPanel?
+    @ObservationIgnored var freeFallPanel: WeaveWeftFreeFallPanel?
+    @ObservationIgnored var freeFallHostingView: NSHostingView<WeftFreeFallStageView>?
+    @ObservationIgnored let stageActivity = JadeWarmTabSlotActivity(isActive: false)
     @ObservationIgnored var dropHostView: WeaveWeftDropHostView?
     @ObservationIgnored var hasPerformedInitialPanelLayout = false
     @ObservationIgnored var pendingAppearanceUpdate: (AppearancePreferences, ColorScheme)?
@@ -176,6 +179,7 @@ public final class WeaveWeftHost {
             guard let self else { return }
             let completed = Set(completedIDs)
             self.fallingCards.removeAll { completed.contains($0.id) }
+            self.syncFreeFallOverlayPanel()
         }
     }
 
@@ -258,7 +262,6 @@ public final class WeaveWeftHost {
         repositionPanel(on: screenUnderPointer())
         created.contentView?.layoutSubtreeIfNeeded()
         self.hasPerformedInitialPanelLayout = true
-        installMonitorsIfNeeded()
 
         if appHideObserver == nil {
             appHideObserver = NotificationCenter.default.addObserver(
@@ -267,6 +270,8 @@ public final class WeaveWeftHost {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.clearFreeFalls()
+                    self?.stageActivity.setActive(false)
                     self?.dismiss()
                     self?.panel?.orderOut(nil)
                 }
@@ -285,7 +290,7 @@ public final class WeaveWeftHost {
         cancelTimers()
         pendingWheelFrame = nil
         arrivingCardIDs.removeAll()
-        fallingCards.removeAll()
+        clearFreeFalls()
         pendulumPhysics.reset()
         removeMonitors()
         if let appHideObserver {
@@ -294,6 +299,7 @@ public final class WeaveWeftHost {
         }
         dismissZoomPreview(immediate: true)
         JadeTooltipPresenter.shared.hideImmediate()
+        stageActivity.setActive(false)
         isRevealed = false
         isSearchActive = false
         searchQuery = ""
@@ -313,6 +319,10 @@ public final class WeaveWeftHost {
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
+        freeFallHostingView = nil
+        freeFallPanel?.orderOut(nil)
+        freeFallPanel?.contentView = nil
+        freeFallPanel = nil
         dropHostView = nil
         hasPerformedInitialPanelLayout = false
     }
@@ -539,12 +549,14 @@ public final class WeaveWeftHost {
         }
         if !wasRevealed {
             isRevealed = true
+            stageActivity.setActive(true)
             // Do not fire `gustToken &+= 1` on initial passive reveal: the container slide-down
             // already carries the cards smoothly into place in ONE motion, and adding a delayed
             // `breeze()` swing right after reveal reads visually as a double jump.
             onVisibilityChanged?(true)
         } else {
             isRevealed = true
+            stageActivity.setActive(true)
         }
         if isInlineEditorVisible {
             panel?.ignoresMouseEvents = false
@@ -558,10 +570,11 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         guard !isDraggingCard else { return }
         cancelTimers()
+        removeMonitors()
         pendingWheelFrame = nil
         arrivingCardIDs.removeAll()
-        fallingCards.removeAll()
-        pendulumPhysics.reset()
+        pendulumPhysics.cancelScrollFrame()
+        pendulumPhysics.resetMotion()
         copiedIDs.removeAll()
         copiedFeedbackByID.removeAll()
         dismissZoomPreview()
@@ -585,6 +598,7 @@ public final class WeaveWeftHost {
         dismissGeneration &+= 1
         let expectedGeneration = dismissGeneration
         isRevealed = false
+        stageActivity.setActive(false)
 
         if let panel {
             panel.releaseKeyboard()
@@ -734,6 +748,75 @@ public final class WeaveWeftHost {
             return
         }
         dismiss()
+    }
+
+    /// Computes the full-height click-through overlay frame spanning from the Golden Weft panel's
+    /// top edge down to the bottom edge of the active display so detached cards fall cleanly all the
+    /// way to the bottom of the screen.
+    func resolveFreeFallStageFrame() -> CGRect {
+        let screenFrame: CGRect
+        if !activeScreenFrame.isEmpty {
+            screenFrame = activeScreenFrame
+        } else if let panel, let screen = panel.screen ?? screenUnderPointer() {
+            screenFrame = screen.frame
+        } else {
+            screenFrame = CGRect(x: 0, y: 0, width: max(1, panelWidth), height: 900)
+        }
+        if let panel, !panel.frame.isEmpty {
+            let topY = panel.frame.maxY
+            let height = max(panel.frame.height, topY - screenFrame.minY)
+            return CGRect(x: panel.frame.minX, y: topY - height, width: panel.frame.width, height: height)
+        }
+        return screenFrame
+    }
+
+    @discardableResult
+    func ensureFreeFallPanel(frame: CGRect? = nil) -> WeaveWeftFreeFallPanel? {
+        guard liveMonitoring, panel != nil else { return nil }
+        let targetFrame = frame ?? resolveFreeFallStageFrame()
+        let overlay: WeaveWeftFreeFallPanel
+        if let existing = freeFallPanel {
+            overlay = existing
+        } else {
+            let created = WeaveWeftFreeFallPanel()
+            freeFallPanel = created
+            overlay = created
+        }
+        if overlay.frame != targetFrame {
+            overlay.setFrame(targetFrame, display: false)
+        }
+        if freeFallHostingView == nil {
+            let hosting = NSHostingView(rootView: WeftFreeFallStageView(host: self))
+            hosting.autoresizingMask = [.width, .height]
+            hosting.frame = NSRect(origin: .zero, size: targetFrame.size)
+            overlay.contentView = hosting
+            freeFallHostingView = hosting
+        }
+        return overlay
+    }
+
+    func syncFreeFallOverlayPanel() {
+        if fallingCards.isEmpty {
+            freeFallHostingView = nil
+            if let overlay = freeFallPanel {
+                overlay.orderOut(nil)
+                overlay.contentView = NSView(frame: .zero)
+            }
+            return
+        }
+        guard let overlay = ensureFreeFallPanel() else { return }
+        overlay.contentView?.layoutSubtreeIfNeeded()
+        overlay.orderFrontRegardless()
+        overlay.displayIfNeeded()
+    }
+
+    func clearFreeFalls() {
+        let ids = Set(fallingCards.map(\.id))
+        fallingCards.removeAll()
+        if !ids.isEmpty {
+            pendulumPhysics.cancelFreeFalls(ids: ids)
+        }
+        syncFreeFallOverlayPanel()
     }
 
 }

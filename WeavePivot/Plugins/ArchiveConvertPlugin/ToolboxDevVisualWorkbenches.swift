@@ -75,7 +75,11 @@ struct ToolboxStructuredDataWorkbenchView: View {
                     JadePill(localize("toolbox.action.pasteClipboard"), icon: .clipboard, emphasis: .soft, height: 32, horizontalPadding: 10) {
                         if let text = bridge.readClipboardText() {
                             store.structuredInput = text
-                            store.runFormatJSON()
+                            if store.structuredSourceFormat == .json {
+                                store.runFormatJSON()
+                            } else {
+                                store.runConvertStructuredData()
+                            }
                         }
                     }
                 }
@@ -175,7 +179,6 @@ struct ToolboxCodecWorkbenchView: View {
     let bridge: ToolboxHostBridge
     let localize: (String) -> String
 
-    @State private var modeIndex = 0
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -192,7 +195,7 @@ struct ToolboxCodecWorkbenchView: View {
             VStack(alignment: .leading, spacing: 14) {
                 JadeSegmentedControl(
                     titles: [localize("toolbox.codec.mode.text"), localize("toolbox.codec.mode.imageDataURI")],
-                    selection: $modeIndex,
+                    selection: $store.codecSelectedTab,
                     style: .gem,
                     height: 35,
                     fontSize: 13.5,
@@ -203,7 +206,7 @@ struct ToolboxCodecWorkbenchView: View {
                     JadeActionBanner(tone: .error, message: err)
                 }
 
-                if modeIndex == 0 {
+                if store.codecSelectedTab == 0 {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             JadeSegmentedControl(
@@ -264,11 +267,14 @@ struct ToolboxCodecWorkbenchView: View {
                             HStack(spacing: 8) {
                                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 33, horizontalPadding: 11) {
                                     Task { @MainActor in
-                                        if let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
-                                           let data = try? Data(contentsOf: url) {
-                                            store.codecImageDataURI = ToolboxCodecService.imageDataToDataURI(data, fileExtension: url.pathExtension)
-                                            store.decodeCodecDataURI()
+                                        guard let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first else {
+                                            return
                                         }
+                                        guard let data = await Task.detached(priority: .userInitiated, operation: {
+                                            try? Data(contentsOf: url)
+                                        }).value else { return }
+                                        store.codecImageDataURI = ToolboxCodecService.imageDataToDataURI(data, fileExtension: url.pathExtension)
+                                        store.decodeCodecDataURI()
                                     }
                                 }
                                 ToolboxDeskImagePickerButton(
@@ -333,12 +339,15 @@ struct ToolboxCodecWorkbenchView: View {
                             }
 
                             ZStack {
-                                if let decoded = store.codecDecodedImage, let nsImg = NSImage(data: decoded.data) {
+                                ToolboxDecodedDataImage(
+                                    data: store.codecDecodedImage?.data,
+                                    cacheKey: store.codecDecodedImage?.data
+                                ) { nsImg in
                                     Image(nsImage: nsImg)
                                         .resizable()
                                         .scaledToFit()
                                         .padding(10)
-                                } else {
+                                } placeholder: {
                                     JadeIcon(name: .image, size: 34, style: .relief, useSemanticMaterial: true)
                                 }
                             }
@@ -454,7 +463,7 @@ struct ToolboxJWTWorkbenchView: View {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                JadeSectionHeader("Header", showsRule: false)
+                                JadeSectionHeader(localize("toolbox.jwt.header"), showsRule: false)
                                 Spacer()
                                 JadeIconButton(icon: .copy, title: localize("capture.action.copy"), size: .small, standAlone: false) {
                                     bridge.copyText(decoded.headerJSON)
@@ -468,7 +477,7 @@ struct ToolboxJWTWorkbenchView: View {
 
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                JadeSectionHeader("Payload", showsRule: false)
+                                JadeSectionHeader(localize("toolbox.jwt.payload"), showsRule: false)
                                 Spacer()
                                 JadeIconButton(icon: .copy, title: localize("capture.action.copy"), size: .small, standAlone: false) {
                                     bridge.copyText(decoded.payloadJSON)
@@ -554,6 +563,15 @@ struct ToolboxTextRedactorWorkbenchView: View {
     let bridge: ToolboxHostBridge
     let localize: (String) -> String
 
+    @State private var redactResult: ToolboxTextRedactionResult?
+
+    private struct RedactTaskKey: Equatable {
+        let input: String
+        let categories: Set<ToolboxRedactCategory>
+        let style: ToolboxRedactStyle
+        let customPatterns: [String]
+    }
+
     var body: some View {
         let styleBinding = Binding<Int>(
             get: { ToolboxRedactStyle.allCases.firstIndex(of: store.redactStyle) ?? 0 },
@@ -564,12 +582,15 @@ struct ToolboxTextRedactorWorkbenchView: View {
             }
         )
         let customPatterns = bridge.customSensitivePatterns()
-        let result = ToolboxTextRedactorService.redact(
-            store.redactInput,
+        let taskKey = RedactTaskKey(
+            input: store.redactInput,
             categories: store.redactCategories,
             style: store.redactStyle,
             customPatterns: customPatterns
         )
+        let sanitizedText = redactResult?.sanitizedText ?? ""
+        let totalRedacted = redactResult?.totalRedacted ?? 0
+        let countsByCategory = redactResult?.countsByCategory ?? [:]
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -584,8 +605,8 @@ struct ToolboxTextRedactorWorkbenchView: View {
                             maxWidth: 320
                         )
                         Spacer()
-                        if result.totalRedacted > 0 {
-                            StatusBadge(kind: .succeeded, text: "\(result.totalRedacted) \(localize("toolbox.redact.hitsUnit"))")
+                        if totalRedacted > 0 {
+                            StatusBadge(kind: .succeeded, text: "\(totalRedacted) \(localize("toolbox.redact.hitsUnit"))")
                         }
                         JadePill(localize("toolbox.action.pasteClipboard"), icon: .clipboard, emphasis: .soft, height: 32, horizontalPadding: 10) {
                             if let text = bridge.readClipboardText() {
@@ -596,7 +617,7 @@ struct ToolboxTextRedactorWorkbenchView: View {
 
                     HStack(spacing: 12) {
                         ForEach(ToolboxRedactCategory.allCases) { cat in
-                            let count = result.countsByCategory[cat] ?? 0
+                            let count = countsByCategory[cat] ?? 0
                             let title = count > 0 ? "\(localize(cat.localizationKey)) (\(count))" : localize(cat.localizationKey)
                             Toggle(title, isOn: Binding(
                                 get: { store.redactCategories.contains(cat) },
@@ -628,20 +649,20 @@ struct ToolboxTextRedactorWorkbenchView: View {
                             JadeSectionHeader(localize("toolbox.redact.cleanOutput"), showsRule: false)
                             Spacer()
                             JadePill(localize("capture.action.copy"), icon: .copy, selected: true, height: 29, horizontalPadding: 11) {
-                                bridge.copyText(result.sanitizedText)
+                                bridge.copyText(sanitizedText)
                             }
-                            .disabled(result.sanitizedText.isEmpty)
+                            .disabled(sanitizedText.isEmpty)
 
                             JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, emphasis: .soft, height: 29, horizontalPadding: 10) {
                                 Task {
-                                    if await store.publishTextToDesk(result.sanitizedText, title: localize("toolbox.tool.redact.title")) != nil {
+                                    if await store.publishTextToDesk(sanitizedText, title: localize("toolbox.tool.redact.title")) != nil {
                                         bridge.showToast(localize("toolbox.toast.savedToDesk"), false)
                                     }
                                 }
                             }
-                            .disabled(result.sanitizedText.isEmpty)
+                            .disabled(sanitizedText.isEmpty)
                         }
-                        JadeTextArea(text: .constant(result.sanitizedText), monospaced: true, minHeight: 310)
+                        JadeTextArea(text: .constant(sanitizedText), monospaced: true, minHeight: 310)
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity)
@@ -653,6 +674,24 @@ struct ToolboxTextRedactorWorkbenchView: View {
         .scrollIndicators(.hidden)
         .scrollClipDisabled(false)
         .clipped()
+        .task(id: taskKey) {
+            if taskKey.input.isEmpty {
+                redactResult = nil
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let computed = await Task.detached(priority: .userInitiated) {
+                ToolboxTextRedactorService.redact(
+                    taskKey.input,
+                    categories: taskKey.categories,
+                    style: taskKey.style,
+                    customPatterns: taskKey.customPatterns
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            redactResult = computed
+        }
     }
 }
 
@@ -666,12 +705,21 @@ struct ToolboxQRBarcodeWorkbenchView: View {
     @State private var modeIndex = 0
     @State private var inputTemplateIndex = 0
     @State private var isDropTargeted = false
+    @State private var generatedCG: CGImage?
+    @State private var generatedImage: NSImage?
 
-    private let colorSwatches: [(name: String, hex: UInt32)] = [
-        ("Ink", 0x102924),
-        ("Emerald", 0x1E6B56),
-        ("Blue", 0x1F5678),
-        ("Cinnabar", 0x9B352D)
+    private struct BarcodeTaskKey: Equatable {
+        let payload: String
+        let symbology: ToolboxBarcodeSymbology
+        let correctionLevel: ToolboxQRCorrectionLevel
+        let foregroundHex: UInt32
+    }
+
+    private let colorSwatches: [(nameKey: String, hex: UInt32)] = [
+        ("toolbox.qr.swatch.ink", 0x102924),
+        ("toolbox.qr.swatch.emerald", 0x1E6B56),
+        ("toolbox.qr.swatch.blue", 0x1F5678),
+        ("toolbox.qr.swatch.cinnabar", 0x9B352D)
     ]
 
     private var effectivePayload: String {
@@ -729,13 +777,11 @@ struct ToolboxQRBarcodeWorkbenchView: View {
                 }
             }
         )
-        let generatedCG = ToolboxBarcodeService.generate(
+        let barcodeTaskKey = BarcodeTaskKey(
             payload: effectivePayload,
             symbology: store.qrSymbology,
             correctionLevel: store.qrCorrectionLevel,
-            foregroundHex: store.qrForegroundHex,
-            backgroundHex: 0xFFFFFF,
-            pixelSize: 512
+            foregroundHex: store.qrForegroundHex
         )
 
         return HStack(alignment: .top, spacing: 14) {
@@ -818,7 +864,7 @@ struct ToolboxQRBarcodeWorkbenchView: View {
                             ),
                             selected: selected,
                             size: 24,
-                            accessibilityLabel: swatch.name
+                            accessibilityLabel: localize(swatch.nameKey)
                         ) {
                             store.qrForegroundHex = swatch.hex
                         }
@@ -832,8 +878,8 @@ struct ToolboxQRBarcodeWorkbenchView: View {
 
             VStack(spacing: 12) {
                 ZStack {
-                    if let cg = generatedCG {
-                        Image(nsImage: NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height)))
+                    if let nsImg = generatedImage {
+                        Image(nsImage: nsImg)
                             .interpolation(.none)
                             .resizable()
                             .scaledToFit()
@@ -879,8 +925,13 @@ struct ToolboxQRBarcodeWorkbenchView: View {
                     JadePill(localize("toolbox.action.exportFile"), icon: .export, selected: true, height: 33, horizontalPadding: 12) {
                         guard let cg = generatedCG, let png = CaptureFlowImageService.encodePNG(cg) else { return }
                         Task { @MainActor in
-                            if await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-QR.png", allowedType: .png) != nil {
+                            switch await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-QR.png", allowedType: .png) {
+                            case .saved:
                                 bridge.showToast(localize("toolbox.toast.exported"), false)
+                            case .cancelled:
+                                break
+                            case .failed(let message):
+                                bridge.showToast(message, true)
                             }
                         }
                     }
@@ -890,6 +941,26 @@ struct ToolboxQRBarcodeWorkbenchView: View {
             .padding(16)
             .jadeSurface(.card, radius: 18)
         }
+        .task(id: barcodeTaskKey) {
+            if barcodeTaskKey.payload.isEmpty {
+                generatedCG = nil
+                generatedImage = nil
+                return
+            }
+            let cg = await Task.detached(priority: .userInitiated) {
+                ToolboxBarcodeService.generate(
+                    payload: barcodeTaskKey.payload,
+                    symbology: barcodeTaskKey.symbology,
+                    correctionLevel: barcodeTaskKey.correctionLevel,
+                    foregroundHex: barcodeTaskKey.foregroundHex,
+                    backgroundHex: 0xFFFFFF,
+                    pixelSize: 512
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            generatedCG = cg
+            generatedImage = cg.map { NSImage(cgImage: $0, size: NSSize(width: $0.width, height: $0.height)) }
+        }
     }
 
     private var decodeSection: some View {
@@ -897,10 +968,13 @@ struct ToolboxQRBarcodeWorkbenchView: View {
             HStack(spacing: 10) {
                 JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
                     Task { @MainActor in
-                        if let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first,
-                           let data = try? Data(contentsOf: url) {
-                            await store.decodeBarcodes(from: data)
+                        guard let url = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: false).first else {
+                            return
                         }
+                        guard let data = await Task.detached(priority: .userInitiated, operation: {
+                            try? Data(contentsOf: url)
+                        }).value else { return }
+                        await store.decodeBarcodes(from: data)
                     }
                 }
                 ToolboxDeskImagePickerButton(

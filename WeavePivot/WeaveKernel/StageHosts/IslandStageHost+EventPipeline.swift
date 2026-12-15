@@ -453,12 +453,6 @@ extension IslandStageHost {
             panel.orderFrontRegardless()
         }
 
-        // Click-outside dismissal is handled directly by the persistent `dormantClickMonitor`
-        // (zero WindowServer Mach IPC churn on expand/collapse).
-        if !liveMonitoringEnabled || isOutboundDragActive {
-            removeClickOutsideMonitor()
-        }
-
         if context.state == .dormant {
             JadeTooltipPresenter.shared.hideImmediate()
             queryText = ""

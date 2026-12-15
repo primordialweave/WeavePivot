@@ -39,7 +39,6 @@ public struct FlowHubView: View {
     @Namespace var workflowListNamespace
 
     @Bindable var orchestrator: WorkflowOrchestrator
-    let runner: FlowPresetRunner?
     let searchQuery: String
     let activePluginIDs: Set<String>
     let localize: (String) -> String
@@ -77,15 +76,11 @@ public struct FlowHubView: View {
     @State var draftExternalToolName: String = ""
     @State var draftExternalModeIndex: Int = 0
     @State var isDropHoveringInput: Bool = false
-    @State var draggingStepID: UUID? = nil
     @State var copiedOutputID: UUID? = nil
 
     public init(
-        runner: FlowPresetRunner? = nil,
         orchestrator: WorkflowOrchestrator,
         searchQuery: String = "",
-        initialWorkspaceMode: FlowWorkspaceMode = .studio,
-        onWorkspaceModeChanged: (@MainActor (FlowWorkspaceMode) -> Void)? = nil,
         activePluginIDs: Set<String> = [],
         disabledPluginIDs: Set<String> = [],
         pluginCapabilitiesByID: [String: [PluginCapability]] = [:],
@@ -101,7 +96,6 @@ public struct FlowHubView: View {
         onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil,
         workspaceProfileOptions: [FlowWorkspaceProfileOption] = []
     ) {
-        self.runner = runner
         self.orchestrator = orchestrator
         self.searchQuery = searchQuery
         self.activePluginIDs = activePluginIDs
@@ -118,8 +112,47 @@ public struct FlowHubView: View {
         self.onShowToast = onShowToast
         self.onOpenDeskRun = onOpenDeskRun
         self.workspaceProfileOptions = workspaceProfileOptions
-        _ = initialWorkspaceMode
-        _ = onWorkspaceModeChanged
+    }
+
+    public init(
+        runner _: FlowPresetRunner?,
+        orchestrator: WorkflowOrchestrator,
+        searchQuery: String = "",
+        initialWorkspaceMode _: FlowWorkspaceMode = .studio,
+        onWorkspaceModeChanged _: (@MainActor (FlowWorkspaceMode) -> Void)? = nil,
+        activePluginIDs: Set<String> = [],
+        disabledPluginIDs: Set<String> = [],
+        pluginCapabilitiesByID: [String: [PluginCapability]] = [:],
+        localize: @escaping (String) -> String,
+        onCopyText: @escaping @MainActor (String) -> Void = { _ in },
+        onCopyImage: (@MainActor (Data) -> Void)? = nil,
+        onPinImage: (@MainActor (Data) -> Void)? = nil,
+        onPickDeskAssets: (@MainActor () -> [WeaveAsset])? = nil,
+        onOpenShortcutSettings: (@MainActor () -> Void)? = nil,
+        onOpenPluginSettings: (@MainActor () -> Void)? = nil,
+        shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)? = nil,
+        onShowToast: (@MainActor (String, Bool) -> Void)? = nil,
+        onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil,
+        workspaceProfileOptions: [FlowWorkspaceProfileOption] = []
+    ) {
+        self.init(
+            orchestrator: orchestrator,
+            searchQuery: searchQuery,
+            activePluginIDs: activePluginIDs,
+            disabledPluginIDs: disabledPluginIDs,
+            pluginCapabilitiesByID: pluginCapabilitiesByID,
+            localize: localize,
+            onCopyText: onCopyText,
+            onCopyImage: onCopyImage,
+            onPinImage: onPinImage,
+            onPickDeskAssets: onPickDeskAssets,
+            onOpenShortcutSettings: onOpenShortcutSettings,
+            onOpenPluginSettings: onOpenPluginSettings,
+            shortcutDisplayForWorkflow: shortcutDisplayForWorkflow,
+            onShowToast: onShowToast,
+            onOpenDeskRun: onOpenDeskRun,
+            workspaceProfileOptions: workspaceProfileOptions
+        )
     }
 
     var trimmedSearchQuery: String {
@@ -185,6 +218,12 @@ public struct FlowHubView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(JadePalette.ink)
+        .jadeModal(isPresented: $showingOperatorPicker, onDismiss: {
+            branchInsertTarget = nil
+            operatorInsertIndex = nil
+        }) {
+            operatorPickerModal
+        }
         .overlay {
             if let pendingImportReview = orchestrator.pendingImportReview {
                 importReviewOverlay(pendingImportReview)
@@ -195,6 +234,17 @@ public struct FlowHubView: View {
                 withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
                     inspectorTab = 1
                 }
+            }
+        }
+        .onChange(of: orchestrator.isMistShieldEnabled) { _, enabled in
+            if enabled {
+                showingOperatorPicker = false
+                branchInsertTarget = nil
+                operatorInsertIndex = nil
+                showingDeskPicker = false
+                showingPromptToFlow = false
+                promptCompilationResult = nil
+                orchestrator.pendingImportReview = nil
             }
         }
         .task {

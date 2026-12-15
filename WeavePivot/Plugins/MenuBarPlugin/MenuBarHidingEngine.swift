@@ -48,8 +48,27 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
     private static let logger = Logger(subsystem: "com.primordialweave.weavepivot", category: "MenuBarAssessment")
     private static let activationTimeoutNanoseconds: UInt64 = 3_000_000_000
 
+    private final class ContinuationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Result<Void, Error>, Never>?
+
+        init(_ continuation: CheckedContinuation<Result<Void, Error>, Never>) {
+            self.continuation = continuation
+        }
+
+        func resumeOnce(_ result: Result<Void, Error>) {
+            let cont: CheckedContinuation<Result<Void, Error>, Never>? = lock.withLock {
+                let existing = continuation
+                continuation = nil
+                return existing
+            }
+            cont?.resume(returning: result)
+        }
+    }
+
     private var activeToken: WeaveMenuBarAssessmentToken?
     private var pendingToken: WeaveMenuBarAssessmentToken?
+    private var pendingContinuation: ContinuationBox?
     private var timeoutTask: Task<Void, Never>?
     private var generation: UInt64 = 0
     private var suspendedBundleIDs: [String]?
@@ -68,8 +87,11 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
         timeoutTask = nil
         pendingToken?.invalidate()
         pendingToken = nil
+        let orphanedContinuation = pendingContinuation
+        pendingContinuation = nil
         activeToken?.invalidate()
         activeToken = nil
+        orphanedContinuation?.resumeOnce(.failure(CancellationError()))
     }
 
     public func probeAvailability() -> (loaded: Bool, compatible: Bool, detail: String) {
@@ -85,30 +107,18 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
         generation &+= 1
         let expectedGen = generation
 
-        // Drop any superseded in-flight assertion immediately.
+        // Drop any superseded in-flight assertion immediately and unblock its awaiting continuation.
+        timeoutTask?.cancel()
+        timeoutTask = nil
         pendingToken?.invalidate()
         pendingToken = nil
-
-        final class ContinuationBox: @unchecked Sendable {
-            private let lock = NSLock()
-            private var continuation: CheckedContinuation<Result<Void, Error>, Never>?
-
-            init(_ continuation: CheckedContinuation<Result<Void, Error>, Never>) {
-                self.continuation = continuation
-            }
-
-            func resumeOnce(_ result: Result<Void, Error>) {
-                let cont: CheckedContinuation<Result<Void, Error>, Never>? = lock.withLock {
-                    let existing = continuation
-                    continuation = nil
-                    return existing
-                }
-                cont?.resume(returning: result)
-            }
-        }
+        let supersededContinuation = pendingContinuation
+        pendingContinuation = nil
+        supersededContinuation?.resumeOnce(.failure(CancellationError()))
 
         let outcome: Result<Void, Error> = await withCheckedContinuation { continuation in
             let box = ContinuationBox(continuation)
+            self.pendingContinuation = box
             let token = WeaveMenuBarAssessmentBridge.activateAllowingBundleIdentifiers(
                 bundleIDs,
                 systemItems: systemItems
@@ -121,6 +131,9 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
             }
 
             guard let token else {
+                if self.pendingContinuation === box {
+                    self.pendingContinuation = nil
+                }
                 box.resumeOnce(.failure(MenuBarAssessmentError.bridgeUnavailable("Token creation returned nil")))
                 return
             }
@@ -131,17 +144,21 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
             self.timeoutTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: Self.activationTimeoutNanoseconds)
                 guard !Task.isCancelled, let self, self.generation == expectedGen else { return }
+                if self.pendingContinuation === box {
+                    self.pendingContinuation = nil
+                }
                 box.resumeOnce(.failure(MenuBarAssessmentError.activationTimedOut))
             }
         }
 
-        timeoutTask?.cancel()
-        timeoutTask = nil
-
         guard generation == expectedGen else {
-            // Superseded while awaiting XPC callback — caller already took over.
+            // Superseded, suspended, or cleared while awaiting XPC callback — caller/lifecycle already took over.
             return .success(())
         }
+
+        timeoutTask?.cancel()
+        timeoutTask = nil
+        pendingContinuation = nil
 
         switch outcome {
         case .success:
@@ -159,13 +176,18 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
     }
 
     public func suspendForSystemControl() {
-        guard isActive || pendingToken != nil else { return }
+        guard isActive || pendingToken != nil || pendingContinuation != nil else { return }
         generation &+= 1
+        timeoutTask?.cancel()
+        timeoutTask = nil
         pendingToken?.invalidate()
         pendingToken = nil
+        let supersededContinuation = pendingContinuation
+        pendingContinuation = nil
         activeToken?.invalidate()
         activeToken = nil
         isSuspended = true
+        supersededContinuation?.resumeOnce(.failure(CancellationError()))
     }
 
     public func resumeAfterSystemControl() async -> Result<Void, Error> {
@@ -187,8 +209,11 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
         suspendedSystemItems = nil
         pendingToken?.invalidate()
         pendingToken = nil
+        let supersededContinuation = pendingContinuation
+        pendingContinuation = nil
         activeToken?.invalidate()
         activeToken = nil
+        supersededContinuation?.resumeOnce(.failure(CancellationError()))
     }
 }
 
@@ -267,9 +292,6 @@ public final class MenuBarClockClickBridge {
     private let liftDelayNanoseconds: UInt64
     private let restoreAfterPressNanoseconds: UInt64
     private let panelPollNanoseconds: UInt64
-    private let curtainSettleNanoseconds: UInt64
-    private let curtainHoldAfterResumeNanoseconds: UInt64
-    private let ghostCurtain: any MenuBarGhostCurtainControlling
     private let clockFramesProvider: @Sendable () -> [CGRect]
     private let waitForMenuBarAgentProvider: @Sendable () -> Bool
     private let replayClockClickAction: @Sendable (_ quartzPoint: CGPoint) -> Bool
@@ -296,9 +318,6 @@ public final class MenuBarClockClickBridge {
         liftDelayNanoseconds: UInt64 = 30_000_000,
         restoreAfterPressNanoseconds: UInt64 = 60_000_000,
         panelPollNanoseconds: UInt64 = 10_000_000,
-        curtainSettleNanoseconds: UInt64 = 16_000_000,
-        curtainHoldAfterResumeNanoseconds: UInt64 = 480_000_000,
-        ghostCurtain: (any MenuBarGhostCurtainControlling)? = nil,
         clockFramesProvider: (@Sendable () -> [CGRect])? = nil,
         waitForMenuBarAgentProvider: (@Sendable () -> Bool)? = nil,
         replayClockClickAction: (@Sendable (_ quartzPoint: CGPoint) -> Bool)? = nil,
@@ -310,9 +329,6 @@ public final class MenuBarClockClickBridge {
         self.liftDelayNanoseconds = liftDelayNanoseconds
         self.restoreAfterPressNanoseconds = restoreAfterPressNanoseconds
         self.panelPollNanoseconds = panelPollNanoseconds
-        self.curtainSettleNanoseconds = curtainSettleNanoseconds
-        self.curtainHoldAfterResumeNanoseconds = curtainHoldAfterResumeNanoseconds
-        self.ghostCurtain = ghostCurtain ?? LiveMenuBarGhostCurtain()
         self.clockFramesProvider = clockFramesProvider ?? { Self.liveClockQuartzFrames() }
         self.waitForMenuBarAgentProvider = waitForMenuBarAgentProvider ?? { Self.pingMenuBarAgent() }
         self.replayClockClickAction = replayClockClickAction ?? { quartzPoint in
@@ -329,7 +345,6 @@ public final class MenuBarClockClickBridge {
         clockSessionTask?.cancel()
         clockSessionTask = nil
         isHandlingClockSession = false
-        ghostCurtain.dismiss()
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
@@ -362,7 +377,6 @@ public final class MenuBarClockClickBridge {
         clockSessionTask?.cancel()
         clockSessionTask = nil
         isHandlingClockSession = false
-        ghostCurtain.dismiss()
         if let monitor = globalMouseMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMonitor = nil
@@ -452,10 +466,7 @@ public final class MenuBarClockClickBridge {
         modifierFlags: NSEvent.ModifierFlags = [],
         screenFrame: CGRect? = nil,
         visibleFrame: CGRect? = nil,
-        primaryScreenHeight: CGFloat? = nil,
-        auxiliaryTopRightArea: CGRect? = nil,
-        displayID: CGDirectDisplayID? = nil,
-        backingScaleFactor: CGFloat? = nil
+        primaryScreenHeight: CGFloat? = nil
     ) {
         guard !isHandlingClockSession else { return }
         guard modifierFlags.isDisjoint(with: [.command, .control, .option]) else { return }
@@ -477,11 +488,6 @@ public final class MenuBarClockClickBridge {
         let effectivePrimaryHeight = primaryScreenHeight
             ?? NSScreen.screens.first?.frame.height
             ?? effectiveScreenFrame.height
-        let effectiveAuxiliaryTopRightArea = auxiliaryTopRightArea ?? resolvedScreen?.auxiliaryTopRightArea
-        let effectiveDisplayID = displayID
-            ?? (resolvedScreen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
-            ?? CGMainDisplayID()
-        let effectiveBackingScale = backingScaleFactor ?? resolvedScreen?.backingScaleFactor ?? 2.0
 
         let framesProvider = clockFramesProvider
         let agentPingProvider = waitForMenuBarAgentProvider
@@ -491,14 +497,11 @@ public final class MenuBarClockClickBridge {
         let liftDelay = liftDelayNanoseconds
         let restoreAfterPress = restoreAfterPressNanoseconds
         let panelPoll = max(1_000_000, panelPollNanoseconds)
-        let curtainSettle = curtainSettleNanoseconds
-        let curtainHold = curtainHoldAfterResumeNanoseconds
 
         isHandlingClockSession = true
         clockSessionTask?.cancel()
         clockSessionTask = Task { @MainActor [weak self] in
             defer {
-                self?.ghostCurtain.dismiss()
                 self?.isHandlingClockSession = false
             }
 
@@ -518,12 +521,11 @@ public final class MenuBarClockClickBridge {
             ) else {
                 return
             }
-            let matchedAppKitFrame = appKitClockFrames[matchedIndex]
             let matchedQuartzFrame = quartzFrames[matchedIndex]
             let replayQuartzPoint = CGPoint(x: matchedQuartzFrame.midX, y: matchedQuartzFrame.midY)
 
             // 1. If Notification Center is ALREADY open, macOS dismisses it natively even while
-            //    Assessment Mode is active -> return immediately with ZERO lift, ZERO curtain, ZERO flash.
+            //    Assessment Mode is active -> return immediately with ZERO lift and ZERO flash.
             let beforeWindows = await Task.detached(priority: .high) {
                 windowsProvider()
             }.value
@@ -546,7 +548,7 @@ public final class MenuBarClockClickBridge {
                 return
             }
 
-            // 3. Wait for the user's physical left mouse button to release BEFORE freezing/lifting
+            // 3. Wait for the user's physical left mouse button to release BEFORE lifting
             //    so slow clicks never extend the unhidden window.
             let buttonReleaseDeadline = ContinuousClock.now + .milliseconds(250)
             while (NSEvent.pressedMouseButtons & 1) != 0 && ContinuousClock.now < buttonReleaseDeadline {
@@ -555,23 +557,9 @@ public final class MenuBarClockClickBridge {
             }
             guard !Task.isCancelled else { return }
 
-            // 4. Silently freeze the collapsed menu-bar strip left of the Clock behind a click-through
-            //    ghost curtain when Screen Recording is already granted (zero prompt if ungranted).
-            let curtainActive = await self.ghostCurtain.present(
-                clockAppKitFrame: matchedAppKitFrame,
-                screenFrame: effectiveScreenFrame,
-                visibleFrame: effectiveVisibleFrame,
-                auxiliaryTopRightArea: effectiveAuxiliaryTopRightArea,
-                displayID: effectiveDisplayID,
-                backingScaleFactor: effectiveBackingScale
-            )
-            guard !Task.isCancelled else { return }
-            if curtainActive, curtainSettle > 0 {
-                try? await Task.sleep(nanoseconds: curtainSettle)
-            }
-            guard !Task.isCancelled else { return }
-
-            // 5. Lift Assessment Mode behind the curtain for the minimal MenuBarAgent handoff window.
+            // 4. Lift Assessment Mode directly (never call ScreenCaptureKit on click: on macOS 27.2.1
+            //    SCScreenshotManager triggers an un-coverable WindowServer StatusIndicator at
+            //    L=2147483630 and a 3.0 s ControlCenter `scr:` indicator that shifts system icons).
             self.onSuspendRequested()
 
             if liftDelay > 0 {
@@ -590,15 +578,15 @@ public final class MenuBarClockClickBridge {
             }.value
             guard !Task.isCancelled else { return }
 
+            var replayed = false
             if windowsBeforeReplay.isEmpty {
-                // 6. Replay a clean tagged left click onto the uncovered Clock.
-                let replayed = await Task.detached(priority: .high) {
+                // 5. Replay a clean tagged left click onto the Clock.
+                replayed = await Task.detached(priority: .high) {
                     replayClockClick(replayQuartzPoint)
                 }.value
                 guard !Task.isCancelled else { return }
-                Self.logger.debug("Clock click replayed=\(replayed, privacy: .public)")
 
-                // 7. Re-acquire Assessment Mode IMMEDIATELY once MenuBarAgent has accepted the click
+                // 6. Re-acquire Assessment Mode IMMEDIATELY once MenuBarAgent has accepted the click
                 //    (~60 ms, or earlier if the panel is already visible).
                 if replayed, restoreAfterPress > 0 {
                     let restoreDeadline = ContinuousClock.now + .nanoseconds(Int64(clamping: restoreAfterPress))
@@ -616,13 +604,15 @@ public final class MenuBarClockClickBridge {
                 }
             }
             guard !Task.isCancelled else { return }
-            await self.onResumeRequested()
 
-            // 8. Hold the ghost curtain briefly while MenuBarAgent completes its hidden reveal/re-hide
-            //    animation underneath, then dismiss seamlessly in `defer`.
-            if curtainActive, curtainHold > 0 {
-                try? await Task.sleep(nanoseconds: curtainHold)
-            }
+            let resumeStart = ContinuousClock.now
+            await self.onResumeRequested()
+            let resumeElapsed = resumeStart.duration(to: .now)
+            let resumeMs = Int(resumeElapsed.components.seconds * 1_000)
+                + Int(resumeElapsed.components.attoseconds / 1_000_000_000_000_000)
+            Self.logger.notice(
+                "ClockBridge done: replayed=\(replayed, privacy: .public) resumeMs=\(resumeMs, privacy: .public)"
+            )
         }
     }
 

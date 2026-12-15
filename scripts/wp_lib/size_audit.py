@@ -36,6 +36,7 @@ ALLOWLISTED_PROD_FILES: frozenset[str] = frozenset(
         "WeavePivot/App/ShellSmokeHarness.swift",
         "WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift",
         "WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift",
+        "WeavePivot/DesignSystem/Jade/JadeIconPathsActions.swift",
         "WeavePivot/DesignSystem/Jade/JadeIconEngine.swift",
         "WeavePivot/DesignSystem/Jade/JadeIconSystem.swift",
         "WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift",

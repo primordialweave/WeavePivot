@@ -62,7 +62,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清除导出目录"
+            "value": "清除导出文件夹"
           }
         }
       }
@@ -154,13 +154,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete Workflow"
+            "value": "Delete Flow"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "删除工作流"
+            "value": "删除织流"
           }
         }
       }
@@ -225,6 +225,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件组总览"
+          }
+        }
+      }
+    },
+    "asset.bundle.pageItem": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Item %lld of %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld / %lld 项"
+          }
+        }
+      }
+    },
+    "asset.bundle.pageRange": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items %lld–%lld of %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld–%lld 项，共 %lld 项"
           }
         }
       }
@@ -325,6 +357,22 @@
         }
       }
     },
+    "asset.image.zoom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩放"
+          }
+        }
+      }
+    },
     "auto.rule.action.mute": {
       "localizations": {
         "en": {
@@ -417,7 +465,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已新增图片，可一键离线 OCR 提字"
+            "value": "已新增图片，可一键离线识字"
           }
         }
       }
@@ -438,6 +486,23 @@
         }
       }
     },
+    "component.action.close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
     "component.action.confirm": {
       "localizations": {
         "en": {
@@ -450,6 +515,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "确认"
+          }
+        }
+      }
+    },
+    "component.action.dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不提示"
           }
         }
       }
@@ -753,7 +835,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "不会修改或删除您磁盘上的外部原始文件。"
+            "value": "不会修改或删除你磁盘上的外部原始文件。"
           }
         }
       }
@@ -795,7 +877,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Grant Permission"
+            "value": "Request Access"
           }
         },
         "zh-Hans": {
@@ -1996,7 +2078,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Live preview"
+            "value": "Live Preview"
           }
         },
         "zh-Hans": {
@@ -2119,7 +2201,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "端侧灵智"
+            "value": "端侧智能"
           }
         }
       }
@@ -2573,7 +2655,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清理未置顶"
+            "value": "清理未固定"
           }
         }
       }
@@ -2817,7 +2899,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy Rich Format"
+            "value": "Copy Original Format"
           }
         },
         "zh-Hans": {
@@ -3602,7 +3684,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开目录"
+            "value": "打开文件夹"
           }
         }
       }
@@ -4658,7 +4740,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "置顶"
+            "value": "固定"
           }
         }
       }
@@ -4675,7 +4757,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已置顶"
+            "value": "已固定"
           }
         }
       }
@@ -4685,13 +4767,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pin on Screen"
+            "value": "Pin to Screen"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "屏幕贴图"
+            "value": "青玉贴屏"
           }
         }
       }
@@ -5057,7 +5139,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reset Transform"
+            "value": "Reset Transforms"
           }
         },
         "zh-Hans": {
@@ -5089,7 +5171,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Revert Original"
+            "value": "Revert to Original"
           }
         },
         "zh-Hans": {
@@ -5205,7 +5287,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scroll Capture"
+            "value": "Scrolling Capture"
           }
         },
         "zh-Hans": {
@@ -5339,13 +5421,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Solid Redact"
+            "value": "Obsidian Bar"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "涂黑遮盖"
+            "value": "墨玉遮条"
           }
         }
       }
@@ -7228,7 +7310,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "雾隐遮罩"
+            "value": "雾隐护盾"
           }
         }
       }
@@ -7279,7 +7361,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开偏好设置"
+            "value": "打开设置"
           }
         }
       }
@@ -7296,7 +7378,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "切换雾隐隐私遮罩"
+            "value": "开关雾隐护盾"
           }
         }
       }
@@ -7494,7 +7576,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collected to Desk"
+            "value": "Saved to Desk"
           }
         },
         "zh-Hans": {
@@ -7552,6 +7634,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "查看"
+          }
+        }
+      }
+    },
+    "island.satellite.a11y.activeTasks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View running tasks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看进行中的任务"
+          }
+        }
+      }
+    },
+    "island.satellite.a11y.liveWidget": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View live status"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看实时状态"
+          }
+        }
+      }
+    },
+    "island.satellite.a11y.mistActive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mist Shield active, open Weave Island"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雾隐护盾已开启，打开织岛"
+          }
+        }
+      }
+    },
+    "island.satellite.a11y.pasteQueue": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View paste queue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看粘贴队列"
           }
         }
       }
@@ -7687,7 +7833,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "置顶"
+            "value": "固定"
           }
         }
       }
@@ -7738,7 +7884,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消置顶"
+            "value": "取消固定"
           }
         }
       }
@@ -7868,13 +8014,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mount plugin or system widgets"
+            "value": "Add widgets"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "点击挂载插件或系统小组件"
+            "value": "添加常用小组件"
           }
         }
       }
@@ -7891,7 +8037,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加组件"
+            "value": "添加小组件"
           }
         }
       }
@@ -7902,13 +8048,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reset Default"
+            "value": "Reset Defaults"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重置黑金默认"
+            "value": "恢复默认"
           }
         }
       }
@@ -7919,13 +8065,45 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Plugin Widgets"
+            "value": "Widgets"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "插件灵枢组件库"
+            "value": "小组件"
+          }
+        }
+      }
+    },
+    "island.v4.gallery.nextWidget": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next Widget"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一个小组件"
+          }
+        }
+      }
+    },
+    "island.v4.gallery.previousWidget": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous Widget"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一个小组件"
           }
         }
       }
@@ -7977,40 +8155,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "待命请示 · 智能体待确认"
-          }
-        }
-      }
-    },
-    "island.v4.mood.keyGlow": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Key Glow · Keyboard Backlight"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "键辉点星 · 键盘背光"
-          }
-        }
-      }
-    },
-    "island.v4.mood.sunBright": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sunlit Gaze · Display Brightness"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "金睛映日 · 屏幕亮度"
           }
         }
       }
@@ -8304,6 +8448,23 @@
         }
       }
     },
+    "island.v4.mood.keyGlow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key Glow · Keyboard Backlight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "键辉点星 · 键盘背光"
+          }
+        }
+      }
+    },
     "island.v4.mood.lowBattery": {
       "extractionState": "manual",
       "localizations": {
@@ -8389,6 +8550,23 @@
         }
       }
     },
+    "island.v4.mood.sunBright": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sunlit Gaze · Display Brightness"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "金睛映日 · 屏幕亮度"
+          }
+        }
+      }
+    },
     "island.v4.mood.wink": {
       "extractionState": "manual",
       "localizations": {
@@ -8435,7 +8613,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "瞬截控制簇"
+            "value": "快捷截图"
           }
         }
       }
@@ -8446,13 +8624,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clip Vault"
+            "value": "Clipboard"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "剪贴灵匣"
+            "value": "剪贴板"
           }
         }
       }
@@ -8497,7 +8675,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No workflows yet"
+            "value": "No flows yet"
           }
         },
         "zh-Hans": {
@@ -8622,7 +8800,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "编排工坊"
+            "value": "织流工坊"
           }
         }
       }
@@ -8656,7 +8834,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在载入插件微件…"
+            "value": "正在载入插件小组件…"
           }
         }
       }
@@ -8877,6 +9055,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "织岛舱室"
+          }
+        }
+      }
+    },
+    "menu.island.expandIsland": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand Weave Island"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开织岛"
           }
         }
       }
@@ -9267,7 +9461,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "进入全屏幕"
+            "value": "进入全屏"
           }
         }
       }
@@ -9336,6 +9530,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "缩放"
+          }
+        }
+      }
+    },
+    "nav.appearance.themeMode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appearance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题模式"
+          }
+        }
+      }
+    },
+    "nav.plugin.openSettings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plugin Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插件设置"
           }
         }
       }
@@ -9483,7 +9709,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用于读取你拖入的外部文件或监听系统截图目录，绝不改动原文件。"
+            "value": "用于读取你拖入的外部文件或监听系统截图文件夹，绝不改动原文件。"
           }
         }
       }
@@ -9722,13 +9948,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pin to top"
+            "value": "Pin"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "置顶"
+            "value": "固定"
           }
         }
       }
@@ -9745,7 +9971,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "存入织台"
+            "value": "收入织台"
           }
         }
       }
@@ -9762,7 +9988,24 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消置顶"
+            "value": "取消固定"
+          }
+        }
+      }
+    },
+    "quicknote.empty.completedHidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld completed (hidden)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已完成 %lld 项（已隐藏）"
           }
         }
       }
@@ -9926,7 +10169,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Show completed items"
+            "value": "Show Completed Items"
           }
         },
         "zh-Hans": {
@@ -9983,7 +10226,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已将玉笺存入织台"
+            "value": "已将玉笺收入织台"
           }
         }
       }
@@ -10010,13 +10253,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Safe Mode active: only core kernel modules are loaded; optional and external plugins are paused."
+            "value": "Safe Mode is on: only core features are active; other plugins are paused."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "安全模式已启用：仅加载内核与不可停用底座插件，已跳过可选与外部扩展。"
+            "value": "安全模式已开启：仅保留核心功能，其他插件已暂停。"
           }
         }
       }
@@ -10256,13 +10499,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toggle Privacy Mist"
+            "value": "Toggle Mist Shield"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开关隐私雾隐"
+            "value": "开关雾隐护盾"
           }
         }
       }
@@ -10342,7 +10585,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已被系统或其他应用占用，请换一个组合键"
+            "value": "已被系统或其他应用占用，请换一个快捷键"
           }
         }
       }
@@ -10502,7 +10745,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "悬浮贴屏"
+            "value": "青玉贴屏"
           }
         }
       }

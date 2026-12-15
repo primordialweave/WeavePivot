@@ -104,6 +104,8 @@ final class PermissionCenterModel {
     var snapshot: LivePermissionSnapshot = LivePermissionSnapshot()
     var hasLoadedInitialSnapshot: Bool = false
     var isDraggingAppIcon: Bool = false
+    @ObservationIgnored var isRefreshingSnapshot: Bool = false
+    @ObservationIgnored var needsFollowUpRefresh: Bool = false
 }
 
 // MARK: - Floating Utility Panel
@@ -506,13 +508,17 @@ struct PermissionCenterView: View {
             await pollPermissionsWhileOpen()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard model.isMonitoring else { return }
             Task { @MainActor in
+                guard model.isMonitoring else { return }
                 await refreshLiveSnapshot()
             }
         }
         .onReceive(DistributedNotificationCenter.default().publisher(for: Notification.Name("com.apple.accessibility.api"))) { _ in
+            guard model.isMonitoring else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(200))
+                guard model.isMonitoring else { return }
                 await refreshLiveSnapshot()
             }
         }
@@ -624,6 +630,8 @@ struct PermissionCenterView: View {
         let isGranted = model.snapshot.isGranted(entry.permission)
         let isFocused = model.focusedPermission == entry.permission && !isGranted
         let accentSpec = accent.resolvedSpec(for: scheme)
+        let visibleRequesters = Array(entry.requesters.prefix(3))
+        let overflowCount = max(0, entry.requesters.count - visibleRequesters.count)
 
         return HStack(alignment: .center, spacing: 10) {
             JadeIcon(name: permissionIcon(entry.permission), size: 20, style: .relief, useSemanticMaterial: true)
@@ -635,18 +643,28 @@ struct PermissionCenterView: View {
                     .font(JadeTypography.label)
                     .lineLimit(1)
 
-                HStack(spacing: 5) {
-                    ForEach(entry.requesters.prefix(3)) { requester in
+                PermissionRequesterWrapLayout(horizontalSpacing: 5, verticalSpacing: 4) {
+                    ForEach(visibleRequesters) { requester in
                         JadeTagPill(
                             title: controller.localizedPluginText(requester.displayNameKey, pluginID: requester.pluginID),
                             material: JadePluginTagPalette.material(forPluginID: requester.pluginID),
                             emphasis: .soft
                         )
                     }
+                    if overflowCount > 0 {
+                        JadeTagPill(
+                            title: String(
+                                format: controller.text("settings.permissionCenter.moreRequesters"),
+                                overflowCount
+                            ),
+                            material: .celadonJade,
+                            emphasis: .soft
+                        )
+                        .accessibilityIdentifier("permission-center-overflow-\(entry.permission.rawValue)")
+                    }
                 }
             }
-
-            Spacer(minLength: 8)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             if isGranted {
                 JadeTagPill(
@@ -655,6 +673,8 @@ struct PermissionCenterView: View {
                     material: .imperialEmerald,
                     emphasis: .soft
                 )
+                .fixedSize()
+                .layoutPriority(1)
                 .accessibilityIdentifier("permission-center-granted-\(entry.permission.rawValue)")
             } else if entry.permission == .folderBookmark {
                 HStack(spacing: 6) {
@@ -674,6 +694,8 @@ struct PermissionCenterView: View {
                     }
                     .accessibilityIdentifier("permission-center-grant-\(entry.permission.rawValue)")
                 }
+                .fixedSize()
+                .layoutPriority(1)
             } else {
                 let usesDirectPrompt = !LivePermissionSnapshot.supportsDragToSystemSettings(entry.permission)
                     && model.snapshot.state(for: entry.permission) == .notDetermined
@@ -688,6 +710,8 @@ struct PermissionCenterView: View {
                 ) {
                     onGrant(entry.permission)
                 }
+                .fixedSize()
+                .layoutPriority(1)
                 .accessibilityIdentifier("permission-center-grant-\(entry.permission.rawValue)")
             }
         }
@@ -750,20 +774,40 @@ struct PermissionCenterView: View {
 
     @MainActor
     private func refreshLiveSnapshot() async {
-        let previous = model.snapshot
-        let hadLoaded = model.hasLoadedInitialSnapshot
-        let next = await controller.probeAllLivePermissionsAsync()
-        guard !Task.isCancelled else { return }
-        model.snapshot = next
-        model.hasLoadedInitialSnapshot = true
+        guard model.isMonitoring else { return }
+        if model.isRefreshingSnapshot {
+            model.needsFollowUpRefresh = true
+            return
+        }
 
-        if hadLoaded {
-            let newlyGranted = next.newlyGranted(comparedTo: previous)
-            if !newlyGranted.isEmpty {
-                if let focused = model.focusedPermission, newlyGranted.contains(focused) {
-                    model.focusedPermission = nil
+        model.isRefreshingSnapshot = true
+        defer {
+            model.isRefreshingSnapshot = false
+            model.needsFollowUpRefresh = false
+        }
+
+        while !Task.isCancelled && model.isMonitoring {
+            model.needsFollowUpRefresh = false
+            let next = await controller.probeAllLivePermissionsAsync()
+            guard !Task.isCancelled && model.isMonitoring else { return }
+
+            let previous = model.snapshot
+            let hadLoaded = model.hasLoadedInitialSnapshot
+            model.snapshot = next
+            model.hasLoadedInitialSnapshot = true
+
+            if hadLoaded {
+                let newlyGranted = next.newlyGranted(comparedTo: previous)
+                if !newlyGranted.isEmpty {
+                    if let focused = model.focusedPermission, newlyGranted.contains(focused) {
+                        model.focusedPermission = nil
+                    }
+                    await controller.handleLivePermissionsGranted(newlyGranted)
                 }
-                await controller.handleLivePermissionsGranted(newlyGranted)
+            }
+
+            if !model.needsFollowUpRefresh {
+                break
             }
         }
     }
@@ -786,5 +830,70 @@ struct PermissionCenterView: View {
             return name
         }
         return "\(parent)/\(name)"
+    }
+}
+
+private struct PermissionRequesterWrapLayout: Layout {
+    var horizontalSpacing: CGFloat = 5
+    var verticalSpacing: CGFloat = 4
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + horizontalSpacing + size.width > maxWidth {
+                currentX = 0
+                currentY += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            if currentX > 0 {
+                currentX += horizontalSpacing
+            }
+            currentX += size.width
+            lineHeight = max(lineHeight, size.height)
+            totalWidth = max(totalWidth, currentX)
+        }
+
+        let totalHeight = subviews.isEmpty ? 0 : currentY + lineHeight
+        let resolvedWidth = proposal.width ?? totalWidth
+        return CGSize(width: resolvedWidth, height: totalHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var lineHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + horizontalSpacing + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += lineHeight + verticalSpacing
+                lineHeight = 0
+            }
+            if currentX > bounds.minX {
+                currentX += horizontalSpacing
+            }
+            subview.place(
+                at: CGPoint(x: currentX, y: currentY),
+                proposal: ProposedViewSize(size)
+            )
+            currentX += size.width
+            lineHeight = max(lineHeight, size.height)
+        }
     }
 }

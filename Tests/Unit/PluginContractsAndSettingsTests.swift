@@ -434,8 +434,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         XCTAssertEqual(settingsAfter.map(\.pluginID), ["com.example.ext"])
     }
 
-    /// Enforces all 42 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..07`,
-    /// `TST-01..02`, `L10N-01..03`, `PRJ-01..02`, `SEC-01`) on every test run.
+    /// Enforces all 43 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..07`,
+    /// `TST-01..02`, `L10N-01..04`, `PRJ-01..02`, `SEC-01`) on every test run.
     func testRepositoryCompliesWithBackendMotionTestingAndL10nStandards() throws {
         let activeRuleIDs: Set<String> = [
             "JUI-01", "JUI-02", "JUI-03", "JUI-04", "JUI-05",
@@ -446,11 +446,11 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             "BKD-11", "BKD-12",
             "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05", "MOT-06", "MOT-07",
             "TST-01", "TST-02",
-            "L10N-01", "L10N-02", "L10N-03",
+            "L10N-01", "L10N-02", "L10N-03", "L10N-04",
             "PRJ-01", "PRJ-02",
             "SEC-01"
         ]
-        XCTAssertEqual(activeRuleIDs.count, 42)
+        XCTAssertEqual(activeRuleIDs.count, 43)
 
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -812,6 +812,59 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             if zh.isEmpty || en.isEmpty {
                 violations.append("[L10N-01] String catalog missing translation for '\(key)'")
             }
+        }
+
+        // 1b. Enforce L10N-04 terminology consistency directly from docs/design/TERMINOLOGY_STANDARD.md SSOT
+        let terminologyDocURL = repoRoot.appendingPathComponent("docs/design/TERMINOLOGY_STANDARD.md")
+        if let termRaw = try? String(contentsOf: terminologyDocURL, encoding: .utf8),
+           let startRange = termRaw.range(of: "<!-- L10N-04-RULES-START -->"),
+           let endRange = termRaw.range(of: "<!-- L10N-04-RULES-END -->"),
+           startRange.upperBound < endRange.lowerBound {
+            var jsonBlock = String(termRaw[startRange.upperBound..<endRange.lowerBound])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if jsonBlock.hasPrefix("```json") {
+                jsonBlock = String(jsonBlock.dropFirst("```json".count))
+            } else if jsonBlock.hasPrefix("```") {
+                jsonBlock = String(jsonBlock.dropFirst("```".count))
+            }
+            if jsonBlock.hasSuffix("```") {
+                jsonBlock = String(jsonBlock.dropLast("```".count))
+            }
+            jsonBlock = jsonBlock.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if let jsonData = jsonBlock.data(using: .utf8),
+               let payload = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+               let rules = payload["rules"] as? [[String: Any]], !rules.isEmpty {
+                for rule in rules {
+                    guard let ruleID = rule["id"] as? String,
+                          let lang = rule["lang"] as? String,
+                          let pattern = rule["pattern"] as? String,
+                          let canonical = rule["canonical"] as? String else {
+                        violations.append("[L10N-04] Malformed rule entry in docs/design/TERMINOLOGY_STANDARD.md")
+                        continue
+                    }
+                    let ignoreCase = (rule["ignoreCase"] as? Bool) ?? false
+                    let allowKeys = Set((rule["allowKeys"] as? [String]) ?? [])
+                    let options: NSRegularExpression.Options = ignoreCase ? [.caseInsensitive] : []
+                    guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
+                        violations.append("[L10N-04] Invalid regex '\(pattern)' in rule '\(ruleID)'")
+                        continue
+                    }
+                    for (key, entry) in xcStrings where !allowKeys.contains(key) {
+                        let locs = entry["localizations"] as? [String: [String: Any]]
+                        let value = ((locs?[lang]?["stringUnit"] as? [String: Any])?["value"] as? String) ?? ""
+                        guard !value.isEmpty else { continue }
+                        let range = NSRange(value.startIndex..<value.endIndex, in: value)
+                        if regex.firstMatch(in: value, options: [], range: range) != nil {
+                            violations.append("[L10N-04] Terminology drift [\(ruleID)] in '\(key)' [\(lang)] = '\(value)' — use '\(canonical)'")
+                        }
+                    }
+                }
+            } else {
+                violations.append("[L10N-04] Failed to parse L10N-04 JSON rules in docs/design/TERMINOLOGY_STANDARD.md")
+            }
+        } else {
+            violations.append("[L10N-04] Missing docs/design/TERMINOLOGY_STANDARD.md or L10N-04 rule markers")
         }
 
         // 2. Scan production Swift files (BKD-01,02,04..07,09..12, MOT-01..05, L10N-02,03)

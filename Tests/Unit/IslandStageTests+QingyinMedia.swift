@@ -873,4 +873,370 @@ extension IslandStageTests {
         }
         await plugin.deactivate()
     }
+
+    func testQingyinSettingsLyricsOverridePreferredPushArbitrationAndForegroundOnlyNetwork() async throws {
+        actor ArbitratingMediaProvider: MediaControlProviding {
+            private let preferredSnapshot: MediaPlaybackSnapshot
+            private var changeHandler: (@Sendable (MediaPlaybackSnapshot) -> Void)?
+            private(set) var queriedPreferredTargets: [MediaPlayerTarget?] = []
+
+            init(preferredSnapshot: MediaPlaybackSnapshot) {
+                self.preferredSnapshot = preferredSnapshot
+            }
+
+            func startObserving(onChange: @escaping @Sendable (MediaPlaybackSnapshot) -> Void) async {
+                changeHandler = onChange
+            }
+
+            func stopObserving() async {
+                changeHandler = nil
+            }
+
+            func push(_ snapshot: MediaPlaybackSnapshot) {
+                changeHandler?(snapshot)
+            }
+
+            func passiveAutomationState(preferredPlayer: MediaPlayerTarget?) async -> MediaAutomationPermissionState {
+                .authorized
+            }
+
+            func currentSnapshot(preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot {
+                queriedPreferredTargets.append(preferredPlayer)
+                return preferredSnapshot
+            }
+
+            func perform(_ command: MediaTransportCommand, preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot {
+                preferredSnapshot
+            }
+
+            func openPlayer(_ preferredPlayer: MediaPlayerTarget?) async {}
+        }
+
+        actor ForegroundPolicyNetworkBroker: PluginNetworkBroker {
+            var foregroundOnly = true
+            private(set) var recordedRequests: [(host: String, isUserInitiated: Bool)] = []
+
+            func isNetworkEnabled() async -> Bool { true }
+            func approvedHosts() async -> Set<String> { ["lrclib.net"] }
+
+            func send(_ request: PluginHTTPRequest) async throws -> PluginHTTPResponse {
+                let host = request.url.host?.lowercased() ?? ""
+                recordedRequests.append((host: host, isUserInitiated: request.isUserInitiated))
+                if foregroundOnly && !request.isUserInitiated {
+                    throw PluginNetworkError.backgroundRequestDisallowed
+                }
+                let payload = #"{"trackName":"兰亭序","artistName":"周杰伦","duration":253.0,"instrumental":false,"syncedLyrics":"[00:10.00]兰亭临帖 行书如行云流水"}"#
+                return PluginHTTPResponse(statusCode: 200, body: Data(payload.utf8), finalHost: host)
+            }
+        }
+
+        let appleTrack = MediaPlaybackSnapshot(
+            player: .appleMusic,
+            state: .playing,
+            trackTitle: "兰亭序",
+            artist: "周杰伦",
+            automationState: .authorized,
+            sourceBundleID: MediaPlayerTarget.appleMusic.bundleIdentifier,
+            sourceAppName: "Apple Music",
+            duration: 253,
+            position: 20,
+            lyrics: []
+        )
+        let otherPlayerTrack = MediaPlaybackSnapshot(
+            player: .spotify,
+            state: .playing,
+            trackTitle: "Other Song",
+            artist: "Other Artist",
+            automationState: .authorized,
+            sourceBundleID: MediaPlayerTarget.spotify.bundleIdentifier,
+            sourceAppName: "Spotify",
+            duration: 180,
+            position: 5,
+            lyrics: []
+        )
+
+        let provider = ArbitratingMediaProvider(preferredSnapshot: appleTrack)
+        let networkBroker = ForegroundPolicyNetworkBroker()
+        let plugin = MediaControlPlugin(
+            provider: provider,
+            hostActions: MediaControlPluginHostActions(isMistEnabled: { false })
+        )
+
+        // 1. Dead `automationPermissionLink` must not be declared in settings schema.
+        guard case .declarative(let schema) = plugin.settingsDescriptor.presentation else {
+            return XCTFail("Expected declarative settings schema for MediaControlPlugin")
+        }
+        let fieldIDs = schema.sections.flatMap(\.fields).map(\.id)
+        XCTAssertEqual(fieldIDs, ["preferredMediaPlayer", "showLyricsByDefault"])
+
+        let context = PluginContext(
+            pluginID: MediaControlPlugin.pluginID,
+            grantedCapabilities: [],
+            optionalGrantedCapabilities: [.mediaAutomation, .networkOutbound],
+            kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            services: PluginContextServices(network: networkBroker)
+        )
+        try await plugin.activate(context: context)
+
+        // 2. Session-local toggle (`media.toggleLyrics`) is cleared when Settings changes or resets `showLyricsByDefault`.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: MediaControlPlugin.pluginID,
+                surfaceID: MediaControlPlugin.widgetID,
+                actionID: "media.toggleLyrics",
+                fieldValues: [:]
+            ),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        let toggledSnap = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case let .mediaDeck(_, model) = toggledSnap.nodes.first {
+            XCTAssertFalse(model.showsLyricsMode, "Island toggle should temporarily hide lyrics")
+        } else {
+            XCTFail("Expected mediaDeck node")
+        }
+
+        await plugin.handleSettingChanged(key: "showLyricsByDefault", value: .bool(true))
+        let afterExplicitOn = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case let .mediaDeck(_, model) = afterExplicitOn.nodes.first {
+            XCTAssertTrue(model.showsLyricsMode, "Explicit Settings update must clear session-local lyrics override")
+        } else {
+            XCTFail("Expected mediaDeck node")
+        }
+
+        await plugin.handleSettingChanged(key: "showLyricsByDefault", value: .bool(false))
+        await plugin.handleSettingChanged(key: "showLyricsByDefault", value: nil)
+        let afterReset = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case let .mediaDeck(_, model) = afterReset.nodes.first {
+            XCTAssertTrue(model.showsLyricsMode, "Resetting showLyricsByDefault to nil must restore default true")
+        } else {
+            XCTFail("Expected mediaDeck node")
+        }
+
+        // 3. Preferred player arbitration on pushed snapshots + foreground-only network enforcement without cooldown poisoning.
+        await plugin.handleSettingChanged(key: "preferredMediaPlayer", value: .string("appleMusic"))
+        await provider.push(otherPlayerTrack)
+        try? await Task.sleep(for: .milliseconds(80))
+
+        let diagnostics = await plugin.diagnosticMetrics()
+        XCTAssertEqual(diagnostics["preferredPlayer"], "appleMusic")
+        XCTAssertEqual(diagnostics["activePlayer"], "Apple Music", "Non-preferred push must arbitrate back to preferred player")
+
+        // Background push must send `isUserInitiated == false` (blocked by foregroundOnly), NOT poison negative cooldown.
+        let enricher = QingyinOnlineMetadataEnricher()
+        await enricher.configure(
+            networkBroker: networkBroker,
+            dataDirectory: nil,
+            isMistEnabled: { false },
+            onEnriched: nil
+        )
+        let blockedBg = await enricher.enrichNow(for: appleTrack, isUserInitiated: false)
+        XCTAssertTrue(blockedBg.lyrics.isEmpty, "Background fetch must be blocked when foregroundOnly is enabled")
+
+        let fgAfterBlock = await enricher.enrichNow(for: appleTrack, isUserInitiated: true)
+        XCTAssertEqual(fgAfterBlock.lyrics.first?.text, "兰亭临帖 行书如行云流水", "Policy-blocked background fetch must not poison 15-minute cooldown for subsequent foreground fetch")
+
+        let recorded = await networkBroker.recordedRequests
+        XCTAssertTrue(recorded.contains(where: { !$0.isUserInitiated }), "Background enrichment path must mark requests as non-user-initiated")
+        XCTAssertTrue(recorded.contains(where: { $0.isUserInitiated }), "Foreground enrichment path must mark requests as user-initiated")
+
+        await plugin.deactivate()
+    }
+
+    func testQingyinFiltersSystemNotificationSoundsDuplexCallsAndTransientChimes() async throws {
+        // 1. Layer 1: macOS alert/notification/speech/UI feedback daemons & paths are ignored (case-insensitive),
+        //    while real Apple & third-party media apps and WebKit helpers remain allowed.
+        let ignoredBundles = [
+            "systemsoundserverd",
+            "com.apple.systemsoundserverd",
+            "com.apple.CoreSpeech",
+            "corespeechd",
+            "audiomxd",
+            "com.apple.PowerChime",
+            "com.apple.sirittsd",
+            "com.apple.speech.speechsynthesisd",
+            "com.apple.accessibility.heard",
+            "com.apple.usernoted",
+            "com.apple.notificationcenterui",
+            "com.apple.finder",
+            "com.apple.dock",
+            "com.apple.screencaptureui",
+            "com.apple.avconferenced"
+        ]
+        for bid in ignoredBundles {
+            XCTAssertTrue(CoreAudioProcessResolver.shouldIgnore(bundleID: bid), "Expected \(bid) to be ignored")
+        }
+
+        XCTAssertTrue(
+            CoreAudioProcessResolver.shouldIgnore(
+                bundleID: "com.apple.unknown",
+                executablePath: "/usr/sbin/systemsoundserverd"
+            )
+        )
+        XCTAssertTrue(
+            CoreAudioProcessResolver.shouldIgnore(
+                bundleID: "com.apple.unknown",
+                executablePath: "/usr/libexec/audiomxd"
+            )
+        )
+        XCTAssertTrue(
+            CoreAudioProcessResolver.shouldIgnore(
+                bundleID: "com.apple.PowerChime",
+                executablePath: "/System/Library/CoreServices/PowerChime.app/Contents/MacOS/PowerChime"
+            )
+        )
+        XCTAssertFalse(
+            CoreAudioProcessResolver.shouldIgnore(
+                bundleID: "com.apple.Safari",
+                executablePath: "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.GPU.xpc/Contents/MacOS/com.apple.WebKit.GPU"
+            ),
+            "Safari WebKit.GPU helper must NOT be ignored"
+        )
+        XCTAssertFalse(
+            CoreAudioProcessResolver.shouldIgnore(
+                bundleID: "com.apple.Music",
+                executablePath: "/System/Applications/Music.app/Contents/MacOS/Music"
+            )
+        )
+
+        XCTAssertTrue(CoreAudioProcessResolver.isDedicatedMediaPlayer(bundleID: "com.apple.Music"))
+        XCTAssertTrue(CoreAudioProcessResolver.isDedicatedMediaPlayer(bundleID: "com.netease.163music"))
+        XCTAssertTrue(CoreAudioProcessResolver.isDedicatedMediaPlayer(bundleID: "com.colliderli.iina"))
+        XCTAssertFalse(CoreAudioProcessResolver.isDedicatedMediaPlayer(bundleID: "com.tencent.xinWeChat"))
+        XCTAssertFalse(CoreAudioProcessResolver.isDedicatedMediaPlayer(bundleID: "com.google.Chrome"))
+
+        // 2. Layer 2 & 3: Stability filter passes dedicated players immediately, drops short notification
+        //    chimes & duplex calls, and promotes sustained browser/general-app playback once matured.
+        var filter = CoreAudioPlaybackStabilityFilter(minimumSustainedDuration: 1.8)
+        let netease = CoreAudioActiveSource(pid: 101, bundleID: "com.netease.163music", appName: "网易云音乐")
+        let wechatChime = CoreAudioActiveSource(pid: 202, bundleID: "com.tencent.xinWeChat", appName: "微信")
+        let zoomCall = CoreAudioActiveSource(
+            pid: 303,
+            bundleID: "us.zoom.xos",
+            appName: "Zoom",
+            isOutputRunning: true,
+            isInputRunning: true
+        )
+        let chromeVideo = CoreAudioActiveSource(pid: 404, bundleID: "com.google.Chrome", appName: "Google Chrome")
+
+        // Dedicated player passes at t = 0 with zero delay; duplex call is excluded immediately.
+        let e0 = filter.evaluate(rawSources: [netease, zoomCall], at: 10.0)
+        XCTAssertEqual(e0.confirmedSources, [netease])
+        XCTAssertNil(e0.nextCheckDelay)
+
+        // Short WeChat notification chime appears at t = 20.0 -> held back; disappears by t = 21.0 -> clock resets.
+        let e1 = filter.evaluate(rawSources: [wechatChime], at: 20.0)
+        XCTAssertTrue(e1.confirmedSources.isEmpty, "Notification chime must not trigger Island immediately")
+        XCTAssertEqual(e1.nextCheckDelay ?? -1, 1.8, accuracy: 0.001)
+
+        let e2 = filter.evaluate(rawSources: [], at: 21.0)
+        XCTAssertTrue(e2.confirmedSources.isEmpty)
+        XCTAssertNil(e2.nextCheckDelay)
+
+        // Second separate chime at t = 22.0 must start a fresh timer (never accumulate across gaps).
+        let e3 = filter.evaluate(rawSources: [wechatChime], at: 22.0)
+        XCTAssertTrue(e3.confirmedSources.isEmpty)
+        XCTAssertEqual(e3.nextCheckDelay ?? -1, 1.8, accuracy: 0.001)
+
+        // Sustained browser video active from t = 30.0 through t = 31.8 promotes cleanly at >= 1.8s.
+        let e4 = filter.evaluate(rawSources: [chromeVideo], at: 30.0)
+        XCTAssertTrue(e4.confirmedSources.isEmpty)
+        let e5 = filter.evaluate(rawSources: [chromeVideo], at: 31.0)
+        XCTAssertTrue(e5.confirmedSources.isEmpty)
+        XCTAssertEqual(e5.nextCheckDelay ?? -1, 0.8, accuracy: 0.001)
+        let e6 = filter.evaluate(rawSources: [chromeVideo], at: 31.8)
+        XCTAssertEqual(e6.confirmedSources, [chromeVideo])
+        XCTAssertNil(e6.nextCheckDelay)
+
+        // 3. Layer 4: MediaRemoteBridgeSnapshot filters short (< 3s) web/app sound effects and ignored daemons,
+        //    while preserving real videos and short tracks in dedicated music players.
+        let webPing = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: true,
+            bundleIdentifier: "com.google.Chrome",
+            appName: "Google Chrome",
+            title: "Slack Notification",
+            duration: 0.8
+        )
+        XCTAssertTrue(webPing.isLikelyTransientSoundEffect)
+        XCTAssertFalse(webPing.hasUsableTrackMetadata)
+
+        let daemonSnap = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: true,
+            bundleIdentifier: "com.apple.systemsoundserverd",
+            appName: "systemsoundserverd",
+            title: "Glass",
+            duration: 12.0
+        )
+        XCTAssertFalse(daemonSnap.hasUsableTrackMetadata)
+
+        let dedicatedShortInterlude = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: true,
+            bundleIdentifier: "com.apple.Music",
+            appName: "Music",
+            title: "Interlude",
+            duration: 2.0
+        )
+        XCTAssertFalse(dedicatedShortInterlude.isLikelyTransientSoundEffect)
+        XCTAssertTrue(dedicatedShortInterlude.hasUsableTrackMetadata)
+
+        let webVideo = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: true,
+            bundleIdentifier: "com.google.Chrome",
+            appName: "Google Chrome",
+            title: "Lo-Fi Study Beats",
+            duration: 3600.0
+        )
+        XCTAssertFalse(webVideo.isLikelyTransientSoundEffect)
+        XCTAssertTrue(webVideo.hasUsableTrackMetadata)
+
+        // 4. End-to-end provider ignores duplex call sources, system daemons, and short browser pings.
+        actor SilentMockBridge: MediaRemoteBridgeServing {
+            var snapshot: MediaRemoteBridgeSnapshot?
+            init(snapshot: MediaRemoteBridgeSnapshot?) { self.snapshot = snapshot }
+            func setSnapshotHandler(_ handler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?) async {}
+            func ensureActive() async -> Bool { true }
+            func latestSnapshot(requestIfCold: Bool) async -> MediaRemoteBridgeSnapshot? { snapshot }
+            func sendTransport(_ command: MediaTransportCommand) async -> Bool { false }
+            func seek(toSeconds seconds: Double) async -> Bool { false }
+            func scheduleIdleTeardown(afterSeconds: TimeInterval) async {}
+            func cancelIdleTeardown() async {}
+            func stop() async {}
+        }
+
+        let pingProvider = SystemMediaControlProvider(
+            mediaRemoteBridge: SilentMockBridge(snapshot: webPing),
+            runningBundleChecker: { $0 == "com.google.Chrome" },
+            activeCoreSourcesProvider: {
+                [
+                    CoreAudioActiveSource(pid: 99, bundleID: "systemsoundserverd", appName: "systemsoundserverd"),
+                    zoomCall
+                ]
+            }
+        )
+        let resolved = await pingProvider.currentSnapshot(preferredPlayer: nil)
+        XCTAssertEqual(resolved.state, .idle, "System alert daemons, duplex calls, and <3s web pings must keep Island idle")
+    }
 }

@@ -177,6 +177,7 @@ final class CaptureSelectionWindow: NSPanel {
         onComplete: @escaping @MainActor (CGRect, CGWindowID?) -> Void,
         onSelectionSettled: (@MainActor (CGRect, CGWindowID?) -> Void)? = nil,
         onSelectionAdjusted: (@MainActor (CGRect) -> Void)? = nil,
+        onResetToSelecting: (@MainActor () -> Void)? = nil,
         onCopyColorHex: (@MainActor (String) -> Void)? = nil,
         onCancel: @escaping @MainActor () -> Void
     ) {
@@ -194,6 +195,7 @@ final class CaptureSelectionWindow: NSPanel {
             onComplete: onComplete,
             onSelectionSettled: onSelectionSettled,
             onSelectionAdjusted: onSelectionAdjusted,
+            onResetToSelecting: onResetToSelecting,
             onCopyColorHex: onCopyColorHex,
             onCancel: onCancel
         )
@@ -291,6 +293,7 @@ final class CaptureSelectionView: NSView {
     private let onComplete: @MainActor (CGRect, CGWindowID?) -> Void
     private let onSelectionSettled: (@MainActor (CGRect, CGWindowID?) -> Void)?
     private let onSelectionAdjusted: (@MainActor (CGRect) -> Void)?
+    private let onResetToSelecting: (@MainActor () -> Void)?
     private let onCopyColorHex: (@MainActor (String) -> Void)?
     private let onCancel: @MainActor () -> Void
 
@@ -302,6 +305,9 @@ final class CaptureSelectionView: NSView {
     private var moveStartRect: CGRect?
     private var moveStartGlobal: CGPoint?
     private var mouseDownGlobal: CGPoint?
+    private var axHoverTask: Task<Void, Never>?
+    private var axHoverPendingPoint: CGPoint?
+    private var lastAXProbeTime: TimeInterval = 0
 
     init(
         frame: CGRect,
@@ -317,6 +323,7 @@ final class CaptureSelectionView: NSView {
         onComplete: @escaping @MainActor (CGRect, CGWindowID?) -> Void,
         onSelectionSettled: (@MainActor (CGRect, CGWindowID?) -> Void)?,
         onSelectionAdjusted: (@MainActor (CGRect) -> Void)?,
+        onResetToSelecting: (@MainActor () -> Void)? = nil,
         onCopyColorHex: (@MainActor (String) -> Void)?,
         onCancel: @escaping @MainActor () -> Void
     ) {
@@ -332,6 +339,7 @@ final class CaptureSelectionView: NSView {
         self.onComplete = onComplete
         self.onSelectionSettled = onSelectionSettled
         self.onSelectionAdjusted = onSelectionAdjusted
+        self.onResetToSelecting = onResetToSelecting
         self.onCopyColorHex = onCopyColorHex
         self.onCancel = onCancel
         super.init(frame: frame)
@@ -370,10 +378,16 @@ final class CaptureSelectionView: NSView {
     }
 
     isolated deinit {
+        axHoverTask?.cancel()
+        axHoverTask = nil
+        axHoverPendingPoint = nil
         sharedState.observers.removeValue(forKey: ObjectIdentifier(self))
     }
 
     func releaseFrozenFrame() {
+        axHoverTask?.cancel()
+        axHoverTask = nil
+        axHoverPendingPoint = nil
         frozenFrame = nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -580,19 +594,71 @@ final class CaptureSelectionView: NSView {
             sharedState.hoveredWindowHint = snapEngine?.hoveredWindow(at: screenPoint)
             // Strictly passive AX element enhancement ONLY if Accessibility is already granted (zero prompts!).
             if visualSnapEnabled && !event.modifierFlags.contains(.option) {
-                sharedState.hoveredAXRect = CaptureAXElementInspector.elementFrameGlobalPoints(
-                    at: screenPoint,
-                    primaryDisplayHeight: primaryDisplayHeight
-                )
+                scheduleAXHoverProbe(at: screenPoint)
             } else {
+                cancelAXHoverProbe()
                 sharedState.hoveredAXRect = nil
             }
+        } else {
+            cancelAXHoverProbe()
         }
         sharedState.notifyChanged()
         updatePointer(at: screenPoint)
     }
 
+    private func cancelAXHoverProbe() {
+        axHoverTask?.cancel()
+        axHoverTask = nil
+        axHoverPendingPoint = nil
+    }
+
+    private func scheduleAXHoverProbe(at screenPoint: CGPoint) {
+        axHoverPendingPoint = screenPoint
+        guard axHoverTask == nil else { return }
+        let primaryHeight = primaryDisplayHeight
+        let minInterval: TimeInterval = 0.04
+        let elapsed = ProcessInfo.processInfo.systemUptime - lastAXProbeTime
+        let delayNs: UInt64 = elapsed < minInterval ? UInt64((minInterval - elapsed) * 1_000_000_000) : 0
+
+        axHoverTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if delayNs > 0 {
+                try? await Task.sleep(nanoseconds: delayNs)
+            }
+            while !Task.isCancelled, let nextPoint = self.axHoverPendingPoint {
+                self.axHoverPendingPoint = nil
+                guard self.sharedState.phase == .selecting,
+                      self.sharedState.dragOriginGlobal == nil,
+                      self.visualSnapEnabled else {
+                    self.sharedState.hoveredAXRect = nil
+                    break
+                }
+                self.lastAXProbeTime = ProcessInfo.processInfo.systemUptime
+                let rect = await Task.detached(priority: .userInitiated) {
+                    CaptureAXElementInspector.elementFrameGlobalPoints(
+                        at: nextPoint,
+                        primaryDisplayHeight: primaryHeight
+                    )
+                }.value
+                guard !Task.isCancelled,
+                      self.sharedState.phase == .selecting,
+                      self.sharedState.dragOriginGlobal == nil else {
+                    break
+                }
+                if self.sharedState.hoveredAXRect != rect {
+                    self.sharedState.hoveredAXRect = rect
+                    self.sharedState.notifyChanged()
+                }
+                if self.axHoverPendingPoint != nil {
+                    try? await Task.sleep(for: .milliseconds(40))
+                }
+            }
+            self.axHoverTask = nil
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        cancelAXHoverProbe()
         guard let rawPoint = globalPoint(for: event) else { return }
         mouseDownGlobal = rawPoint
         sharedState.hoverGlobalPoint = rawPoint
@@ -615,6 +681,7 @@ final class CaptureSelectionView: NSView {
             // Clicking outside resets to a fresh selection drag!
             sharedState.phase = .selecting
             sharedState.selectedWindowID = nil
+            onResetToSelecting?()
         }
 
         let snapped = applyMagneticSnap(rawPoint, event: event)

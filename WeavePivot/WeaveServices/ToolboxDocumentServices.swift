@@ -105,6 +105,16 @@ public struct ToolboxPDFRenderedPage: Sendable, Equatable {
 
 /// 100% offline PDF merge, page reorder/rotate/delete, split, raster compression, and PDF <-> Image engine (`TBX-P1-01`).
 public enum ToolboxPDFService {
+    /// Reads only the PDF page count metadata without rendering any page thumbnails.
+    public static func pageCount(of url: URL) -> Int? {
+        guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url),
+              let doc = PDFDocument(url: safeURL),
+              doc.pageCount > 0 else {
+            return nil
+        }
+        return doc.pageCount
+    }
+
     public static func inspectPages(
         from url: URL,
         thumbnailMaxDimension: CGFloat = 200

@@ -83,8 +83,13 @@ final class IslandPanel: NSPanel {
         frameRect
     }
 
+    func resetDormantClickTracking() {
+        trackingDormantClick = false
+    }
+
     func releaseKeyboard() {
         holdsKey = false
+        resetDormantClickTracking()
         if isKeyWindow {
             NonActivatingKeyReleaseSink.shared.releaseKey(from: self)
         }
@@ -92,6 +97,7 @@ final class IslandPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        resetDormantClickTracking()
         guard let container = contentView as? IslandHostContainerView else { return }
         if container.callbacks.isOutboundDragActive?() == true {
             return
@@ -105,33 +111,38 @@ final class IslandPanel: NSPanel {
         if let container = contentView as? IslandHostContainerView {
             if event.type == .rightMouseDown
                 || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+                resetDormantClickTracking()
                 let screenPoint = convertPoint(toScreen: event.locationInWindow)
                 if container.callbacks.onShellContextMenu?(screenPoint) == true {
                     return
                 }
             }
-            if event.type == .leftMouseDown,
-               container.callbacks.isDormantForClick?() == true {
-                // Never hijack Command-drag / Option-click intended for nearby menu bar items.
-                let relevantMods = event.modifierFlags.intersection([.command, .control, .option])
-                if relevantMods.isEmpty {
-                    let screenPoint = convertPoint(toScreen: event.locationInWindow)
-                    let isHit = container.callbacks.isDormantClickHit?(screenPoint) ?? {
-                        let localPoint = container.convert(event.locationInWindow, from: nil)
-                        let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
-                        let activeRect = activeHitCanvasRect.insetBy(dx: -activeHitEarRadius, dy: -activeHitBottomPadding)
-                        let inCompanion = !companionHitCanvasRect.isEmpty
-                            && companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
-                        return (!activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)) || inCompanion
-                    }()
-                    if isHit {
-                        // Claim the entire press-release sequence so the paired `.leftMouseUp`
-                        // never fires inside the newly opened `.compact` view.
-                        trackingDormantClick = true
-                        container.callbacks.onDormantClick?()
-                        return
+            if event.type == .leftMouseDown {
+                if container.callbacks.isDormantForClick?() == true {
+                    // Never hijack Command-drag / Option-click intended for nearby menu bar items.
+                    let relevantMods = event.modifierFlags.intersection([.command, .control, .option])
+                    if relevantMods.isEmpty {
+                        let screenPoint = convertPoint(toScreen: event.locationInWindow)
+                        let isHit = container.callbacks.isDormantClickHit?(screenPoint) ?? {
+                            let localPoint = container.convert(event.locationInWindow, from: nil)
+                            let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
+                            let activeRect = activeHitCanvasRect.insetBy(dx: -activeHitEarRadius, dy: -activeHitBottomPadding)
+                            let inCompanion = !companionHitCanvasRect.isEmpty
+                                && companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
+                            return (!activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)) || inCompanion
+                        }()
+                        if isHit {
+                            // Claim the entire press-release sequence so the paired `.leftMouseUp`
+                            // never fires inside the newly opened `.compact` view.
+                            trackingDormantClick = true
+                            container.callbacks.onDormantClick?()
+                            return
+                        }
                     }
                 }
+                // Any non-dormant or non-hit `.leftMouseDown` starts a fresh interaction sequence
+                // and must clear stale dormant-click state (e.g. after a press-and-drag-off).
+                trackingDormantClick = false
             } else if trackingDormantClick {
                 if event.type == .leftMouseDragged {
                     return
@@ -139,6 +150,9 @@ final class IslandPanel: NSPanel {
                 if event.type == .leftMouseUp {
                     trackingDormantClick = false
                     return
+                }
+                if event.type == .mouseMoved || event.type == .rightMouseDown || event.type == .otherMouseDown {
+                    trackingDormantClick = false
                 }
             }
         }
@@ -248,6 +262,17 @@ final class IslandPanel: NSPanel {
         default:
             return false
         }
+    }
+}
+
+extension IslandPanel: JadeKeyAcquiringPanel {
+    func acquireKeyForInlineInput() {
+        holdsKey = true
+        makeKey()
+    }
+
+    func releaseKeyForInlineInput() {
+        releaseKeyboard()
     }
 }
 

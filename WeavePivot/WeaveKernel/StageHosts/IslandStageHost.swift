@@ -222,9 +222,9 @@ final class IslandStageHost {
     @ObservationIgnored var pouchDismissTimer: Timer?
     @ObservationIgnored var swallowResetTask: Task<Void, Never>?
     @ObservationIgnored var handBackTimer: Timer?
-    @ObservationIgnored var isScreenAsleep = false
-    @ObservationIgnored var isSessionInactive = false
-    @ObservationIgnored var isPanelOccluded = false
+    var isScreenAsleep = false
+    var isSessionInactive = false
+    var isPanelOccluded = false
     @ObservationIgnored var isFrontmostFullScreen = false
     @ObservationIgnored var lastFullScreenCheckUptime: TimeInterval = 0
     @ObservationIgnored var wasNearTopForGoldRim = false
@@ -278,7 +278,6 @@ final class IslandStageHost {
     @ObservationIgnored var enteredDropInCurrentPress = false
     @ObservationIgnored var observers: [NSObjectProtocol] = []
     @ObservationIgnored var panelOcclusionObserver: NSObjectProtocol?
-    @ObservationIgnored var clickOutsideMonitor: Any?
     @ObservationIgnored var dormantClickMonitor: Any?
     @ObservationIgnored var dormantLocalClickMonitor: Any?
     @ObservationIgnored var dormantScrollMonitor: Any?
@@ -439,7 +438,6 @@ final class IslandStageHost {
         transientPulseDeferredDismiss = false
         dismissFloatingPouch()
         pointerSampler.stop()
-        removeClickOutsideMonitor()
         removeDormantClickMonitor()
         shortcutManager?.unregisterAll()
         shortcutManager = nil

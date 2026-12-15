@@ -215,50 +215,12 @@ struct IslandShelfCompartmentView: View {
                 onEndDrag: { host.endOutboundShelfDrag() }
             )
         }
-        .jadeTooltip(displayTitle, detail: host.mistEnabled ? nil : item.sourceAppName, icon: IslandShelfVisualCoding.icon(for: item.kind))
+        .jadeTooltip(
+            displayTitle,
+            detail: host.mistEnabled ? nil : item.sourceAppName,
+            icon: host.mistEnabled ? .mistVeil : IslandShelfVisualCoding.icon(for: item.kind)
+        )
         .jadeContextMenu { contextMenuBuilder(item) }
-    }
-}
-
-struct IslandShelfThumbnailGlyph: View {
-    let item: IslandShelfItem
-    let thumbnail: NSImage?
-    let mistEnabled: Bool
-    let optics: IslandAccentOptics
-    let size: CGFloat
-    let isCopied: Bool
-
-    var body: some View {
-        if isCopied {
-            JadeIcon(name: .checkCircle, size: 13, style: .engraved, monochromeColor: optics.crown)
-                .frame(width: size, height: size)
-                .background(optics.body.opacity(0.24), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        } else if let thumb = thumbnail, !mistEnabled {
-            Image(nsImage: thumb)
-                .resizable()
-                .scaledToFill()
-                .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
-                )
-        } else if !mistEnabled, let hexColor = IslandShelfVisualCoding.parseHexColor(item.previewText ?? item.title) {
-            Circle()
-                .fill(hexColor)
-                .frame(width: size - 4, height: size - 4)
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.42), lineWidth: 0.8))
-                .frame(width: size, height: size)
-        } else {
-            JadeIcon(
-                name: mistEnabled ? .mistVeil : IslandShelfVisualCoding.icon(for: item.kind),
-                size: 13,
-                style: .engraved,
-                monochromeColor: optics.crown
-            )
-            .frame(width: size, height: size)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
     }
 }
 
@@ -372,7 +334,7 @@ struct IslandActivityCompartmentView: View {
                     material: task.state == .failed ? .cinnabarRed : .obsidianGold,
                     active: true
                 )
-                Text(task.title)
+                Text(host.mistEnabled ? MistShieldMask.fixedPlaceholder : task.title)
                     .font(JadeTypography.islandCompact.weight(.medium))
                     .foregroundStyle(Color.white.opacity(0.94))
                     .lineLimit(1)

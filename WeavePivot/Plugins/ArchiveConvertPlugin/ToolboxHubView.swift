@@ -74,6 +74,7 @@ public struct ToolboxHubView: View {
     @State private var showingTasksPopover = false
     @State private var activePluginTool: PluginToolboxToolDescriptor?
     @State private var pluginToolSnapshot: JadeDeclarativeViewSnapshot?
+    @State private var pluginToolRequestGeneration: UInt64 = 0
     @State private var cachedClipboardSuggestion: ToolboxClipboardSuggestion?
 
     public init(
@@ -158,29 +159,31 @@ public struct ToolboxHubView: View {
             guard active else { return }
             Task { @MainActor in
                 guard warmTabActivity.isActive else { return }
-                let next = bridge.clipboardSuggestion()
-                if next != cachedClipboardSuggestion {
-                    cachedClipboardSuggestion = next
-                }
+                refreshClipboardSuggestion()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard warmTabActivity.isActive, store.activeTool == nil, activePluginTool == nil else { return }
-            let next = bridge.clipboardSuggestion()
-            if next != cachedClipboardSuggestion {
-                cachedClipboardSuggestion = next
-            }
+            refreshClipboardSuggestion()
         }
         .onChange(of: store.activeTool) { _, newTool in
             if newTool == nil, warmTabActivity.isActive {
-                let next = bridge.clipboardSuggestion()
-                if next != cachedClipboardSuggestion {
-                    cachedClipboardSuggestion = next
-                }
+                refreshClipboardSuggestion()
+            }
+        }
+        .onChange(of: bridge.isMistEnabled) { _, mistEnabled in
+            if mistEnabled {
+                cachedClipboardSuggestion = nil
+            } else if warmTabActivity.isActive, store.activeTool == nil, activePluginTool == nil {
+                refreshClipboardSuggestion()
             }
         }
         .onExitCommand {
+            if NSApp?.keyWindow?.firstResponder is NSTextView {
+                return
+            }
             if activePluginTool != nil {
+                pluginToolRequestGeneration &+= 1
                 withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
                     activePluginTool = nil
                     pluginToolSnapshot = nil
@@ -193,10 +196,21 @@ public struct ToolboxHubView: View {
         }
     }
 
+    private func refreshClipboardSuggestion() {
+        guard !bridge.isMistEnabled else {
+            cachedClipboardSuggestion = nil
+            return
+        }
+        let next = bridge.clipboardSuggestion()
+        if next != cachedClipboardSuggestion {
+            cachedClipboardSuggestion = next
+        }
+    }
+
     // MARK: - Style B Overview Grid (`activeTool == nil`)
 
     private var overviewView: some View {
-        let suggestion = cachedClipboardSuggestion
+        let suggestion = bridge.isMistEnabled ? nil : cachedClipboardSuggestion
         return VStack(spacing: 0) {
             overviewTopBar
             JadeDivider(opacity: 0.22)
@@ -206,7 +220,7 @@ public struct ToolboxHubView: View {
                     if let suggestion, trimmedSearchQuery.isEmpty {
                         smartSuggestionStrip(suggestion)
                             .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -4))
-                    } else if let pluginSuggestion = pluginSuggestions.first, trimmedSearchQuery.isEmpty {
+                    } else if !bridge.isMistEnabled, let pluginSuggestion = pluginSuggestions.first, trimmedSearchQuery.isEmpty {
                         pluginSuggestionStrip(pluginSuggestion)
                             .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -4))
                     }
@@ -336,6 +350,7 @@ public struct ToolboxHubView: View {
                 height: 30,
                 horizontalPadding: 12
             ) {
+                guard !bridge.isMistEnabled else { return }
                 withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
                     store.applyClipboardSuggestion(suggestion)
                 }
@@ -367,6 +382,7 @@ public struct ToolboxHubView: View {
                 height: 30,
                 horizontalPadding: 12
             ) {
+                guard !bridge.isMistEnabled else { return }
                 onExecutePluginSuggestion?(suggestion)
             }
         }
@@ -381,12 +397,17 @@ public struct ToolboxHubView: View {
             JadeUniformGridLayout(.adaptive(minWidth: 196), columnSpacing: 12, rowSpacing: 12) {
                 ForEach(tools) { tool in
                     Button {
+                        pluginToolRequestGeneration &+= 1
+                        let requestGen = pluginToolRequestGeneration
+                        let expectedID = tool.id
                         withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
                             activePluginTool = tool
                             pluginToolSnapshot = nil
                         }
                         Task { @MainActor in
-                            pluginToolSnapshot = await renderPluginTool?(tool.pluginID, tool.id, [:])
+                            let snapshot = await renderPluginTool?(tool.pluginID, tool.id, [:])
+                            guard pluginToolRequestGeneration == requestGen, activePluginTool?.id == expectedID else { return }
+                            pluginToolSnapshot = snapshot
                         }
                     } label: {
                         HStack(spacing: 10) {
@@ -425,6 +446,7 @@ public struct ToolboxHubView: View {
                     height: 33,
                     horizontalPadding: 11
                 ) {
+                    pluginToolRequestGeneration &+= 1
                     withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
                         activePluginTool = nil
                         pluginToolSnapshot = nil
@@ -455,8 +477,13 @@ public struct ToolboxHubView: View {
                         snapshot: snapshot,
                         resolveText: localize
                     ) { event in
+                        pluginToolRequestGeneration &+= 1
+                        let requestGen = pluginToolRequestGeneration
+                        let expectedID = tool.id
                         Task { @MainActor in
-                            if let updated = await onPluginToolAction?(event) {
+                            if let updated = await onPluginToolAction?(event),
+                               pluginToolRequestGeneration == requestGen,
+                               activePluginTool?.id == expectedID {
                                 pluginToolSnapshot = updated
                             }
                         }
@@ -580,7 +607,8 @@ public struct ToolboxHubView: View {
             JadeDivider(opacity: 0.22)
 
             if let error = store.lastErrorMessage {
-                JadeActionBanner(tone: .error, message: error)
+                let displayError = error.hasPrefix("toolbox.") ? localize(error) : error
+                JadeActionBanner(tone: .error, message: displayError)
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
                     .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
@@ -707,12 +735,22 @@ public struct ToolboxHubView: View {
             "toolbox.tool.zip.title"
         case "archive.convertImages":
             "toolbox.tool.imageConvert.title"
-        case "toolbox.pdfMerge", "toolbox.pdfSplit", "toolbox.pdfToImages":
+        case "toolbox.pdfMerge", "toolbox.pdfSplit", "toolbox.pdfToImages", "toolbox.pdfImg2PDF":
             "toolbox.tool.pdf.title"
         case "toolbox.batchOCR":
             "toolbox.tool.ocr.title"
         case "toolbox.aiCutout":
             "toolbox.tool.cutout.title"
+        case "toolbox.hashFile":
+            "toolbox.tool.hashRandom.title"
+        case "toolbox.batchRename.export", "toolbox.batchRename.inPlace", "toolbox.batchRename.undo":
+            "toolbox.tool.rename.title"
+        case "toolbox.exifScrub":
+            "toolbox.tool.exif.title"
+        case "toolbox.media.mp4", "toolbox.media.m4a", "toolbox.media.gif":
+            "toolbox.tool.media.title"
+        case "toolbox.iconSlice", "toolbox.iconSlice.export", "toolbox.iconSlice.zip":
+            "toolbox.tool.iconSlicer.title"
         default:
             "toolbox.sidebar.title"
         }
@@ -874,6 +912,12 @@ struct ToolboxDeskImagePickerButton: View {
     }
 }
 
+enum ToolboxFileSaveOutcome: Sendable {
+    case saved(URL)
+    case cancelled
+    case failed(String)
+}
+
 enum ToolboxFileDialogHelpers {
     @MainActor
     static func chooseFiles(types: [UTType], allowsMultiple: Bool, canChooseDirectories: Bool = false) async -> [URL] {
@@ -895,14 +939,18 @@ enum ToolboxFileDialogHelpers {
     }
 
     @MainActor
-    static func saveData(_ data: Data, defaultFilename: String, allowedType: UTType) async -> URL? {
-        guard let url = await JadeFileDialog.save(suggestedName: defaultFilename, types: [allowedType]) else { return nil }
-        do {
-            try data.write(to: url, options: .atomic)
-            return url
-        } catch {
-            return nil
+    static func saveData(_ data: Data, defaultFilename: String, allowedType: UTType) async -> ToolboxFileSaveOutcome {
+        guard let url = await JadeFileDialog.save(suggestedName: defaultFilename, types: [allowedType]) else {
+            return .cancelled
         }
+        return await Task.detached(priority: .userInitiated) {
+            do {
+                try data.write(to: url, options: .atomic)
+                return .saved(url)
+            } catch {
+                return .failed(LogRedactor.redact(error.localizedDescription))
+            }
+        }.value
     }
 
     static func handleDroppedFileURLs(
@@ -949,3 +997,64 @@ enum ToolboxFileDialogHelpers {
         return true
     }
 }
+
+/// Decodes encoded image bytes off `@MainActor` and caches the resulting `NSImage` across view re-evaluations.
+struct ToolboxDecodedDataImage<CacheKey: Hashable, Content: View, Placeholder: View>: View {
+    let data: Data?
+    let cacheKey: CacheKey
+    @ViewBuilder let content: (NSImage) -> Content
+    @ViewBuilder let placeholder: () -> Placeholder
+
+    @State private var decodedImage: NSImage?
+
+    var body: some View {
+        Group {
+            if let decodedImage {
+                content(decodedImage)
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: cacheKey) {
+            guard let data else {
+                decodedImage = nil
+                return
+            }
+            let cg = await Task.detached(priority: .userInitiated) {
+                ToolboxImageStudioService.decodeCGImage(from: data)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let cg {
+                decodedImage = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            } else {
+                decodedImage = nil
+            }
+        }
+    }
+}
+
+/// Compact queued-file chip with an inline remove button for batch Toolbox workbenches.
+struct ToolboxRemovableFileChip: View {
+    let title: String
+    let icon: JadeIconName
+    let removeTitle: String
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            JadeIcon(name: icon, size: 12, style: .duoJade, useSemanticMaterial: true)
+            Text(title)
+                .font(JadeTypography.caption)
+                .foregroundStyle(JadePalette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .frame(maxWidth: 160, alignment: .leading)
+            JadeIconButton(icon: .xmark, title: removeTitle, size: 18, standAlone: false, action: onRemove)
+        }
+        .padding(.leading, 9)
+        .padding(.trailing, 4)
+        .padding(.vertical, 3)
+        .jadeSurface(.inset, radius: 12)
+    }
+}
+

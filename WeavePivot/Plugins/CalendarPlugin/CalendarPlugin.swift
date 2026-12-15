@@ -80,6 +80,7 @@ public protocol CalendarEventProviding: Sendable {
 public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEventProviding {
     private let lock = NSLock()
     private var cachedStore: EKEventStore?
+    private var cachedStoreAuthorized = false
 
     public init() {}
 
@@ -88,16 +89,24 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
     }
 
     public func requestAccess() async -> CalendarAuthorizationState {
-        let store = ensureStore()
+        let store = ensureStore(isAuthorized: false)
         _ = try? await store.requestFullAccessToEvents()
-        return Self.mapStatus(EKEventStore.authorizationStatus(for: .event))
+        let next = Self.mapStatus(EKEventStore.authorizationStatus(for: .event))
+        if next == .authorized {
+            lock.withLock {
+                store.reset()
+                cachedStore = store
+                cachedStoreAuthorized = true
+            }
+        }
+        return next
     }
 
     public func fetchEvents(from startDate: Date, to endDate: Date, includeAllDay: Bool) async -> [CalendarAgendaItem] {
         guard Self.mapStatus(EKEventStore.authorizationStatus(for: .event)) == .authorized else {
             return []
         }
-        let store = ensureStore()
+        let store = ensureStore(isAuthorized: true)
         let predicate = store.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
         let rawEvents = store.events(matching: predicate)
         return rawEvents
@@ -128,11 +137,18 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
             }
     }
 
-    private func ensureStore() -> EKEventStore {
+    private func ensureStore(isAuthorized: Bool) -> EKEventStore {
         lock.withLock {
-            if let cachedStore { return cachedStore }
+            if let cachedStore {
+                if isAuthorized && !cachedStoreAuthorized {
+                    cachedStore.reset()
+                    cachedStoreAuthorized = true
+                }
+                return cachedStore
+            }
             let created = EKEventStore()
             cachedStore = created
+            cachedStoreAuthorized = isAuthorized
             return created
         }
     }
@@ -307,6 +323,15 @@ private actor CalendarPluginStateActor {
         revision &+= 1
     }
 
+    func resetTransientState() {
+        displayedMonthAnchor = nil
+        selectedDayKey = nil
+        lastEventCount = 0
+        lastNextMeetingURL = nil
+        meetingURLsByEventID = [:]
+        revision &+= 1
+    }
+
     func bumpRevision() -> UInt64 {
         revision &+= 1
         return revision
@@ -412,12 +437,6 @@ public final class CalendarPlugin: @unchecked Sendable,
                                     ],
                                     defaultOptionID: "24"
                                 )
-                            ),
-                            PluginSettingField(
-                                id: "calendarPermissionLink",
-                                titleKey: "privacy.permission.calendars.title",
-                                control: .permissionLink(permission: .calendars),
-                                requiresCapability: .calendarRead
                             )
                         ]
                     )
@@ -480,6 +499,7 @@ public final class CalendarPlugin: @unchecked Sendable,
         contextLock.withLock {
             activeContext = nil
         }
+        await stateActor.resetTransientState()
     }
 
     public func handleSettingChanged(key: String, value: PluginSettingValue?) async {
@@ -489,9 +509,8 @@ public final class CalendarPlugin: @unchecked Sendable,
         case "showLunarDate":
             await stateActor.setShowLunarDate(value?.boolValue ?? true)
         case "lookaheadHours":
-            if let raw = value?.stringValue, let hours = Int(raw) {
-                await stateActor.setLookaheadHours(hours)
-            }
+            let hours = value?.stringValue.flatMap(Int.init) ?? 24
+            await stateActor.setLookaheadHours(hours)
         default:
             break
         }
@@ -527,6 +546,7 @@ public final class CalendarPlugin: @unchecked Sendable,
 
         if mode == .preview {
             let previewEvents = buildPreviewEvents(now: now, calendar: calendar, isChinese: isChinese)
+                .filter { cfg.includeAllDay || !$0.isAllDay }
             let model = buildDeckModel(
                 layout: layout,
                 status: .authorized,
@@ -921,7 +941,7 @@ public final class CalendarPlugin: @unchecked Sendable,
         let selectedKey = CalendarAlmanac.dayKey(for: selectedDate, calendar: calendar)
         let isViewingToday = (selectedKey == todayKey)
         let monthAnchor = cfg.displayedMonthAnchor ?? CalendarAlmanac.startOfMonth(for: selectedDate, calendar: calendar)
-        let showLunar = cfg.showLunarDate && isChinese
+        let showLunar = cfg.showLunarDate
 
         let monthTitle = CalendarAlmanac.monthTitle(
             for: monthAnchor,

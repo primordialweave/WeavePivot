@@ -29,6 +29,10 @@ final class ReturnFlightController {
     var activeWindowCount: Int { liveWindows.count }
     var activeScheduledTaskCount: Int { scheduledTasks.values.reduce(0) { $0 + $1.count } }
 
+    isolated deinit {
+        dismissAll()
+    }
+
     func present(
         from sourcePoint: CGPoint,
         to targetPoint: CGPoint,

@@ -269,10 +269,12 @@ extension ApplicationController {
     // MARK: - Desk, Toolbox, Weft, Search, MenuBar & Declarative Hub Dispatch
 
     func deskContextActions(for asset: WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)] {
-        pluginState.deskContextActions(for: asset)
+        guard !clipboardStore.mistEnabled else { return [] }
+        return pluginState.deskContextActions(for: asset)
     }
 
     func executeDeskPluginContextAction(pluginID: String, actionID: String, assets: [WeaveAsset]) {
+        guard !clipboardStore.mistEnabled else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             try? await self.pluginRegistry.executeDeskContextAction(pluginID: pluginID, actionID: actionID, assets: assets)
@@ -327,8 +329,8 @@ extension ApplicationController {
             workspacePluginSearchResults = []
             return
         }
-        let excludedSelfPluginID: String? = if selectedDynamicPluginTabID != nil {
-            nil
+        let excludedSelfPluginID: String? = if let dynamicID = selectedDynamicPluginTabID {
+            dynamicID
         } else {
             switch selectedHubTab {
             case .desk: DeskPlugin.pluginID
@@ -475,6 +477,7 @@ extension ApplicationController {
     func openPluginSettings(pluginID: String) {
         guard !automated, pluginSettingsDescriptor(for: pluginID) != nil else { return }
         selectedDynamicPluginTabID = nil
+        appearanceState.requestedSettingsTarget = .hub
         requestedSettingsDestination = .plugin(id: pluginID)
         selectedHubTab = .settings
         apply(.openHub)

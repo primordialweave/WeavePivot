@@ -355,7 +355,7 @@ public final class JadeTooltipPresenter {
         delayOverride: UInt64? = nil
     ) {
         guard !content.isEmpty,
-              !JadePopoverPresenter.shared.isVisible,
+              (!JadePopoverPresenter.shared.isVisible || JadePopoverPresenter.shared.isPanel(anchorView.window)),
               !JadeMenuPresenter.shared.isVisible,
               anchorView.jadeIsTooltipAnchorEligible(checkingPointer: true) else { return }
         pendingTask?.cancel()
@@ -372,10 +372,10 @@ public final class JadeTooltipPresenter {
                   let self,
                   self.activeToken == token,
                   !JadeScrollActivity.shared.isScrolling,
-                  !JadePopoverPresenter.shared.isVisible,
                   !JadeMenuPresenter.shared.isVisible,
                   let anchorView,
                   let hostWindow = anchorView.window,
+                  (!JadePopoverPresenter.shared.isVisible || JadePopoverPresenter.shared.isPanel(hostWindow)),
                   anchorView.jadeIsTooltipAnchorEligible(checkingPointer: true) else {
                 return
             }

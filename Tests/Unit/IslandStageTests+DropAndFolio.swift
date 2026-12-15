@@ -1318,4 +1318,168 @@ extension IslandStageTests {
             }
         }
     }
+
+    @MainActor
+    func testGoldRimAmbientShimmerAndPulseRemainActiveInCompactAndExpandedStates() {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.liveMonitoringEnabled = true
+        host.reduceMotion = false
+        var prefs = IslandPreferences.defaults
+        prefs.rimStyle = .ambientFlow
+        prefs.fullScreenPolicy = .keepActive
+        host.applyIslandPreferences(prefs)
+
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+        // 1. Dormant (no Weft): ambient shimmer runs.
+        XCTAssertEqual(host.context.state, .dormant)
+        if !lowPower {
+            XCTAssertTrue(host.goldRimAmbientActive)
+        }
+
+        // 2. Compact (search): ambient shimmer stays active and event pulses still fire.
+        host.dispatch(.toggleInvoked)
+        XCTAssertEqual(host.context.state, .compact)
+        if !lowPower {
+            XCTAssertTrue(host.goldRimAmbientActive)
+            let beforeCompactPulse = host.goldRimPulseToken
+            host.triggerGoldRimPulse()
+            XCTAssertEqual(host.goldRimPulseToken, beforeCompactPulse &+ 1)
+        }
+
+        // 3. Expanded (hub): ambient shimmer stays active and event pulses still fire.
+        host.selectCompartment(.hub)
+        XCTAssertEqual(host.context.state, .expanded)
+        if !lowPower {
+            XCTAssertTrue(host.goldRimAmbientActive)
+            let beforeExpandedPulse = host.goldRimPulseToken
+            host.triggerGoldRimPulse()
+            XCTAssertEqual(host.goldRimPulseToken, beforeExpandedPulse &+ 1)
+        }
+
+        // 4. Reduce Motion and `.hidden` rim style disable ambient shimmer in expanded state.
+        host.reduceMotion = true
+        host.syncGoldRimAmbientState()
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        host.reduceMotion = false
+        prefs.rimStyle = .hidden
+        host.applyIslandPreferences(prefs)
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        // 5. Dormant + Weft hanging suppresses dormant gold rim ambient shimmer.
+        prefs.rimStyle = .ambientFlow
+        host.applyIslandPreferences(prefs)
+        host.dispatch(.escapePressed)
+        XCTAssertEqual(host.context.state, .dormant)
+        host.setWeftVisible(true)
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testGoldRimAndBorderBeamTrackIntermediateMorphGeometryWithoutResizingNSView() {
+        let canvas = NSRect(x: 0, y: 0, width: 704, height: 340)
+        let rimView = DormantGoldRimNSView(frame: canvas)
+
+        let dormantShape = NotchIslandShape(
+            midX: 352,
+            width: 212,
+            height: 32,
+            earRadius: 6,
+            bottomRadius: 11,
+            isNotchFused: true
+        )
+        let midShape = NotchIslandShape(
+            midX: 352,
+            width: 386,
+            height: 146,
+            earRadius: 8.5,
+            bottomRadius: 17.5,
+            isNotchFused: true
+        )
+        let expandedShape = NotchIslandShape(
+            midX: 352,
+            width: 560,
+            height: 260,
+            earRadius: 11,
+            bottomRadius: 24,
+            isNotchFused: true
+        )
+
+        func expectedRimFrame(for shape: NotchIslandShape) -> CGRect {
+            let outset: CGFloat = shape.isNotchFused ? 1.5 : 0
+            let rimShape = NotchIslandShape(
+                midX: shape.midX,
+                width: shape.width + outset * 2,
+                height: shape.height + outset,
+                earRadius: shape.earRadius,
+                bottomRadius: shape.bottomRadius + outset,
+                isNotchFused: shape.isNotchFused
+            )
+            let body = rimShape.bodyRect
+            let expandX = rimShape.isNotchFused ? rimShape.earRadius : 0
+            let bleed = DormantGoldRimPalette.glowBleed
+            return CGRect(
+                x: body.minX - expandX - bleed,
+                y: body.minY,
+                width: body.width + expandX * 2 + bleed * 2,
+                height: body.height + bleed
+            )
+        }
+
+        for shape in [dormantShape, midShape, expandedShape] {
+            rimView.update(
+                shape: shape,
+                ambientActive: false,
+                ambientCycleDuration: DormantGoldRimPalette.ambientDefaultDuration,
+                pulseToken: 0,
+                reduceMotion: false,
+                flat: false,
+                increasedContrast: false,
+                rimPalette: .goldenWeft,
+                accentColor: JadePalette.jade,
+                accentHighlightColor: JadePalette.highlight
+            )
+            XCTAssertEqual(rimView.frame, canvas, "NSView canvas frame must stay fixed while sublayers morph")
+            let sublayers = rimView.layer?.sublayers ?? []
+            XCTAssertFalse(sublayers.isEmpty)
+            let expected = expectedRimFrame(for: shape)
+            for layer in sublayers {
+                XCTAssertEqual(layer.frame.minX, expected.minX, accuracy: 0.01)
+                XCTAssertEqual(layer.frame.minY, expected.minY, accuracy: 0.01)
+                XCTAssertEqual(layer.frame.width, expected.width, accuracy: 0.01)
+                XCTAssertEqual(layer.frame.height, expected.height, accuracy: 0.01)
+            }
+        }
+
+        var beam = IslandJadeBorderBeamLayerView(
+            shape: dormantShape,
+            isActive: true,
+            reduceMotion: false,
+            flat: false
+        )
+        beam.animatableData = AnimatablePair(
+            AnimatablePair(midShape.width, midShape.height),
+            AnimatablePair(midShape.earRadius, midShape.bottomRadius)
+        )
+        XCTAssertEqual(beam.shape.width, midShape.width, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.height, midShape.height, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.earRadius, midShape.earRadius, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.bottomRadius, midShape.bottomRadius, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.midX, dormantShape.midX, accuracy: 0.01, "midX must stay un-interpolated so panel.setFrame canvas resizes never drift horizontally")
+
+        let pin = IslandMidXPinEffect(midX: 353)
+        let transform = pin.effectValue(size: CGSize(width: 212, height: 32))
+        XCTAssertEqual(transform.m31, 353 - 106, accuracy: 0.01)
+        XCTAssertEqual(transform.m32, 0, accuracy: 0.01)
+    }
 }

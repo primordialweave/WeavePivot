@@ -605,7 +605,7 @@ extension WeaveWeftHost {
         let zoom = zoomPanel ?? WeaveWeftZoomPanel()
         zoomPanel = zoom
         let wasVisible = zoom.isVisible
-        let pad: CGFloat = 14
+        let pad: CGFloat = 24
         let contentSize = NSSize(width: 440, height: 320)
         let paddedSize = NSSize(width: contentSize.width + pad * 2, height: contentSize.height + pad * 2)
         let preview = JadeFloatingSurfaceContainer(motion: zoomSurfaceMotion) {
@@ -615,7 +615,7 @@ extension WeaveWeftHost {
                 accentMaterial: accentMaterial
             )
             .frame(width: contentSize.width, height: contentSize.height)
-            .shadow(color: Color.black.opacity(0.24), radius: 14, y: 6)
+            .shadow(color: Color.black.opacity(0.50), radius: 14, y: 6)
             .padding(pad)
         }
         zoom.contentView = NSHostingView(rootView: preview)
@@ -655,10 +655,10 @@ extension WeaveWeftHost {
         }
     }
 
-    /// Returns whether `window` is this Golden Weft host's own floating panel.
+    /// Returns whether `window` is one of this Golden Weft host's floating panels.
     public func isHostingWindow(_ window: NSWindow?) -> Bool {
-        guard let window, let panel else { return false }
-        return window === panel
+        guard let window else { return false }
+        return window === panel || window === freeFallPanel
     }
 
     func dismissIfClickedOutside(at screenPoint: CGPoint) {

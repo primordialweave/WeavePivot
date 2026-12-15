@@ -230,6 +230,7 @@ extension WeaveWeftHost {
         undoStack.append(.toggledPin(assetID: asset.id, previousPinned: asset.isPinned))
         retainsKeyForPendingUndo = true
         syncPanelKeyboardOwnership()
+        haptics.perform(.alignment, reduceMotion: reduceMotion)
         Task {
             await onTogglePin?(asset)
         }
@@ -252,7 +253,8 @@ extension WeaveWeftHost {
             let layout = trackLayout(width: max(1, panelWidth))
             let currentScroll = scrollPosition.offset
             let sag = WeaveWeftLayout.sag(width: layout.width)
-            let dropDistance = Double(max(240, WeaveWeftLayout.photoMaxHeight(size: weftSize) + 190))
+            let fallStageFrame = resolveFreeFallStageFrame()
+            let displayLinkWindow: NSWindow? = ensureFreeFallPanel(frame: fallStageFrame) ?? panel
 
             var neighborRecoils: [(id: UUID, direction: Double)] = []
             var spawned: [WeftFreeFallCardSnapshot] = []
@@ -261,6 +263,8 @@ extension WeaveWeftHost {
                 let travel = layout.movesWithScroll(index) ? currentScroll : 0
                 let liveX = baseX + travel
                 let ropeY = WeaveWeftLayout.ropeY(x: liveX, width: layout.width, flat: layout.isFlat)
+                let cardTopY = ropeY - WeaveWeftLayout.pinAbove + 14
+                let dropDistance = Double(max(240, fallStageFrame.height - cardTopY + 16))
                 let plumbRadians = WukongWeftPendulumBank.catenaryPlumbAngleRadians(
                     x: liveX,
                     width: layout.width,
@@ -274,7 +278,7 @@ extension WeaveWeftHost {
                     seedSign: seedSign,
                     dropDistance: dropDistance,
                     reduceMotion: reduceMotion,
-                    window: panel
+                    window: displayLinkWindow
                 )
                 spawned.append(
                     WeftFreeFallCardSnapshot(
@@ -305,6 +309,7 @@ extension WeaveWeftHost {
             if !spawned.isEmpty {
                 fallingCards.removeAll { idSet.contains($0.id) }
                 fallingCards.append(contentsOf: spawned)
+                syncFreeFallOverlayPanel()
             }
 
             hiddenFromWeftIDs.formUnion(ids)
@@ -345,6 +350,7 @@ extension WeaveWeftHost {
             let restored = Set(ids)
             fallingCards.removeAll { restored.contains($0.id) }
             pendulumPhysics.cancelFreeFalls(ids: restored)
+            syncFreeFallOverlayPanel()
             hiddenFromWeftIDs.subtract(ids)
             recomputeDisplayedItems()
         }
@@ -701,8 +707,8 @@ extension WeaveWeftHost {
             if asset.detectedQRPayloads.count == 1, let payload = asset.detectedQRPayloads.first {
                 if let url = Self.qrWebURL(for: payload) {
                     JadeMenuEntry.submenu(text("clipboard.qr.menu"), icon: .qrCode) {
-                        JadeMenuEntry.item(text("clipboard.action.openQR"), icon: .openExternal) {
-                            NSWorkspace.shared.open(url)
+                        JadeMenuEntry.item(text("clipboard.action.openQR"), icon: .openExternal) { [weak self] in
+                            self?.openExternalURL(url)
                         }
                         JadeMenuEntry.item(text("clipboard.action.copyQR"), icon: .copy) { [weak self] in
                             if self?.onCopyText?(payload) == true {
@@ -725,8 +731,8 @@ extension WeaveWeftHost {
                         let singleLine = payload.replacingOccurrences(of: "\n", with: " ")
                         let label = singleLine.count > 44 ? String(singleLine.prefix(43)) + "…" : singleLine
                         if let url = Self.qrWebURL(for: payload) {
-                            return JadeMenuEntry.item(label, id: "weft.qr.\(asset.id).\(idx)", icon: .openExternal) {
-                                NSWorkspace.shared.open(url)
+                            return JadeMenuEntry.item(label, id: "weft.qr.\(asset.id).\(idx)", icon: .openExternal) { [weak self] in
+                                self?.openExternalURL(url)
                             }
                         }
                         return JadeMenuEntry.item(label, id: "weft.qr.\(asset.id).\(idx)", icon: .copy) { [weak self] in
@@ -813,10 +819,10 @@ extension WeaveWeftHost {
                 }
             )
         }
-        JadeMenuEntry.item(text("weft.action.hold"), icon: .pinOnScreen) { [weak self] in
-            self?.holdOnScreen(asset)
-        }
         if !mistEnabled {
+            JadeMenuEntry.item(text("weft.action.hold"), icon: .pinOnScreen) { [weak self] in
+                self?.holdOnScreen(asset)
+            }
             JadeMenuEntry.item(text("desk.action.preview"), icon: .eye) { [weak self] in
                 self?.requestQuickLook(for: asset)
             }

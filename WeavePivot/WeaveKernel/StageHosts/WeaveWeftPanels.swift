@@ -210,6 +210,39 @@ final class WeaveWeftPanel: NSPanel {
     }
 }
 
+/// Click-through full-height transparent panel dedicated to detached Golden Weft cards undergoing
+/// gravity free-fall so they drop smoothly from the top cord all the way to the bottom edge of the
+/// display without clipping or intercepting pointer/keyboard events.
+@MainActor
+final class WeaveWeftFreeFallPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init() {
+        super.init(
+            contentRect: .zero,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false
+        isMovable = false
+        isMovableByWindowBackground = false
+        hidesOnDeactivate = false
+        canHide = false
+        isReleasedWhenClosed = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        ignoresMouseEvents = true
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 /// First-mouse hosting view so single/right clicks on Golden Weft cards work immediately without activating the app.
 @MainActor
 final class WeaveWeftFirstMouseHostingView<Content: View>: NSHostingView<Content> {
@@ -630,18 +663,18 @@ struct WeaveWeftZoomPreviewView: View {
                         } else {
                             JadeAssetTitlePlaque(title: asset.preferredDisplayTitle, size: .standard, maxWidth: 300)
                         }
-                        JadeScrollViewport {
-                            Text(asset.readableText ?? asset.defaultSearchableText)
-                                .font(JadeTypography.code)
-                                .foregroundStyle(ObsidianGoldPalette.primaryText)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                        }
-                        .background(ObsidianGoldPalette.shell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
-                        )
+                        Text(asset.readableText ?? asset.defaultSearchableText)
+                            .font(JadeTypography.code)
+                            .foregroundStyle(ObsidianGoldPalette.primaryText)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(10)
+                            .clipped()
+                            .background(ObsidianGoldPalette.shell, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(ObsidianGoldPalette.warmWashHover, lineWidth: 0.8)
+                            )
                     }
                 }
             }
@@ -656,12 +689,12 @@ struct WeaveWeftZoomPreviewView: View {
                         .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 1.0)
                 )
         )
-        .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
         .environment(\.jadeAccentMaterial, .obsidianGold)
         .environment(\.jadeSurfacePalette, .obsidianGold)
-        .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
+        .environment(\.jadeAppearance, host.appearancePreferences)
+        .environment(\.jadeTypography, JadeTypographyScale(preferences: host.appearancePreferences))
         .environment(\.colorScheme, .dark)
-        .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
+        .fontDesign(host.appearancePreferences.fontStyle.swiftUIDesign)
         .onAppear {
             if ThumbnailService.supportsThumbnail(for: asset) {
                 host.requestThumbnail?(asset)

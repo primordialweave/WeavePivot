@@ -29,6 +29,8 @@ private actor JSCScriptSandboxActor {
     private var pendingEventCount = 0
     private var eventChainTask: Task<Void, Never>?
     private static let maxPendingEvents = 32
+    private static let activateExecutionTimeoutSeconds: TimeInterval = 4
+    private static let workerBootstrapTimeoutSeconds: TimeInterval = 10
 
     init(pluginID: String, scriptSource: String, defaultIconName: String = "plugins") {
         self.pluginID = pluginID
@@ -55,7 +57,7 @@ private actor JSCScriptSandboxActor {
                 await existing.terminate()
             }
             worker = nil
-            throw Self.runtimeError(from: error, method: "activate", timeoutSeconds: 5)
+            throw Self.runtimeError(from: error, method: "activate", timeoutSeconds: Self.activateExecutionTimeoutSeconds)
         }
     }
 
@@ -219,7 +221,7 @@ private actor JSCScriptSandboxActor {
                 await existing.terminate()
             }
             worker = nil
-            throw Self.runtimeError(from: error, method: "activate", timeoutSeconds: 4)
+            throw Self.runtimeError(from: error, method: "activate", timeoutSeconds: Self.activateExecutionTimeoutSeconds)
         }
     }
 
@@ -253,7 +255,12 @@ private actor JSCScriptSandboxActor {
             "settingsJSON": Self.jsonString(settings)
         ])
         do {
-            _ = try await client.request(command: "activate", payload: payload, timeoutSeconds: 4)
+            _ = try await client.request(
+                command: "activate",
+                payload: payload,
+                timeoutSeconds: Self.activateExecutionTimeoutSeconds,
+                bootstrapTimeoutSeconds: Self.workerBootstrapTimeoutSeconds
+            )
             return client
         } catch {
             await client.terminate()

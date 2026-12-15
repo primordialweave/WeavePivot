@@ -367,7 +367,14 @@ public struct CaptureHubView: View {
             )
         }
         .onChange(of: deskStore.mistEnabled) { _, active in
-            if active { resetTranslation() }
+            if active {
+                resetTranslation()
+                isScanningRedact = false
+                isAnalyzingVision = false
+                isExtractingForeground = false
+                redactCandidates = []
+                visionResult = nil
+            }
         }
         .onChange(of: requestedSelectionID, initial: true) { _, targetID in
             guard let targetID else { return }

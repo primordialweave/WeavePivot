@@ -400,8 +400,12 @@ public enum ClipboardBackupService {
         password: String,
         into repository: SQLiteAssetRepository,
         existingPinboards: [ClipboardPinboard],
-        sensitiveFilter: SensitiveContentFilter
+        sensitiveFilter: SensitiveContentFilter,
+        mistEnabled: Bool = false
     ) async throws -> ClipboardBackupImportReport {
+        guard !mistEnabled else {
+            throw ClipboardBackupError.blockedByMistShield
+        }
         let archiveData = try readUserArchiveFile(from: sourceURL)
         let payload = try open(archiveData: archiveData, password: password)
 

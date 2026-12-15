@@ -207,7 +207,11 @@ struct IslandBelowWidgetGalleryCard: View {
 
             VStack(spacing: 8) {
                 HStack(spacing: 12) {
-                    showcaseStepButton(icon: .arrowLeft, enabled: canStep) {
+                    showcaseStepButton(
+                        icon: .arrowLeft,
+                        accessibilityLabel: host.text("island.v4.gallery.previousWidget"),
+                        enabled: canStep
+                    ) {
                         withAnimation(IslandMotion.compartmentSwitch(
                             reduceMotion: reduceMotion,
                             rhythm: host.appearance.motionRhythm,
@@ -237,7 +241,11 @@ struct IslandBelowWidgetGalleryCard: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: stageHeight)
 
-                    showcaseStepButton(icon: .arrowRight, enabled: canStep) {
+                    showcaseStepButton(
+                        icon: .arrowRight,
+                        accessibilityLabel: host.text("island.v4.gallery.nextWidget"),
+                        enabled: canStep
+                    ) {
                         withAnimation(IslandMotion.compartmentSwitch(
                             reduceMotion: reduceMotion,
                             rhythm: host.appearance.motionRhythm,
@@ -310,6 +318,7 @@ struct IslandBelowWidgetGalleryCard: View {
 
     private func showcaseStepButton(
         icon: JadeIconName,
+        accessibilityLabel: String,
         enabled: Bool,
         action: @escaping () -> Void
     ) -> some View {
@@ -332,6 +341,7 @@ struct IslandBelowWidgetGalleryCard: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.92))
         .focusEffectDisabled()
+        .accessibilityLabel(accessibilityLabel)
         .disabled(!enabled)
     }
 }

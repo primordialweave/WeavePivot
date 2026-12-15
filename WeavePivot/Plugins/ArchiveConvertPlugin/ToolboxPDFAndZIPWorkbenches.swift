@@ -42,7 +42,7 @@ struct ToolboxPDFWorkbenchView: View {
                         style: .gem,
                         height: 35,
                         fontSize: 13.5,
-                        maxWidth: 420
+                        maxWidth: 480
                     )
                     Spacer(minLength: 0)
                 }
@@ -164,14 +164,14 @@ struct ToolboxPDFWorkbenchView: View {
         let isLast = idx == store.pdfPages.count - 1
         return VStack(spacing: 6) {
             ZStack {
-                if let png = page.thumbnailPNG, let nsImg = NSImage(data: png) {
+                ToolboxDecodedDataImage(data: page.thumbnailPNG, cacheKey: page.id) { nsImg in
                     Image(nsImage: nsImg)
                         .resizable()
                         .scaledToFit()
                         .rotationEffect(.degrees(Double(page.rotationDegrees)))
                         .frame(height: 112)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                } else {
+                } placeholder: {
                     JadeIcon(name: .filePDF, size: 32, style: .relief, useSemanticMaterial: true)
                         .frame(height: 112)
                 }
@@ -254,7 +254,11 @@ struct ToolboxPDFWorkbenchView: View {
                         Task { @MainActor in
                             if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                 _ = await store.splitPDF(everyPage: true, toFolder: dir)
-                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                                if !store.lastFolderExportURLs.isEmpty && store.lastErrorMessage == nil {
+                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                } else if let err = store.lastErrorMessage {
+                                    bridge.showToast(err.hasPrefix("toolbox.") ? localize(err) : err, true)
+                                }
                             }
                         }
                     }
@@ -269,7 +273,11 @@ struct ToolboxPDFWorkbenchView: View {
                         Task { @MainActor in
                             if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                 _ = await store.splitPDF(everyPage: false, toFolder: dir)
-                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                                if !store.lastFolderExportURLs.isEmpty && store.lastErrorMessage == nil {
+                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                } else if let err = store.lastErrorMessage {
+                                    bridge.showToast(err.hasPrefix("toolbox.") ? localize(err) : err, true)
+                                }
                             }
                         }
                     }
@@ -365,7 +373,11 @@ struct ToolboxPDFWorkbenchView: View {
                     Task { @MainActor in
                         if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                             _ = await store.exportPDFImagesToPDF(toFolder: dir)
-                            bridge.showToast(localize("toolbox.toast.exported"), false)
+                            if !store.lastFolderExportURLs.isEmpty && store.lastErrorMessage == nil {
+                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                            } else if let err = store.lastErrorMessage {
+                                bridge.showToast(err, true)
+                            }
                         }
                     }
                 }
@@ -459,7 +471,11 @@ struct ToolboxPDFWorkbenchView: View {
                         Task { @MainActor in
                             if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                 _ = await store.renderPDFToImages(toFolder: dir)
-                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                                if !store.lastFolderExportURLs.isEmpty && store.lastErrorMessage == nil {
+                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                } else if let err = store.lastErrorMessage {
+                                    bridge.showToast(err.hasPrefix("toolbox.") ? localize(err) : err, true)
+                                }
                             }
                         }
                     }

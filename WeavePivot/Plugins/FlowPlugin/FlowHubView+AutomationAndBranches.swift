@@ -191,11 +191,10 @@ extension FlowHubView {
         elsePassthrough: Bool
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(localize("flow.step.kind.conditionalBranch"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                Spacer()
                 JadeDropdown(
                     label: localize("flow.step.kind.conditionalBranch"),
                     value: Binding(
@@ -217,8 +216,7 @@ extension FlowHubView {
                     options: WorkflowCondition.Kind.allCases.map { localize($0.localizationKey) },
                     height: 32,
                     radius: 16,
-                    fontSize: 12.5,
-                    fixedWidth: 156
+                    fontSize: 12.5
                 )
             }
 
@@ -789,22 +787,14 @@ extension FlowHubView {
                     orchestrator.updateFolderWatchRule(copy)
                 }
 
-                JadeTextField(
+                FlowFolderWatchExtensionsField(
                     placeholder: localize("flow.watch.extensionsPlaceholder"),
-                    text: Binding(
-                        get: { rule.allowedExtensions.joined(separator: ", ") },
-                        set: { raw in
-                            var copy = rule
-                            copy.allowedExtensions = raw
-                                .split(whereSeparator: { $0 == "," || $0 == " " })
-                                .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() }
-                                .filter { !$0.isEmpty }
-                            orchestrator.updateFolderWatchRule(copy)
-                        }
-                    ),
-                    height: 26,
-                    radius: 9
-                )
+                    extensions: rule.allowedExtensions
+                ) { parsed in
+                    var copy = rule
+                    copy.allowedExtensions = parsed
+                    orchestrator.updateFolderWatchRule(copy)
+                }
             }
         }
         .padding(9)
@@ -926,5 +916,75 @@ extension FlowHubView {
         case .itemCountAtLeast(let count):
             return "≥ \(count)"
         }
+    }
+}
+
+private struct FlowFolderWatchExtensionsField: View {
+    let placeholder: String
+    let extensions: [String]
+    let onCommit: ([String]) -> Void
+
+    @State private var draft: String
+    @FocusState private var isFocused: Bool
+
+    init(
+        placeholder: String,
+        extensions: [String],
+        onCommit: @escaping ([String]) -> Void
+    ) {
+        self.placeholder = placeholder
+        self.extensions = extensions
+        self.onCommit = onCommit
+        self._draft = State(initialValue: extensions.joined(separator: ", "))
+    }
+
+    var body: some View {
+        JadeTextField(
+            placeholder: placeholder,
+            text: $draft,
+            height: 26,
+            radius: 9,
+            focus: $isFocused,
+            onSubmit: { commitDraft(reformat: true) }
+        )
+        .onChange(of: draft) { _, newValue in
+            let parsed = Self.parseExtensions(newValue)
+            if parsed != extensions {
+                onCommit(parsed)
+            }
+        }
+        .onChange(of: isFocused) { _, focused in
+            if !focused {
+                commitDraft(reformat: true)
+            }
+        }
+        .onChange(of: extensions) { _, updated in
+            if !isFocused {
+                let normalized = updated.joined(separator: ", ")
+                if draft != normalized {
+                    draft = normalized
+                }
+            }
+        }
+    }
+
+    private func commitDraft(reformat: Bool) {
+        let parsed = Self.parseExtensions(draft)
+        if parsed != extensions {
+            onCommit(parsed)
+        }
+        if reformat {
+            let normalized = parsed.joined(separator: ", ")
+            if draft != normalized {
+                draft = normalized
+            }
+        }
+    }
+
+    private static func parseExtensions(_ raw: String) -> [String] {
+        raw
+            .split(whereSeparator: { $0 == "," || $0 == " " })
+            .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased() }
+            .filter { !$0.isEmpty }
     }
 }

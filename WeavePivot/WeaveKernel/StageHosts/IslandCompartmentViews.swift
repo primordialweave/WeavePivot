@@ -79,9 +79,8 @@ struct IslandWingHeaderView: View {
         switch state {
         case .dormant:
             if !hasStatus && (host.isHoveringDormantIsland || host.isWeftVisible) {
-                let icon: JadeIconName = (host.isWeftVisible || host.islandPreferences.hoverAction == .revealWeft)
-                    ? .goldenWeft
-                    : .expand
+                let showsWeft = host.isWeftVisible || host.islandPreferences.hoverAction == .revealWeft
+                let icon: JadeIconName = showsWeft ? .goldenWeft : .expand
                 ZStack {
                     JadeIcon(
                         name: icon,
@@ -93,7 +92,7 @@ struct IslandWingHeaderView: View {
                 }
                 .frame(width: min(38, max(24, availableWidth)), height: 26)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(host.text("menu.island.openWeft"))
+                .accessibilityLabel(host.text(showsWeft ? "menu.island.openWeft" : "menu.island.expandIsland"))
                 .accessibilityIdentifier("island.collar.weft")
             } else {
                 EmptyView()

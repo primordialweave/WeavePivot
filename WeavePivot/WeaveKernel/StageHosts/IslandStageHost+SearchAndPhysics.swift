@@ -325,7 +325,8 @@ extension IslandStageHost {
         }
 
         // 1. Turning-point cursor shake -> dizzy golden spiral eyes (`>= 24 pt`, 4 reversals in 580 ms).
-        if !primaryButtonDown,
+        if !reduceMotion,
+           !primaryButtonDown,
            (context.state != .dormant || isWeftVisible),
            !context.isDragMagnetActive,
            motion.wukongRakeLockTargetInPanel == nil {
@@ -682,7 +683,7 @@ extension IslandStageHost {
                 }
                 if zone != self.context.hoveredDropZone {
                     self.dispatch(.dropZoneChanged(zone))
-                    self.haptics.perform(.alignment, reduceMotion: self.reduceMotion)
+                    self.performHaptic(.alignment)
                 }
                 return true
             }

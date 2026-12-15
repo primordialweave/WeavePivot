@@ -252,6 +252,7 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var workspacePluginSearchQuery = ""
     @ObservationIgnored var workspacePluginSearchGeneration: UInt64 = 0
     @ObservationIgnored private var bypassQuitConfirmationOnce = false
+    @ObservationIgnored var terminationRequestPending = false
 
     func quitSkippingConfirmation() {
         bypassQuitConfirmationOnce = true
@@ -1042,6 +1043,10 @@ final class ApplicationController: NSObject {
             let reminderValue = PluginSettingValue.string(savedSettings.deskUnpinnedCleanupReminderDays.map(String.init) ?? "off")
             if pluginSettingsStore.value(forKey: "deskUnpinnedCleanupReminderDays", pluginID: DeskPlugin.pluginID) != reminderValue {
                 try pluginSettingsStore.setValue(reminderValue, forKey: "deskUnpinnedCleanupReminderDays", pluginID: DeskPlugin.pluginID)
+            }
+            let autoRuleValue = PluginSettingValue.bool(savedSettings.deskAutoRuleSuggestionsEnabled)
+            if pluginSettingsStore.value(forKey: "deskAutoRuleSuggestionsEnabled", pluginID: FlowPlugin.pluginID) != autoRuleValue {
+                try pluginSettingsStore.setValue(autoRuleValue, forKey: "deskAutoRuleSuggestionsEnabled", pluginID: FlowPlugin.pluginID)
             }
         }
         deskStore.prepareWorksetStorage = { [weak self] in

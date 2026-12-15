@@ -232,6 +232,30 @@ extension IslandStageTests {
                 frontmostWindowRects: [CGRect(x: 0, y: 0, width: 1512, height: 982)]
             )
         )
+        // Non-notched/external display with auto-hidden menu bar (topBarGap == 0) must NOT false-positive
+        // when the frontmost window is a normal desktop window.
+        let externalFrame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let autoHiddenMenuBarVisible = CGRect(x: 0, y: 64, width: 1920, height: 1016)
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: externalFrame,
+                visibleFrame: autoHiddenMenuBarVisible,
+                safeAreaTop: 0,
+                primaryScreenHeight: 1080,
+                axFullScreen: false,
+                frontmostWindowRects: [CGRect(x: 100, y: 120, width: 1200, height: 800)]
+            )
+        )
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: externalFrame,
+                visibleFrame: autoHiddenMenuBarVisible,
+                safeAreaTop: 0,
+                primaryScreenHeight: 1080,
+                axFullScreen: nil,
+                frontmostWindowRects: [CGRect(x: 100, y: 120, width: 1200, height: 800)]
+            )
+        )
     }
 
     @MainActor

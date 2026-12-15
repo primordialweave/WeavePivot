@@ -12,8 +12,8 @@ extension ClipboardHubView {
         VStack(alignment: .leading, spacing: 10) {
             JadeSegmentedControl(
                 titles: [
-                    "\(localize("clipboard.filter.all")) (\(store.totalClipboardCount))",
-                    "\(localize("clipboard.filter.pinned")) (\(store.pinnedClipboardCount))"
+                    localize("clipboard.filter.all"),
+                    localize("clipboard.filter.pinned")
                 ],
                 selection: Binding(
                     get: { store.pinnedOnly ? 1 : 0 },
@@ -423,8 +423,8 @@ extension ClipboardHubView {
             Spacer(minLength: 0)
 
             JadeIconGroup {
-                if (!store.mistEnabled && store.canUndoLastDelete) || store.canUndoLastTextEdit {
-                    let isDeleteUndo = !store.mistEnabled && store.canUndoLastDelete
+                if !store.mistEnabled && (store.canUndoLastDelete || store.canUndoLastTextEdit) {
+                    let isDeleteUndo = store.canUndoLastDelete
                     JadeIconButton(
                         icon: .undo,
                         title: localize(isDeleteUndo ? "clipboard.action.undoDelete" : "clipboard.action.undoEdit"),
@@ -460,12 +460,13 @@ extension ClipboardHubView {
                 JadeIconButton(
                     icon: .regexSparkles,
                     title: localize("clipboard.search.regex"),
-                    selected: store.searchMode == .regex,
+                    selected: store.searchMode == .regex && !store.mistEnabled,
                     size: 35,
                     standAlone: false
                 ) {
                     store.searchMode = (store.searchMode == .regex) ? .standard : .regex
                 }
+                .disabled(store.mistEnabled)
 
                 JadeIconButton(
                     icon: .queue,
@@ -482,6 +483,7 @@ extension ClipboardHubView {
                     editorPinSnippet = true
                     editorMode = .createSnippet
                 }
+                .disabled(store.mistEnabled)
             }
 
             JadeIconButton(
@@ -615,7 +617,7 @@ extension ClipboardHubView {
                 cleanMissingReferences()
             }
             .disabled(store.isCleaningMissingReferences)
-            JadeIconButton(icon: .xmark, title: localize("component.action.cancel"), size: 26) {
+            JadeIconButton(icon: .xmark, title: localize("component.action.dismiss"), size: 26) {
                 dismissedMissingCount = store.missingExternalCount
             }
         }

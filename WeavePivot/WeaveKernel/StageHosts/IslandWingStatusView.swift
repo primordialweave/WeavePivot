@@ -53,6 +53,12 @@ struct IslandWingStatusView: View {
         if host.context.state != .expanded,
            tasks == 0,
            let pulse = host.activeTransientPulse {
+            // When the rich below-notch headset card is open in `.dormant`, omit the redundant
+            // truncated `L100·R...` text from the narrow top-right collar (Wukong's left-wing
+            // `.headsetConnect` expression stays active while the card presents all telemetry).
+            if host.context.state == .dormant && pulse.headsetCard != nil {
+                return result
+            }
             let icon = JadeIconName.resolve(pulse.iconName, fallback: .zhiweiPulse)
             let isRedacted = host.mistEnabled && pulse.isSensitive
             let safeLabel = isRedacted ? MistShieldMask.fixedPlaceholder : pulse.label
@@ -66,7 +72,7 @@ struct IslandWingStatusView: View {
                     isDestructive: pulse.tone == .destructive,
                     isTransientPulse: true
                 ) != nil
-            result.append(Indicator(
+            let pulseIndicator = Indicator(
                 id: "pulse.\(pulse.id)",
                 icon: icon,
                 title: safeLabel,
@@ -75,7 +81,14 @@ struct IslandWingStatusView: View {
                 progress: hasBannerActions ? nil : pulse.progress,
                 usesWukongFeatureExpression: usesWukongExpr,
                 tone: pulse.tone
-            ))
+            )
+            if host.context.state == .dormant {
+                // Prioritize the active transient pulse over passive Mist Shield in narrow dormant wings.
+                result.removeAll { $0.id == "mist" }
+                result.insert(pulseIndicator, at: 0)
+            } else {
+                result.append(pulseIndicator)
+            }
             return result
         }
         // Widget labels and plugin claims may contain user content.
@@ -141,10 +154,11 @@ struct IslandWingStatusView: View {
         let items = Self.indicators(for: host)
         let avail = availableWidth ?? 120
         if let first = items.first, avail >= 18 {
+            let primary = items.first(where: { $0.id != "mist" }) ?? first
             let showDetail = !compact && avail >= 150
-            let valueMinWidth: CGFloat = first.usesWukongFeatureExpression ? 28 : 32
+            let valueMinWidth: CGFloat = primary.usesWukongFeatureExpression ? 28 : 32
             let showValues = avail >= valueMinWidth
-            let visibleItems = avail >= valueMinWidth ? items : [first]
+            let visibleItems = avail >= 72 ? items : [primary]
             row(visibleItems, detail: showDetail, values: showValues, availableWidth: avail)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(items.map { [$0.title, $0.value].compactMap { $0 }.joined(separator: " ") }.joined(separator: ", "))

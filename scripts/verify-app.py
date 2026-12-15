@@ -71,9 +71,9 @@ ISOLATED_TEST_GROUPS = {
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderStaticGIFRefreshesAndClearsInputOverlays",
     ),
     "transcode": (
-        "WeavePivotTests/ToolboxPhase23Tests/testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio",
+        "WeavePivotTests/ToolboxDevAndMediaToolsTests/testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio",
     ),
-    "vision": ("WeavePivotTests/ToolboxPhase1Tests/testQRBarcodeGenerationAndOfflineVisionDecodeRoundTrip",),
+    "vision": ("WeavePivotTests/ToolboxDocumentAndCodecTests/testQRBarcodeGenerationAndOfflineVisionDecodeRoundTrip",),
 }
 SOURCES = [
     "Package.swift",

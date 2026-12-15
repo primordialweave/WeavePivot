@@ -385,7 +385,11 @@ struct AssetBundlePreview<Detail: View>: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityHidden(true)
+                    .accessibilityLabel(
+                        String(format: localize("asset.bundle.pageItem"), index + 1, effectiveTotalCount)
+                    )
+                    .accessibilityAddTraits(isVisible ? .isSelected : [])
+                    .accessibilityIdentifier("asset.bundle.page.\(index)")
                 }
             }
             .padding(.horizontal, 10)
@@ -407,6 +411,8 @@ struct AssetBundlePreview<Detail: View>: View {
             let trackWidth: CGFloat = 112
             let thumbWidth = max(22, trackWidth * CGFloat(min(3, effectiveTotalCount)) / CGFloat(effectiveTotalCount))
             let progress = maxOffset > 0 ? CGFloat(overviewOffset) / CGFloat(maxOffset) : 0
+            let firstVisible = min(overviewOffset + 1, effectiveTotalCount)
+            let lastVisible = min(overviewOffset + 3, effectiveTotalCount)
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
                     .fill(inactiveColor)
@@ -417,7 +423,21 @@ struct AssetBundlePreview<Detail: View>: View {
                     .offset(x: progress * (trackWidth - thumbWidth))
             }
             .animation(pillAnimation, value: overviewOffset)
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(localize("asset.bundle.overview"))
+            .accessibilityValue(
+                String(format: localize("asset.bundle.pageRange"), firstVisible, lastVisible, effectiveTotalCount)
+            )
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment:
+                    if canMoveNext { onMoveNext() }
+                case .decrement:
+                    if canMovePrevious { onMovePrevious() }
+                @unknown default:
+                    break
+                }
+            }
         }
     }
 

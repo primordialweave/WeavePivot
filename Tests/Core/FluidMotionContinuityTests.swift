@@ -250,6 +250,36 @@ final class FluidMotionContinuityTests: XCTestCase {
         XCTAssertLessThan(state.scale, 1.0, "Card should gently recede in depth during fall")
     }
 
+    func testFreeFallSolverTravelsFullScreenHeightBeforeDissolvingAtBottom() {
+        let solver = WeftFreeFallSolver.silkCard
+        for screenDrop in [940.0, 1420.0] {
+            var state = solver.makeInitialState(
+                from: .rest,
+                plumbAngleDegrees: 0,
+                seedSign: 1.0,
+                dropDistance: screenDrop,
+                reduceMotion: false
+            )
+            let dt = 1.0 / 120.0
+            var opacityAtMidScreen = 0.0
+            var capturedMidScreen = false
+            var steps = 0
+            while steps < 200 {
+                steps += 1
+                let active = solver.step(&state, dt: dt)
+                if !capturedMidScreen && state.offsetY >= screenDrop * 0.55 {
+                    opacityAtMidScreen = state.opacity
+                    capturedMidScreen = true
+                }
+                if !active { break }
+            }
+            XCTAssertTrue(capturedMidScreen, "Card must traverse past mid-screen for \(screenDrop) pt drop")
+            XCTAssertEqual(opacityAtMidScreen, 1.0, accuracy: 0.001, "Card must remain crisp and opaque past mid-screen")
+            XCTAssertGreaterThanOrEqual(state.offsetY, screenDrop * 0.95, "Card must reach the bottom edge of the screen")
+            XCTAssertLessThanOrEqual(state.opacity, 0.05, "Card must dissolve smoothly as it exits the bottom edge")
+        }
+    }
+
     func testFreeFallSolverDegradesToOpacityOnlyUnderReduceMotion() {
         let solver = WeftFreeFallSolver.silkCard
         var state = solver.makeInitialState(

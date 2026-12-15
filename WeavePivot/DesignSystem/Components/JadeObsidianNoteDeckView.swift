@@ -4,6 +4,14 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
+/// Protocol implemented by non-activating host panels (such as `IslandPanel`) that gate key-window
+/// eligibility behind an explicit `holdsKey` flag and need coordinated acquire/release around inline inputs.
+@MainActor
+public protocol JadeKeyAcquiringPanel: AnyObject {
+    func acquireKeyForInlineInput()
+    func releaseKeyForInlineInput()
+}
+
 /// Native Obsidian Gold (`鎏金墨玉`) & Liquid Celadon Jade renderer for `JadeDeclarativeNode.noteDeck` (`玉笺`).
 /// Tailored across all five Island footprints (`1×1`, `2×1`, `1×2`, `2×2`, and dedicated compartment) with
 /// tactile completion rings, pinned gold ink accents, inline `#tag` chips, hover quick actions, and Mist shielding.
@@ -44,6 +52,16 @@ public struct JadeObsidianNoteDeckView: View {
     private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
     private var tertiaryInk: Color { Color(red: 0.545, green: 0.518, blue: 0.470) }
     private var obsidianGlyph: Color { Color(red: 0.055, green: 0.051, blue: 0.047) }
+
+    public static func emptyStateText(
+        for model: JadeNoteDeckModel,
+        resolveText: (String) -> String
+    ) -> String {
+        if !model.showCompleted && model.doneCount > 0 {
+            return String(format: resolveText("quicknote.empty.completedHidden"), Int64(model.doneCount))
+        }
+        return resolveText("quicknote.empty.title")
+    }
 
     private var completionFraction: Double {
         guard model.totalCount > 0 else { return 0 }
@@ -165,10 +183,11 @@ public struct JadeObsidianNoteDeckView: View {
 
             if model.items.isEmpty {
                 Spacer(minLength: 0)
-                Text(resolveText("quicknote.empty.title"))
+                Text(Self.emptyStateText(for: model, resolveText: resolveText))
                     .font(.system(size: compact ? 10.5 : 11.5, weight: .medium))
                     .foregroundStyle(tertiaryInk)
-                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(compact ? 2 : 1)
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             } else {
@@ -327,14 +346,15 @@ public struct JadeObsidianNoteDeckView: View {
 
             if model.items.isEmpty {
                 Spacer(minLength: 0)
-                Text(resolveText("quicknote.empty.title"))
+                Text(Self.emptyStateText(for: model, resolveText: resolveText))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(tertiaryInk)
+                    .multilineTextAlignment(.center)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             } else {
-                ScrollView(.vertical, showsIndicators: false) {
+                JadeScrollViewport {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
                             NoteDeckRowView(
@@ -536,7 +556,7 @@ public struct JadeObsidianNoteDeckView: View {
     // MARK: - Action Dispatch
 
     private func submitDraft(dismissInline: Bool = false) {
-        guard !trimmedDraft.isEmpty else { return }
+        guard !model.isPreviewMode, !trimmedDraft.isEmpty else { return }
         let value = draftText
         draftText = ""
         if dismissInline {
@@ -553,6 +573,7 @@ public struct JadeObsidianNoteDeckView: View {
     }
 
     private func emitToggle(_ item: JadeNoteDeckItem) {
+        guard !model.isPreviewMode else { return }
         onAction(
             JadeDeclarativeActionEvent(
                 pluginID: pluginID,
@@ -564,6 +585,7 @@ public struct JadeObsidianNoteDeckView: View {
     }
 
     private func emitPin(_ item: JadeNoteDeckItem) {
+        guard !model.isPreviewMode else { return }
         onAction(
             JadeDeclarativeActionEvent(
                 pluginID: pluginID,
@@ -575,6 +597,7 @@ public struct JadeObsidianNoteDeckView: View {
     }
 
     private func emitDelete(_ item: JadeNoteDeckItem) {
+        guard !model.isPreviewMode else { return }
         onAction(
             JadeDeclarativeActionEvent(
                 pluginID: pluginID,
@@ -586,6 +609,7 @@ public struct JadeObsidianNoteDeckView: View {
     }
 
     private func emitSimpleAction(_ actionID: String) {
+        guard !model.isPreviewMode else { return }
         onAction(
             JadeDeclarativeActionEvent(
                 pluginID: pluginID,
@@ -950,6 +974,15 @@ private struct NoteDeckAutoFocusTextField: NSViewRepresentable {
 
 private final class AutoFocusObsidianTextField: NSTextField {
     private var didRequestInitialFocus = false
+    private var didAcquirePanelKey = false
+    private weak var acquiredPanel: (any JadeKeyAcquiringPanel)?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            releaseAcquiredPanelKeyIfNeeded()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -957,6 +990,7 @@ private final class AutoFocusObsidianTextField: NSTextField {
             requestInitialFocusIfNeeded()
         } else {
             didRequestInitialFocus = false
+            releaseAcquiredPanelKeyIfNeeded()
         }
     }
 
@@ -965,7 +999,13 @@ private final class AutoFocusObsidianTextField: NSTextField {
         didRequestInitialFocus = true
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window else { return }
-            if let panel = window as? NSPanel, panel.canBecomeKey, !panel.isKeyWindow {
+            if let acquiring = window as? any JadeKeyAcquiringPanel {
+                if !window.isKeyWindow {
+                    acquiring.acquireKeyForInlineInput()
+                    self.didAcquirePanelKey = true
+                    self.acquiredPanel = acquiring
+                }
+            } else if let panel = window as? NSPanel, panel.canBecomeKey, !panel.isKeyWindow {
                 panel.makeKey()
             }
             window.makeFirstResponder(self)
@@ -974,5 +1014,13 @@ private final class AutoFocusObsidianTextField: NSTextField {
                 editor.selectedRange = NSRange(location: editor.string.count, length: 0)
             }
         }
+    }
+
+    private func releaseAcquiredPanelKeyIfNeeded() {
+        guard didAcquirePanelKey else { return }
+        didAcquirePanelKey = false
+        let panel = acquiredPanel
+        acquiredPanel = nil
+        panel?.releaseKeyForInlineInput()
     }
 }

@@ -38,7 +38,7 @@ public final class JadeWarmTabSlotActivity {
         listeners.removeValue(forKey: token)
     }
 
-    func setActive(_ active: Bool) {
+    public func setActive(_ active: Bool) {
         guard isActive != active else { return }
         isActive = active
         guard !listeners.isEmpty else { return }

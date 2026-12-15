@@ -453,7 +453,7 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
         order: 25,
         presentation: .declarative(
             PluginSettingsSchema(
-                schemaVersion: 1,
+                schemaVersion: 2,
                 sections: [
                     PluginSettingSection(
                         id: "toolbox.preferences",
@@ -467,9 +467,10 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
                             PluginSettingField(
                                 id: "toolboxOCRLanguagePreset",
                                 titleKey: "plugin.toolbox.settings.ocrLanguage",
-                                control: .segmented(
+                                control: .dropdown(
                                     options: [
                                         PluginSettingOption(id: ToolboxOCRLanguagePreset.zhEn.rawValue, titleKey: ToolboxOCRLanguagePreset.zhEn.localizationKey),
+                                        PluginSettingOption(id: ToolboxOCRLanguagePreset.zhHantEn.rawValue, titleKey: ToolboxOCRLanguagePreset.zhHantEn.localizationKey),
                                         PluginSettingOption(id: ToolboxOCRLanguagePreset.enOnly.rawValue, titleKey: ToolboxOCRLanguagePreset.enOnly.localizationKey),
                                         PluginSettingOption(id: ToolboxOCRLanguagePreset.jaEn.rawValue, titleKey: ToolboxOCRLanguagePreset.jaEn.localizationKey)
                                     ],
@@ -514,6 +515,7 @@ public final class ArchiveConvertPlugin: @unchecked Sendable,
     var activeContext: PluginContext?
     let stateLock = NSLock()
     var cachedRedactStyle: ToolboxRedactStyle = .taggedPlaceholder
+    var cachedDefaultImageQuality: Double = 0.88
     var cachedSuggestions: [String: ToolboxClipboardSuggestion] = [:]
 
     public init(

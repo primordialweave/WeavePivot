@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WeaveDesignSystem
 import WeaveMediaUI
@@ -6,6 +7,7 @@ struct CaptureStudioHistoryControls: View {
     @Binding var document: CaptureAnnotationDocument
     @Binding var selectedItemID: UUID?
     let localize: (String) -> String
+    var shortcutsEnabled: Bool = true
 
     var body: some View {
         JadeIconGroup {
@@ -16,11 +18,12 @@ struct CaptureStudioHistoryControls: View {
                 standAlone: false,
                 shortcut: "⌘Z"
             ) {
+                if forwardTextFieldHistoryIfEditing(redo: false) { return }
                 _ = document.undo()
                 clearMissingSelection()
             }
             .disabled(!document.canUndo)
-            .keyboardShortcut("z", modifiers: .command)
+            .keyboardShortcut(shortcutsEnabled ? KeyboardShortcut("z", modifiers: .command) : nil)
 
             JadeIconButton(
                 icon: .redo,
@@ -29,12 +32,26 @@ struct CaptureStudioHistoryControls: View {
                 standAlone: false,
                 shortcut: "⇧⌘Z"
             ) {
+                if forwardTextFieldHistoryIfEditing(redo: true) { return }
                 _ = document.redo()
                 clearMissingSelection()
             }
             .disabled(!document.canRedo)
-            .keyboardShortcut("z", modifiers: [.shift, .command])
+            .keyboardShortcut(shortcutsEnabled ? KeyboardShortcut("z", modifiers: [.shift, .command]) : nil)
         }
+    }
+
+    private func forwardTextFieldHistoryIfEditing(redo: Bool) -> Bool {
+        guard NSApp?.currentEvent?.type == .keyDown,
+              let textView = NSApp?.keyWindow?.firstResponder as? NSTextView else {
+            return false
+        }
+        if redo {
+            textView.undoManager?.redo()
+        } else {
+            textView.undoManager?.undo()
+        }
+        return true
     }
 
     private func clearMissingSelection() {

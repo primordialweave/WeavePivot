@@ -69,6 +69,8 @@ public final class WorkflowOrchestrator {
     public var defaultStepTimeoutSeconds: Double = 30.0
     /// Live opt-in toggle for on-device `FoundationModels` AI operator (`FLOW-P3-01`, `FLOW-P3-02`).
     public var onDeviceAIEnabled: Bool = true
+    /// Reactive Mist Shield mirror so SwiftUI Flow views re-render immediately on toggle (`ADR-009`).
+    public private(set) var isMistShieldEnabled: Bool = false
     public var onDeviceAIAvailability: ClipboardIntelligenceAvailability {
         onDeviceAIService.availability(enabledByUser: onDeviceAIEnabled)
     }
@@ -92,7 +94,11 @@ public final class WorkflowOrchestrator {
     @ObservationIgnored public var pluginStepExecutor: (
         @Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem]
     )?
-    @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false }
+    @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false } {
+        didSet {
+            isMistShieldEnabled = isMistShieldActive()
+        }
+    }
     @ObservationIgnored public var isSafeModeActive: @MainActor () -> Bool = { false }
     @ObservationIgnored public var currentClipboardTextProvider: (@MainActor () -> String?)?
 
@@ -315,8 +321,22 @@ public final class WorkflowOrchestrator {
         stagedInputPreviews = []
     }
 
+    /// Updates the observed Mist Shield mirror and clears or refreshes staged previews accordingly (`ADR-009`).
+    public func setMistShieldEnabled(_ enabled: Bool) {
+        let changed = isMistShieldEnabled != enabled
+        isMistShieldEnabled = enabled
+        if enabled {
+            clearSensitiveSessionPreviews()
+        } else if changed {
+            scheduleStagedPreviewRefresh()
+        }
+    }
+
     /// Clears transient session text/output previews when Mist Shield activates (`ADR-006`).
     public func clearSensitiveSessionPreviews() {
+        if isMistShieldActive() {
+            isMistShieldEnabled = true
+        }
         stagedInlineText = nil
         lastRunOutputs = []
         lastRunNotice = nil
@@ -326,7 +346,7 @@ public final class WorkflowOrchestrator {
     /// Pulls the latest clipboard item into Flow Studio's explicit input strip (respects Mist Shield).
     @discardableResult
     public func stageLatestClipboardItem() async -> Bool {
-        guard !isMistShieldActive(), let clipRepo = clipboardInputRepository?() else { return false }
+        guard !(isMistShieldEnabled || isMistShieldActive()), let clipRepo = clipboardInputRepository?() else { return false }
         guard let latest = await WeaveBoundaryDiagnostics.runAsync(
             domain: .workflow,
             operation: "stage.queryLatestClipboard",
@@ -348,7 +368,7 @@ public final class WorkflowOrchestrator {
         let inlineText = stagedInlineText
         let deskRepo = repository
         let clipRepo = clipboardInputRepository?()
-        let mist = isMistShieldActive()
+        let mist = isMistShieldEnabled || isMistShieldActive()
 
         let previews = await Task.detached(priority: .utility) { () -> [FlowStagedInputPreview] in
             var built: [FlowStagedInputPreview] = []

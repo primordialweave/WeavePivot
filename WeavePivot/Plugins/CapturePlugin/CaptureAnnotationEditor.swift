@@ -91,6 +91,8 @@ private struct CaptureAnnotationStudioView: View {
     @State private var foldCutAxis: CaptureFoldAxis?
     @State private var cropSession = CaptureCropSessionState()
     @State private var textAnnotationInput = ""
+    @State private var isCommitting = false
+    @FocusState private var isTextFieldFocused: Bool
 
     init(
         baseOutput: CaptureOutput,
@@ -132,7 +134,12 @@ private struct CaptureAnnotationStudioView: View {
 
     private var topBar: some View {
         CaptureStudioTopBar {
-            CaptureStudioHistoryControls(document: $document, selectedItemID: $selectedItemID, localize: localize)
+            CaptureStudioHistoryControls(
+                document: $document,
+                selectedItemID: $selectedItemID,
+                localize: localize,
+                shortcutsEnabled: !isTextFieldFocused
+            )
         } transforms: {
             CaptureStudioTransformControls(
                 document: $document,
@@ -146,6 +153,7 @@ private struct CaptureAnnotationStudioView: View {
             }
         } export: {
             JadeButton(localize("component.action.confirm"), jadeIcon: .checkCircle, variant: .primary, action: commit)
+                .disabled(isCommitting)
                 .keyboardShortcut("s", modifiers: .command)
         }
     }
@@ -196,7 +204,8 @@ private struct CaptureAnnotationStudioView: View {
                             placeholder: localize("capture.annotate.textPlaceholder"),
                             text: $textAnnotationInput,
                             height: 30,
-                            radius: 10
+                            radius: 10,
+                            focus: $isTextFieldFocused
                         )
                         .frame(width: 132)
                     }
@@ -227,33 +236,51 @@ private struct CaptureAnnotationStudioView: View {
     }
 
     private func commit() {
+        guard !isCommitting else { return }
         if cropSession.canApply {
             _ = cropSession.confirm(applyingTo: &document)
         } else {
             cropSession.cancel()
         }
-        let finalImage = document.render(onto: baseOutput.cgImage) ?? baseOutput.cgImage
-        let updatedRegion = CaptureRegion(
-            displayID: baseOutput.region.displayID,
-            globalPointsRect: baseOutput.region.globalPointsRect,
-            displayLocalSourceRect: baseOutput.region.displayLocalSourceRect,
-            pixelWidth: finalImage.width,
-            pixelHeight: finalImage.height,
-            backingScaleFactor: baseOutput.region.backingScaleFactor
-        )
-        guard let encoded = try? SystemScreenCaptureBroker.encodeImage(from: finalImage, format: baseOutput.format) else {
-            onCommitProject(baseOutput, document)
-            return
+        isCommitting = true
+        let docSnapshot = document
+        let baseSnapshot = baseOutput
+        let failedMessage = localize("desk.task.status.failed")
+        let commitHandler = onCommitProject
+        Task { @MainActor in
+            let rendered: (CGImage, Data)? = await Task.detached(priority: .userInitiated) {
+                let finalImage = docSnapshot.render(onto: baseSnapshot.cgImage) ?? baseSnapshot.cgImage
+                guard let encoded = try? SystemScreenCaptureBroker.encodeImage(
+                    from: finalImage,
+                    format: baseSnapshot.format
+                ) else {
+                    return nil
+                }
+                return (finalImage, encoded)
+            }.value
+            isCommitting = false
+            guard let (finalImage, encoded) = rendered else {
+                JadeToastPresenter.shared.show(failedMessage, tone: .error)
+                return
+            }
+            let updatedRegion = CaptureRegion(
+                displayID: baseSnapshot.region.displayID,
+                globalPointsRect: baseSnapshot.region.globalPointsRect,
+                displayLocalSourceRect: baseSnapshot.region.displayLocalSourceRect,
+                pixelWidth: finalImage.width,
+                pixelHeight: finalImage.height,
+                backingScaleFactor: baseSnapshot.region.backingScaleFactor
+            )
+            commitHandler(
+                CaptureOutput(
+                    region: updatedRegion,
+                    pngData: encoded,
+                    cgImage: finalImage,
+                    format: baseSnapshot.format,
+                    sourceBundleID: baseSnapshot.sourceBundleID
+                ),
+                docSnapshot
+            )
         }
-        onCommitProject(
-            CaptureOutput(
-                region: updatedRegion,
-                pngData: encoded,
-                cgImage: finalImage,
-                format: baseOutput.format,
-                sourceBundleID: baseOutput.sourceBundleID
-            ),
-            document
-        )
     }
 }

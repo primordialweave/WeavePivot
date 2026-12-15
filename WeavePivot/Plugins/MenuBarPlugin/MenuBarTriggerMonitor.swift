@@ -83,6 +83,7 @@ final class MenuBarTriggerMonitor {
     func stop() {
         if let source = powerRunLoopSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopSourceInvalidate(source)
             powerRunLoopSource = nil
         }
         if let token = screenObserver {
@@ -137,7 +138,7 @@ final class MenuBarTriggerMonitor {
             )
         }
 
-        let providingType = IOPSGetProvidingPowerSourceType(blob)?.takeRetainedValue() as String?
+        let providingType = IOPSGetProvidingPowerSourceType(blob)?.takeUnretainedValue() as String?
         let isOnBattery = providingType == kIOPSBatteryPowerValue
 
         var percentage: Int? = nil

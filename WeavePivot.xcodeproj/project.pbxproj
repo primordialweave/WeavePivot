@@ -13,6 +13,10 @@
 		B0000000000000000000000D /* Toolbox.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F0000000000000000000000F /* Toolbox.xcstrings */; };
 		B0000000000000000000000E /* Gallery.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000010 /* Gallery.xcstrings */; };
 		B0000000000000000000000F /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000011 /* InfoPlist.xcstrings */; };
+		B00000000000000000000012 /* Flow.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000012 /* Flow.xcstrings */; };
+		B00000000000000000000013 /* Zhiwei.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000013 /* Zhiwei.xcstrings */; };
+		B00000000000000000000014 /* Media.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000014 /* Media.xcstrings */; };
+		B00000000000000000000015 /* Calendar.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000015 /* Calendar.xcstrings */; };
 		B0000000000000000000002D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F00000000000000000000020 /* Assets.xcassets */; };
 		B02700000000000000000005 /* WeaveJSCWorker in Embed Worker */ = {isa = PBXBuildFile; fileRef = F02700000000000000000004 /* WeaveJSCWorker */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		PF1000000000000000000001 /* WeavePluginKit in Frameworks */ = {isa = PBXBuildFile; productRef = P10000000000000000000001 /* WeavePluginKit */; };
@@ -82,6 +86,10 @@
 		F0000000000000000000000F /* Toolbox.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Toolbox.xcstrings; sourceTree = "<group>"; };
 		F00000000000000000000010 /* Gallery.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Gallery.xcstrings; sourceTree = "<group>"; };
 		F00000000000000000000011 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
+		F00000000000000000000012 /* Flow.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Flow.xcstrings; sourceTree = "<group>"; };
+		F00000000000000000000013 /* Zhiwei.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Zhiwei.xcstrings; sourceTree = "<group>"; };
+		F00000000000000000000014 /* Media.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Media.xcstrings; sourceTree = "<group>"; };
+		F00000000000000000000015 /* Calendar.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Calendar.xcstrings; sourceTree = "<group>"; };
 		F00000000000000000000020 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F02700000000000000000004 /* WeaveJSCWorker */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = WeaveJSCWorker; sourceTree = BUILT_PRODUCTS_DIR; };
 		F09000000000000000000010 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -244,6 +252,10 @@
 				F0000000000000000000000F /* Toolbox.xcstrings */,
 				F00000000000000000000010 /* Gallery.xcstrings */,
 				F00000000000000000000011 /* InfoPlist.xcstrings */,
+				F00000000000000000000012 /* Flow.xcstrings */,
+				F00000000000000000000013 /* Zhiwei.xcstrings */,
+				F00000000000000000000014 /* Media.xcstrings */,
+				F00000000000000000000015 /* Calendar.xcstrings */,
 				F00000000000000000000020 /* Assets.xcassets */,
 				F09000000000000000000010 /* Info.plist */,
 				F09000000000000000000011 /* WeavePivot.entitlements */,
@@ -414,6 +426,10 @@
 				B0000000000000000000000D /* Toolbox.xcstrings in Resources */,
 				B0000000000000000000000E /* Gallery.xcstrings in Resources */,
 				B0000000000000000000000F /* InfoPlist.xcstrings in Resources */,
+				B00000000000000000000012 /* Flow.xcstrings in Resources */,
+				B00000000000000000000013 /* Zhiwei.xcstrings in Resources */,
+				B00000000000000000000014 /* Media.xcstrings in Resources */,
+				B00000000000000000000015 /* Calendar.xcstrings in Resources */,
 				B0000000000000000000002D /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

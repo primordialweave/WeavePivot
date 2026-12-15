@@ -7,6 +7,7 @@ public struct ZhiweiPluginHostActions: Sendable {
     public var isMistEnabled: @Sendable () -> Bool
     public var localize: @Sendable (String) -> String
     public var onLiveStateChanged: @Sendable () -> Void
+    public var onSettingsChanged: @Sendable () -> Void
     public var onTransientPulse: @Sendable (IslandTransientPulse) -> Void
     public var onDismissTransientPulses: @Sendable () -> Void
     public var onOpenCompartment: @Sendable () -> Void
@@ -22,6 +23,7 @@ public struct ZhiweiPluginHostActions: Sendable {
         isMistEnabled: @escaping @Sendable () -> Bool = { false },
         localize: @escaping @Sendable (String) -> String = { $0 },
         onLiveStateChanged: @escaping @Sendable () -> Void = {},
+        onSettingsChanged: @escaping @Sendable () -> Void = {},
         onTransientPulse: @escaping @Sendable (IslandTransientPulse) -> Void = { _ in },
         onDismissTransientPulses: @escaping @Sendable () -> Void = {},
         onOpenCompartment: @escaping @Sendable () -> Void = {},
@@ -36,6 +38,7 @@ public struct ZhiweiPluginHostActions: Sendable {
         self.isMistEnabled = isMistEnabled
         self.localize = localize
         self.onLiveStateChanged = onLiveStateChanged
+        self.onSettingsChanged = onSettingsChanged
         self.onTransientPulse = onTransientPulse
         self.onDismissTransientPulses = onDismissTransientPulses
         self.onOpenCompartment = onOpenCompartment

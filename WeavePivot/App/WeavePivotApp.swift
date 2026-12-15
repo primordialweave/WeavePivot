@@ -107,25 +107,28 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
         guard !terminationScheduled else { return .terminateLater }
-        if quitConfirmationActive, controller.windows.bringQuitConfirmationToFrontIfPresent() {
-            return .terminateLater
-        }
         if controller.shouldConfirmBeforeQuit(appleEvent: NSAppleEventManager.shared().currentAppleEvent) {
+            if quitConfirmationActive, controller.windows.bringQuitConfirmationToFrontIfPresent() {
+                return .terminateCancel
+            }
             quitConfirmationActive = true
             controller.windows.presentQuitConfirmation(
                 onConfirm: { [weak self] in
                     guard let self else { return }
                     self.quitConfirmationActive = false
-                    self.beginAsyncTermination(sender)
+                    self.controller.quitSkippingConfirmation()
                 },
                 onCancel: { [weak self] in
                     guard let self else { return }
                     self.quitConfirmationActive = false
-                    sender.reply(toApplicationShouldTerminate: false)
                 }
             )
-            return .terminateLater
+            // Return `.terminateCancel` so AppKit does not spin a nested `NSModalPanelRunLoopMode`
+            // loop over a SwiftUI button click stack or starve `DispatchQueue.main` / `@MainActor`.
+            return .terminateCancel
         }
+        quitConfirmationActive = false
+        controller.windows.dismissQuitConfirmation()
         beginAsyncTermination(sender)
         return .terminateLater
     }

@@ -49,11 +49,11 @@ public enum IslandSatelliteBadgeModel: Sendable, Equatable {
 /// - Zero SwiftUI body invalidations, zero `Timer`, zero `TimelineView`, zero `.repeatForever`.
 /// - Strictly stops and removes all animations (`0.00%` idle CPU) whenever `isActive == false`.
 /// - Honors `reduceMotion` and `flat` (Reduce Transparency / Increase Contrast) with a static crisp jade arc.
-public struct IslandJadeBorderBeamLayerView: NSViewRepresentable {
+public struct IslandJadeBorderBeamLayerView: View, Animatable {
     public static let defaultCycleDuration: CFTimeInterval = 2.15
     public static let mediaPlaybackCycleDuration: CFTimeInterval = 1.35
 
-    public let shape: NotchIslandShape
+    public var shape: NotchIslandShape
     public let isActive: Bool
     public let cycleDuration: CFTimeInterval
     public let reduceMotion: Bool
@@ -79,7 +79,48 @@ public struct IslandJadeBorderBeamLayerView: NSViewRepresentable {
         self.accentHighlightColor = accentHighlightColor
     }
 
-    public func makeNSView(context: Context) -> IslandJadeBorderBeamNSView {
+    public nonisolated var animatableData: AnimatablePair<
+        AnimatablePair<CGFloat, CGFloat>,
+        AnimatablePair<CGFloat, CGFloat>
+    > {
+        get {
+            AnimatablePair(
+                AnimatablePair(shape.width, shape.height),
+                AnimatablePair(shape.earRadius, shape.bottomRadius)
+            )
+        }
+        set {
+            shape.width = newValue.first.first
+            shape.height = newValue.first.second
+            shape.earRadius = newValue.second.first
+            shape.bottomRadius = newValue.second.second
+        }
+    }
+
+    public var body: some View {
+        IslandJadeBorderBeamRepresentable(
+            shape: shape,
+            isActive: isActive,
+            cycleDuration: cycleDuration,
+            reduceMotion: reduceMotion,
+            flat: flat,
+            accentColor: accentColor,
+            accentHighlightColor: accentHighlightColor
+        )
+        .transaction { $0.animation = nil }
+    }
+}
+
+private struct IslandJadeBorderBeamRepresentable: NSViewRepresentable {
+    let shape: NotchIslandShape
+    let isActive: Bool
+    let cycleDuration: CFTimeInterval
+    let reduceMotion: Bool
+    let flat: Bool
+    let accentColor: Color
+    let accentHighlightColor: Color
+
+    func makeNSView(context: Context) -> IslandJadeBorderBeamNSView {
         let view = IslandJadeBorderBeamNSView()
         view.update(
             shape: shape,
@@ -93,7 +134,7 @@ public struct IslandJadeBorderBeamLayerView: NSViewRepresentable {
         return view
     }
 
-    public func updateNSView(_ nsView: IslandJadeBorderBeamNSView, context: Context) {
+    func updateNSView(_ nsView: IslandJadeBorderBeamNSView, context: Context) {
         nsView.update(
             shape: shape,
             isActive: isActive,
@@ -105,7 +146,7 @@ public struct IslandJadeBorderBeamLayerView: NSViewRepresentable {
         )
     }
 
-    public static func dismantleNSView(_ nsView: IslandJadeBorderBeamNSView, coordinator: ()) {
+    static func dismantleNSView(_ nsView: IslandJadeBorderBeamNSView, coordinator: ()) {
         nsView.stopAnimations()
     }
 }
@@ -158,21 +199,23 @@ public final class IslandJadeBorderBeamNSView: NSView {
         trackLayer.fillColor = nil
         trackLayer.lineCap = .round
         trackLayer.lineJoin = .round
-        trackLayer.lineWidth = 1.25
+        trackLayer.lineWidth = 1.4
+        trackLayer.shadowOffset = .zero
+        trackLayer.shadowRadius = 7.5
         root.addSublayer(trackLayer)
 
         bloomCometLayer.fillColor = nil
         bloomCometLayer.lineCap = .round
         bloomCometLayer.lineJoin = .round
-        bloomCometLayer.lineWidth = 3.0
+        bloomCometLayer.lineWidth = 4.8
         bloomCometLayer.shadowOffset = .zero
-        bloomCometLayer.shadowRadius = 4.5
+        bloomCometLayer.shadowRadius = 9.5
         root.addSublayer(bloomCometLayer)
 
         coreCometLayer.fillColor = nil
         coreCometLayer.lineCap = .round
         coreCometLayer.lineJoin = .round
-        coreCometLayer.lineWidth = 1.65
+        coreCometLayer.lineWidth = 2.0
         root.addSublayer(coreCometLayer)
     }
 
@@ -213,8 +256,10 @@ public final class IslandJadeBorderBeamNSView: NSView {
         }
 
         trackLayer.isHidden = false
-        trackLayer.strokeColor = bodyNS.withAlphaComponent(flat ? 0.85 : 0.28).cgColor
-        trackLayer.lineWidth = flat ? 1.75 : 1.25
+        trackLayer.strokeColor = bodyNS.withAlphaComponent(flat ? 0.85 : 0.36).cgColor
+        trackLayer.lineWidth = flat ? 1.75 : 1.4
+        trackLayer.shadowColor = crownNS.cgColor
+        trackLayer.shadowOpacity = flat ? 0 : 0.62
 
         if flat || reduceMotion {
             stopAnimationsLocked()
@@ -229,9 +274,9 @@ public final class IslandJadeBorderBeamNSView: NSView {
 
         bloomCometLayer.isHidden = false
         coreCometLayer.isHidden = false
-        bloomCometLayer.strokeColor = bodyNS.withAlphaComponent(0.58).cgColor
+        bloomCometLayer.strokeColor = bodyNS.withAlphaComponent(0.72).cgColor
         bloomCometLayer.shadowColor = crownNS.cgColor
-        bloomCometLayer.shadowOpacity = 0.82
+        bloomCometLayer.shadowOpacity = 0.92
         coreCometLayer.strokeColor = crownNS.withAlphaComponent(0.96).cgColor
 
         let clampedDuration = max(0.55, cycleDuration)
@@ -894,6 +939,7 @@ public struct IslandLiquidSatelliteOverlay: View {
     public let accentHighlightColor: Color
     public let reduceMotion: Bool
     public let reduceTransparency: Bool
+    public let accessibilityLabel: String?
     public let onTap: () -> Void
 
     @Environment(\.colorSchemeContrast) private var contrast
@@ -917,6 +963,7 @@ public struct IslandLiquidSatelliteOverlay: View {
         accentHighlightColor: Color,
         reduceMotion: Bool,
         reduceTransparency: Bool,
+        accessibilityLabel: String? = nil,
         onTap: @escaping () -> Void
     ) {
         self.islandRect = islandRect
@@ -927,6 +974,7 @@ public struct IslandLiquidSatelliteOverlay: View {
         self.accentHighlightColor = accentHighlightColor
         self.reduceMotion = reduceMotion
         self.reduceTransparency = reduceTransparency
+        self.accessibilityLabel = accessibilityLabel
         self.onTap = onTap
     }
 
@@ -948,6 +996,7 @@ public struct IslandLiquidSatelliteOverlay: View {
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.91))
                 .focusEffectDisabled()
+                .accessibilityLabel(accessibilityLabel ?? badge.countText ?? "")
                 .onHover { hovering in
                     withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
                         isHovered = hovering

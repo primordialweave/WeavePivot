@@ -59,6 +59,8 @@ static NSString *gLastSentArtworkHash = nil;
 static dispatch_source_t gParentExitSource = nil;
 static dispatch_source_t gStdinReadSource = nil;
 static const NSUInteger kMaxArtworkBytes = 4 * 1024 * 1024; // 4 MiB safety cap
+static const NSUInteger kMaxStdinLineBytes = 16 * 1024;     // 16 KiB max command line length
+static const int64_t kSnapshotTimeoutMs = 2500;             // 2.5s watchdog if mediaremoted stalls
 
 static NSString *load_cfstring_symbol(void *handle, const char *name, NSString *fallback) {
     CFStringRef *sym = (CFStringRef *)dlsym(handle, name);
@@ -142,6 +144,7 @@ static void emit_snapshot_async(BOOL forceArtwork, void (^completion)(void)) {
     __block BOOL capturedIsPlaying = NO;
     __block NSString *capturedBundleID = @"";
     __block NSString *capturedAppName = @"";
+    __block BOOL completed = NO;
 
     dispatch_group_enter(group);
     gAPI.getInfo(q, ^(CFDictionaryRef info) {
@@ -174,13 +177,21 @@ static void emit_snapshot_async(BOOL forceArtwork, void (^completion)(void)) {
         });
     }
 
-    dispatch_group_notify(group, q, ^{
+    void (^emitOnce)(BOOL timedOut) = ^(BOOL timedOut) {
+        if (completed) {
+            return;
+        }
+        completed = YES;
+
         NSMutableDictionary *out = [NSMutableDictionary dictionary];
         double nowEpoch = [[NSDate date] timeIntervalSince1970];
         BOOL hasInfo = (capturedInfo != nil && capturedInfo.count > 0);
 
         out[@"type"] = @"snapshot";
         out[@"ok"] = @YES;
+        if (timedOut) {
+            out[@"timedOut"] = @YES;
+        }
         out[@"hasInfo"] = @(hasInfo);
         out[@"infoKeyCount"] = @(capturedInfo ? capturedInfo.count : 0);
         out[@"isPlaying"] = @(capturedIsPlaying);
@@ -243,7 +254,19 @@ static void emit_snapshot_async(BOOL forceArtwork, void (^completion)(void)) {
         if (completion) {
             completion();
         }
+    };
+
+    dispatch_group_notify(group, q, ^{
+        emitOnce(NO);
     });
+
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, kSnapshotTimeoutMs * NSEC_PER_MSEC),
+        q,
+        ^{
+            emitOnce(YES);
+        }
+    );
 }
 
 static void schedule_coalesced_emit(int64_t delayMs, BOOL forceArtwork) {
@@ -437,6 +460,7 @@ static void install_stdin_command_reader(void) {
         (void)fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
     }
     NSMutableData *buffer = [NSMutableData data];
+    __block BOOL discardingOversizedLine = NO;
     gStdinReadSource = dispatch_source_create(
         DISPATCH_SOURCE_TYPE_READ,
         STDIN_FILENO,
@@ -451,7 +475,44 @@ static void install_stdin_command_reader(void) {
         for (;;) {
             ssize_t n = read(STDIN_FILENO, chunk, sizeof(chunk));
             if (n > 0) {
-                [buffer appendBytes:chunk length:(NSUInteger)n];
+                NSUInteger offset = 0;
+                NSUInteger total = (NSUInteger)n;
+                while (offset < total) {
+                    if (discardingOversizedLine) {
+                        const uint8_t *nl = memchr(chunk + offset, '\n', total - offset);
+                        if (!nl) {
+                            break;
+                        }
+                        discardingOversizedLine = NO;
+                        offset = (NSUInteger)(nl - chunk) + 1;
+                        continue;
+                    }
+                    const uint8_t *nl = memchr(chunk + offset, '\n', total - offset);
+                    NSUInteger segLen = nl ? (NSUInteger)(nl - (chunk + offset)) : (total - offset);
+                    if (buffer.length + segLen > kMaxStdinLineBytes) {
+                        [buffer setLength:0];
+                        if (nl) {
+                            offset = (NSUInteger)(nl - chunk) + 1;
+                        } else {
+                            discardingOversizedLine = YES;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (segLen > 0) {
+                        [buffer appendBytes:(chunk + offset) length:segLen];
+                    }
+                    if (nl) {
+                        NSString *line = [[NSString alloc] initWithData:buffer encoding:NSUTF8StringEncoding];
+                        [buffer setLength:0];
+                        if (line) {
+                            handle_stdin_line(line);
+                        }
+                        offset = (NSUInteger)(nl - chunk) + 1;
+                    } else {
+                        offset = total;
+                    }
+                }
             } else if (n == 0) {
                 // Parent closed stdin pipe -> exit cleanly.
                 shutdown_cleanly(0);
@@ -462,21 +523,6 @@ static void install_stdin_command_reader(void) {
                 }
                 shutdown_cleanly(0);
                 return;
-            }
-        }
-        // Drain complete lines separated by '\n'.
-        const uint8_t newline = '\n';
-        NSData *nlData = [NSData dataWithBytes:&newline length:1];
-        for (;;) {
-            NSRange range = [buffer rangeOfData:nlData options:0 range:NSMakeRange(0, buffer.length)];
-            if (range.location == NSNotFound) {
-                break;
-            }
-            NSData *lineData = [buffer subdataWithRange:NSMakeRange(0, range.location)];
-            [buffer replaceBytesInRange:NSMakeRange(0, range.location + 1) withBytes:NULL length:0];
-            NSString *line = [[NSString alloc] initWithData:lineData encoding:NSUTF8StringEncoding];
-            if (line) {
-                handle_stdin_line(line);
             }
         }
     });

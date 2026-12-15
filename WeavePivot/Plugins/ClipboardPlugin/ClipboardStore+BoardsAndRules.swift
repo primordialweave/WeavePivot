@@ -253,7 +253,8 @@ extension ClipboardStore {
             password: password,
             into: targetRepo,
             existingPinboards: settings.clipboardPinboards,
-            sensitiveFilter: broker.sensitiveFilter
+            sensitiveFilter: broker.sensitiveFilter,
+            mistEnabled: mistEnabled
         )
         if report.mergedPinboardCount > 0 {
             settings.clipboardPinboards = report.mergedPinboards

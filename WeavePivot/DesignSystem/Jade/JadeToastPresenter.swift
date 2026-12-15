@@ -194,7 +194,13 @@ public final class JadeToastPresenter {
             return key
         }()
         let targetWindow = explicitWindow ?? keyCandidate ?? NSApp?.mainWindow
-        let screen = targetWindow?.screen ?? NSScreen.main
+        let screen: NSScreen? = if explicitWindow == nil && position == .screenBottomTrailing {
+            NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main
+                ?? targetWindow?.screen
+        } else {
+            targetWindow?.screen ?? NSScreen.main
+        }
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let hostFrame = targetWindow?.frame ?? visibleFrame
 
@@ -293,6 +299,7 @@ public final class JadeToastPresenter {
         dismissTask = nil
         currentItem = nil
         isVisible = false
+        panel?.ignoresMouseEvents = true
         if immediately {
             surfaceMotion.snapHidden(panel: panel)
             hostingView?.rootView = AnyView(EmptyView())

@@ -30,6 +30,20 @@ public enum ZhiweiHeadsetModelCatalog {
         return inferFromName(fallbackName)
     }
 
+    /// Returns true if the device is a non-audio HID peripheral (Magic Mouse / Keyboard / Trackpad) that must NEVER render as a headset card.
+    public static func isNonAudioHIDPeripheral(vendorID: UInt16?, productID: UInt16?, name: String) -> Bool {
+        if vendorID == appleVendorID, let pid = productID, pid != 0, (pid & 0xFF00) != 0x2000 {
+            return true
+        }
+        let lower = name.lowercased()
+        let hidKeywords = [
+            "magic mouse", "magic keyboard", "magic trackpad",
+            "trackpad", "mouse", "keyboard", "gamepad", "controller",
+            "鼠标", "键盘", "触控板",
+        ]
+        return hidKeywords.contains { lower.contains($0) }
+    }
+
     /// Maps Apple BLE Continuity big-endian 16-bit model code (e.g. `0x0E20` -> `0x200E`) to canonical `productID`.
     public static func productID(fromBLEModelCode bigEndianCode: UInt16) -> UInt16 {
         bigEndianCode.byteSwapped
@@ -379,7 +393,12 @@ public enum ZhiweiSystemProfilerBluetoothParser {
                         || minorType.contains("headset")
                         || minorType.contains("speaker")
                         || minorType.contains("audio")
-                    guard isAppleAudio || isAudioMinor || left != nil || right != nil || box != nil else { continue }
+                    let isHIDMinor = minorType.contains("mouse")
+                        || minorType.contains("keyboard")
+                        || minorType.contains("trackpad")
+                        || minorType.contains("pointing")
+                        || ZhiweiHeadsetModelCatalog.isNonAudioHIDPeripheral(vendorID: vendorID, productID: productID, name: deviceName)
+                    guard !isHIDMinor, isAppleAudio || isAudioMinor || left != nil || right != nil || box != nil else { continue }
 
                     let address = (info["device_address"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                     let id = (address?.isEmpty == false)

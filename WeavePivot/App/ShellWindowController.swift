@@ -115,7 +115,18 @@ final class ShellWindow: NSWindow {
         isReleasedWhenClosed = false
     }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { performClose(nil) } else { super.keyDown(with: event) }
+        if event.keyCode == 53 {
+            if kind == .hub,
+               QLPreviewPanel.sharedPreviewPanelExists(),
+               let previewPanel = QLPreviewPanel.shared(),
+               previewPanel.isVisible {
+                previewPanel.orderOut(nil)
+                return
+            }
+            performClose(nil)
+        } else {
+            super.keyDown(with: event)
+        }
     }
 
     /// Bypasses AppKit's synchronous 100 ms red-button highlight spin-loop inside `NSWindow.performClose:`
@@ -217,8 +228,23 @@ enum ForegroundActivationYieldPolicy {
 }
 
 @MainActor
+private final class QuitConfirmHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
+@MainActor
 private final class QuitConfirmPanel: JadeUtilityPanel {
     var onCancel: (@MainActor () -> Void)?
+
+    override init(title: String, size: CGSize, minimumSize: CGSize? = nil) {
+        super.init(title: title, size: size, minimumSize: minimumSize)
+        level = .modalPanel
+        hidesOnDeactivate = false
+        worksWhenModal = true
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
@@ -369,21 +395,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             hub = makeHubWindow(targetFrame: targetFrame, controller: controller)
         } else if let existing = hub, !existing.isVisible,
                   !controller.windowPortalCoordinator.isFlightActive(for: existing) {
-            let preservedSize = CGSize(
-                width: min(existing.frame.size.width, targetFrame.size.width),
-                height: min(existing.frame.size.height, targetFrame.size.height)
-            )
-            if let area = targetVisibleArea(for: general.hubTargetScreen) {
-                let repositioned = CGRect(
-                    x: area.midX - preservedSize.width / 2,
-                    y: area.midY - preservedSize.height / 2,
-                    width: preservedSize.width,
-                    height: preservedSize.height
-                )
-                if !Self.rectsApproximatelyEqual(existing.frame, repositioned) {
-                    existing.setFrame(repositioned, display: false)
-                }
-            }
+            repositionHiddenWindow(existing, policy: general.hubTargetScreen)
         }
         applyGeneralWindowPreferences(general, syncMonitors: wasIdleVisible)
         restoreHubFromDragYieldIfNeeded()
@@ -420,8 +432,9 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         let wasIdleVisible = settings.map {
             $0.isVisible && !controller.windowPortalCoordinator.isFlightActive(for: $0)
         } ?? false
+        let targetPolicy = controller.currentUserSettings.general.hubTargetScreen
         if settings == nil {
-            let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: controller.currentUserSettings.general.hubTargetScreen))
+            let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: targetPolicy))
             let window = ShellWindow(kind: .settings, frame: settingsFrame)
             window.animationBehavior = .none
             window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
@@ -437,6 +450,9 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             window.delegate = self
             window.ignoresMouseEvents = controller.automated
             settings = window
+        } else if let existing = settings, !existing.isVisible,
+                  !controller.windowPortalCoordinator.isFlightActive(for: existing) {
+            repositionHiddenWindow(existing, policy: targetPolicy)
         }
         relabel()
         if let settingsWindow = settings {
@@ -488,6 +504,23 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     private func show(_ window: NSWindow?, activate: Bool) {
         if activate { NSApp?.activate(); window?.makeKeyAndOrderFront(nil) }
         else { window?.orderFrontRegardless() }
+    }
+
+    private func repositionHiddenWindow(_ window: NSWindow, policy: HubWindowTargetScreen) {
+        guard let area = targetVisibleArea(for: policy) else { return }
+        let preservedSize = CGSize(
+            width: min(window.frame.size.width, area.width),
+            height: min(window.frame.size.height, area.height)
+        )
+        let repositioned = CGRect(
+            x: area.midX - preservedSize.width / 2,
+            y: area.midY - preservedSize.height / 2,
+            width: preservedSize.width,
+            height: preservedSize.height
+        )
+        if !Self.rectsApproximatelyEqual(window.frame, repositioned) {
+            window.setFrame(repositioned, display: false)
+        }
     }
 
     private func hubFrame(for policy: HubWindowTargetScreen) -> CGRect {
@@ -667,7 +700,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             if hub.accessibilityLabel() != hubTitle { hub.setAccessibilityLabel(hubTitle) }
         }
         if let settings {
-            let settingsTitle = controller.text("settings.title")
+            let settingsTitle = controller.text("settings.title").replacingOccurrences(of: "…", with: "")
             if settings.title != settingsTitle { settings.title = settingsTitle }
             if settings.accessibilityLabel() != settingsTitle { settings.setAccessibilityLabel(settingsTitle) }
         }
@@ -727,6 +760,10 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: window)
     }
 
+    var activeQuitConfirmationPanel: NSPanel? {
+        quitConfirmPanel
+    }
+
     func presentQuitConfirmation(
         onConfirm: @escaping @MainActor () -> Void,
         onCancel: @escaping @MainActor () -> Void
@@ -735,9 +772,15 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
             onConfirm()
             return
         }
+        controller.cancelPendingForegroundYield()
         if let existing = quitConfirmPanel, existing.isVisible {
-            NSApp?.activate()
-            existing.makeKeyAndOrderFront(nil)
+            if !controller.automated {
+                NSApp?.activate()
+                existing.orderFrontRegardless()
+                existing.makeKeyAndOrderFront(nil)
+            } else {
+                existing.orderFrontRegardless()
+            }
             return
         }
         dismissQuitConfirmation()
@@ -783,7 +826,9 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         .environment(\.jadeLanguage, appearanceState.language)
         .environment(\.colorScheme, resolvedScheme)
 
-        let hosting = NSHostingView(rootView: dialog)
+        let hosting: NSView = controller.automated
+            ? QuitConfirmHostingView(rootView: dialog.environment(\.accessibilityEnabled, true))
+            : QuitConfirmHostingView(rootView: dialog)
         let fitting = hosting.fittingSize
         let size = CGSize(
             width: max(360, ceil(fitting.width)),
@@ -805,14 +850,25 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         hosting.frame = CGRect(origin: .zero, size: size)
         panel.contentView = hosting
         quitConfirmPanel = panel
-        NSApp?.activate()
-        panel.makeKeyAndOrderFront(nil)
+        if !controller.automated {
+            NSApp?.activate()
+            panel.orderFrontRegardless()
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
     }
 
     func bringQuitConfirmationToFrontIfPresent() -> Bool {
         guard let existing = quitConfirmPanel else { return false }
-        NSApp?.activate()
-        existing.makeKeyAndOrderFront(nil)
+        controller?.cancelPendingForegroundYield()
+        if controller?.automated == true {
+            existing.orderFrontRegardless()
+        } else {
+            NSApp?.activate()
+            existing.orderFrontRegardless()
+            existing.makeKeyAndOrderFront(nil)
+        }
         return true
     }
 
@@ -822,6 +878,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         panel.onCancel = nil
         panel.orderOut(nil)
         panel.contentView = nil
+        controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: panel)
     }
 
     func shutDown() {

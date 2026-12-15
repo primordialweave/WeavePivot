@@ -120,11 +120,6 @@ public final class FlowPlugin: @unchecked Sendable,
                                 control: .toggle(defaultValue: true)
                             ),
                             PluginSettingField(
-                                id: "flowOnDeviceAIEnabled",
-                                titleKey: "plugin.flow.settings.onDeviceAI",
-                                control: .toggle(defaultValue: true)
-                            ),
-                            PluginSettingField(
                                 id: "flowDefaultStepTimeoutSeconds",
                                 titleKey: "plugin.flow.settings.stepTimeout",
                                 control: .segmented(
@@ -135,6 +130,17 @@ public final class FlowPlugin: @unchecked Sendable,
                                     ],
                                     defaultOptionID: "30"
                                 )
+                            )
+                        ]
+                    ),
+                    PluginSettingSection(
+                        id: "flow.intelligence",
+                        titleKey: "settings.clipboard.ai.section",
+                        fields: [
+                            PluginSettingField(
+                                id: "flowOnDeviceAIEnabled",
+                                titleKey: "settings.clipboard.ai.enabled",
+                                control: .toggle(defaultValue: true)
                             )
                         ]
                     )
@@ -234,6 +240,12 @@ public final class FlowPlugin: @unchecked Sendable,
             return
         }
         stateLock.withLock { _activeContext = context }
+        let initialMist = await MainActor.run {
+            let active = orchestrator.isMistShieldActive()
+            orchestrator.setMistShieldEnabled(active)
+            return active
+        }
+        stateLock.withLock { cachedMistEnabled = initialMist }
         await applyStoredSettings(from: context.services?.settings)
         await MainActor.run {
             runner.observeTasks()
@@ -299,6 +311,13 @@ public final class FlowPlugin: @unchecked Sendable,
 
     // MARK: - Live Settings Observer
 
+    private static let defaultStepTimeoutSeconds: Int = 30
+    private static let managedSettingKeys: [String] = [
+        "deskAutoRuleSuggestionsEnabled",
+        "flowOnDeviceAIEnabled",
+        "flowDefaultStepTimeoutSeconds"
+    ]
+
     public func handleSettingChanged(key: String, value: PluginSettingValue?) async {
         await applySetting(key: key, value: value)
     }
@@ -306,8 +325,8 @@ public final class FlowPlugin: @unchecked Sendable,
     private func applyStoredSettings(from broker: (any PluginSettingsBroker)?) async {
         guard let broker else { return }
         let all = await broker.allValues()
-        for (key, value) in all {
-            await applySetting(key: key, value: value)
+        for key in Self.managedSettingKeys {
+            await applySetting(key: key, value: all[key])
         }
     }
 
@@ -323,11 +342,15 @@ public final class FlowPlugin: @unchecked Sendable,
                 orchestrator.onDeviceAIEnabled = enabled
             }
         case "flowDefaultStepTimeoutSeconds":
-            if let raw = value?.stringValue, let secs = Int(raw), secs >= 5 {
-                stateLock.withLock { cachedStepTimeoutSeconds = secs }
-                await MainActor.run {
-                    orchestrator.defaultStepTimeoutSeconds = Double(secs)
-                }
+            let secs: Int
+            if let raw = value?.stringValue, let parsed = Int(raw), parsed >= 5 {
+                secs = parsed
+            } else {
+                secs = Self.defaultStepTimeoutSeconds
+            }
+            stateLock.withLock { cachedStepTimeoutSeconds = secs }
+            await MainActor.run {
+                orchestrator.defaultStepTimeoutSeconds = Double(secs)
             }
         default:
             break
@@ -421,9 +444,19 @@ public final class FlowPlugin: @unchecked Sendable,
         }
     }
 
+    private func isMistShieldCurrentlyActive() async -> Bool {
+        if stateLock.withLock({ cachedMistEnabled }) {
+            return true
+        }
+        return await MainActor.run {
+            orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
+        }
+    }
+
     // MARK: - Quick Commands & Dynamic Per-Workflow Global Shortcuts (`FLOW-P1-10`)
 
     public func executeQuickCommand(commandID: String) async throws {
+        guard !(await isMistShieldCurrentlyActive()) else { return }
         switch commandID {
         case "flow.runCaptureOCR":
             _ = await runner.runCaptureOCRPreset()
@@ -435,8 +468,7 @@ public final class FlowPlugin: @unchecked Sendable,
     }
 
     public func executeShortcut(actionID: String) async throws {
-        let mist = stateLock.withLock { cachedMistEnabled }
-        guard !mist, actionID.hasPrefix("builtin.flow.run."),
+        guard !(await isMistShieldCurrentlyActive()), actionID.hasPrefix("builtin.flow.run."),
               let wfID = UUID(uuidString: String(actionID.dropFirst("builtin.flow.run.".count))) else {
             return
         }
@@ -446,6 +478,7 @@ public final class FlowPlugin: @unchecked Sendable,
     // MARK: - Desk Context Actions
 
     public func executeDeskContextAction(actionID: String, assets: [WeaveAsset]) async throws {
+        guard !(await isMistShieldCurrentlyActive()) else { return }
         let ids = Set(assets.map(\.id))
         guard !ids.isEmpty else { return }
         switch actionID {
@@ -544,6 +577,7 @@ public final class FlowPlugin: @unchecked Sendable,
     // MARK: - Menu Bar Execution
 
     public func executeMenuBarItem(itemID: String) async throws {
+        guard !(await isMistShieldCurrentlyActive()) else { return }
         if itemID == "flow.openStudio" {
             await hostActions.openFlowStudio(nil, [])
             return
@@ -640,8 +674,48 @@ public final class FlowPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        let deckLayout: JadeFlowDeckLayout = if isCompartment {
+            .compartment
+        } else {
+            switch size {
+            case .small1x1: .compact1x1
+            case .wide2x1: .wide2x1
+            case .tall1x2: .tall1x2
+            case .canvas2x2: .canvas2x2
+            }
+        }
+
+        // In `.preview` mode, always render static sample preview items so user workflows never leak (`ADR-009`).
+        if mode == .preview {
+            let previewItems = Self.previewDeckItems()
+            let previewLastRun = JadeFlowDeckLastRun(
+                workflowName: "island.widget.flowQuickRuns.preview.ocr",
+                state: .succeeded,
+                durationLabel: "0.6s"
+            )
+            let model = JadeFlowDeckModel(
+                layout: deckLayout,
+                status: .active,
+                title: "island.widget.flowQuickRuns.title",
+                items: previewItems,
+                totalCount: previewItems.count,
+                runningWorkflowName: nil,
+                lastRunSummary: previewLastRun,
+                openStudioActionID: "openStudio",
+                isPreviewMode: true
+            )
+            let revision = UInt64(previewItems.count * 31 + (isCompartment ? 100 : 1))
+            return JadeDeclarativeViewSnapshot(
+                title: "island.widget.flowQuickRuns.title",
+                subtitle: "\(previewItems.count)",
+                iconName: "flow",
+                nodes: [.flowDeck(id: "flow.deck.\(deckLayout.rawValue)", model: model)],
+                revision: revision
+            )
+        }
+
         // Respect Mist Shield (`ADR-009`, `P1-10`): never leak custom user workflow names when masked.
-        if mode == .live && stateLock.withLock({ cachedMistEnabled }) {
+        if await isMistShieldCurrentlyActive() {
             return JadeDeclarativeViewSnapshot(
                 title: "island.widget.flowQuickRuns.title",
                 subtitle: nil,
@@ -656,17 +730,6 @@ public final class FlowPlugin: @unchecked Sendable,
                 ],
                 revision: isCompartment ? 1000 : 1001
             )
-        }
-
-        let deckLayout: JadeFlowDeckLayout = if isCompartment {
-            .compartment
-        } else {
-            switch size {
-            case .small1x1: .compact1x1
-            case .wide2x1: .wide2x1
-            case .tall1x2: .tall1x2
-            case .canvas2x2: .canvas2x2
-            }
         }
 
         let livePayload: (
@@ -736,35 +799,10 @@ public final class FlowPlugin: @unchecked Sendable,
             return (items, sortedWorkflows.count, runningName, lastRunSummary, orchestrator.lastRunCompletionCounter)
         }
 
-        let items: [JadeFlowDeckItem]
-        let totalCount: Int
-        let runningName: String?
-        let lastRunSummary: JadeFlowDeckLastRun?
-        let isPreviewSample: Bool
-
-        if !livePayload.items.isEmpty {
-            items = livePayload.items
-            totalCount = livePayload.totalCount
-            runningName = livePayload.runningName
-            lastRunSummary = livePayload.lastRunSummary
-            isPreviewSample = mode == .preview
-        } else if mode == .preview {
-            items = Self.previewDeckItems()
-            totalCount = items.count
-            runningName = nil
-            lastRunSummary = JadeFlowDeckLastRun(
-                workflowName: "island.widget.flowQuickRuns.preview.ocr",
-                state: .succeeded,
-                durationLabel: "0.6s"
-            )
-            isPreviewSample = true
-        } else {
-            items = []
-            totalCount = 0
-            runningName = nil
-            lastRunSummary = nil
-            isPreviewSample = false
-        }
+        let items = livePayload.items
+        let totalCount = livePayload.totalCount
+        let runningName = livePayload.runningName
+        let lastRunSummary = livePayload.lastRunSummary
 
         let model = JadeFlowDeckModel(
             layout: deckLayout,
@@ -775,7 +813,7 @@ public final class FlowPlugin: @unchecked Sendable,
             runningWorkflowName: runningName,
             lastRunSummary: lastRunSummary,
             openStudioActionID: "openStudio",
-            isPreviewMode: isPreviewSample
+            isPreviewMode: false
         )
 
         let revision = UInt64(
@@ -863,7 +901,7 @@ public final class FlowPlugin: @unchecked Sendable,
         size: IslandWidgetSize,
         isCompartment: Bool
     ) async -> JadeDeclarativeViewSnapshot? {
-        guard !stateLock.withLock({ cachedMistEnabled }) else {
+        guard !(await isMistShieldCurrentlyActive()) else {
             return nil
         }
         if event.actionID == "openStudio" {
@@ -872,8 +910,15 @@ public final class FlowPlugin: @unchecked Sendable,
         }
         if event.actionID.hasPrefix("run:"),
            let id = UUID(uuidString: String(event.actionID.dropFirst(4))) {
-            await hostActions.openFlowStudio(id, [])
-            return nil
+            _ = await orchestrator.runWorkflow(id: id, allowClipboardFallback: true)
+            await refreshMenuBarSnapshot()
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                mode: .live,
+                isCompartment: isCompartment,
+                fieldValues: [:]
+            )
         }
         return nil
     }
@@ -889,10 +934,8 @@ public final class FlowPlugin: @unchecked Sendable,
                     switch event {
                     case .mistShieldChanged(let enabled):
                         self.stateLock.withLock { self.cachedMistEnabled = enabled }
-                        if enabled {
-                            await MainActor.run {
-                                self.orchestrator.clearSensitiveSessionPreviews()
-                            }
+                        await MainActor.run {
+                            self.orchestrator.setMistShieldEnabled(enabled)
                         }
                     case .workspaceProfileChanged(let profileID):
                         await MainActor.run {

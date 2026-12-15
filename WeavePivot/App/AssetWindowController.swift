@@ -360,8 +360,10 @@ struct AssetWindowContent: View {
             .foregroundStyle(JadePalette.ink)
             .environment(\.jadeAccentMaterial, appearanceState.accentMaterial)
             .environment(\.jadeAppearance, appearanceState.appearancePreferences)
+            .environment(\.jadeTypography, JadeTypographyScale(preferences: appearanceState.appearancePreferences))
             .environment(\.jadeLanguage, appearanceState.language)
             .environment(\.colorScheme, appearanceState.resolvedColorScheme)
+            .fontDesign(appearanceState.appearancePreferences.fontStyle.swiftUIDesign)
         }
     }
 
@@ -449,16 +451,29 @@ struct AssetWindowContent: View {
             },
             onCopyColor: { color in
                 guard let controller = box.value, !controller.clipboardStore.mistEnabled else { return }
-                showCopyFeedback(controller.writeSuppressedTextToPasteboard(color), controller: controller)
+                showCopyFeedback(
+                    controller.writeSuppressedTextToPasteboard(color),
+                    controller: controller,
+                    detail: color
+                )
             },
             isMistEnabled: { box.value?.clipboardStore.mistEnabled ?? true },
             document: document
         )
     }
 
-    private func showCopyFeedback(_ copied: Bool, controller: ApplicationController) {
-        let message = controller.text(copied ? "clipboard.copied" : "clipboard.copyFailed")
-        JadeToastPresenter.shared.show(message, tone: copied ? .success : .error)
+    private func showCopyFeedback(
+        _ copied: Bool,
+        controller: ApplicationController,
+        detail: String? = nil
+    ) {
+        let base = controller.text(copied ? "clipboard.copied" : "clipboard.copyFailed")
+        let message = if copied, let detail, !detail.isEmpty {
+            "\(base) \(detail)"
+        } else {
+            base
+        }
+        JadeToastPresenter.shared.show(message, tone: copied ? .success : .error, in: chromeWindow)
         _ = controller.voiceOverAnnouncer.announce(message)
     }
 }

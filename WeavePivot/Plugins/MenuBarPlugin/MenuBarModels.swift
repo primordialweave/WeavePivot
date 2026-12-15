@@ -523,6 +523,7 @@ public struct MenuBarPluginHostActions: Sendable {
     public let openCompartment: @MainActor @Sendable () -> Void
     public let openQuickSearch: @MainActor @Sendable () -> Void
     public let onGestureRevealConfigChanged: @MainActor @Sendable (_ hoverRevealPopover: Bool, _ scrollRevealTopBar: Bool) -> Void
+    public let onSettingsChanged: @MainActor @Sendable () -> Void
 
     public init(
         isMistEnabled: @escaping @MainActor @Sendable () -> Bool = { false },
@@ -533,7 +534,8 @@ public struct MenuBarPluginHostActions: Sendable {
         refreshIslandWidgets: @escaping @MainActor @Sendable () -> Void = {},
         openCompartment: @escaping @MainActor @Sendable () -> Void = {},
         openQuickSearch: @escaping @MainActor @Sendable () -> Void = {},
-        onGestureRevealConfigChanged: @escaping @MainActor @Sendable (_ hoverRevealPopover: Bool, _ scrollRevealTopBar: Bool) -> Void = { _, _ in }
+        onGestureRevealConfigChanged: @escaping @MainActor @Sendable (_ hoverRevealPopover: Bool, _ scrollRevealTopBar: Bool) -> Void = { _, _ in },
+        onSettingsChanged: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         self.isMistEnabled = isMistEnabled
         self.currentWorkspaceProfileID = currentWorkspaceProfileID
@@ -544,5 +546,6 @@ public struct MenuBarPluginHostActions: Sendable {
         self.openCompartment = openCompartment
         self.openQuickSearch = openQuickSearch
         self.onGestureRevealConfigChanged = onGestureRevealConfigChanged
+        self.onSettingsChanged = onSettingsChanged
     }
 }

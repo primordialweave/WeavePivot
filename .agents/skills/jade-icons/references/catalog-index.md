@@ -7,7 +7,8 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 
 | File | Categories | Current Count |
 | :--- | :--- | :---: |
-| `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `modules` (17) + `actions` (77) | 94 |
+| `WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift` | `modules` (17) | 17 |
+| `WeavePivot/DesignSystem/Jade/JadeIconPathsActions.swift` | `actions` (77) | 77 |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift` | `content` (43) + `settings` (26) | 69 |
 | `WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift` | `tools` (63) + `editor` (16) | 79 |
 | **Total** | **6 Categories** | **242** |
@@ -48,7 +49,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.menuBarStars` | 敛星 | Lianxing | `.converge` | 玉檐敛星 · 悬停收星入檐 | Active accent |
 | `.zhiweiPulse` | 知微 | Zhiwei Live | `.ripple` | 观微浑仪玉璧 · 悬停涌脉 | Active accent |
 
-## Category B — Toolbar & High-Frequency Actions (`JadeIconPathsCore.swift`, 77)
+## Category B — Toolbar & High-Frequency Actions (`JadeIconPathsActions.swift`, 77)
 
 | `JadeIconName` | Display | English | Motion | Artifact Motif & Hover Action | Semantic Stone |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -65,16 +66,16 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.list` | 列表 | List | `.sweep` | 竹玉简条 · 悬停展行 | Active accent |
 | `.columns` | 分栏 | Columns | `.unfold` | 三扇玉屏风 · 悬停舒展 | Active accent |
 | `.copy` | 复制 | Copy | `.unfold` | 双叠玉简 · 悬停错出 | Active accent |
-| `.copyRichFormat` | 复制原格式 | Copy Rich Format | `.unfold` | 锦笺双叠 · 悬停展纹 | `.blueWater` |
+| `.copyRichFormat` | 复制原格式 | Copy Original Format | `.unfold` | 锦笺双叠 · 悬停展纹 | `.blueWater` |
 | `.copyPath` | 复制路径 | Copy Path | `.translate` | 径碑玉拓 · 悬停拓径 | `.blueWater` |
 | `.moveFolder` | 移动 | Move | `.unfold` | 青玉书匣移矢 · 悬停滑入 | Active accent |
 | `.export` | 导出 | Export | `.translate` | 玉盘升云 · 悬停腾升 | Active accent |
 | `.importFile` | 导入文件 | Import | `.translate` | 迎卷入匣 · 悬停滑入 | Active accent |
 | `.saveToDesk` | 收入织台 | Save to Desk | `.translate` | 玉盘纳卷 · 悬停落盘 | Active accent |
 | `.openExternal` | 新窗口 | New Window | `.translate` | 破窗展卷 · 悬停跃出 | Active accent |
-| `.pin` | 置顶 | Pin | `.translate` | 玉簪定针 · 悬停轻簪 | Active accent |
-| `.pinFilled` | 已置顶 | Pinned | `.translate` | 玉簪定针 · 悬停轻簪 | `.cinnabarRed` |
-| `.pinOnScreen` | 屏幕贴图 | Pin on Screen | `.translate` | 悬屏玉钉 · 悬停定屏 | `.roseHibiscus` |
+| `.pin` | 固定 | Pin | `.translate` | 玉簪定针 · 悬停轻簪 | Active accent |
+| `.pinFilled` | 已固定 | Pinned | `.translate` | 玉簪定针 · 悬停轻簪 | `.cinnabarRed` |
+| `.pinOnScreen` | 青玉贴屏 | Pin to Screen | `.translate` | 悬屏玉钉 · 悬停定屏 | `.roseHibiscus` |
 | `.star` | 收藏 | Favorite | `.revolve` | 海棠玉星 · 悬停旋绽 | Active accent |
 | `.starFilled` | 已收藏 | Favorited | `.revolve` | 海棠玉星 · 悬停旋绽 | `.amberHoney` |
 | `.trash` | 删除 | Delete | `.unfold` | 青玉鼎簏 · 悬停掀盖 | Active accent |
@@ -90,8 +91,8 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.undo` | 撤销 | Undo | `.revolve` | 回纹返步 · 悬停回旋 | Active accent |
 | `.redo` | 重做 | Redo | `.revolve` | 回纹进步 · 悬停前旋 | Active accent |
 | `.refresh` | 刷新 | Refresh | `.revolve` | 双弧玉环 · 悬停半周 | Active accent |
-| `.revertOriginal` | 还原原图 | Revert Original | `.revolve` | 溯初玉环 · 悬停返原 | `.amberHoney` |
-| `.resetTransform` | 重置变换 | Reset Transform | `.converge` | 归正四隅 · 悬停回正 | Active accent |
+| `.revertOriginal` | 还原原图 | Revert to Original | `.revolve` | 溯初玉环 · 悬停返原 | `.amberHoney` |
+| `.resetTransform` | 重置变换 | Reset Transforms | `.converge` | 归正四隅 · 悬停回正 | Active accent |
 | `.arrowLeft` | 返回 | Back | `.translate` | 玉镞指路 · 悬停轻移 | Active accent |
 | `.arrowRight` | 前进 | Forward | `.translate` | 玉镞指路 · 悬停轻移 | Active accent |
 | `.arrowUp` | 上移 | Move Up | `.translate` | 玉镞指路 · 悬停轻移 | Active accent |
@@ -100,7 +101,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.chevronDown` | 展开 | Expand | `.translate` | 玉镞指路 · 悬停轻移 | Active accent |
 | `.expand` | 放大 | Enlarge | `.converge` | 展卷四方 · 悬停撑展 | Active accent |
 | `.save` | 保存 | Save | `.translate` | 藏玉存卷 · 悬停入匣 | Active accent |
-| `.folderOpen` | 打开目录 | Open Folder | `.unfold` | 启匣选卷 · 悬停展盖 | Active accent |
+| `.folderOpen` | 打开文件夹 | Open Folder | `.unfold` | 启匣选卷 · 悬停展盖 | Active accent |
 | `.merge` | 合并 | Merge | `.converge` | 合璧玉扣 · 悬停汇流 | Active accent |
 | `.mergeComma` | 逗号合并 | Merge with Comma | `.converge` | 玉珠逗号合 · 悬停合简 | Active accent |
 | `.mergeSpace` | 空格合并 | Merge with Space | `.converge` | 留白玉桥合 · 悬停合简 | Active accent |
@@ -113,7 +114,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.repeatAll` | 列表循环 | Repeat All | `.translate` | 连环玉轨 · 悬停流转 | Active accent |
 | `.repeatOne` | 单曲循环 | Repeat One | `.translate` | 独韵玉环 · 悬停凝一 | Active accent |
 | `.clearRecent` | 清理近期 | Clear Recent | `.sweep` | 拂晷净刻 · 悬停扫刻 | `.amberHoney` |
-| `.clearUnpinned` | 清理未置顶 | Clear Unpinned | `.sweep` | 释簪净卷 · 悬停划清 | `.cinnabarRed` |
+| `.clearUnpinned` | 清理未固定 | Clear Unpinned | `.sweep` | 释簪净卷 · 悬停划清 | `.cinnabarRed` |
 | `.batteryCharge` | 电源电量 | Battery & Charging | `.sweep` | 琥珀玉匣蓄能 · 悬停充盈 | `.amberHoney` |
 | `.volume` | 音量 | Volume | `.ripple` | 青玉音盂声波 · 悬停涌声 | `.blueWater` |
 | `.volumeMuted` | 静音 | Muted | `.sweep` | 静默玉盂 · 悬停斜缄 | `.lavenderViolet` |
@@ -220,7 +221,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.flowBranch` | 条件分流 | Conditional Branch | `.translate` | 玉岐分脉 · 悬停分流 | Active accent |
 | `.flowFork` | 多路分发 | Multi-Branch Split | `.unfold` | 玉杈并行 · 悬停展支 | Active accent |
 | `.folderWatch` | 目录守望 | Folder Watch | `.unfold` | 玉匣守望 · 悬停启眸 | Active accent |
-| `.aiSpark` | 端侧灵智 | On-Device AI | `.ripple` | 灵犀玉星 · 悬停熠耀 | `.lavenderViolet` |
+| `.aiSpark` | 端侧智能 | On-Device AI | `.ripple` | 灵犀玉星 · 悬停熠耀 | `.lavenderViolet` |
 | `.promptFlow` | 言出成流 | Prompt to Flow | `.sweep` | 玉言织脉 · 悬停成流 | Active accent |
 | `.recipeAudit` | 织方安审 | Recipe Review | `.converge` | 玉印审契 · 悬停核验 | `.amberHoney` |
 | `.terminalBridge` | 受控终端 | External Tool | `.translate` | 玉符通契 · 悬停传令 | `.blueWater` |
@@ -238,7 +239,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.foldCutHorizontal` | 横向折叠 | Horizontal Fold Cut | `.converge` | 横折裁玉刃 · 悬停收缝 | Active accent |
 | `.foldCutVertical` | 纵向折叠 | Vertical Fold Cut | `.converge` | 纵折裁玉刃 · 悬停收缝 | Active accent |
 | `.pixelRuler` | 像素标尺 | Pixel Ruler | `.translate` | 玉度直尺 · 悬停游标 | Active accent |
-| `.scrollCapture` | 滚动长图 | Scroll Capture | `.translate` | 卷轴长图截 · 悬停展卷 | Active accent |
+| `.scrollCapture` | 滚动长图 | Scrolling Capture | `.translate` | 卷轴长图截 · 悬停展卷 | Active accent |
 | `.subjectCutout` | 智能抠图 | Subject Cutout | `.translate` | 玉剪灵抠影 · 悬停离底 | `.roseHibiscus` |
 | `.imageStitch` | 图片拼接 | Image Stitch | `.converge` | 双璧拼图版 · 悬停合缝 | `.blueWater` |
 | `.qrCode` | 二维码 | QR Code | `.sweep` | 玄玉方阵码 · 悬停扫格 | Active accent |
@@ -290,7 +291,7 @@ Check this catalog before adding any new icon so duplicate concepts are never cr
 | `.stepBadge` | 序号 | Step Number | `.converge` | 玉珠序号 · 悬停漾环 | Active accent |
 | `.mosaic` | 马赛克 | Mosaic | `.ripple` | 冰裂青瓷纹 · 悬停流光 | Active accent |
 | `.gaussianBlur` | 模糊 | Blur | `.converge` | 水墨玉滴晕 · 悬停散晕 | `.blueWater` |
-| `.solidRedact` | 涂黑遮盖 | Solid Redact | `.sweep` | 玄墨封条印 · 悬停压封 | Active accent |
+| `.solidRedact` | 墨玉遮条 | Obsidian Bar | `.sweep` | 玄墨封条印 · 悬停压封 | Active accent |
 | `.eraser` | 橡皮擦 | Eraser | `.sweep` | 羊脂玉擦块 · 悬停轻拭 | `.roseHibiscus` |
 | `.spotlight` | 聚光灯 | Spotlight | `.converge` | 玉镜聚光圆 · 悬停亮瞳 | `.amberHoney` |
 | `.loupeMagnifier` | 放大镜 | Loupe | `.converge` | 光学玉放大镜 · 悬停增倍 | `.blueWater` |

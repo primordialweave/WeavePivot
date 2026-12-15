@@ -211,27 +211,6 @@ extension IslandStageHost {
         removeDormantScrollMonitors()
     }
 
-    func installClickOutsideMonitorIfNeeded() {
-        guard clickOutsideMonitor == nil else { return }
-        clickOutsideMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                if JadeMenuPresenter.shared.isVisible { return }
-                let point = NSEvent.mouseLocation
-                if !self.layout.containsInteractivePoint(point) {
-                    self.dispatch(.outsideClicked)
-                }
-            }
-        }
-    }
-
-    func removeClickOutsideMonitor() {
-        if let clickOutsideMonitor {
-            NSEvent.removeMonitor(clickOutsideMonitor)
-            self.clickOutsideMonitor = nil
-        }
-    }
-
     func cancelAllTimers() {
         hoverWakeTimer?.invalidate()
         hoverWakeTimer = nil

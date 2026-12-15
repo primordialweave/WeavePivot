@@ -243,26 +243,26 @@ public struct WeftFreeFallSolver: Sendable, Equatable {
     public var claspReleaseDuration: TimeInterval
 
     public static let silkCard = WeftFreeFallSolver(
-        gravity: 2650.0,
+        gravity: 3200.0,
         airDragX: 1.35,
         angularDrag: 0.85,
-        initialDropVelocityY: 85.0,
+        initialDropVelocityY: 95.0,
         releaseTumbleVelocity: 112.0,
         releaseDriftVelocityX: 34.0,
         maxAngularVelocity: 215.0,
-        fadeStartProgress: 0.46,
+        fadeStartProgress: 0.88,
         claspReleaseDuration: 0.085
     )
 
     public init(
-        gravity: Double = 2650.0,
+        gravity: Double = 3200.0,
         airDragX: Double = 1.35,
         angularDrag: Double = 0.85,
-        initialDropVelocityY: Double = 85.0,
+        initialDropVelocityY: Double = 95.0,
         releaseTumbleVelocity: Double = 112.0,
         releaseDriftVelocityX: Double = 34.0,
         maxAngularVelocity: Double = 215.0,
-        fadeStartProgress: Double = 0.46,
+        fadeStartProgress: Double = 0.88,
         claspReleaseDuration: TimeInterval = 0.085
     ) {
         self.gravity = gravity
@@ -308,12 +308,12 @@ public struct WeftFreeFallSolver: Sendable, Equatable {
         let rawOmega = (pendulum.angularVelocity * 0.72) + sign * releaseTumbleVelocity
         let clampedOmega = min(maxAngularVelocity, max(-maxAngularVelocity, rawOmega))
 
-        // Solve ½ g t² + v0Y t = targetDrop for the natural free-fall travel time.
+        // Solve ½ g t² + v0Y t = targetDrop for the natural free-fall travel time all the way to screen bottom.
         let targetDrop = max(180.0, dropDistance)
         let g = max(200.0, gravity)
         let discriminant = v0Y * v0Y + 2.0 * g * targetDrop
         let kinematicTime = (-v0Y + sqrt(discriminant)) / g
-        let duration = min(0.58, max(0.42, kinematicTime))
+        let duration = min(1.15, max(0.38, kinematicTime))
 
         return WeftFreeFallState(
             offsetX: 0,
@@ -365,7 +365,7 @@ public struct WeftFreeFallSolver: Sendable, Equatable {
 
         let progress = min(1.0, state.elapsed / max(0.05, state.duration))
         state.claspReleaseProgress = min(1.0, state.elapsed / max(0.02, claspReleaseDuration))
-        state.scale = 1.0 - 0.11 * progress * progress
+        state.scale = 1.0 - 0.08 * progress * progress
 
         if progress <= fadeStartProgress {
             state.opacity = 1.0

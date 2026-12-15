@@ -26,7 +26,7 @@
 | 模块 | 功能说明 |
 | --- | --- |
 | 织岛与金纬 | 织岛基于公开 `NSPanel` 与 `NSScreen` 顶部辅助区域贴合硬件刘海，在无刘海显示器上切换为顶部胶囊。金纬提供全局检索、快捷动作、近期素材取用、速记便签、本地日历与媒体播控。 |
-| 剪贴板 | 剪贴板记录纯文本、富文本、图片、链接与文件引用，内置多表示回退与 SQLite FTS5 全文检索。用户可配置收藏分组、片段模板、粘贴队列、按应用过滤、暂停记录、仅内存模式、雾隐遮罩及 `AES-256-GCM` 加密的 `.weaveclip` 备份。 |
+| 剪贴板 | 剪贴板记录纯文本、富文本、图片、链接与文件引用，内置多表示回退与 SQLite FTS5 全文检索。用户可配置收藏分组、常用短语、粘贴队列、按应用过滤、暂停记录、仅内存模式、雾隐护盾及 `AES-256-GCM` 加密的 `.weaveclip` 备份。 |
 | 屏幕采集 | 屏幕采集默认通过 `⇧⌘6` 启动区域截图，并提供窗口采集、滚动长图拼接与 `MP4` 或 `GIF` 屏幕录制。内置工具提供本机 Vision OCR 识别、非破坏性标注、敏感信息脱敏与桌面贴屏。 |
 | 织台 | 织台以网格或列表视图暂存和整理文本、图片、链接与文件引用，通过 `NSItemProvider` 执行跨应用拖放。织台严格隔离应用受管缓存与用户外部原件，移除条目或清空织台不会删除外部文件。 |
 | 织流与工具箱 | 织流运行预设或自定义串行工作流，包含端口静态类型检查、单步超时控制、失败重试与执行记录。本地工具箱提供基于 `zlib` 的防路径穿越 ZIP 预览解压、`ImageIO` 图像格式转换与开发辅助工具。 |
@@ -145,7 +145,7 @@ Xcode 工程划分三个构建目标：主应用 `WeavePivot`、测试目标 `We
 | 类别 | 文档入口 |
 | --- | --- |
 | 产品与需求 | [产品愿景](docs/product/PRODUCT_VISION.md) · [功能矩阵](docs/product/FEATURE_MATRIX.md) · [产品需求规格](docs/product/PRD.md) |
-| 设计与交互 | [液态青玉设计系统](docs/design/DESIGN_SYSTEM.md) · [青玉 UI 标准](docs/design/JADE_UI_STANDARD.md) · [全局交互规范](docs/design/INTERACTION_SPEC.md) · [织岛专项规格](docs/design/WEAVE_ISLAND_SPEC.md) · [品牌视觉资产](design/README.md) |
+| 设计与交互 | [液态青玉设计系统](docs/design/DESIGN_SYSTEM.md) · [青玉 UI 标准](docs/design/JADE_UI_STANDARD.md) · [术语表与用语标准](docs/design/TERMINOLOGY_STANDARD.md) · [东方美学专名辞典](docs/design/EASTERN_TERMINOLOGY.md) · [全局交互规范](docs/design/INTERACTION_SPEC.md) · [织岛专项规格](docs/design/WEAVE_ISLAND_SPEC.md) · [品牌视觉资产](design/README.md) |
 | 架构与工程 | [架构决策基准](docs/decisions/DECISIONS.md) · [系统技术架构](docs/engineering/ARCHITECTURE.md) · [微内核插件架构](docs/engineering/PLUGIN_ARCHITECTURE.md) · [研发工作流手册](docs/engineering/GITHUB_WORKFLOW.md) · [发布与分发指南](docs/engineering/RELEASE_DISTRIBUTION.md) |
 
 欢迎通过 [GitHub Issues](https://github.com/primordialweave/WeavePivot/issues) 提交缺陷报告、需求建议或技术提案。提交 Pull Request 前请先阅读 [贡献指南](CONTRIBUTING.md) 并签署 [贡献者许可协议](CLA.md)。

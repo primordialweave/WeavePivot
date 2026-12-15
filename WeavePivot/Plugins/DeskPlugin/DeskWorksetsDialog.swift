@@ -42,7 +42,7 @@ struct DeskWorksetsDialog: View {
                             .disabled(pending != nil)
                     }
                     Spacer()
-                    JadePill(localize("component.action.cancel")) { close() }
+                    JadePill(localize("component.action.close")) { close() }
                     if selected != nil && !confirmingDissolve {
                         JadePill(localize("desk.worksets.use"), icon: .desk, emphasis: .prominent) { run(.use) }
                             .disabled(members.isEmpty || pending != nil)

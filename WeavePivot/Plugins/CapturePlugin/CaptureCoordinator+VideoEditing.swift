@@ -34,7 +34,7 @@ extension CaptureCoordinator {
                 worker.cancel()
             }
             guard isAvailable, lifecycleGeneration == generation, self.repository === repository,
-                  recordingResultGeneration == resultGeneration, !isMistShieldActive(),
+                  recordingResultGeneration == resultGeneration, !isMistActive,
                   !Task.isCancelled else { return nil }
             let title = localize("capture.video.trimmedTitle")
             return await publishRecordingOrAnimationBlob(
@@ -50,7 +50,7 @@ extension CaptureCoordinator {
                 recordingResult: result
             )
         } catch {
-            if !Task.isCancelled, isAvailable, lifecycleGeneration == generation, !isMistShieldActive() {
+            if !Task.isCancelled, isAvailable, lifecycleGeneration == generation, !isMistActive {
                 lastErrorMessage = localize("capture.video.trimFailed")
             }
             return nil
@@ -61,12 +61,12 @@ extension CaptureCoordinator {
         let repository = repository
         let generation = lifecycleGeneration
         let resultGeneration = recordingResultGeneration
-        guard isAvailable, !isMistShieldActive(), !Task.isCancelled,
+        guard isAvailable, !isMistActive, !Task.isCancelled,
               let asset = try? await repository.asset(id: assetID, in: .captureHistory),
               asset.isCaptureHistoryMP4,
               case let .managedBlob(blobID, fileExtension) = asset.payloadLocation,
               let url = await repository.managedBlobURL(id: blobID, fileExtension: fileExtension),
-              isAvailable, !isMistShieldActive(), lifecycleGeneration == generation,
+              isAvailable, !isMistActive, lifecycleGeneration == generation,
               recordingResultGeneration == resultGeneration, self.repository === repository,
               !Task.isCancelled else { return nil }
         return (asset, url)

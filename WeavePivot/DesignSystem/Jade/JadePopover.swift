@@ -241,6 +241,12 @@ public final class JadePopoverPresenter {
         return hostWindow === window
     }
 
+    /// Returns whether `window` is the currently visible popover's floating panel.
+    public func isPanel(_ window: NSWindow?) -> Bool {
+        guard isVisible, let window, let panel else { return false }
+        return panel === window
+    }
+
     /// Evicts any warm cached hosting view for a popover trigger whose SwiftUI host disappeared.
     public func releaseCache(token: UUID) {
         if activeToken == token {

@@ -136,7 +136,7 @@ public enum JadePinnedPayload {
     case image(NSImage)
     case text(title: String, body: String, onCopy: @MainActor (String) -> Void)
     /// Dual-image Diff Curtain & translucent overlay comparison pin with one-click animated GIF export (`CAP-P3-01`).
-    case diffComparison(before: NSImage, after: NSImage, onExportGIF: @MainActor (CaptureDiffGIFStyle) -> Void)
+    case diffComparison(before: NSImage, after: NSImage, onExportGIF: @MainActor (CaptureDiffGIFStyle) async -> Bool)
 
     var isText: Bool {
         if case .text = self { return true }
@@ -198,6 +198,7 @@ public struct JadePinnedWindowRestoreState: Equatable, Sendable {
 /// `⌥`+Click eyedropper (HEX + OKLCH), `Space` quick annotate, `⌘`+Drag direct file-promise drag-out, and click-through lock.
 final class JadePinnedWindow: NSPanel, NSDraggingSource {
     private let localize: (String) -> String
+    private let filenameTemplateProvider: @MainActor () -> String
     private let onClose: @MainActor () -> Void
     private let onRequestAnnotate: (@MainActor (NSImage) -> Void)?
     private let onColorPicked: (@MainActor (String) -> Void)?
@@ -224,6 +225,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
     convenience init(
         image: NSImage,
         localize: @escaping (String) -> String = { $0 },
+        filenameTemplateProvider: @escaping @MainActor () -> String = { CaptureFilenameFormatter.defaultTemplate },
         onRequestAnnotate: (@MainActor (NSImage) -> Void)? = nil,
         onColorPicked: (@MainActor (String) -> Void)? = nil,
         onClose: @escaping @MainActor () -> Void
@@ -231,6 +233,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
         self.init(
             payload: .image(image),
             localize: localize,
+            filenameTemplateProvider: filenameTemplateProvider,
             onRequestAnnotate: onRequestAnnotate,
             onColorPicked: onColorPicked,
             onClose: onClose
@@ -240,11 +243,13 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
     init(
         payload: JadePinnedPayload,
         localize: @escaping (String) -> String = { $0 },
+        filenameTemplateProvider: @escaping @MainActor () -> String = { CaptureFilenameFormatter.defaultTemplate },
         onRequestAnnotate: (@MainActor (NSImage) -> Void)? = nil,
         onColorPicked: (@MainActor (String) -> Void)? = nil,
         onClose: @escaping @MainActor () -> Void
     ) {
         self.localize = localize
+        self.filenameTemplateProvider = filenameTemplateProvider
         self.onClose = onClose
         self.onRequestAnnotate = onRequestAnnotate
         self.onColorPicked = onColorPicked
@@ -359,7 +364,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
         viewModel.foldedEdge = edge
         minSize = NSSize(width: JadePinEdgeDock.microTabWidth, height: JadePinEdgeDock.microTabHeight)
         let target = JadePinEdgeDock.foldedFrame(for: frame, edge: edge, on: visibleFrame)
-        setFrame(target, display: true, animate: true)
+        setFrame(target, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     }
 
     func unfoldFromEdge() {
@@ -367,7 +372,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
         viewModel.foldedEdge = nil
         minSize = NSSize(width: 140, height: 90)
         if let saved = preFoldFrame {
-            setFrame(saved, display: true, animate: true)
+            setFrame(saved, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             preFoldFrame = nil
         }
     }
@@ -553,7 +558,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
               let pngData = try? SystemScreenCaptureBroker.encodePNG(from: cgImage),
               let contentView else { return false }
         let filename = CaptureFilenameFormatter.format(
-            template: CaptureFilenameFormatter.defaultTemplate,
+            template: filenameTemplateProvider(),
             appName: "Pin",
             pixelWidth: cgImage.width,
             pixelHeight: cgImage.height,
@@ -620,10 +625,19 @@ public final class JadePinOverlayManager {
     private var payloadsByAssetID: [UUID: JadePinnedPayload] = [:]
     private var recentlyClosedStack: [(assetID: UUID, payload: JadePinnedPayload, restoreState: JadePinnedWindowRestoreState)] = []
     private var isMistShielded: Bool = false
+    private var annotationWindow: CaptureAnnotationWindow?
+    private var annotationAssetID: UUID?
+    private var annotationPrepTask: Task<Void, Never>?
     public var onHeldAssetIDsChanged: (@MainActor (Set<UUID>) -> Void)?
+    public var onColorPicked: (@MainActor (String) -> Void)?
+    public var onRequestAnnotate: (@MainActor (UUID, NSImage) -> Void)?
 
     public init(localize: @escaping (String) -> String = { $0 }) {
         self.localize = localize
+    }
+
+    isolated deinit {
+        dismissAnnotationWindow()
     }
 
     public var heldAssetIDs: Set<UUID> {
@@ -672,9 +686,29 @@ public final class JadePinOverlayManager {
             if presentWindow { existing.orderFrontRegardless() }
             return
         }
-        let window = JadePinnedWindow(payload: payload, localize: localize) { [weak self] in
-            self?.unpin(assetID: assetID)
-        }
+        let window = JadePinnedWindow(
+            payload: payload,
+            localize: localize,
+            onRequestAnnotate: { [weak self] image in
+                guard let self else { return }
+                if let handler = self.onRequestAnnotate {
+                    handler(assetID, image)
+                } else {
+                    self.openAnnotationStudio(for: assetID, image: image)
+                }
+            },
+            onColorPicked: { [weak self] hex in
+                guard let self else { return }
+                if let handler = self.onColorPicked {
+                    handler(hex)
+                } else {
+                    CaptureCoordinator.defaultTextPasteboardWrite(hex)
+                }
+            },
+            onClose: { [weak self] in
+                self?.unpin(assetID: assetID)
+            }
+        )
         if let restoreState {
             window.applyRestoreState(restoreState)
         } else {
@@ -696,7 +730,7 @@ public final class JadePinOverlayManager {
         assetID: UUID = UUID(),
         before: NSImage,
         after: NSImage,
-        onExportGIF: @escaping @MainActor (CaptureDiffGIFStyle) -> Void = { _ in },
+        onExportGIF: @escaping @MainActor (CaptureDiffGIFStyle) async -> Bool = { _ in false },
         presentWindow: Bool = true
     ) {
         pin(
@@ -707,6 +741,9 @@ public final class JadePinOverlayManager {
     }
 
     public func unpin(assetID: UUID) {
+        if annotationAssetID == assetID {
+            dismissAnnotationWindow()
+        }
         guard let window = windowsByAssetID.removeValue(forKey: assetID) else { return }
         let savedState = window.captureRestoreState()
         if let payload = payloadsByAssetID.removeValue(forKey: assetID) {
@@ -729,6 +766,7 @@ public final class JadePinOverlayManager {
     }
 
     public func dismissAll() {
+        dismissAnnotationWindow()
         let windows = Array(windowsByAssetID.values)
         windowsByAssetID.removeAll()
         payloadsByAssetID.removeAll()
@@ -737,6 +775,78 @@ public final class JadePinOverlayManager {
             window.close()
         }
         onHeldAssetIDsChanged?([])
+    }
+
+    private func openAnnotationStudio(for assetID: UUID, image: NSImage) {
+        guard !isMistShielded,
+              NSApp != nil,
+              windowsByAssetID[assetID] != nil,
+              let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return
+        }
+        dismissAnnotationWindow()
+        annotationAssetID = assetID
+        annotationPrepTask = Task { @MainActor [weak self] in
+            let pngData: Data? = await Task.detached(priority: .userInitiated) {
+                try? SystemScreenCaptureBroker.encodePNG(from: cgImage)
+            }.value
+            guard let self,
+                  !Task.isCancelled,
+                  !self.isMistShielded,
+                  self.annotationAssetID == assetID,
+                  self.windowsByAssetID[assetID] != nil,
+                  let pngData else {
+                return
+            }
+            let rect = CGRect(x: 0, y: 0, width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
+            let output = CaptureOutput(
+                region: CaptureRegion(
+                    displayID: 0,
+                    globalPointsRect: rect,
+                    displayLocalSourceRect: rect,
+                    pixelWidth: cgImage.width,
+                    pixelHeight: cgImage.height,
+                    backingScaleFactor: 2.0
+                ),
+                pngData: pngData,
+                cgImage: cgImage,
+                format: .png
+            )
+            let editor = CaptureAnnotationWindow(
+                output: output,
+                localize: self.localize,
+                onCommit: { [weak self] updated in
+                    guard let self else { return }
+                    let nsImg = NSImage(
+                        cgImage: updated.cgImage,
+                        size: NSSize(width: updated.cgImage.width, height: updated.cgImage.height)
+                    )
+                    self.windowsByAssetID[assetID]?.updatePinnedImage(nsImg)
+                    if self.payloadsByAssetID[assetID] != nil {
+                        self.payloadsByAssetID[assetID] = .image(nsImg)
+                    }
+                    self.dismissAnnotationWindow()
+                },
+                onCancel: { [weak self] in
+                    self?.dismissAnnotationWindow()
+                }
+            )
+            self.annotationWindow = editor
+            editor.makeKeyAndOrderFront(nil)
+            NSApp?.activate()
+        }
+    }
+
+    private func dismissAnnotationWindow() {
+        annotationPrepTask?.cancel()
+        annotationPrepTask = nil
+        annotationAssetID = nil
+        if let editor = annotationWindow {
+            editor.suppressCancelOnClose()
+            editor.orderOut(nil)
+            editor.close()
+            annotationWindow = nil
+        }
     }
 }
 
@@ -833,6 +943,7 @@ private struct JadePinnedContentView: View {
 
     @State private var isHovering = false
     @State private var copied = false
+    @State private var isExportingDiffGIF = false
 
     private var showsControls: Bool {
         isHovering || model.isClickThrough || model.isPointerOverControlStrip || model.isLiveTextEnabled
@@ -943,12 +1054,16 @@ private struct JadePinnedContentView: View {
                             }
                             controlButton(
                                 icon: .export,
-                                active: false,
+                                active: isExportingDiffGIF,
                                 tooltip: localize("capture.pin.a11y.exportDiffGIF")
                             ) {
-                                onExportGIF(.curtainWipe)
-                                model.pickedColorToast = "GIF"
+                                guard !isExportingDiffGIF else { return }
+                                isExportingDiffGIF = true
                                 Task { @MainActor in
+                                    let succeeded = await onExportGIF(.curtainWipe)
+                                    isExportingDiffGIF = false
+                                    guard succeeded else { return }
+                                    model.pickedColorToast = "GIF"
                                     try? await Task.sleep(for: .seconds(1.2))
                                     if model.pickedColorToast == "GIF" {
                                         model.pickedColorToast = nil

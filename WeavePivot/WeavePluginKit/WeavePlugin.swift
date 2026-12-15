@@ -337,22 +337,35 @@ public enum PluginSettingControl: Codable, Sendable, Equatable {
     case secret(placeholderKey: String)
 }
 
+public struct PluginSettingVisibilityCondition: Codable, Sendable, Equatable {
+    public let fieldID: String
+    public let matchingValues: [String]
+
+    public init(fieldID: String, matchingValues: [String]) {
+        self.fieldID = fieldID
+        self.matchingValues = matchingValues
+    }
+}
+
 public struct PluginSettingField: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let titleKey: String
     public let control: PluginSettingControl
     public let requiresCapability: PluginCapability?
+    public let visibleWhen: PluginSettingVisibilityCondition?
 
     public init(
         id: String,
         titleKey: String,
         control: PluginSettingControl,
-        requiresCapability: PluginCapability? = nil
+        requiresCapability: PluginCapability? = nil,
+        visibleWhen: PluginSettingVisibilityCondition? = nil
     ) {
         self.id = id
         self.titleKey = titleKey
         self.control = control
         self.requiresCapability = requiresCapability
+        self.visibleWhen = visibleWhen
     }
 }
 

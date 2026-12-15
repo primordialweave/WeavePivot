@@ -4,7 +4,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// Callback invoked on main/system queue when built-in display brightness or keyboard backlight changes (`ADR-035`).
-typedef void (^WeaveBrightnessChangeBlock)(float normalizedValue);
+typedef void (^WeaveBrightnessChangeBlock)(float normalizedValue) NS_SWIFT_SENDABLE;
 
 /// Isolated direct-distribution Objective-C bridge for Apple Silicon display brightness (`DisplayServices`)
 /// and keyboard backlight (`CoreBrightness.KeyboardBrightnessClient`) with strict runtime ABI validation (`ADR-035`).

@@ -452,7 +452,7 @@ public struct JadeObsidianLivePulseDeckView: View {
                     HStack(spacing: 5) {
                         ForEach([5, 15, 25], id: \.self) { mins in
                             pillChip(
-                                title: "\(mins)m",
+                                title: String(format: resolveText("zhiwei.timer.presetMinutes"), Int64(mins)),
                                 selected: model.timer.presetMinutes == mins,
                                 actionID: "\(model.timerPresetActionPrefix)\(mins)"
                             )
@@ -694,6 +694,22 @@ public struct JadeObsidianLivePulseDeckView: View {
                 .background(surfaceFill, in: Capsule())
             }
 
+            if model.inputSourceEnabled && model.isCapsLockOn {
+                HStack(spacing: 3.5) {
+                    JadeIcon(name: .capsLock, size: 12, style: .duoJade, material: .amberHoney, active: true)
+                    Text("CAPS")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(crownColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(surfaceFill, in: Capsule())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(resolveText("zhiwei.pulse.capsLockOn"))
+            }
+
             Spacer(minLength: 0)
         }
         .padding(.vertical, compact ? 2 : 0)
@@ -907,24 +923,6 @@ public struct JadeObsidianLivePulseDeckView: View {
                         )
                     }
                     Spacer(minLength: 0)
-                    if model.agentHooksEnabled {
-                        iconButton(
-                            icon: .agentBot,
-                            tooltip: resolveText("zhiwei.agent.copyHookTooltip"),
-                            actionID: model.copyAgentHookActionID,
-                            size: 15,
-                            material: model.agentSessions.contains(where: \.phase.isActiveWork) ? .lavenderViolet : .obsidianGold,
-                            active: model.agentSessions.contains(where: \.phase.isActiveWork)
-                        )
-                    }
-                    iconButton(
-                        icon: .focusQuiet,
-                        tooltip: resolveText(model.focusQuietEnabled ? "zhiwei.action.focusQuietOff" : "zhiwei.action.focusQuietOn"),
-                        actionID: model.focusQuietToggleActionID,
-                        size: 15,
-                        material: model.isFocusQuietActive ? .lavenderViolet : .obsidianGold,
-                        active: model.focusQuietEnabled
-                    )
                 }
             } else {
                 progressTrack(fraction: item.progress ?? 0.45, color: blueGlow, height: 3)

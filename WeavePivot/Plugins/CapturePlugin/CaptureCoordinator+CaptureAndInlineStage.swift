@@ -281,23 +281,39 @@ extension CaptureCoordinator {
                ) {
                 output = windowCapture
             } else if let frozenSnapshot,
-                      frozenSnapshot.covers(plan: plan),
-                      let composed = CaptureImageCompositor.compose(
-                          plan: plan,
-                          frozenFramesByDisplayID: frozenSnapshot.framesByDisplayID
-                      ) {
-                try Task.checkCancellation()
-                let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
-                    for: plan.globalPointsRect,
-                    windows: frozenSnapshot.windowHints,
-                    excludingBundleID: frozenSnapshot.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
-                )
-                output = try SystemScreenCaptureBroker.finalizeOutput(
-                    cgImage: composed,
-                    region: plan.primaryRegion,
-                    options: options,
-                    sourceBundleID: sourceBundleID
-                )
+                      frozenSnapshot.covers(plan: plan) {
+                let ownBundleID = frozenSnapshot.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
+                let composedOutput: CaptureOutput? = try await Task.detached(priority: .userInitiated) {
+                    guard let composed = CaptureImageCompositor.compose(
+                        plan: plan,
+                        frozenFramesByDisplayID: frozenSnapshot.framesByDisplayID
+                    ) else {
+                        return nil
+                    }
+                    try Task.checkCancellation()
+                    let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
+                        for: plan.globalPointsRect,
+                        windows: frozenSnapshot.windowHints,
+                        excludingBundleID: ownBundleID
+                    )
+                    return try SystemScreenCaptureBroker.finalizeOutput(
+                        cgImage: composed,
+                        region: plan.primaryRegion,
+                        options: options,
+                        sourceBundleID: sourceBundleID
+                    )
+                }.value
+                if let composedOutput {
+                    output = composedOutput
+                } else {
+                    if presentsOverlays {
+                        try await Task.sleep(for: .milliseconds(30))
+                    }
+                    output = try await capturer.captureComposition(
+                        plan: plan, options: options,
+                        includingOwnWindowIDs: includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
+                    )
+                }
             } else {
                 if presentsOverlays {
                     try await Task.sleep(for: .milliseconds(30))
@@ -473,22 +489,35 @@ extension CaptureCoordinator {
                ) {
                 baseOutput = windowCapture
             } else if let activeFrozen,
-                      activeFrozen.covers(plan: plan),
-                      let composed = CaptureImageCompositor.compose(
-                          plan: plan,
-                          frozenFramesByDisplayID: activeFrozen.framesByDisplayID
-                      ) {
-                let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
-                    for: plan.globalPointsRect,
-                    windows: activeFrozen.windowHints,
-                    excludingBundleID: activeFrozen.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
-                )
-                baseOutput = try SystemScreenCaptureBroker.finalizeOutput(
-                    cgImage: composed,
-                    region: plan.primaryRegion,
-                    options: options,
-                    sourceBundleID: sourceBundleID
-                )
+                      activeFrozen.covers(plan: plan) {
+                let ownBundleID = activeFrozen.includesOwnWindows ? nil : Bundle.main.bundleIdentifier
+                let composedOutput: CaptureOutput? = try await Task.detached(priority: .userInitiated) {
+                    guard let composed = CaptureImageCompositor.compose(
+                        plan: plan,
+                        frozenFramesByDisplayID: activeFrozen.framesByDisplayID
+                    ) else {
+                        return nil
+                    }
+                    let sourceBundleID = CaptureSelectionGeometry.resolveSourceBundleID(
+                        for: plan.globalPointsRect,
+                        windows: activeFrozen.windowHints,
+                        excludingBundleID: ownBundleID
+                    )
+                    return try SystemScreenCaptureBroker.finalizeOutput(
+                        cgImage: composed,
+                        region: plan.primaryRegion,
+                        options: options,
+                        sourceBundleID: sourceBundleID
+                    )
+                }.value
+                if let composedOutput {
+                    baseOutput = composedOutput
+                } else {
+                    baseOutput = try await capturer.captureComposition(
+                        plan: plan, options: options,
+                        includingOwnWindowIDs: includesOwnWindowsInScreenshots ? ownScreenshotWindowIDs() : []
+                    )
+                }
             } else {
                 baseOutput = try await capturer.captureComposition(
                     plan: plan, options: options,
@@ -500,28 +529,30 @@ extension CaptureCoordinator {
             if document.isEmpty {
                 finalOutput = baseOutput
             } else {
-                let renderedCG = document.render(onto: baseOutput.cgImage) ?? baseOutput.cgImage
-                let updatedRegion = CaptureRegion(
-                    displayID: baseOutput.region.displayID,
-                    globalPointsRect: baseOutput.region.globalPointsRect,
-                    displayLocalSourceRect: baseOutput.region.displayLocalSourceRect,
-                    pixelWidth: renderedCG.width,
-                    pixelHeight: renderedCG.height,
-                    backingScaleFactor: baseOutput.region.backingScaleFactor
-                )
-                let encoded = try SystemScreenCaptureBroker.encodeImage(
-                    from: renderedCG,
-                    format: options.format,
-                    compressionQuality: options.compressionQuality,
-                    stripMetadata: options.stripMetadata
-                )
-                finalOutput = CaptureOutput(
-                    region: updatedRegion,
-                    pngData: encoded,
-                    cgImage: renderedCG,
-                    format: options.format,
-                    sourceBundleID: baseOutput.sourceBundleID
-                )
+                finalOutput = try await Task.detached(priority: .userInitiated) {
+                    let renderedCG = document.render(onto: baseOutput.cgImage) ?? baseOutput.cgImage
+                    let updatedRegion = CaptureRegion(
+                        displayID: baseOutput.region.displayID,
+                        globalPointsRect: baseOutput.region.globalPointsRect,
+                        displayLocalSourceRect: baseOutput.region.displayLocalSourceRect,
+                        pixelWidth: renderedCG.width,
+                        pixelHeight: renderedCG.height,
+                        backingScaleFactor: baseOutput.region.backingScaleFactor
+                    )
+                    let encoded = try SystemScreenCaptureBroker.encodeImage(
+                        from: renderedCG,
+                        format: options.format,
+                        compressionQuality: options.compressionQuality,
+                        stripMetadata: options.stripMetadata
+                    )
+                    return CaptureOutput(
+                        region: updatedRegion,
+                        pngData: encoded,
+                        cgImage: renderedCG,
+                        format: options.format,
+                        sourceBundleID: baseOutput.sourceBundleID
+                    )
+                }.value
             }
 
             guard captureGeneration == generation else { return }

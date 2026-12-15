@@ -1,4 +1,6 @@
+import AppKit
 import CoreBluetooth
+import Darwin
 import Foundation
 import WeaveBluetoothHeadsetBridge
 import WeavePluginKit
@@ -11,7 +13,7 @@ public protocol ZhiweiBluetoothHeadsetProviding: Sendable {
     func requestRefresh(allowEnhancedBridge: Bool)
     func startObserving(
         enhancedMode: Bool,
-        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void,
+        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
         onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
     )
     func stopObserving()
@@ -23,20 +25,27 @@ public protocol ZhiweiBluetoothHeadsetProviding: Sendable {
 
 /// Combines:
 /// 1. Isolated ObjC `WeaveBluetoothHeadsetBridge` (`IOBluetoothDevice`: 1% L/R/Case battery, exact model PID, in-ear, ANC mode)
-/// 2. Public `CoreBluetooth` (`CBCentralManager` Apple Continuity `0x004C / 0x07`: real-time charging ⚡ flags & lid-open proximity card)
-/// 3. Zero-TCC fallback (`system_profiler SPBluetoothDataType -json`, ~51 ms on-demand when Bluetooth TCC is off/denied)
-/// Zero idle polling (`0%` CPU when no BLE proximity advertisement or connection event arrives).
+/// 2. Public `CoreBluetooth` (`CBCentralManager` Apple Continuity `0x004C / 0x07`: event-triggered short burst scan for charging ⚡ flags & lid-open proximity card)
+/// 3. Zero-TCC fallback (`system_profiler SPBluetoothDataType -json`, ~51 ms bounded on-demand when Bluetooth TCC is off/denied)
+/// Zero idle polling (`0%` CPU and zero `bluetoothd` wakeups once each bounded BLE burst window completes).
 public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, ZhiweiBluetoothHeadsetProviding, CBCentralManagerDelegate {
     private struct CentralBox: @unchecked Sendable {
         let manager: CBCentralManager
     }
 
+    public static let defaultBLEBurstScanDuration: TimeInterval = 8.0
+    public static let defaultSystemProfilerTimeout: TimeInterval = 4.0
+
     private let lock = NSLock()
     private let bleQueue = DispatchQueue(label: "com.willxue.pw.weavepivot.zhiwei.ble", qos: .utility)
     private let refreshQueue = DispatchQueue(label: "com.willxue.pw.weavepivot.zhiwei.spbt", qos: .utility)
+    private let bleBurstScanDuration: TimeInterval
+    private let systemProfilerTimeout: TimeInterval
 
     private var centralManager: CBCentralManager?
     private var connectionToken: AnyObject?
+    private var wakeObserver: NSObjectProtocol?
+    private var bleStopScanWorkItem: DispatchWorkItem?
     private var enhancedMode = false
     private var isObserving = false
     private var isRefreshInFlight = false
@@ -46,10 +55,21 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
     private var lastProximityEmitAt: [UInt16: Date] = [:]
     private var lastLidStateByProduct: [UInt16: (isOpen: Bool, counter: UInt8)] = [:]
 
-    private var onHeadsetsChanged: (@Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void)?
+    private var onHeadsetsChanged: (@Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void)?
     private var onProximityCard: (@Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void)?
 
     public override init() {
+        self.bleBurstScanDuration = Self.defaultBLEBurstScanDuration
+        self.systemProfilerTimeout = Self.defaultSystemProfilerTimeout
+        super.init()
+    }
+
+    public init(
+        bleBurstScanDuration: TimeInterval,
+        systemProfilerTimeout: TimeInterval = LiveBluetoothHeadsetProvider.defaultSystemProfilerTimeout
+    ) {
+        self.bleBurstScanDuration = max(0.5, bleBurstScanDuration)
+        self.systemProfilerTimeout = max(0.2, systemProfilerTimeout)
         super.init()
     }
 
@@ -67,16 +87,30 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
 
     public func startObserving(
         enhancedMode: Bool,
-        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void,
+        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
         onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
     ) {
         stopObserving()
         let auth = CBManager.authorization
         let canUseEnhanced = enhancedMode && auth != .denied && auth != .restricted
 
+        let wakeObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            guard let self else { return }
+            let useEnhanced = self.lock.withLock { self.isObserving && self.enhancedMode }
+            if useEnhanced {
+                self.scheduleBLEBurstScan()
+            }
+            self.requestRefreshInternal(allowEnhancedBridge: useEnhanced, isInitialBaseline: false)
+        }
+
         lock.withLock {
             self.enhancedMode = canUseEnhanced
             self.isObserving = true
+            self.wakeObserver = wakeObs
             self.onHeadsetsChanged = onHeadsetsChanged
             self.onProximityCard = onProximityCard
         }
@@ -89,6 +123,7 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
             )
             let token: AnyObject? = if auth == .allowedAlways && WeaveBluetoothHeadsetBridge.isRuntimeSupported() {
                 WeaveBluetoothHeadsetBridge.startObservingConnections { [weak self] in
+                    self?.scheduleBLEBurstScan()
                     self?.requestRefresh(allowEnhancedBridge: true)
                 } as AnyObject?
             } else {
@@ -108,20 +143,28 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
             }
         }
 
-        requestRefresh(allowEnhancedBridge: canUseEnhanced)
+        requestRefreshInternal(allowEnhancedBridge: canUseEnhanced, isInitialBaseline: true)
     }
 
     public func stopObserving() {
-        let (mgr, token): (CBCentralManager?, AnyObject?) = lock.withLock {
+        let (mgr, token, wakeObs, stopWork): (CBCentralManager?, AnyObject?, NSObjectProtocol?, DispatchWorkItem?) = lock.withLock {
             let m = centralManager
             let t = connectionToken
+            let w = wakeObserver
+            let s = bleStopScanWorkItem
             centralManager = nil
             connectionToken = nil
+            wakeObserver = nil
+            bleStopScanWorkItem = nil
             isObserving = false
             enhancedMode = false
             onHeadsetsChanged = nil
             onProximityCard = nil
-            return (m, t)
+            return (m, t, w, s)
+        }
+        stopWork?.cancel()
+        if let wakeObs {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObs)
         }
         if let mgr {
             let box = CentralBox(manager: mgr)
@@ -136,6 +179,45 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
     }
 
     public func requestRefresh(allowEnhancedBridge: Bool) {
+        if allowEnhancedBridge {
+            scheduleBLEBurstScan()
+        }
+        requestRefreshInternal(allowEnhancedBridge: allowEnhancedBridge, isInitialBaseline: false)
+    }
+
+    /// Arms a short, bounded BLE Continuity scan window on `bleQueue` and guarantees `stopScan()`
+    /// once `bleBurstScanDuration` elapses so idle sessions incur zero `bluetoothd` wakeups.
+    private func scheduleBLEBurstScan() {
+        let duration = bleBurstScanDuration
+        bleQueue.async { [weak self] in
+            guard let self else { return }
+            let central: CBCentralManager? = self.lock.withLock {
+                guard self.isObserving, self.enhancedMode else { return nil }
+                return self.centralManager
+            }
+            guard let central, central.state == .poweredOn else { return }
+            if !central.isScanning {
+                central.scanForPeripherals(
+                    withServices: nil,
+                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
+                )
+            }
+            let stopWork = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                let activeCentral = self.lock.withLock { self.centralManager }
+                if let activeCentral, activeCentral.isScanning {
+                    activeCentral.stopScan()
+                }
+            }
+            self.lock.withLock {
+                self.bleStopScanWorkItem?.cancel()
+                self.bleStopScanWorkItem = stopWork
+            }
+            self.bleQueue.asyncAfter(deadline: .now() + duration, execute: stopWork)
+        }
+    }
+
+    private func requestRefreshInternal(allowEnhancedBridge: Bool, isInitialBaseline: Bool) {
         let shouldStart: Bool = lock.withLock {
             guard !isRefreshInFlight else { return false }
             isRefreshInFlight = true
@@ -156,7 +238,12 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
             var rawHeadsets: [ZhiweiBluetoothHeadsetTelemetry] = []
             if useBridge {
                 let records = WeaveBluetoothHeadsetBridge.connectedHeadsets()
-                rawHeadsets = records.map { rec in
+                rawHeadsets = records.compactMap { rec in
+                    let vid = rec.vendorID == 0 ? nil : rec.vendorID
+                    let pid = rec.productID == 0 ? nil : rec.productID
+                    if ZhiweiHeadsetModelCatalog.isNonAudioHIDPeripheral(vendorID: vid, productID: pid, name: rec.name) {
+                        return nil
+                    }
                     let left = rec.batteryLeft >= 0 ? Int(rec.batteryLeft) : nil
                     let right = rec.batteryRight >= 0 ? Int(rec.batteryRight) : nil
                     let box = rec.batteryCase >= 0 ? Int(rec.batteryCase) : nil
@@ -172,8 +259,8 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
                         id: id,
                         address: rec.address.isEmpty ? nil : rec.address,
                         name: rec.name,
-                        vendorID: rec.vendorID == 0 ? nil : rec.vendorID,
-                        productID: rec.productID == 0 ? nil : rec.productID,
+                        vendorID: vid,
+                        productID: pid,
                         isConnected: rec.isConnected,
                         singlePercent: single,
                         leftPercent: left,
@@ -187,13 +274,13 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
                 }
             }
 
-            // Zero-TCC fallback (or supplement when IOBluetooth returned empty): on-demand `system_profiler` (~51 ms).
+            // Zero-TCC fallback (or supplement when IOBluetooth returned empty): bounded on-demand `system_profiler` (~51 ms).
             if rawHeadsets.isEmpty {
-                rawHeadsets = Self.readSystemProfilerHeadsets()
+                rawHeadsets = Self.readSystemProfilerHeadsets(timeoutSeconds: self.systemProfilerTimeout)
             }
 
             let now = Date()
-            let (enriched, callback): ([ZhiweiBluetoothHeadsetTelemetry], (@Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void)?) = self.lock.withLock {
+            let (enriched, callback): ([ZhiweiBluetoothHeadsetTelemetry], (@Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void)?) = self.lock.withLock {
                 let merged = rawHeadsets.map { hs -> ZhiweiBluetoothHeadsetTelemetry in
                     let frame = hs.productID.flatMap { self.latestBLEFrames[$0] }
                         ?? self.latestBLEFrames.values.first(where: { $0.modelInfo.silhouette == hs.silhouette })
@@ -201,9 +288,9 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
                 }
                 let changed = merged != self.cachedHeadsets
                 self.cachedHeadsets = merged
-                return (merged, (self.isObserving && changed) ? self.onHeadsetsChanged : nil)
+                return (merged, (self.isObserving && (changed || isInitialBaseline)) ? self.onHeadsetsChanged : nil)
             }
-            callback?(enriched)
+            callback?(enriched, isInitialBaseline)
         }
     }
 
@@ -226,16 +313,12 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
         let shouldScan = lock.withLock { isObserving && enhancedMode }
         guard shouldScan else { return }
         if central.state == .poweredOn {
-            if !central.isScanning {
-                central.scanForPeripherals(
-                    withServices: nil,
-                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
-                )
-            }
+            scheduleBLEBurstScan()
             // Now that Bluetooth permission is granted, also attach IOBluetooth connect listener if not yet attached.
             let needsToken = lock.withLock { connectionToken == nil && isObserving }
             if needsToken && CBManager.authorization == .allowedAlways && WeaveBluetoothHeadsetBridge.isRuntimeSupported() {
                 let token = WeaveBluetoothHeadsetBridge.startObservingConnections { [weak self] in
+                    self?.scheduleBLEBurstScan()
                     self?.requestRefresh(allowEnhancedBridge: true)
                 } as AnyObject?
                 let keep: Bool = lock.withLock {
@@ -247,10 +330,10 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
                     WeaveBluetoothHeadsetBridge.stopObservingConnections(token)
                 }
             }
-            requestRefresh(allowEnhancedBridge: true)
+            requestRefreshInternal(allowEnhancedBridge: true, isInitialBaseline: true)
         } else if central.state == .unauthorized || central.state == .unsupported {
             // Seamlessly degrade to zero-TCC mode without nagging.
-            requestRefresh(allowEnhancedBridge: false)
+            requestRefreshInternal(allowEnhancedBridge: false, isInitialBaseline: true)
         }
     }
 
@@ -275,7 +358,7 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
 
         let (updatedHeadsets, headsetsCB, proximityTelemetry, proximityCB): (
             [ZhiweiBluetoothHeadsetTelemetry]?,
-            (@Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void)?,
+            (@Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void)?,
             ZhiweiBluetoothHeadsetTelemetry?,
             (@Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void)?
         ) = lock.withLock {
@@ -370,30 +453,85 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
         }
 
         if let updatedHeadsets, let headsetsCB {
-            headsetsCB(updatedHeadsets)
+            headsetsCB(updatedHeadsets, false)
         }
         if let proximityTelemetry, let proximityCB {
             proximityCB(proximityTelemetry)
         }
     }
 
-    // MARK: - Zero-TCC System Profiler Snapshot (~51 ms, On-Demand Only)
+    // MARK: - Zero-TCC System Profiler Snapshot (~51 ms, Bounded On-Demand Only)
 
-    private static func readSystemProfilerHeadsets() -> [ZhiweiBluetoothHeadsetTelemetry] {
+    private final class TimeoutFlagBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var timedOut = false
+
+        func markTimedOut() {
+            lock.withLock { timedOut = true }
+        }
+
+        var isTimedOut: Bool {
+            lock.withLock { timedOut }
+        }
+    }
+
+    public static func runBoundedProcess(
+        executableURL: URL,
+        arguments: [String],
+        timeoutSeconds: TimeInterval
+    ) -> Data? {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/system_profiler")
-        process.arguments = ["SPBluetoothDataType", "-json"]
+        process.executableURL = executableURL
+        process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            return []
+            try? pipe.fileHandleForReading.close()
+            try? pipe.fileHandleForWriting.close()
+            return nil
         }
+        try? pipe.fileHandleForWriting.close()
+
+        let flag = TimeoutFlagBox()
+        let boundedTimeout = max(0.05, timeoutSeconds)
+        let watchdog = DispatchWorkItem {
+            flag.markTimedOut()
+            guard process.isRunning else { return }
+            process.terminate()
+            let pid = process.processIdentifier
+            if pid > 0 {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    if process.isRunning {
+                        _ = Darwin.kill(pid, SIGKILL)
+                    }
+                }
+            }
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + boundedTimeout, execute: watchdog)
+        defer {
+            watchdog.cancel()
+            try? pipe.fileHandleForReading.close()
+        }
+
         let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
         process.waitUntilExit()
-        guard process.terminationStatus == 0, !data.isEmpty else { return [] }
+        guard !flag.isTimedOut, process.terminationStatus == 0, !data.isEmpty else {
+            return nil
+        }
+        return data
+    }
+
+    private static func readSystemProfilerHeadsets(timeoutSeconds: TimeInterval) -> [ZhiweiBluetoothHeadsetTelemetry] {
+        guard let data = runBoundedProcess(
+            executableURL: URL(fileURLWithPath: "/usr/sbin/system_profiler"),
+            arguments: ["SPBluetoothDataType", "-json"],
+            timeoutSeconds: timeoutSeconds
+        ) else {
+            return []
+        }
         return ZhiweiSystemProfilerBluetoothParser.parseConnectedHeadsets(jsonData: data)
     }
 }
@@ -403,7 +541,7 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
 public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, ZhiweiBluetoothHeadsetProviding {
     private let lock = NSLock()
     private var headsetsValue: [ZhiweiBluetoothHeadsetTelemetry]
-    private var onChanged: (@Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void)?
+    private var onChanged: (@Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void)?
     private var onProximity: (@Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void)?
     public var isEnhancedBridgeAuthorized = true
     public private(set) var isObserving = false
@@ -424,7 +562,7 @@ public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, Zhiw
 
     public func startObserving(
         enhancedMode: Bool,
-        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void,
+        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
         onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
     ) {
         lock.withLock {
@@ -446,7 +584,7 @@ public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, Zhiw
 
     @discardableResult
     public func setListeningMode(_ mode: JadeHeadsetListeningMode, forAddress address: String) -> Bool {
-        let cb: (@Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void)? = lock.withLock {
+        let cb: (@Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void)? = lock.withLock {
             lastSetListeningMode = (mode, address)
             headsetsValue = headsetsValue.map { hs in
                 guard hs.address == address else { return hs }
@@ -477,16 +615,16 @@ public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, Zhiw
             }
             return onChanged
         }
-        cb?(currentHeadsets())
+        cb?(currentHeadsets(), false)
         return true
     }
 
-    public func emitHeadsets(_ next: [ZhiweiBluetoothHeadsetTelemetry]) {
-        let cb = lock.withLock { () -> (@Sendable ([ZhiweiBluetoothHeadsetTelemetry]) -> Void)? in
+    public func emitHeadsets(_ next: [ZhiweiBluetoothHeadsetTelemetry], isInitialBaseline: Bool = false) {
+        let cb = lock.withLock { () -> (@Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void)? in
             headsetsValue = next
             return onChanged
         }
-        cb?(next)
+        cb?(next, isInitialBaseline)
     }
 
     public func emitProximity(_ record: ZhiweiBluetoothHeadsetTelemetry) {

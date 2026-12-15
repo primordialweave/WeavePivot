@@ -92,11 +92,10 @@ extension FlowHubView {
                 )
             }
 
-            HStack {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(localize("flow.studio.inspector.failurePolicy"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                Spacer()
                 JadeDropdown(
                     label: localize("flow.studio.inspector.failurePolicy"),
                     value: Binding(
@@ -110,16 +109,14 @@ extension FlowHubView {
                     options: WorkflowFailurePolicy.allCases.map { localize($0.localizationKey) },
                     height: 32,
                     radius: 16,
-                    fontSize: 12.5,
-                    fixedWidth: 172
+                    fontSize: 12.5
                 )
             }
 
-            HStack {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(localize("flow.studio.inspector.itemErrorPolicy"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                Spacer()
                 JadeDropdown(
                     label: localize("flow.studio.inspector.itemErrorPolicy"),
                     value: Binding(
@@ -133,8 +130,7 @@ extension FlowHubView {
                     options: WorkflowItemErrorPolicy.allCases.map { localize($0.localizationKey) },
                     height: 32,
                     radius: 16,
-                    fontSize: 12.5,
-                    fixedWidth: 172
+                    fontSize: 12.5
                 )
             }
 
@@ -165,7 +161,7 @@ extension FlowHubView {
 
     @ViewBuilder
     var outputsAndHistoryBody: some View {
-        if orchestrator.isMistShieldActive() {
+        if orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive() {
             Text(MistShieldMask.fixedPlaceholder)
         } else {
             visibleOutputsAndHistory
@@ -279,7 +275,7 @@ extension FlowHubView {
     }
 
     func makeDragItemProvider(for item: WorkflowOutputPreviewItem) -> NSItemProvider {
-        guard !orchestrator.isMistShieldActive() else { return NSItemProvider() }
+        guard !(orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()) else { return NSItemProvider() }
         if let raw = item.rawData {
             let utType = UTType(filenameExtension: item.fileExtension) ?? .data
             let filename = item.title
@@ -454,12 +450,12 @@ extension FlowHubView {
                 }
 
                 HStack {
-                    Text(localize("toolbox.image.originalSize"))
+                    Text(localize("flow.image.maxDimension"))
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.secondaryInk)
                     Spacer()
                     JadeDropdown(
-                        label: localize("toolbox.image.originalSize"),
+                        label: localize("flow.image.maxDimension"),
                         value: Binding(
                             get: { dimensionLabel(maxDim) },
                             set: { label in
@@ -845,7 +841,7 @@ extension FlowHubView {
                 Text(localize(field.titleKey))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                HStack(spacing: 6) {
+                FlowLayoutChips(spacing: 6) {
                     ForEach(options) { opt in
                         let active = selectedSet.contains(opt.id)
                         JadePill(localize(opt.titleKey), selected: active, height: 26, horizontalPadding: 9) {
@@ -948,7 +944,7 @@ extension FlowHubView {
             }
             if let onOpenDeskRun {
                 JadePill(localize("desk.run.open"), icon: .runHistory, emphasis: .soft, height: 26, horizontalPadding: 10) {
-                    guard !orchestrator.isMistShieldActive() else { return }
+                    guard !(orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()) else { return }
                     onOpenDeskRun(record.id)
                 }
             }

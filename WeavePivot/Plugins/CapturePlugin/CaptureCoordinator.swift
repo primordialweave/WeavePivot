@@ -87,6 +87,12 @@ public final class CaptureCoordinator {
     @ObservationIgnored public var filenameTemplate = CaptureFilenameFormatter.defaultTemplate
     /// Subtle shutter feedback sound on capture completion (`CAP-P1-07`).
     @ObservationIgnored public var shutterSoundEnabled = true
+    /// Mirrors General `soundEffectsEnabled` so global mute is never clobbered by plugin setting callbacks.
+    @ObservationIgnored public var globalSoundEffectsEnabled = true
+    /// Effective shutter sound gate combining the Capture plugin switch and the global sound switch.
+    public var isShutterFeedbackEffective: Bool {
+        shutterSoundEnabled && globalSoundEffectsEnabled
+    }
     /// Auto-dismiss seconds for Quick Access corner cards (`0` = manual close, `CAP-P1-06`).
     @ObservationIgnored public var quickAccessAutoDismissSeconds: Int = 0 {
         didSet { quickAccessStack.autoDismissSeconds = max(0, quickAccessAutoDismissSeconds) }
@@ -98,6 +104,10 @@ public final class CaptureCoordinator {
     @ObservationIgnored public var suspendWindowsForLiveCapture: (@MainActor () -> (@MainActor () -> Void))?
     @ObservationIgnored var restoreWindowsAfterLiveCapture: (@MainActor () -> Void)?
     @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false }
+    @ObservationIgnored private var mistEnabled = false
+    var isMistActive: Bool {
+        mistEnabled || isMistShieldActive()
+    }
     /// Custom sensitive regex patterns shared with Privacy settings for Jade Smart Redact (`CAP-P2-01`).
     @ObservationIgnored public var sensitiveRegexPatterns: [String] = []
 
@@ -148,6 +158,7 @@ public final class CaptureCoordinator {
     @ObservationIgnored var headlessPinCount: Int = 0
     @ObservationIgnored var escapeMonitor: Any?
     @ObservationIgnored var captureGeneration: UInt64 = 0
+    @ObservationIgnored var scrollingStitchGeneration: UInt64 = 0
     @ObservationIgnored var captureTask: Task<Void, Never>?
     @ObservationIgnored var collectionTask: Task<WeaveAsset?, Never>?
     @ObservationIgnored var completedCollectionID: UUID?
@@ -204,7 +215,28 @@ public final class CaptureCoordinator {
     }
 
     public var canReopenLastClosedPin: Bool {
-        !closedPinnedSnapshots.isEmpty
+        !isMistActive && !closedPinnedSnapshots.isEmpty
+    }
+
+    /// Applies Mist Shield visibility state from the kernel event bus, tearing down sensitive capture overlays when enabled.
+    public func setMistEnabled(_ enabled: Bool) {
+        mistEnabled = enabled
+        guard enabled else { return }
+        closedPinnedSnapshots.removeAll()
+        closeAllPinnedWindows()
+        dismissPreviewPanel()
+        dismissAnnotationWindow()
+        dismissSelectionOverlays()
+        clearLastRecordingResult()
+        if !ocrTaskIDs.isEmpty {
+            let tasks = ocrTaskIDs
+            ocrTaskIDs.removeAll()
+            Task { [taskEngine] in
+                for id in tasks {
+                    await taskEngine.cancel(id: id)
+                }
+            }
+        }
     }
 
     public var hasActiveOverlays: Bool {
@@ -484,7 +516,7 @@ public final class CaptureCoordinator {
     ) -> Bool {
         guard isAvailable,
               recordingResultGeneration == expectedResultGeneration,
-              !isMistShieldActive() else {
+              !isMistActive else {
             return false
         }
         lastRecordingResult = result
@@ -538,7 +570,7 @@ public final class CaptureCoordinator {
     /// Trims the most recent Quick Recording (GIF or MP4) to `[startFraction...endFraction]` and publishes the trimmed clip to Desk (`CAP-P3-04`).
     @discardableResult
     public func trimLastRecording(range: CaptureRecordingTrimRange) async -> WeaveAsset? {
-        guard isAvailable, !isMistShieldActive(), let latest = lastRecordingResult else { return nil }
+        guard isAvailable, !isMistActive, let latest = lastRecordingResult else { return nil }
         let generation = lifecycleGeneration
         let resultGeneration = recordingResultGeneration
         let trimmedData: Data?
@@ -580,7 +612,7 @@ public final class CaptureCoordinator {
         guard isAvailable,
               lifecycleGeneration == generation,
               recordingResultGeneration == resultGeneration,
-              !isMistShieldActive(),
+              !isMistActive,
               !Task.isCancelled,
               let trimmedData, !trimmedData.isEmpty else { return nil }
         let updatedResult = CaptureRecordingResult(
@@ -618,35 +650,36 @@ public final class CaptureCoordinator {
     /// Reopens the most recently closed pinned screenshot with its saved zoom, opacity, and frame (`CAP-P2-04`, `O-01`).
     @discardableResult
     public func reopenLastClosedPin() -> Bool {
-        guard isAvailable, let snapshot = closedPinnedSnapshots.popLast() else { return false }
+        guard isAvailable, !isMistActive, let snapshot = closedPinnedSnapshots.popLast() else { return false }
         presentPinnedWindow(image: snapshot.image, restoreState: snapshot.restoreState)
         return true
     }
 
     /// Pins a dual-image Diff Curtain comparison window (`CAP-P3-01`) with interactive divider, blend mode & animated GIF export.
     public func pinDiffComparison(before: CGImage, after: CGImage) {
-        guard isAvailable else { return }
+        guard isAvailable, !isMistActive else { return }
         let beforeNS = NSImage(cgImage: before, size: NSSize(width: before.width, height: before.height))
         let afterNS = NSImage(cgImage: after, size: NSSize(width: after.width, height: after.height))
-        if !presentsOverlays {
-            headlessPinCount += 1
-            return
-        }
+        headlessPinCount += 1
+        guard presentsOverlays, NSApp != nil else { return }
         let id = UUID()
         let window = JadePinnedWindow(
             payload: .diffComparison(
                 before: beforeNS,
                 after: afterNS,
                 onExportGIF: { [weak self] style in
-                    Task { @MainActor [weak self] in
-                        _ = await self?.exportDiffGIFToDesk(before: before, after: after, style: style)
-                    }
+                    guard let self else { return false }
+                    return await self.exportDiffGIFToDesk(before: before, after: after, style: style) != nil
                 }
             ),
             localize: localize,
             onClose: { [weak self] in
                 guard let self else { return }
-                self.pinnedWindows.removeValue(forKey: id)
+                self.headlessPinCount = max(0, self.headlessPinCount - 1)
+                if let removed = self.pinnedWindows.removeValue(forKey: id) {
+                    removed.orderOut(nil)
+                    removed.close()
+                }
             }
         )
         let offset = CGFloat(pinnedWindows.count % 6) * 24
@@ -665,7 +698,10 @@ public final class CaptureCoordinator {
         style: CaptureDiffGIFStyle = .curtainWipe
     ) async -> WeaveAsset? {
         guard isAvailable else { return nil }
-        guard let gifData = CaptureDiffCurtainEngine.exportDiffGIF(before: before, after: after, style: style) else {
+        let gifData = await Task.detached(priority: .userInitiated) {
+            CaptureDiffCurtainEngine.exportDiffGIF(before: before, after: after, style: style)
+        }.value
+        guard isAvailable, !Task.isCancelled, let gifData else {
             return nil
         }
         return await publishRecordingOrAnimationBlob(
@@ -694,7 +730,7 @@ public final class CaptureCoordinator {
         sourceBundleID: String? = nil,
         recordingResult: CaptureRecordingResult? = nil
     ) async -> WeaveAsset? {
-        guard isAvailable, !isMistShieldActive(), !Task.isCancelled, !data.isEmpty else { return nil }
+        guard isAvailable, !isMistActive, !Task.isCancelled, !data.isEmpty else { return nil }
         let generation = lifecycleGeneration
         let repository = repository
         let scopes = scopes ?? copyCaptureScopes()
@@ -721,7 +757,7 @@ public final class CaptureCoordinator {
         let completed = Task { @MainActor [weak self] () -> WeaveAsset? in
             guard let self else { return nil }
             defer { self.completedCaptureTasks.removeValue(forKey: taskID) }
-            guard self.isAvailable, !self.isMistShieldActive(),
+            guard self.isAvailable, !self.isMistActive,
                   self.lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             do {
                 guard let stored = try await repository.publishManagedAssets([
@@ -734,7 +770,7 @@ public final class CaptureCoordinator {
                 ]).first else {
                     return nil
                 }
-                guard self.isAvailable, !self.isMistShieldActive(),
+                guard self.isAvailable, !self.isMistActive,
                       self.lifecycleGeneration == generation, !Task.isCancelled else { return stored }
                 self.lastRecordedCaptureAssetID = stored.id
                 let format: CaptureRecordingFormat = cleanExt == "gif" ? .gif : .mp4

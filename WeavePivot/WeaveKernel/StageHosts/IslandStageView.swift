@@ -222,9 +222,8 @@ struct IslandStageView: View {
                 availableWidth: state == .dormant ? max(38, layout.islandRect.width - 68) : nil
             )
             if state == .dormant && !hasStatus && (host.isHoveringDormantIsland || host.isWeftVisible) {
-                let icon: JadeIconName = (host.isWeftVisible || host.islandPreferences.hoverAction == .revealWeft)
-                    ? .goldenWeft
-                    : .expand
+                let showsWeft = host.isWeftVisible || host.islandPreferences.hoverAction == .revealWeft
+                let icon: JadeIconName = showsWeft ? .goldenWeft : .expand
                 ZStack {
                     JadeIcon(
                         name: icon,
@@ -236,15 +235,28 @@ struct IslandStageView: View {
                 }
                 .frame(width: 24, height: 24)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(host.text("menu.island.openWeft"))
+                .accessibilityLabel(host.text(showsWeft ? "menu.island.openWeft" : "menu.island.expandIsland"))
                 .accessibilityIdentifier("island.collar.weft")
             } else if state == .expanded {
+                let isHubActive = host.context.activePluginCompartmentID == nil && host.context.activeCompartment == .hub
+                let utilityReservedWidth = IslandTopCollarUtilityCluster.requiredWidth(isHubActive: isHubActive) + 6
+                let statusReservedWidth: CGFloat = hasStatus ? 40 : 0
+                let leadingReserved = IslandLayout.detachedCollarInset * 2
+                    + IslandLayout.wukongCollarPillSize.width
+                    + 16
+                let switcherBudget = max(0, layout.islandRect.width - leadingReserved - utilityReservedWidth - statusReservedWidth)
                 IslandCompartmentSwitcher(
-                    host: host, optics: optics, reduceMotion: effectiveReduceMotion
+                    host: host,
+                    optics: optics,
+                    reduceMotion: effectiveReduceMotion,
+                    availableWidth: switcherBudget
                 )
+                .fixedSize()
             }
             if state == .expanded || state == .compact {
                 IslandTopCollarUtilityCluster(host: host, state: state, optics: optics)
+                    .fixedSize()
+                    .layoutPriority(1)
             } else if state == .awake && !host.context.isDragMagnetActive {
                 JadeIcon(name: .expand, size: 14, style: .engraved, monochromeColor: optics.crown)
             }
@@ -574,9 +586,6 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                     host.handleIslandTap()
                 }
             }
-            .jadeContextMenu {
-                host.islandShellContextMenuEntries()
-            }
 
             if showExpandedSheen && !reduceMotion && !reduceTransparency {
                 IslandCursorSpecularLeaf(
@@ -601,7 +610,8 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                         .offset(y: clipTopExtend)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: liveBottomRadius, style: .continuous))
-                .offset(x: liveIslandRect.minX, y: liveIslandRect.minY - clipTopExtend)
+                .offset(y: liveIslandRect.minY - clipTopExtend)
+                .modifier(IslandMidXPinEffect(midX: liveMidX))
 
             // Four-layer Diegetic Wukong Companion, Somersault Cloud, Hair Clones & Conserved Ruyi Staff (`ADR-029`).
             // Rendered outside `clipShape(liveShape)` inside the full transparent `IslandPanel` canvas so Wukong's
@@ -671,6 +681,7 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 accentHighlightColor: optics.crown,
                 reduceMotion: reduceMotion,
                 reduceTransparency: reduceTransparency,
+                accessibilityLabel: satelliteBadge.map { host.satelliteAccessibilityLabel(for: $0) },
                 onTap: {
                     host.handleSatelliteTap()
                 }

@@ -69,7 +69,7 @@ private struct DeskRunResultsView: View {
             }
             HStack {
                 Spacer()
-                JadePill(localize("component.window.close"), height: 29) { presentation?.record = nil }
+                JadePill(localize("component.action.close"), height: 29) { presentation?.record = nil }
             }
         }
         .padding(20)

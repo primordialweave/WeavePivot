@@ -16,6 +16,7 @@ struct ToolboxOCRWorkbenchView: View {
 
     @State private var outputTab = 0
     @State private var isDropTargeted = false
+    @State private var showAllInputs = false
 
     private var activeOutputText: String {
         guard let res = store.ocrResult else { return "" }
@@ -86,14 +87,41 @@ struct ToolboxOCRWorkbenchView: View {
                             minHeight: 120
                         )
                     } else {
-                        HStack(spacing: 8) {
-                            ForEach(store.ocrSourceURLs.prefix(6), id: \.path) { url in
-                                JadeTagPill(title: url.lastPathComponent, icon: JadeIconName.forFileName(url.lastPathComponent))
+                        let maxCollapsed = 6
+                        let visibleURLs = showAllInputs ? store.ocrSourceURLs : Array(store.ocrSourceURLs.prefix(maxCollapsed))
+                        let remainingSlots = max(0, maxCollapsed - visibleURLs.count)
+                        let visibleEntries = showAllInputs ? store.ocrSourceEntries : Array(store.ocrSourceEntries.prefix(remainingSlots))
+                        let totalCount = store.ocrSourceURLs.count + store.ocrSourceEntries.count
+                        let hiddenCount = max(0, totalCount - (visibleURLs.count + visibleEntries.count))
+
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 135, maximum: 220), spacing: 8, alignment: .leading)],
+                            alignment: .leading,
+                            spacing: 8
+                        ) {
+                            ForEach(visibleURLs, id: \.path) { url in
+                                ToolboxRemovableFileChip(
+                                    title: url.lastPathComponent,
+                                    icon: JadeIconName.forFileName(url.lastPathComponent),
+                                    removeTitle: localize("toolbox.action.remove")
+                                ) {
+                                    store.ocrSourceURLs.removeAll { $0.path == url.path }
+                                }
                             }
-                            ForEach(store.ocrSourceEntries.prefix(6)) { entry in
-                                JadeTagPill(title: entry.name, icon: .image)
+                            ForEach(visibleEntries) { entry in
+                                ToolboxRemovableFileChip(
+                                    title: entry.name,
+                                    icon: .image,
+                                    removeTitle: localize("toolbox.action.remove")
+                                ) {
+                                    store.ocrSourceEntries.removeAll { $0.id == entry.id }
+                                }
                             }
-                            Spacer(minLength: 0)
+                            if hiddenCount > 0 {
+                                JadePill("+\(hiddenCount)", emphasis: .soft, height: 26, horizontalPadding: 10) {
+                                    showAllInputs = true
+                                }
+                            }
                         }
                     }
 
@@ -341,7 +369,11 @@ struct ToolboxImageConvertWorkbenchView: View {
                             Task { @MainActor in
                                 if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                     _ = await store.convertAllSelectedImages(exportFolder: dir)
-                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                    if !store.lastFolderExportURLs.isEmpty && store.lastErrorMessage == nil {
+                                        bridge.showToast(localize("toolbox.toast.exported"), false)
+                                    } else if let err = store.lastErrorMessage {
+                                        bridge.showToast(err.hasPrefix("toolbox.") ? localize(err) : err, true)
+                                    }
                                 }
                             }
                         }

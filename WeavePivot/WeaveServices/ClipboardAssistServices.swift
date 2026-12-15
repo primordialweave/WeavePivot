@@ -20,6 +20,12 @@ public struct SourceAppInfo: Sendable {
     public let bundleID: String
     public let displayName: String
     public let icon: NSImage?
+
+    public init(bundleID: String, displayName: String, icon: NSImage?) {
+        self.bundleID = bundleID
+        self.displayName = displayName
+        self.icon = icon
+    }
 }
 
 /// Main-actor cached resolver mapping recorded application bundle IDs to friendly display names

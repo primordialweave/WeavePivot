@@ -30,9 +30,9 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
     public static let controlCenterSettingsURL = URL(
         string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension"
     )!
-    private static let storageFilename = "menubar-state-v1.json"
-    private static let logger = Logger(subsystem: "com.primordialweave.weavepivot", category: "MenuBarPlugin")
-    private static let syntheticItemIDPrefix = "bundle:"
+    static let storageFilename = "menubar-state-v1.json"
+    static let logger = Logger(subsystem: "com.primordialweave.weavepivot", category: "MenuBarPlugin")
+    static let syntheticItemIDPrefix = "bundle:"
 
     public enum SettingKey {
         public static let systemBarHidingEnabled = "systemBarHidingEnabled"
@@ -193,6 +193,10 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                                         ),
                                     ],
                                     defaultOptionID: MenuBarAutoRehidePolicy.after3Seconds.rawValue
+                                ),
+                                visibleWhen: PluginSettingVisibilityCondition(
+                                    fieldID: SettingKey.systemBarHidingEnabled,
+                                    matchingValues: ["true"]
                                 )
                             ),
                             PluginSettingField(
@@ -214,6 +218,10 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                                         ),
                                     ],
                                     defaultOptionID: MenuBarEnginePreference.automatic.rawValue
+                                ),
+                                visibleWhen: PluginSettingVisibilityCondition(
+                                    fieldID: SettingKey.systemBarHidingEnabled,
+                                    matchingValues: ["true"]
                                 )
                             ),
                         ]
@@ -235,10 +243,6 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                                             id: MenuBarWideDisplayPolicy.onlyAlwaysHidden.rawValue,
                                             titleKey: "plugin.menubar.wideDisplay.onlyAlwaysHidden"
                                         ),
-                                        PluginSettingOption(
-                                            id: MenuBarWideDisplayPolicy.customProfile.rawValue,
-                                            titleKey: "plugin.menubar.wideDisplay.customProfile"
-                                        ),
                                     ],
                                     defaultOptionID: MenuBarWideDisplayPolicy.followDefault.rawValue
                                 )
@@ -256,10 +260,6 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                                         PluginSettingOption(
                                             id: MenuBarMistShieldPolicy.off.rawValue,
                                             titleKey: "plugin.menubar.mistPolicy.off"
-                                        ),
-                                        PluginSettingOption(
-                                            id: MenuBarMistShieldPolicy.hideAdditionalApps.rawValue,
-                                            titleKey: "plugin.menubar.mistPolicy.hideAdditional"
                                         ),
                                         PluginSettingOption(
                                             id: MenuBarMistShieldPolicy.hideAllThirdParty.rawValue,
@@ -291,18 +291,6 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                             ),
                         ]
                     ),
-                    PluginSettingSection(
-                        id: "menubar.permissions",
-                        titleKey: "plugin.menubar.settings.permissionSection",
-                        fields: [
-                            PluginSettingField(
-                                id: "accessibilityPermission",
-                                titleKey: "plugin.menubar.settings.accessibility",
-                                control: .permissionLink(permission: .accessibility),
-                                requiresCapability: .accessibilityEventPost
-                            )
-                        ]
-                    ),
                 ]
             )
         )
@@ -310,46 +298,109 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
 
     // MARK: - Injected Collaborators & Runtime State
 
-    private let hostActions: MenuBarPluginHostActions
-    private let scanner: any MenuBarScanning
-    private let assessmentController: any MenuBarAssessmentControlling
-    private let spacerController: any MenuBarSpacerControlling
-    private let eligibilityProvider: @Sendable () -> MenuBarInstallEligibility
-    private let macOSMajorVersionProvider: @Sendable () -> Int
-    private let displayEnvironmentProvider: (@MainActor @Sendable () -> MenuBarDisplayEnvironment)?
-    private let powerStateProvider: (@MainActor @Sendable () -> MenuBarPowerSourceState)?
-    private let isAppInstalledProvider: @Sendable (String) -> Bool
-    private let ownBundleID: String
-    private let observeWorkspaceNotifications: Bool
-    private let triggerSettleDelayNanoseconds: UInt64
-    private let triggerRehideDelayNanoseconds: UInt64?
+    let hostActions: MenuBarPluginHostActions
+    let scanner: any MenuBarScanning
+    let assessmentController: any MenuBarAssessmentControlling
+    let spacerController: any MenuBarSpacerControlling
+    let eligibilityProvider: @Sendable () -> MenuBarInstallEligibility
+    let macOSMajorVersionProvider: @Sendable () -> Int
+    let displayEnvironmentProvider: (@MainActor @Sendable () -> MenuBarDisplayEnvironment)?
+    let powerStateProvider: (@MainActor @Sendable () -> MenuBarPowerSourceState)?
+    let isAppInstalledProvider: @Sendable (String) -> Bool
+    let ownBundleID: String
+    let observeWorkspaceNotifications: Bool
+    let triggerSettleDelayNanoseconds: UInt64
+    let triggerRehideDelayNanoseconds: UInt64?
 
-    @MainActor private var activeContext: PluginContext?
-    @MainActor private var dataDirectory: (any PluginDataDirectoryBroker)?
-    @MainActor private var persistedState = MenuBarPersistedState()
-    @MainActor private var discoveredItems: [MenuBarItemEntry] = []
-    @MainActor private var readOnlySystemIndicators: [MenuBarSystemIndicatorEntry] = []
-    @MainActor private var cachedEntriesByBundleID: [String: [MenuBarItemEntry]] = [:]
-    @MainActor private var isTemporarilyRevealed: Bool = false
-    @MainActor private var temporarilyAllowedBundleIDs: Set<String> = []
-    @MainActor private var temporaryAllowRehideTasks: [String: Task<Void, Never>] = [:]
-    @MainActor private var appSwitchRehideObserver: NSObjectProtocol?
-    @MainActor private var displayEnvironment: MenuBarDisplayEnvironment = .notchCompact
-    @MainActor private var powerState: MenuBarPowerSourceState = .acPower
-    @MainActor private var activeWorkspaceProfileID: String?
-    @MainActor private var isMistShieldEnabled: Bool = false
-    @MainActor private var triggerMonitor: MenuBarTriggerMonitor?
-    @MainActor private var eventBusTask: Task<Void, Never>?
-    @MainActor private var lastFailureReason: String?
-    @MainActor private var revision: UInt64 = 0
-    @MainActor private var autoFocusSearchToken: UInt64 = 0
-    @MainActor private var engineSnapshot = MenuBarEngineSnapshot()
-    @MainActor private var clockBridge: MenuBarClockClickBridge?
-    @MainActor private var workspaceObservers: [NSObjectProtocol] = []
-    @MainActor private var accessibilityObserver: NSObjectProtocol?
-    @MainActor private var accessibilityRefreshTask: Task<Void, Never>?
-    @MainActor private var hasCompletedTrustedScan: Bool = false
-    @MainActor private var lastKnownTrustedState: Bool = false
+    @MainActor var activeContext: PluginContext?
+    @MainActor var dataDirectory: (any PluginDataDirectoryBroker)?
+    @MainActor var persistedState = MenuBarPersistedState()
+    @MainActor var discoveredItems: [MenuBarItemEntry] = []
+    @MainActor var readOnlySystemIndicators: [MenuBarSystemIndicatorEntry] = []
+    final class ObserverTokensBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var workspaceObservers: [NSObjectProtocol] = []
+        private var accessibilityObserver: NSObjectProtocol?
+        private var appSwitchRehideObserver: NSObjectProtocol?
+
+        var hasWorkspaceObservers: Bool {
+            lock.withLock { !workspaceObservers.isEmpty }
+        }
+
+        var hasAccessibilityObserver: Bool {
+            lock.withLock { accessibilityObserver != nil }
+        }
+
+        var hasAppSwitchRehideObserver: Bool {
+            lock.withLock { appSwitchRehideObserver != nil }
+        }
+
+        func setWorkspaceObservers(_ tokens: [NSObjectProtocol]) {
+            lock.withLock { workspaceObservers = tokens }
+        }
+
+        func setAccessibilityObserver(_ token: NSObjectProtocol?) {
+            lock.withLock { accessibilityObserver = token }
+        }
+
+        func setAppSwitchRehideObserver(_ token: NSObjectProtocol?) {
+            lock.withLock { appSwitchRehideObserver = token }
+        }
+
+        func removeAppSwitchRehideObserver() {
+            let token: NSObjectProtocol? = lock.withLock {
+                let existing = appSwitchRehideObserver
+                appSwitchRehideObserver = nil
+                return existing
+            }
+            if let token {
+                NSWorkspace.shared.notificationCenter.removeObserver(token)
+            }
+        }
+
+        func removeWorkspaceAndAccessibilityObservers() {
+            let (workspace, accessibility): ([NSObjectProtocol], NSObjectProtocol?) = lock.withLock {
+                let ws = workspaceObservers
+                let ax = accessibilityObserver
+                workspaceObservers.removeAll()
+                accessibilityObserver = nil
+                return (ws, ax)
+            }
+            let center = NSWorkspace.shared.notificationCenter
+            for token in workspace {
+                center.removeObserver(token)
+            }
+            if let accessibility {
+                DistributedNotificationCenter.default().removeObserver(accessibility)
+            }
+        }
+
+        func removeAll() {
+            removeAppSwitchRehideObserver()
+            removeWorkspaceAndAccessibilityObservers()
+        }
+    }
+
+    let observerTokens = ObserverTokensBox()
+
+    @MainActor var cachedEntriesByBundleID: [String: [MenuBarItemEntry]] = [:]
+    @MainActor var isTemporarilyRevealed: Bool = false
+    @MainActor var temporarilyAllowedBundleIDs: Set<String> = []
+    @MainActor var temporaryAllowRehideTasks: [String: Task<Void, Never>] = [:]
+    @MainActor var displayEnvironment: MenuBarDisplayEnvironment = .notchCompact
+    @MainActor var powerState: MenuBarPowerSourceState = .acPower
+    @MainActor var activeWorkspaceProfileID: String?
+    @MainActor var isMistShieldEnabled: Bool = false
+    @MainActor var triggerMonitor: MenuBarTriggerMonitor?
+    @MainActor var eventBusTask: Task<Void, Never>?
+    @MainActor var lastFailureReason: String?
+    @MainActor var revision: UInt64 = 0
+    @MainActor var autoFocusSearchToken: UInt64 = 0
+    @MainActor var engineSnapshot = MenuBarEngineSnapshot()
+    @MainActor var clockBridge: MenuBarClockClickBridge?
+    @MainActor var accessibilityRefreshTask: Task<Void, Never>?
+    @MainActor var hasCompletedTrustedScan: Bool = false
+    @MainActor var lastKnownTrustedState: Bool = false
 
     public init(
         hostActions: MenuBarPluginHostActions = MenuBarPluginHostActions(),
@@ -411,6 +462,9 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
     }
 
     deinit {
+        // NotificationCenter.removeObserver(_:) is thread-safe, so detach every workspace and
+        // distributed observer unconditionally regardless of which thread releases the plugin.
+        observerTokens.removeAll()
         // Safety net if deallocated without deactivate(); normal lifecycle cleans up on MainActor in deactivate().
         if Thread.isMainThread {
             MainActor.assumeIsolated {
@@ -425,19 +479,6 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                 }
                 temporaryAllowRehideTasks.removeAll()
                 temporarilyAllowedBundleIDs.removeAll()
-                if let token = accessibilityObserver {
-                    DistributedNotificationCenter.default().removeObserver(token)
-                    accessibilityObserver = nil
-                }
-                let center = NSWorkspace.shared.notificationCenter
-                if let switchToken = appSwitchRehideObserver {
-                    center.removeObserver(switchToken)
-                    appSwitchRehideObserver = nil
-                }
-                for token in workspaceObservers {
-                    center.removeObserver(token)
-                }
-                workspaceObservers.removeAll()
                 clockBridge?.disarm()
                 assessmentController.clear()
                 spacerController.clear()
@@ -523,7 +564,12 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         await MainActor.run {
             switch key {
             case SettingKey.systemBarHidingEnabled:
-                self.persistedState.systemBarHidingEnabled = value?.boolValue ?? false
+                let enabled = value?.boolValue ?? false
+                self.persistedState.systemBarHidingEnabled = enabled
+                if !enabled {
+                    self.isTemporarilyRevealed = false
+                    self.cancelAllTemporaryAllows()
+                }
             case SettingKey.autoHideNewApps:
                 let enabled = value?.boolValue ?? false
                 self.persistedState.autoHideNewApps = enabled
@@ -535,26 +581,45 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                     self.persistedState.autoHidePolicy = .off
                 }
             case SettingKey.autoHidePolicy:
-                if let raw = value?.stringValue, let policy = MenuBarAutoHidePolicy(rawValue: raw) {
+                if value == nil {
+                    self.persistedState.autoHidePolicy = .off
+                    self.persistedState.autoHideNewApps = false
+                } else if let raw = value?.stringValue, let policy = MenuBarAutoHidePolicy(rawValue: raw) {
                     self.persistedState.autoHidePolicy = policy
                     self.persistedState.autoHideNewApps = (policy != .off)
                 }
             case SettingKey.enginePreference:
-                if let raw = value?.stringValue, let pref = MenuBarEnginePreference(rawValue: raw) {
+                if value == nil {
+                    self.persistedState.enginePreference = .automatic
+                } else if let raw = value?.stringValue, let pref = MenuBarEnginePreference(rawValue: raw) {
                     self.persistedState.enginePreference = pref
                 }
             case SettingKey.autoRehidePolicy:
-                if let raw = value?.stringValue, let policy = MenuBarAutoRehidePolicy(rawValue: raw) {
+                let resolvedPolicy: MenuBarAutoRehidePolicy? = if value == nil {
+                    .after3Seconds
+                } else if let raw = value?.stringValue {
+                    MenuBarAutoRehidePolicy(rawValue: raw)
+                } else {
+                    nil
+                }
+                if let policy = resolvedPolicy {
                     self.persistedState.autoRehidePolicy = policy
+                    if policy != .onAppSwitch {
+                        self.removeAppSwitchRehideObserver()
+                    }
                 }
             case SettingKey.wideDisplayPolicy:
-                if let raw = value?.stringValue, let policy = MenuBarWideDisplayPolicy(rawValue: raw) {
+                if value == nil {
+                    self.persistedState.wideDisplayPolicy = .followDefault
+                } else if let raw = value?.stringValue, let policy = MenuBarWideDisplayPolicy(rawValue: raw) {
                     self.persistedState.wideDisplayPolicy = policy
                 }
             case SettingKey.scenarioLinkageEnabled:
                 self.persistedState.scenarioLinkageEnabled = value?.boolValue ?? true
             case SettingKey.mistShieldPolicy:
-                if let raw = value?.stringValue, let policy = MenuBarMistShieldPolicy(rawValue: raw) {
+                if value == nil {
+                    self.persistedState.mistShieldPolicy = .hideAllThirdParty
+                } else if let raw = value?.stringValue, let policy = MenuBarMistShieldPolicy(rawValue: raw) {
                     self.persistedState.mistShieldPolicy = policy
                 }
             case SettingKey.batteryRevealEnabled:
@@ -681,604 +746,6 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         readOnlySystemIndicators
     }
 
-    // MARK: - Phase 4 Local JSON Transfer & Read-Only System Indicator Guide
-
-    /// Exports 敛星's portable configuration as versioned JSON (`MB-P4-01`).
-    /// Never exports `com.apple.*`, own bundle ID, or sensitive engine / permission escalation flags.
-    public func exportConfigurationJSONData() async throws -> Data {
-        let state = await MainActor.run { self.persistedState }
-        return try MenuBarConfigTransfer.exportJSONData(from: state, ownBundleID: ownBundleID)
-    }
-
-    /// Atomically validates and imports a versioned JSON snapshot (`MB-P4-01`).
-    /// Strips `com.apple.*` & own bundle ID, preserves local sensitive switches without escalation,
-    /// and leaves existing state completely untouched if validation fails.
-    @discardableResult
-    public func importConfigurationJSONData(
-        _ data: Data,
-        refreshHost: Bool = true
-    ) async throws -> MenuBarConfigImportReport {
-        let currentState = await MainActor.run { self.persistedState }
-        let (mergedState, report) = try MenuBarConfigTransfer.importJSONData(
-            data,
-            into: currentState,
-            ownBundleID: ownBundleID
-        )
-
-        let settings = await MainActor.run { () -> (any PluginSettingsBroker)? in
-            self.cancelAllTemporaryAllows()
-            self.persistedState = mergedState
-            _ = self.pruneNonManageablePersistedEntries()
-            self.revision += 1
-            return self.activeContext?.services?.settings
-        }
-
-        // Sync non-sensitive policy fields back to PluginSettingsStore so Settings controls stay aligned.
-        if let settings {
-            try? await settings.setValue(.string(mergedState.autoHidePolicy.rawValue), forKey: SettingKey.autoHidePolicy)
-            try? await settings.setValue(.bool(mergedState.autoHideNewApps), forKey: SettingKey.autoHideNewApps)
-            try? await settings.setValue(.string(mergedState.autoRehidePolicy.rawValue), forKey: SettingKey.autoRehidePolicy)
-            try? await settings.setValue(.string(mergedState.wideDisplayPolicy.rawValue), forKey: SettingKey.wideDisplayPolicy)
-            try? await settings.setValue(.bool(mergedState.scenarioLinkageEnabled), forKey: SettingKey.scenarioLinkageEnabled)
-            try? await settings.setValue(.string(mergedState.mistShieldPolicy.rawValue), forKey: SettingKey.mistShieldPolicy)
-            try? await settings.setValue(.bool(mergedState.batteryRevealEnabled), forKey: SettingKey.batteryRevealEnabled)
-        }
-
-        await savePersistedState()
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-        return report
-    }
-
-    /// Toggles the opt-in read-only Control Center indicator guide (`MB-P4-02`, default OFF).
-    public func setShowSystemIndicatorsGuide(_ enabled: Bool, refreshHost: Bool = true) async {
-        await MainActor.run {
-            self.persistedState.showSystemIndicatorsGuide = enabled
-            if !enabled {
-                self.readOnlySystemIndicators = []
-            }
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.bool(enabled), forKey: SettingKey.showSystemIndicatorsGuide)
-        }
-        await savePersistedState()
-        if enabled {
-            _ = await scanReadOnlySystemIndicators()
-        }
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Scans running `com.apple.*` menu-bar indicators strictly read-only for Settings guidance (`MB-P4-02`).
-    /// Never writes any `com.apple.*` entry into `persistedState`, `discoveredItems`, or hiding allowlists.
-    @discardableResult
-    public func scanReadOnlySystemIndicators() async -> [MenuBarSystemIndicatorEntry] {
-        let enabled = await MainActor.run { self.persistedState.showSystemIndicatorsGuide }
-        guard enabled else {
-            await MainActor.run {
-                self.readOnlySystemIndicators = []
-            }
-            return []
-        }
-        let scanned = await scanner.scanSystemIndicatorsReadOnly()
-        let filtered = scanned.filter { MenuBarAllowlist.isAppleProcess($0.bundleID) }
-        await MainActor.run {
-            self.readOnlySystemIndicators = filtered
-        }
-        return filtered
-    }
-
-    /// Computes the live effective hiding resolution from current runtime display, scenario, Mist Shield, and power states.
-    @MainActor
-    public func currentEffectiveResolution() -> MenuBarEffectiveResolution {
-        MenuBarProfileEngine.resolveEffectiveSets(
-            state: persistedState,
-            runningBundleIDs: scanner.runningApplicationBundleIDs(),
-            isTemporarilyRevealed: isTemporarilyRevealed,
-            temporarilyAllowedBundleIDs: temporarilyAllowedBundleIDs,
-            displayEnvironment: displayEnvironment,
-            activeWorkspaceProfileID: activeWorkspaceProfileID,
-            isMistShieldEnabled: isMistShieldEnabled,
-            powerState: powerState,
-            ownBundleID: ownBundleID
-        )
-    }
-
-    // MARK: - Phase 2 Display, Scenario, Mist Shield & Smart Triggers
-
-    /// Handles a deduplicated display topology flip (`MB-P2-01`).
-    public func handleDisplayEnvironmentChanged(
-        _ environment: MenuBarDisplayEnvironment,
-        refreshHost: Bool = true
-    ) async {
-        let changed = await MainActor.run { () -> Bool in
-            guard self.displayEnvironment != environment else { return false }
-            self.displayEnvironment = environment
-            self.revision += 1
-            return true
-        }
-        guard changed else { return }
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Handles a deduplicated AC / Battery / Low-Power transition (`MB-P2-03`).
-    public func handlePowerStateChanged(
-        _ nextPowerState: MenuBarPowerSourceState,
-        refreshHost: Bool = true
-    ) async {
-        let changed = await MainActor.run { () -> Bool in
-            guard self.powerState != nextPowerState else { return false }
-            self.powerState = nextPowerState
-            self.revision += 1
-            return true
-        }
-        guard changed else { return }
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Handles a WeavePivot `WorkspaceProfile` switch from the kernel event bus (`MB-P2-02`).
-    public func handleWorkspaceProfileChanged(
-        _ profileID: String?,
-        refreshHost: Bool = true
-    ) async {
-        let changed = await MainActor.run { () -> Bool in
-            guard self.activeWorkspaceProfileID != profileID else { return false }
-            self.activeWorkspaceProfileID = profileID
-            self.revision += 1
-            return true
-        }
-        guard changed else { return }
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Handles a Mist Shield (`雾隐盾`) toggle from the kernel event bus (`MB-P2-02`).
-    public func handleMistShieldChanged(
-        _ enabled: Bool,
-        refreshHost: Bool = true
-    ) async {
-        let changed = await MainActor.run { () -> Bool in
-            guard self.isMistShieldEnabled != enabled else { return false }
-            self.isMistShieldEnabled = enabled
-            self.revision += 1
-            return true
-        }
-        guard changed else { return }
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Configures the Display-Aware policy for wide external displays (`MB-P2-01`).
-    public func setWideDisplayPolicy(
-        _ policy: MenuBarWideDisplayPolicy,
-        customHiddenBundleIDs: Set<String>? = nil,
-        refreshHost: Bool = true
-    ) async {
-        await MainActor.run {
-            self.persistedState.wideDisplayPolicy = policy
-            if let customHiddenBundleIDs {
-                self.persistedState.wideDisplayHiddenBundleIDs = customHiddenBundleIDs.filter {
-                    self.isManageableBundleID($0)
-                }
-            }
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.string(policy.rawValue), forKey: SettingKey.wideDisplayPolicy)
-        }
-        await savePersistedState()
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Configures the Mist Shield (`雾隐盾`) menu bar overlay policy (`MB-P2-02`).
-    public func setMistShieldPolicy(
-        _ policy: MenuBarMistShieldPolicy,
-        additionalHiddenBundleIDs: Set<String>? = nil,
-        refreshHost: Bool = true
-    ) async {
-        await MainActor.run {
-            self.persistedState.mistShieldPolicy = policy
-            if let additionalHiddenBundleIDs {
-                self.persistedState.mistShieldHiddenBundleIDs = additionalHiddenBundleIDs.filter {
-                    self.isManageableBundleID($0)
-                }
-            }
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.string(policy.rawValue), forKey: SettingKey.mistShieldPolicy)
-        }
-        await savePersistedState()
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Toggles automatic linkage with WeavePivot's `WorkspaceProfile` switcher (`MB-P2-02`).
-    public func setScenarioLinkageEnabled(_ enabled: Bool, refreshHost: Bool = true) async {
-        await MainActor.run {
-            self.persistedState.scenarioLinkageEnabled = enabled
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.bool(enabled), forKey: SettingKey.scenarioLinkageEnabled)
-        }
-        await savePersistedState()
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Sets or removes an explicit menu bar rule binding for a specific `WorkspaceProfile` ID (`MB-P2-02`).
-    public func setScenarioBinding(
-        _ binding: MenuBarScenarioProfileBinding?,
-        forProfileID profileID: String,
-        refreshHost: Bool = true
-    ) async {
-        guard !profileID.isEmpty else { return }
-        await MainActor.run {
-            if let binding {
-                let sanitized = MenuBarScenarioProfileBinding(
-                    mode: binding.mode,
-                    customHiddenBundleIDs: binding.customHiddenBundleIDs.filter { self.isManageableBundleID($0) }
-                )
-                self.persistedState.scenarioBindings[profileID] = sanitized
-            } else {
-                self.persistedState.scenarioBindings.removeValue(forKey: profileID)
-            }
-            self.revision += 1
-        }
-        await savePersistedState()
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Configures the smart auto-collection policy for newly launched apps (`MB-P2-03`).
-    public func setAutoHidePolicy(_ policy: MenuBarAutoHidePolicy, refreshHost: Bool = true) async {
-        await MainActor.run {
-            self.persistedState.autoHidePolicy = policy
-            self.persistedState.autoHideNewApps = (policy != .off)
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.string(policy.rawValue), forKey: SettingKey.autoHidePolicy)
-            try? await settings.setValue(.bool(policy != .off), forKey: SettingKey.autoHideNewApps)
-        }
-        await savePersistedState()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Configures automatic battery-mode release for power-monitoring apps (`MB-P2-03`).
-    public func setBatteryRevealEnabled(
-        _ enabled: Bool,
-        visibleBundleIDs: Set<String>? = nil,
-        refreshHost: Bool = true
-    ) async {
-        await MainActor.run {
-            self.persistedState.batteryRevealEnabled = enabled
-            if let visibleBundleIDs {
-                self.persistedState.batteryVisibleBundleIDs = visibleBundleIDs.filter {
-                    self.isManageableBundleID($0)
-                }
-            }
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.bool(enabled), forKey: SettingKey.batteryRevealEnabled)
-        }
-        await savePersistedState()
-        await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    // MARK: - Phase 3 Dual View, Gesture Reveal & History Purification (`MB-P3-01` ～ `MB-P3-03`)
-
-    /// Switches and persists 敛星's deck presentation mode (`.detailedList` ↔ `.compactStarGrid`, `MB-P3-01`).
-    public func setDeckDisplayMode(_ mode: MenuBarDeckDisplayMode, refreshHost: Bool = true) async {
-        let changed = await MainActor.run { () -> Bool in
-            guard self.persistedState.deckDisplayMode != mode else { return false }
-            self.persistedState.deckDisplayMode = mode
-            self.revision += 1
-            return true
-        }
-        guard changed else { return }
-        await savePersistedState()
-        if refreshHost {
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Toggles opt-in hover-to-open popover on 敛星's pinned standalone menu bar icon (`MB-P3-02`, default OFF).
-    public func setHoverRevealPopoverEnabled(_ enabled: Bool, refreshHost: Bool = true) async {
-        await MainActor.run {
-            self.persistedState.hoverRevealPopoverEnabled = enabled
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.bool(enabled), forKey: SettingKey.hoverRevealPopoverEnabled)
-        }
-        await savePersistedState()
-        await MainActor.run {
-            self.hostActions.onGestureRevealConfigChanged(
-                self.persistedState.hoverRevealPopoverEnabled,
-                self.persistedState.menuBarScrollRevealEnabled
-            )
-            if refreshHost {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Toggles opt-in top menu bar blank-zone scroll wheel to toggle Temporary Reveal (`MB-P3-02`, default OFF).
-    public func setMenuBarScrollRevealEnabled(_ enabled: Bool, refreshHost: Bool = true) async {
-        await MainActor.run {
-            self.persistedState.menuBarScrollRevealEnabled = enabled
-            self.revision += 1
-        }
-        if let settings = await MainActor.run(body: { self.activeContext?.services?.settings }) {
-            try? await settings.setValue(.bool(enabled), forKey: SettingKey.menuBarScrollRevealEnabled)
-        }
-        await savePersistedState()
-        await MainActor.run {
-            self.hostActions.onGestureRevealConfigChanged(
-                self.persistedState.hoverRevealPopoverEnabled,
-                self.persistedState.menuBarScrollRevealEnabled
-            )
-            if refreshHost {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    /// Returns persisted third-party bundle IDs that are neither currently running nor installed on disk (`MB-P3-03`).
-    @MainActor
-    public func uninstalledPersistedBundleIDs() -> Set<String> {
-        let running = scanner.runningApplicationBundleIDs()
-        var candidates: Set<String> = persistedState.knownBundleIDs
-        candidates.formUnion(persistedState.hiddenBundleIDs)
-        candidates.formUnion(persistedState.alwaysHiddenBundleIDs)
-        candidates.formUnion(persistedState.pinnedVisibleBundleIDs)
-        candidates.formUnion(persistedState.pinnedBundleIDs)
-        candidates.formUnion(persistedState.wideDisplayHiddenBundleIDs)
-        candidates.formUnion(persistedState.mistShieldHiddenBundleIDs)
-        candidates.formUnion(persistedState.batteryVisibleBundleIDs)
-        candidates.formUnion(persistedState.knownAppNames.keys)
-        for binding in persistedState.scenarioBindings.values {
-            candidates.formUnion(binding.customHiddenBundleIDs)
-        }
-        let checkInstalled = isAppInstalledProvider
-        return Set(candidates.filter { bundleID in
-            isManageableBundleID(bundleID) && !running.contains(bundleID) && !checkInstalled(bundleID)
-        })
-    }
-
-    /// Removes only uninstalled apps from persisted state while preserving installed-but-not-running items (`MB-P3-03`).
-    @discardableResult
-    public func cleanupUninstalledApps(refreshHost: Bool = true) async -> Set<String> {
-        let removed: Set<String> = await MainActor.run {
-            let uninstalled = self.uninstalledPersistedBundleIDs()
-            guard !uninstalled.isEmpty else { return [] }
-            self.persistedState.hiddenBundleIDs.subtract(uninstalled)
-            self.persistedState.alwaysHiddenBundleIDs.subtract(uninstalled)
-            self.persistedState.pinnedVisibleBundleIDs.subtract(uninstalled)
-            self.persistedState.knownBundleIDs.subtract(uninstalled)
-            self.persistedState.pinnedBundleIDs.subtract(uninstalled)
-            self.persistedState.pinnedOrder = MenuBarPersistedState.normalizedPinnedOrder(
-                self.persistedState.pinnedOrder,
-                pinnedSet: self.persistedState.pinnedBundleIDs
-            )
-            self.persistedState.wideDisplayHiddenBundleIDs.subtract(uninstalled)
-            self.persistedState.mistShieldHiddenBundleIDs.subtract(uninstalled)
-            self.persistedState.batteryVisibleBundleIDs.subtract(uninstalled)
-            for id in uninstalled {
-                self.persistedState.knownAppNames.removeValue(forKey: id)
-                self.cachedEntriesByBundleID.removeValue(forKey: id)
-            }
-            self.persistedState.scenarioBindings = self.persistedState.scenarioBindings.mapValues { binding in
-                MenuBarScenarioProfileBinding(
-                    mode: binding.mode,
-                    customHiddenBundleIDs: binding.customHiddenBundleIDs.subtracting(uninstalled)
-                )
-            }
-            self.revision += 1
-            return uninstalled
-        }
-        guard !removed.isEmpty else { return [] }
-        await savePersistedState()
-        await reconcileHidingEngine()
-        await MainActor.run {
-            let template = self.hostActions.localize("plugin.menubar.toast.cleanedUninstalled", "Cleaned %lld uninstalled app(s)")
-            let message = String(format: template, Int64(removed.count))
-            self.hostActions.showToast(message, false)
-            if refreshHost {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-        return removed
-    }
-
-    /// Aggregates discovered third-party items + remembered persisted apps into per-app rows for UI and tests.
-    /// Apple system processes (`com.apple.*`) and WeavePivot itself are always excluded.
-    /// `filterMode` changes view presentation only and never mutates hiding engine state (`MB-P3-03`).
-    @MainActor
-    public func managedApps(
-        filterQuery: String = "",
-        filterMode: MenuBarDeckFilterMode = .all
-    ) -> [MenuBarManagedApp] {
-        let running = scanner.runningApplicationBundleIDs()
-
-        var grouped: [String: [MenuBarItemEntry]] = [:]
-        for item in discoveredItems where isManageableBundleID(item.bundleID) {
-            grouped[item.bundleID, default: []].append(item)
-        }
-
-        let rememberedIDs = persistedState.allHiddenBundleIDs.union(persistedState.knownBundleIDs)
-        let favoriteOrderIndex: [String: Int] = Dictionary(
-            uniqueKeysWithValues: MenuBarPersistedState
-                .normalizedPinnedOrder(persistedState.pinnedOrder, pinnedSet: persistedState.pinnedBundleIDs)
-                .enumerated()
-                .map { ($0.element, $0.offset) }
-        )
-
-        var apps: [MenuBarManagedApp] = []
-        apps.reserveCapacity(grouped.count + rememberedIDs.count)
-
-        for (bundleID, rawEntries) in grouped {
-            let entries = rawEntries.sorted { $0.itemIndex < $1.itemIndex }
-            let first = entries[0]
-            let overflowed = entries.contains(where: \.isOverflowed)
-            apps.append(
-                MenuBarManagedApp(
-                    bundleID: bundleID,
-                    appName: first.appName,
-                    appBundlePath: first.appBundlePath,
-                    isSystemApp: false,
-                    isRunning: running.contains(bundleID),
-                    isOverflowed: overflowed,
-                    itemCount: entries.count,
-                    primaryItemID: first.id,
-                    tier: persistedState.tier(for: bundleID),
-                    isFavoritePinned: persistedState.pinnedBundleIDs.contains(bundleID),
-                    subItems: entries
-                )
-            )
-        }
-
-        for rememberedID in rememberedIDs where grouped[rememberedID] == nil && isManageableBundleID(rememberedID) {
-            let isRunning = running.contains(rememberedID)
-            let tier = persistedState.tier(for: rememberedID)
-            // Running `.pinnedVisible` apps without a live status item are not menu-bar apps right now;
-            // running hidden apps stay clickable, and non-running persisted apps fold into "Not Running (N)".
-            if isRunning && tier == .pinnedVisible {
-                continue
-            }
-            let cachedEntries = (cachedEntriesByBundleID[rememberedID] ?? []).sorted { $0.itemIndex < $1.itemIndex }
-            let primaryCached = cachedEntries.first
-            let name = persistedState.knownAppNames[rememberedID] ?? primaryCached?.appName ?? rememberedID
-            let resolvedBundlePath = primaryCached?.appBundlePath ?? resolveAppBundlePath(for: rememberedID)
-            let resolvedPrimaryItemID: String? = isRunning
-                ? (primaryCached?.id ?? (Self.syntheticItemIDPrefix + rememberedID))
-                : nil
-            apps.append(
-                MenuBarManagedApp(
-                    bundleID: rememberedID,
-                    appName: name,
-                    appBundlePath: resolvedBundlePath,
-                    isSystemApp: false,
-                    isRunning: isRunning,
-                    isOverflowed: false,
-                    itemCount: isRunning ? cachedEntries.count : 0,
-                    primaryItemID: resolvedPrimaryItemID,
-                    tier: tier,
-                    isFavoritePinned: persistedState.pinnedBundleIDs.contains(rememberedID),
-                    subItems: isRunning ? cachedEntries : []
-                )
-            )
-        }
-
-        let filtered = apps.filter { app in
-            switch filterMode {
-            case .all:
-                break
-            case .running:
-                guard app.isRunning else { return false }
-            case .collected:
-                guard app.tier != .pinnedVisible else { return false }
-            }
-            return MenuBarSearchMatcher.matches(
-                query: filterQuery,
-                appName: app.appName,
-                bundleID: app.bundleID
-            )
-        }
-
-        return filtered.sorted { lhs, rhs in
-            if lhs.isFavoritePinned != rhs.isFavoritePinned {
-                return lhs.isFavoritePinned && !rhs.isFavoritePinned
-            }
-            if lhs.isFavoritePinned && rhs.isFavoritePinned {
-                let lhsRank = favoriteOrderIndex[lhs.bundleID] ?? Int.max
-                let rhsRank = favoriteOrderIndex[rhs.bundleID] ?? Int.max
-                if lhsRank != rhsRank { return lhsRank < rhsRank }
-            }
-            let lhsHidden = lhs.tier != .pinnedVisible
-            let rhsHidden = rhs.tier != .pinnedVisible
-            if lhsHidden != rhsHidden { return lhsHidden && !rhsHidden }
-            if lhs.tier != rhs.tier {
-                // Keep `.alwaysHidden` cleanly grouped after `.collected` or deterministically ordered.
-                return lhs.tier == .alwaysHidden && rhs.tier == .collected
-            }
-            if lhs.isOverflowed != rhs.isOverflowed { return lhs.isOverflowed && !rhs.isOverflowed }
-            return lhs.appName.localizedCaseInsensitiveCompare(rhs.appName) == .orderedAscending
-        }
-    }
-
-    private func isManageableBundleID(_ bundleID: String) -> Bool {
-        !bundleID.isEmpty && bundleID != ownBundleID && !MenuBarAllowlist.isAppleProcess(bundleID)
-    }
-
-    @MainActor
-    private func resolveAppBundlePath(for bundleID: String) -> String? {
-        if let runningPath = NSRunningApplication
-            .runningApplications(withBundleIdentifier: bundleID)
-            .first(where: { !$0.isTerminated })?
-            .bundleURL?.path {
-            return runningPath
-        }
-        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)?.path
-    }
-
     // MARK: - Core Operations
 
     /// Re-checks live Accessibility trust and immediately re-scans / refreshes Island widgets
@@ -1380,8 +847,11 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         }
         await savePersistedState()
         await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
+        await MainActor.run {
+            if autoEnabledHiding {
+                self.hostActions.onSettingsChanged()
+            }
+            if refreshHost {
                 self.hostActions.refreshIslandWidgets()
             }
         }
@@ -1443,8 +913,9 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             try? await settings.setValue(.string(policy.rawValue), forKey: SettingKey.autoRehidePolicy)
         }
         await savePersistedState()
-        if refreshHost {
-            await MainActor.run {
+        await MainActor.run {
+            self.hostActions.onSettingsChanged()
+            if refreshHost {
                 self.hostActions.refreshIslandWidgets()
             }
         }
@@ -1464,8 +935,9 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         }
         await savePersistedState()
         await reconcileHidingEngine()
-        if refreshHost {
-            await MainActor.run {
+        await MainActor.run {
+            self.hostActions.onSettingsChanged()
+            if refreshHost {
                 self.hostActions.refreshIslandWidgets()
             }
         }
@@ -1723,14 +1195,18 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                     self.clockBridge?.setArmed(true)
                 }
             case .failure(let error):
-                failureNote = error.localizedDescription
+                if error is CancellationError {
+                    return
+                }
                 resolvedEngine = .publicDrawerOnly
                 Self.logger.error("MenuBar Assessment Mode failed: \(LogRedactor.redact(error.localizedDescription), privacy: .public)")
-                await MainActor.run {
+                let localizedFailure = await MainActor.run { () -> String in
                     self.clockBridge?.setArmed(false)
-                    let msg = self.hostActions.localize("plugin.menubar.status.drawerOnly", error.localizedDescription)
-                    self.hostActions.showToast("\(msg): \(error.localizedDescription)", true)
+                    let message = self.localizedAssessmentFailureMessage(for: error)
+                    self.hostActions.showToast(message, true)
+                    return message
                 }
+                failureNote = localizedFailure
             }
         }
 
@@ -1748,675 +1224,6 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                 powerState: currentPower
             )
             self.revision += 1
-        }
-    }
-
-    // MARK: - Island Bento & Compartment Widget (`IslandWidgetContributing`)
-
-    public func renderIslandWidget(
-        widgetID: String,
-        size: IslandWidgetSize,
-        isCompartment: Bool,
-        fieldValues: [String: PluginSettingValue]
-    ) async -> JadeDeclarativeViewSnapshot {
-        await renderIslandWidget(
-            widgetID: widgetID,
-            size: size,
-            mode: .live,
-            isCompartment: isCompartment,
-            fieldValues: fieldValues
-        )
-    }
-
-    public func renderIslandWidget(
-        widgetID: String,
-        size: IslandWidgetSize,
-        mode: IslandWidgetRenderMode,
-        isCompartment: Bool,
-        fieldValues: [String: PluginSettingValue]
-    ) async -> JadeDeclarativeViewSnapshot {
-        let trusted = mode == .preview ? true : scanner.isAccessibilityTrusted()
-        if mode == .live && trusted {
-            let needsInitialScan = await MainActor.run { !self.hasCompletedTrustedScan }
-            if needsInitialScan {
-                await performScan(refreshHost: false)
-            }
-        }
-        let mistOn = await MainActor.run { mode == .live && self.hostActions.isMistEnabled() }
-        let (state, snapshot, rev, focusToken, liveApps, uninstalledCount) = await MainActor.run {
-            let query = fieldValues["search"]?.stringValue ?? ""
-            return (
-                self.persistedState,
-                self.engineSnapshot,
-                self.revision,
-                self.autoFocusSearchToken,
-                self.managedApps(filterQuery: query),
-                mode == .live ? self.uninstalledPersistedBundleIDs().count : 0
-            )
-        }
-
-        let effectiveApps: [MenuBarManagedApp] = {
-            if mode == .preview && liveApps.isEmpty {
-                return MockMenuBarScanner.sampleItems()
-                    .filter { isManageableBundleID($0.bundleID) }
-                    .map {
-                        MenuBarManagedApp(
-                            bundleID: $0.bundleID,
-                            appName: $0.appName,
-                            appBundlePath: $0.appBundlePath,
-                            isSystemApp: false,
-                            isRunning: true,
-                            isOverflowed: $0.isOverflowed,
-                            itemCount: 1,
-                            primaryItemID: $0.id,
-                            tier: .pinnedVisible,
-                            isFavoritePinned: false,
-                            subItems: [$0]
-                        )
-                    }
-            }
-            return liveApps
-        }()
-
-        let hiddenCount = state.allHiddenBundleIDs.filter { isManageableBundleID($0) }.count
-        let subtitle: String? = hiddenCount > 0 ? "\(hiddenCount)" : nil
-        let searchQuery = fieldValues["search"]?.stringValue ?? ""
-
-        let engineStatusKey: String = switch snapshot.activeEngine {
-        case .assessmentMode: "plugin.menubar.status.assessmentActive"
-        case .assessmentSuspended: "plugin.menubar.status.assessmentSuspended"
-        case .publicSpacer: "plugin.menubar.status.spacerActive"
-        case .publicDrawerOnly: "plugin.menubar.status.drawerOnly"
-        }
-        let engineTone: JadeMenuBarDeckEngineTone = switch snapshot.activeEngine {
-        case .assessmentMode, .publicSpacer: .jade
-        case .assessmentSuspended: .amber
-        case .publicDrawerOnly: .muted
-        }
-        let installWarningKey: String? = (state.systemBarHidingEnabled
-            && !snapshot.installEligibility.isEligible
-            && macOSMajorVersionProvider() >= 27)
-            ? snapshot.installEligibility.localizationKey
-            : nil
-
-        let deckStatus: JadeMenuBarDeckStatus = if mistOn {
-            .mistRedacted
-        } else if !trusted {
-            .needsAccessibility
-        } else {
-            .active
-        }
-
-        let deckItems: [JadeMenuBarDeckAppItem] = if deckStatus == .active {
-            effectiveApps.map { app in
-                let subItems = app.subItems.map { entry in
-                    JadeMenuBarDeckSubItem(
-                        id: entry.id,
-                        title: entry.itemTitle,
-                        itemIndex: entry.itemIndex,
-                        isOverflowed: entry.isOverflowed
-                    )
-                }
-                return JadeMenuBarDeckAppItem(
-                    bundleID: app.bundleID,
-                    appName: app.appName,
-                    appBundlePath: app.appBundlePath,
-                    isHidden: app.tier != .pinnedVisible,
-                    tier: app.tier.declarativeTier,
-                    isFavoritePinned: app.isFavoritePinned,
-                    isRunning: app.isRunning,
-                    isOverflowed: app.isOverflowed,
-                    itemCount: app.itemCount,
-                    primaryItemID: app.primaryItemID,
-                    subItems: subItems,
-                    searchTokens: MenuBarSearchMatcher.searchTokens(for: app.appName)
-                )
-            }
-        } else {
-            []
-        }
-
-        let deckModel = JadeMenuBarDeckModel(
-            status: deckStatus,
-            titleKey: "plugin.menubar.widget.title",
-            engineStatusKey: engineStatusKey,
-            engineTone: engineTone,
-            installWarningKey: installWarningKey,
-            searchQuery: searchQuery,
-            isTemporarilyRevealed: snapshot.isTemporarilyRevealed,
-            hiddenCount: hiddenCount,
-            totalCount: effectiveApps.count,
-            items: deckItems,
-            scanActionID: ActionID.scan,
-            toggleRevealActionID: ActionID.toggleReveal,
-            requestAccessibilityActionID: ActionID.requestAccessibility,
-            pressActionPrefix: ActionID.pressPrefix,
-            toggleHideActionPrefix: ActionID.toggleHideAppPrefix,
-            setTierActionPrefix: ActionID.setTierPrefix,
-            togglePinFavoriteActionPrefix: ActionID.togglePinPrefix,
-            moveFavoriteUpActionPrefix: ActionID.movePinUpPrefix,
-            moveFavoriteDownActionPrefix: ActionID.movePinDownPrefix,
-            autoFocusSearchToken: focusToken,
-            displayMode: state.deckDisplayMode.declarativeMode,
-            uninstalledCount: uninstalledCount,
-            setDisplayModeActionPrefix: ActionID.setDisplayModePrefix,
-            cleanupUninstalledActionID: ActionID.cleanupUninstalled
-        )
-
-        return JadeDeclarativeViewSnapshot(
-            title: "plugin.menubar.widget.title",
-            subtitle: subtitle,
-            iconName: "menuBarStars",
-            nodes: [.menuBarDeck(id: "menubar.deck", model: deckModel)],
-            revision: rev
-        )
-    }
-
-    public func handleIslandWidgetAction(
-        _ event: JadeDeclarativeActionEvent,
-        widgetID: String,
-        size: IslandWidgetSize,
-        isCompartment: Bool
-    ) async -> JadeDeclarativeViewSnapshot? {
-        let actionID = event.actionID
-        let feedback = await MainActor.run { self.activeContext?.services?.feedback }
-        if actionID == ActionID.scan {
-            await performScan(refreshHost: false)
-            await feedback?.performHaptic(.alignment)
-        } else if actionID == ActionID.requestAccessibility {
-            let trusted = scanner.isAccessibilityTrusted()
-            if !trusted {
-                await MainActor.run {
-                    self.hostActions.openAccessibilitySettings()
-                }
-            } else {
-                await performScan(refreshHost: false)
-            }
-        } else if actionID == ActionID.toggleReveal {
-            await toggleTemporaryReveal(refreshHost: false)
-            await feedback?.performHaptic(.confirmation)
-        } else if actionID == ActionID.toggleHiding {
-            let next = await MainActor.run { !self.persistedState.systemBarHidingEnabled }
-            await setSystemBarHidingEnabled(next, refreshHost: false)
-            await feedback?.performHaptic(.confirmation)
-        } else if actionID == ActionID.clearHidden {
-            await MainActor.run {
-                self.cancelAllTemporaryAllows()
-                self.persistedState.hiddenBundleIDs.removeAll()
-                self.persistedState.alwaysHiddenBundleIDs.removeAll()
-                self.revision += 1
-            }
-            await savePersistedState()
-            await reconcileHidingEngine()
-            await feedback?.performHaptic(.confirmation)
-        } else if actionID.hasPrefix(ActionID.pressPrefix) {
-            let itemID = String(actionID.dropFirst(ActionID.pressPrefix.count))
-            _ = await triggerItem(id: itemID)
-        } else if actionID.hasPrefix(ActionID.toggleHideAppPrefix) {
-            let bundleID = String(actionID.dropFirst(ActionID.toggleHideAppPrefix.count))
-            await toggleHideApp(bundleID: bundleID, refreshHost: false)
-            await feedback?.performHaptic(.confirmation)
-        } else if actionID.hasPrefix(ActionID.setTierPrefix) {
-            let payload = String(actionID.dropFirst(ActionID.setTierPrefix.count))
-            if let colon = payload.firstIndex(of: ":") {
-                let tierRaw = String(payload[..<colon])
-                let bundleID = String(payload[payload.index(after: colon)...])
-                if let tier = MenuBarAppTier(rawValue: tierRaw) {
-                    await setAppTier(tier, for: bundleID, refreshHost: false)
-                    await feedback?.performHaptic(.confirmation)
-                }
-            }
-        } else if actionID.hasPrefix(ActionID.togglePinPrefix) {
-            let bundleID = String(actionID.dropFirst(ActionID.togglePinPrefix.count))
-            await toggleFavoritePin(bundleID: bundleID, refreshHost: false)
-            await feedback?.performHaptic(.alignment)
-        } else if actionID.hasPrefix(ActionID.movePinUpPrefix) {
-            let bundleID = String(actionID.dropFirst(ActionID.movePinUpPrefix.count))
-            _ = await moveFavoritePin(bundleID: bundleID, delta: -1, refreshHost: false)
-            await feedback?.performHaptic(.alignment)
-        } else if actionID == ActionID.cleanupUninstalled {
-            _ = await cleanupUninstalledApps(refreshHost: false)
-            await feedback?.performHaptic(.confirmation)
-        } else if actionID.hasPrefix(ActionID.setDisplayModePrefix) {
-            let modeRaw = String(actionID.dropFirst(ActionID.setDisplayModePrefix.count))
-            if let mode = MenuBarDeckDisplayMode(rawValue: modeRaw) {
-                await setDeckDisplayMode(mode, refreshHost: false)
-                await feedback?.performHaptic(.alignment)
-            }
-        } else if actionID.hasPrefix(ActionID.movePinDownPrefix) {
-            let bundleID = String(actionID.dropFirst(ActionID.movePinDownPrefix.count))
-            _ = await moveFavoritePin(bundleID: bundleID, delta: 1, refreshHost: false)
-            await feedback?.performHaptic(.alignment)
-        }
-
-        return await renderIslandWidget(
-            widgetID: widgetID,
-            size: size,
-            mode: .live,
-            isCompartment: isCompartment,
-            fieldValues: event.fieldValues
-        )
-    }
-
-    // MARK: - Diagnostics (`DiagnosticContributing`)
-
-    public func diagnosticMetrics() async -> [String: String] {
-        let trusted = scanner.isAccessibilityTrusted()
-        let majorVersion = macOSMajorVersionProvider()
-        return await MainActor.run {
-            [
-                "macOSMajor": "\(majorVersion)",
-                "accessibilityTrusted": trusted ? "true" : "false",
-                "activeEngine": self.engineSnapshot.activeEngine.rawValue,
-                "installEligibility": self.engineSnapshot.installEligibility.localizationKey,
-                "assessmentAvailable": self.engineSnapshot.assessmentFrameworkAvailable ? "true" : "false",
-                "systemBarHidingEnabled": self.persistedState.systemBarHidingEnabled ? "true" : "false",
-                "autoHideNewApps": self.persistedState.autoHideNewApps ? "true" : "false",
-                "autoHidePolicy": self.persistedState.autoHidePolicy.rawValue,
-                "discoveredCount": "\(self.discoveredItems.count)",
-                "hiddenCount": "\(self.persistedState.hiddenBundleIDs.count)",
-                "alwaysHiddenCount": "\(self.persistedState.alwaysHiddenBundleIDs.count)",
-                "pinnedFavoritesCount": "\(self.persistedState.pinnedBundleIDs.count)",
-                "autoRehidePolicy": self.persistedState.autoRehidePolicy.rawValue,
-                "temporarilyRevealed": self.isTemporarilyRevealed ? "true" : "false",
-                "displayEnvironment": self.displayEnvironment.rawValue,
-                "wideDisplayPolicy": self.persistedState.wideDisplayPolicy.rawValue,
-                "powerState": self.powerState.rawValue,
-                "batteryRevealEnabled": self.persistedState.batteryRevealEnabled ? "true" : "false",
-                "scenarioLinkageEnabled": self.persistedState.scenarioLinkageEnabled ? "true" : "false",
-                "activeWorkspaceProfileID": self.activeWorkspaceProfileID ?? "none",
-                "mistShieldPolicy": self.persistedState.mistShieldPolicy.rawValue,
-                "mistShieldActive": self.isMistShieldEnabled ? "true" : "false",
-                "deckDisplayMode": self.persistedState.deckDisplayMode.rawValue,
-                "hoverRevealPopoverEnabled": self.persistedState.hoverRevealPopoverEnabled ? "true" : "false",
-                "menuBarScrollRevealEnabled": self.persistedState.menuBarScrollRevealEnabled ? "true" : "false",
-                "showSystemIndicatorsGuide": self.persistedState.showSystemIndicatorsGuide ? "true" : "false",
-                "readOnlySystemIndicatorCount": "\(self.readOnlySystemIndicators.count)",
-                "uninstalledPersistedCount": "\(self.uninstalledPersistedBundleIDs().count)",
-            ]
-        }
-    }
-
-    // MARK: - On-Demand App-Switch Auto-Rehide (`MB-P1-05`)
-
-    /// Invoked by the on-demand `NSWorkspace.didActivateApplicationNotification` observer (or unit tests)
-    /// when the user switches to another frontmost application while `autoRehidePolicy == .onAppSwitch`.
-    public func handleFrontmostApplicationActivated(bundleID: String) async {
-        guard !bundleID.isEmpty, bundleID != ownBundleID else { return }
-        let shouldRehide = await MainActor.run { () -> Bool in
-            guard self.persistedState.autoRehidePolicy == .onAppSwitch,
-                  !self.temporarilyAllowedBundleIDs.isEmpty else {
-                return false
-            }
-            // Do not re-hide immediately if the activated app is the one we just allowed.
-            guard !self.temporarilyAllowedBundleIDs.contains(bundleID) else {
-                return false
-            }
-            self.cancelAllTemporaryAllows()
-            return true
-        }
-        guard shouldRehide else { return }
-        await reconcileHidingEngine()
-        await MainActor.run {
-            self.hostActions.refreshIslandWidgets()
-        }
-    }
-
-    // MARK: - Private Helpers
-
-    @MainActor
-    private func cancelAllTemporaryAllows() {
-        for task in temporaryAllowRehideTasks.values {
-            task.cancel()
-        }
-        temporaryAllowRehideTasks.removeAll()
-        temporarilyAllowedBundleIDs.removeAll()
-        removeAppSwitchRehideObserver()
-    }
-
-    @MainActor
-    private func ensureAppSwitchRehideObserver() {
-        guard observeWorkspaceNotifications, appSwitchRehideObserver == nil else { return }
-        appSwitchRehideObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let bundleID = app.bundleIdentifier,
-                  !bundleID.isEmpty else {
-                return
-            }
-            Task { [weak self] in
-                await self?.handleFrontmostApplicationActivated(bundleID: bundleID)
-            }
-        }
-    }
-
-    @MainActor
-    private func removeAppSwitchRehideObserver() {
-        if let token = appSwitchRehideObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(token)
-            appSwitchRehideObserver = nil
-        }
-    }
-
-    @MainActor
-    private func scheduleTemporaryAllowRehide(for bundleID: String) {
-        temporaryAllowRehideTasks.removeValue(forKey: bundleID)?.cancel()
-        let policy = persistedState.autoRehidePolicy
-        switch policy {
-        case .manual:
-            removeAppSwitchRehideObserver()
-            return
-        case .onAppSwitch:
-            ensureAppSwitchRehideObserver()
-        case .immediate, .after3Seconds, .after5Seconds, .after10Seconds:
-            removeAppSwitchRehideObserver()
-        }
-
-        let effectiveDelay = triggerRehideDelayNanoseconds ?? policy.delayNanoseconds
-        guard let delay = effectiveDelay else { return }
-        temporaryAllowRehideTasks[bundleID] = Task { [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: delay)
-            }
-            guard !Task.isCancelled, let self else { return }
-            let removed = await MainActor.run { () -> Bool in
-                self.temporaryAllowRehideTasks[bundleID] = nil
-                let wasRemoved = self.temporarilyAllowedBundleIDs.remove(bundleID) != nil
-                if self.temporarilyAllowedBundleIDs.isEmpty {
-                    self.removeAppSwitchRehideObserver()
-                }
-                return wasRemoved
-            }
-            guard removed else { return }
-            await self.reconcileHidingEngine()
-            await MainActor.run {
-                self.hostActions.refreshIslandWidgets()
-            }
-        }
-    }
-
-    @MainActor
-    private func installClockBridgeIfNeeded() {
-        guard clockBridge == nil else { return }
-        clockBridge = MenuBarClockClickBridge(
-            onSuspendRequested: { [weak self] in
-                guard let self else { return }
-                self.assessmentController.suspendForSystemControl()
-                self.engineSnapshot = MenuBarEngineSnapshot(
-                    activeEngine: .assessmentSuspended,
-                    installEligibility: self.engineSnapshot.installEligibility,
-                    assessmentFrameworkAvailable: self.engineSnapshot.assessmentFrameworkAvailable,
-                    assessmentDetail: self.engineSnapshot.assessmentDetail,
-                    isTemporarilyRevealed: self.isTemporarilyRevealed,
-                    activeHiddenCount: self.engineSnapshot.activeHiddenCount,
-                    lastFailureReason: self.lastFailureReason,
-                    displayEnvironment: self.displayEnvironment,
-                    powerState: self.powerState
-                )
-            },
-            onResumeRequested: { [weak self] in
-                guard let self else { return }
-                let resumeResult = await self.assessmentController.resumeAfterSystemControl()
-                if case .success = resumeResult {
-                    self.engineSnapshot = MenuBarEngineSnapshot(
-                        activeEngine: .assessmentMode,
-                        installEligibility: self.engineSnapshot.installEligibility,
-                        assessmentFrameworkAvailable: self.engineSnapshot.assessmentFrameworkAvailable,
-                        assessmentDetail: self.engineSnapshot.assessmentDetail,
-                        isTemporarilyRevealed: self.isTemporarilyRevealed,
-                        activeHiddenCount: self.engineSnapshot.activeHiddenCount,
-                        lastFailureReason: nil,
-                        displayEnvironment: self.displayEnvironment,
-                        powerState: self.powerState
-                    )
-                } else {
-                    await self.reconcileHidingEngine()
-                }
-            }
-        )
-    }
-
-    @MainActor
-    private func startTriggerMonitorIfNeeded() {
-        guard triggerMonitor == nil else { return }
-        let displayReader: @MainActor () -> MenuBarDisplayEnvironment = displayEnvironmentProvider
-            ?? { MenuBarTriggerMonitor.readLiveDisplayEnvironment() }
-        let powerReader: @MainActor () -> MenuBarPowerSourceState = powerStateProvider
-            ?? { MenuBarTriggerMonitor.readLivePowerState() }
-        let monitor = MenuBarTriggerMonitor(
-            displayReader: displayReader,
-            powerReader: powerReader,
-            onDisplayEnvironmentChanged: { [weak self] environment in
-                Task { [weak self] in
-                    await self?.handleDisplayEnvironmentChanged(environment)
-                }
-            },
-            onPowerStateChanged: { [weak self] nextPower in
-                Task { [weak self] in
-                    await self?.handlePowerStateChanged(nextPower)
-                }
-            }
-        )
-        monitor.start()
-        displayEnvironment = monitor.currentDisplayEnvironment
-        powerState = monitor.currentPowerState
-        triggerMonitor = monitor
-    }
-
-    @MainActor
-    private func startKernelEventBusListener(context: PluginContext) {
-        eventBusTask?.cancel()
-        eventBusTask = nil
-        guard let bus = context.services?.eventBus else { return }
-        eventBusTask = Task { [weak self] in
-            for await event in bus.events() {
-                guard !Task.isCancelled, let self else { break }
-                switch event {
-                case .mistShieldChanged(let enabled):
-                    await self.handleMistShieldChanged(enabled)
-                case .workspaceProfileChanged(let profileID):
-                    await self.handleWorkspaceProfileChanged(profileID)
-                default:
-                    break
-                }
-            }
-        }
-    }
-
-    @MainActor
-    private func registerWorkspaceObservers() {
-        guard workspaceObservers.isEmpty else { return }
-        let center = NSWorkspace.shared.notificationCenter
-        let launchObserver = center.addObserver(
-            forName: NSWorkspace.didLaunchApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  let bundleID = app.bundleIdentifier,
-                  !bundleID.isEmpty else {
-                return
-            }
-            let appName = app.localizedName ?? bundleID
-            Task { [weak self] in
-                await self?.handleApplicationLaunched(bundleID: bundleID, appName: appName)
-            }
-        }
-        let terminateObserver = center.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { [weak self] in
-                await self?.reconcileHidingEngine()
-            }
-        }
-        workspaceObservers = [launchObserver, terminateObserver]
-
-        if accessibilityObserver == nil {
-            accessibilityObserver = DistributedNotificationCenter.default().addObserver(
-                forName: Notification.Name("com.apple.accessibility.api"),
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.accessibilityRefreshTask?.cancel()
-                    self.accessibilityRefreshTask = Task { [weak self] in
-                        try? await Task.sleep(for: .milliseconds(250))
-                        guard !Task.isCancelled else { return }
-                        await self?.refreshAfterPermissionChange()
-                    }
-                }
-            }
-        }
-    }
-
-    @MainActor
-    private func removeWorkspaceObservers() {
-        let center = NSWorkspace.shared.notificationCenter
-        for token in workspaceObservers {
-            center.removeObserver(token)
-        }
-        workspaceObservers.removeAll()
-        if let token = accessibilityObserver {
-            DistributedNotificationCenter.default().removeObserver(token)
-            accessibilityObserver = nil
-        }
-    }
-
-    @MainActor
-    @discardableResult
-    private func pruneNonManageablePersistedEntries() -> Bool {
-        let beforeHidden = persistedState.hiddenBundleIDs.count
-        let beforeAlwaysHidden = persistedState.alwaysHiddenBundleIDs.count
-        let beforePinnedVisible = persistedState.pinnedVisibleBundleIDs.count
-        let beforeKnown = persistedState.knownBundleIDs.count
-        let beforeNames = persistedState.knownAppNames.count
-        let beforePinned = persistedState.pinnedBundleIDs.count
-        let beforeOrder = persistedState.pinnedOrder
-        let beforeWideHidden = persistedState.wideDisplayHiddenBundleIDs.count
-        let beforeMistHidden = persistedState.mistShieldHiddenBundleIDs.count
-        let beforeBatteryVisible = persistedState.batteryVisibleBundleIDs.count
-        let beforeScenarioBindings = persistedState.scenarioBindings
-
-        persistedState.hiddenBundleIDs = persistedState.hiddenBundleIDs.filter { isManageableBundleID($0) }
-        persistedState.alwaysHiddenBundleIDs = persistedState.alwaysHiddenBundleIDs.filter { isManageableBundleID($0) }
-        persistedState.pinnedVisibleBundleIDs = persistedState.pinnedVisibleBundleIDs.filter { isManageableBundleID($0) }
-        persistedState.knownBundleIDs = persistedState.knownBundleIDs.filter { isManageableBundleID($0) }
-        persistedState.knownAppNames = persistedState.knownAppNames.filter { isManageableBundleID($0.key) }
-        persistedState.pinnedBundleIDs = persistedState.pinnedBundleIDs.filter { isManageableBundleID($0) }
-        persistedState.pinnedOrder = MenuBarPersistedState.normalizedPinnedOrder(
-            persistedState.pinnedOrder,
-            pinnedSet: persistedState.pinnedBundleIDs
-        )
-        persistedState.wideDisplayHiddenBundleIDs = persistedState.wideDisplayHiddenBundleIDs.filter {
-            isManageableBundleID($0)
-        }
-        persistedState.mistShieldHiddenBundleIDs = persistedState.mistShieldHiddenBundleIDs.filter {
-            isManageableBundleID($0)
-        }
-        persistedState.batteryVisibleBundleIDs = persistedState.batteryVisibleBundleIDs.filter {
-            isManageableBundleID($0)
-        }
-        persistedState.scenarioBindings = persistedState.scenarioBindings.mapValues { binding in
-            MenuBarScenarioProfileBinding(
-                mode: binding.mode,
-                customHiddenBundleIDs: binding.customHiddenBundleIDs.filter { isManageableBundleID($0) }
-            )
-        }
-
-        return persistedState.hiddenBundleIDs.count != beforeHidden
-            || persistedState.alwaysHiddenBundleIDs.count != beforeAlwaysHidden
-            || persistedState.pinnedVisibleBundleIDs.count != beforePinnedVisible
-            || persistedState.knownBundleIDs.count != beforeKnown
-            || persistedState.knownAppNames.count != beforeNames
-            || persistedState.pinnedBundleIDs.count != beforePinned
-            || persistedState.pinnedOrder != beforeOrder
-            || persistedState.wideDisplayHiddenBundleIDs.count != beforeWideHidden
-            || persistedState.mistShieldHiddenBundleIDs.count != beforeMistHidden
-            || persistedState.batteryVisibleBundleIDs.count != beforeBatteryVisible
-            || persistedState.scenarioBindings != beforeScenarioBindings
-    }
-
-    private func loadPersistedState() async {
-        guard let dir = await MainActor.run(body: { self.dataDirectory }),
-              let raw = try? await dir.readFile(relativePath: Self.storageFilename),
-              let decoded = try? JSONDecoder().decode(MenuBarPersistedState.self, from: raw) else {
-            return
-        }
-        let pruned = await MainActor.run { () -> Bool in
-            self.persistedState = decoded
-            return self.pruneNonManageablePersistedEntries()
-        }
-        if pruned {
-            await savePersistedState()
-        }
-    }
-
-    private func savePersistedState() async {
-        let (dir, snapshot) = await MainActor.run { (self.dataDirectory, self.persistedState) }
-        guard let dir, let data = try? JSONEncoder().encode(snapshot) else { return }
-        do {
-            try await dir.writeFile(data, relativePath: Self.storageFilename)
-        } catch {
-            Self.logger.error("Failed to persist menu bar state: \(LogRedactor.redact(error.localizedDescription), privacy: .public)")
-        }
-    }
-
-    private func syncSettingsFromStore(context: PluginContext) async {
-        guard let settings = context.services?.settings else { return }
-        let hideEnabled = await settings.value(forKey: SettingKey.systemBarHidingEnabled)?.boolValue
-        let autoHide = await settings.value(forKey: SettingKey.autoHideNewApps)?.boolValue
-        let autoHidePolicyRaw = await settings.value(forKey: SettingKey.autoHidePolicy)?.stringValue
-        let prefRaw = await settings.value(forKey: SettingKey.enginePreference)?.stringValue
-        let rehideRaw = await settings.value(forKey: SettingKey.autoRehidePolicy)?.stringValue
-        let wideRaw = await settings.value(forKey: SettingKey.wideDisplayPolicy)?.stringValue
-        let scenarioLinkage = await settings.value(forKey: SettingKey.scenarioLinkageEnabled)?.boolValue
-        let mistRaw = await settings.value(forKey: SettingKey.mistShieldPolicy)?.stringValue
-        let batteryReveal = await settings.value(forKey: SettingKey.batteryRevealEnabled)?.boolValue
-        let hoverReveal = await settings.value(forKey: SettingKey.hoverRevealPopoverEnabled)?.boolValue
-        let scrollReveal = await settings.value(forKey: SettingKey.menuBarScrollRevealEnabled)?.boolValue
-        let showSystemGuide = await settings.value(forKey: SettingKey.showSystemIndicatorsGuide)?.boolValue
-        await MainActor.run {
-            if let hideEnabled { self.persistedState.systemBarHidingEnabled = hideEnabled }
-            if let autoHidePolicyRaw, let policy = MenuBarAutoHidePolicy(rawValue: autoHidePolicyRaw) {
-                self.persistedState.autoHidePolicy = policy
-                self.persistedState.autoHideNewApps = (policy != .off)
-            } else if let autoHide {
-                self.persistedState.autoHideNewApps = autoHide
-                self.persistedState.autoHidePolicy = autoHide ? .always : .off
-            }
-            if let prefRaw, let pref = MenuBarEnginePreference(rawValue: prefRaw) {
-                self.persistedState.enginePreference = pref
-            }
-            if let rehideRaw, let policy = MenuBarAutoRehidePolicy(rawValue: rehideRaw) {
-                self.persistedState.autoRehidePolicy = policy
-            }
-            if let wideRaw, let policy = MenuBarWideDisplayPolicy(rawValue: wideRaw) {
-                self.persistedState.wideDisplayPolicy = policy
-            }
-            if let scenarioLinkage {
-                self.persistedState.scenarioLinkageEnabled = scenarioLinkage
-            }
-            if let mistRaw, let policy = MenuBarMistShieldPolicy(rawValue: mistRaw) {
-                self.persistedState.mistShieldPolicy = policy
-            }
-            if let batteryReveal {
-                self.persistedState.batteryRevealEnabled = batteryReveal
-            }
-            if let hoverReveal {
-                self.persistedState.hoverRevealPopoverEnabled = hoverReveal
-            }
-            if let scrollReveal {
-                self.persistedState.menuBarScrollRevealEnabled = scrollReveal
-            }
-            if let showSystemGuide {
-                self.persistedState.showSystemIndicatorsGuide = showSystemGuide
-            }
         }
     }
 }

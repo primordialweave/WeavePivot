@@ -311,7 +311,7 @@ public struct JadeObsidianCalendarDeckView: View {
                                 microIconButton(
                                     icon: .copy,
                                     tooltipKey: "calendar.action.copyMeetingLink",
-                                    actionID: model.copyMeetingLinkActionID
+                                    actionID: "\(model.copyMeetingLinkPrefix)\(event.id)"
                                 )
                             }
                         }
@@ -736,7 +736,7 @@ public struct JadeObsidianCalendarDeckView: View {
                                 microIconButton(
                                     icon: .copy,
                                     tooltipKey: "calendar.action.copyMeetingLink",
-                                    actionID: model.copyMeetingLinkActionID
+                                    actionID: "\(model.copyMeetingLinkPrefix)\(event.id)"
                                 )
                             }
                         }
@@ -1316,6 +1316,7 @@ public struct JadeObsidianCalendarDeckView: View {
     }
 
     private func dispatch(_ actionID: String) {
+        guard !model.isPreviewMode else { return }
         onAction(
             JadeDeclarativeActionEvent(
                 pluginID: pluginID,

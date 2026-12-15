@@ -672,6 +672,7 @@ extension ClipboardStore {
             invalidateScreenshotCapture()
         }
         settings = next
+        publishPrefersPlainTextPreference()
         pasteQueue.afterPasteKey = next.clipboardPasteQueueAfterKey
         broker.maxPayloadBytes = max(1, Int(next.clipboardMaxSinglePayloadBytes))
         broker.excludedBundleIDs = next.excludedClipboardBundleIDs

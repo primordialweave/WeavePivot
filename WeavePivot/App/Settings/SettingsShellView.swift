@@ -147,7 +147,8 @@ struct ShellSettingsView: View {
         }
         if let descriptor {
             tokens.append(localize(descriptor.titleKey))
-            if case .declarative(let schema) = descriptor.presentation {
+            switch descriptor.presentation {
+            case .declarative(let schema):
                 for section in schema.sections {
                     tokens.append(localize(section.titleKey))
                     for field in section.fields {
@@ -162,6 +163,47 @@ struct ShellSettingsView: View {
                             break
                         }
                     }
+                }
+            case .builtInCustom:
+                if pluginID == BuiltInPluginID.clipboard {
+                    let clipboardKeys = [
+                        "settings.clipboard.recordingSection",
+                        "settings.clipboard.captureTypes",
+                        "settings.clipboard.recordOtherDevices",
+                        "settings.clipboard.autoOCR",
+                        "settings.clipboard.excludedAppsTitle",
+                        "settings.clipboard.advancedPrivacy",
+                        "settings.clipboard.sensitiveSection",
+                        "settings.clipboard.sensitiveEnabled",
+                        "settings.clipboard.retentionSection",
+                        "settings.clipboard.storageMode",
+                        "settings.clipboard.storageLocal",
+                        "settings.clipboard.storageSession",
+                        "settings.clipboard.retentionDays",
+                        "settings.clipboard.maxItems",
+                        "settings.clipboard.ephemeralBurn",
+                        "settings.clipboard.backup.export",
+                        "settings.clipboard.backup.import",
+                        "settings.clipboard.pasteSection",
+                        "settings.clipboard.returnAction",
+                        "settings.clipboard.actionCopy",
+                        "settings.clipboard.actionPaste",
+                        "settings.clipboard.defaultFormat",
+                        "settings.clipboard.formatOriginal",
+                        "settings.clipboard.formatPlainText",
+                        "settings.clipboard.keepBrowserHTML",
+                        "settings.clipboard.moveToTopOnPaste",
+                        "settings.clipboard.allowUniversalHandoff",
+                        "settings.clipboard.plainTextApps",
+                        "settings.clipboard.rulesSection",
+                        "settings.clipboard.rulesEnabled",
+                        "settings.clipboard.ai.section",
+                        "settings.clipboard.ai.enabled"
+                    ]
+                    tokens.append(contentsOf: clipboardKeys.map(localize))
+                    tokens.append(
+                        "ocr regex handoff universal clipboard weaveclip backup burn ephemeral plain text html direct paste automation rules apple intelligence 通用剪贴板 阅后即焚 自动焚毁 正则 排除应用 加密备份 直接粘贴 纯文本 自动化规则 本机智能 apple智能"
+                    )
                 }
             }
         }
@@ -265,9 +307,15 @@ struct ShellSettingsView: View {
             if controller.pluginState.pluginSnapshots.isEmpty {
                 await controller.refreshPluginRegistryState()
             }
-            if let requested = appearanceState.requestedSettingsDestination {
+            if let requested = appearanceState.requestedSettingsDestination,
+               appearanceState.requestedSettingsTarget.shouldConsume(
+                   standaloneWindow: standaloneWindow,
+                   standaloneVisible: controller.windows.settings?.isVisible == true,
+                   hubSelectedTab: controller.appearanceState.selectedHubTab
+               ) {
                 selectedDestination = requested
                 appearanceState.requestedSettingsDestination = nil
+                appearanceState.requestedSettingsTarget = .any
             }
         }
         .background {
@@ -297,7 +345,7 @@ struct ShellSettingsView: View {
             let pluginMatches = visiblePluginSettingsDescriptors.filter {
                 matchesSettingsSearch(
                     title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
-                    keywords: $0.pluginID
+                    keywords: searchKeywords(for: .plugin(id: $0.pluginID))
                 )
             }.map { SettingsDestination.plugin(id: $0.pluginID) }
             let footerMatches = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
@@ -384,7 +432,7 @@ struct ShellSettingsView: View {
         let activePluginSettings = visiblePluginSettingsDescriptors.filter {
             matchesSettingsSearch(
                 title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
-                keywords: $0.pluginID
+                keywords: searchKeywords(for: .plugin(id: $0.pluginID))
             )
         }
         let filteredFooter = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
@@ -636,12 +684,16 @@ private struct SettingsDestinationRequestObserver: View {
             .accessibilityHidden(true)
             .onChange(of: appearanceState.requestedSettingsDestination) { _, requested in
                 guard let requested else { return }
-                let standaloneVisible = controller.windows.settings?.isVisible == true
-                guard standaloneWindow || (!standaloneVisible && controller.appearanceState.selectedHubTab == .settings) else {
+                guard appearanceState.requestedSettingsTarget.shouldConsume(
+                    standaloneWindow: standaloneWindow,
+                    standaloneVisible: controller.windows.settings?.isVisible == true,
+                    hubSelectedTab: controller.appearanceState.selectedHubTab
+                ) else {
                     return
                 }
                 onSelect(requested)
                 appearanceState.requestedSettingsDestination = nil
+                appearanceState.requestedSettingsTarget = .any
             }
     }
 }
@@ -776,6 +828,23 @@ struct SettingsToggleCardRow: View {
             Toggle(title, isOn: $isOn)
                 .toggleStyle(.jadeSwitch)
                 .labelsHidden()
+        }
+    }
+}
+
+struct SettingsAppleIntelligenceStatusPill: View {
+    let availability: ClipboardIntelligenceAvailability
+    let controller: ApplicationController
+
+    var body: some View {
+        HStack(spacing: 8) {
+            JadeTagPill(
+                title: controller.text(availability.localizationKey),
+                icon: .lightbulbHint,
+                material: availability.usesAppleIntelligence ? .imperialEmerald : .celadonJade,
+                emphasis: .soft
+            )
+            Spacer(minLength: 0)
         }
     }
 }

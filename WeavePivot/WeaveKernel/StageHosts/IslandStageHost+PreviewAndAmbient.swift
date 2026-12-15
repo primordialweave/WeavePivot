@@ -164,6 +164,30 @@ extension IslandStageHost {
         return nil
     }
 
+    /// Localized VoiceOver label describing the trailing satellite button's live state and destination.
+    func satelliteAccessibilityLabel(for badge: IslandSatelliteBadgeModel) -> String {
+        switch badge {
+        case .activeTask(let count):
+            return "\(text("island.satellite.a11y.activeTasks")), \(count)"
+        case .pasteQueue(let count):
+            return "\(text("island.satellite.a11y.pasteQueue")), \(count)"
+        case .mistActive:
+            return text("island.satellite.a11y.mistActive")
+        case .widget(let widgetID, _, let badgeText, _):
+            let title: String
+            if let desc = descriptor(forWidgetID: widgetID) {
+                let pluginID = desc.pluginID == "builtin.system" ? nil : desc.pluginID
+                title = text(desc.displayNameKey, pluginID: pluginID)
+            } else {
+                title = text("island.satellite.a11y.liveWidget")
+            }
+            if let badgeText, !badgeText.isEmpty {
+                return "\(title), \(badgeText)"
+            }
+            return title
+        }
+    }
+
     /// Canvas-local bounds of the trailing satellite pearl when visible, else `nil`.
     var activeSatelliteCanvasRect: CGRect? {
         layout.satelliteOrbRect(
@@ -579,10 +603,20 @@ extension IslandStageHost {
         syncWukongWakeMicroIdleLoop()
     }
 
-    /// Plays a one-shot 1.2s GPU-composited shimmering silk sweep along the dormant gold rim (`ADR-021`, `CLP-12`).
+    /// True while `DormantGoldRimLayerView` is mounted on the Island shell (not hidden under Weft in `.dormant`
+    /// and not replaced by a higher-priority task or media perimeter beam).
+    private var isGoldRimVisibleInCurrentState: Bool {
+        guard !showsJadeBorderBeam else { return false }
+        if context.state != .dormant && showsMediaGoldRimBeam {
+            return false
+        }
+        return context.state != .dormant || !isWeftVisible
+    }
+
+    /// Plays a one-shot 1.2s GPU-composited shimmering silk sweep along the Island gold rim (`ADR-021`, `CLP-12`).
     /// Uses `DormantGoldRimNSView` CoreAnimation layers (`ISL-MT-23`): 0 timers and ~0% idle CPU.
-    /// If the island is currently showing a transient `.result` strip (e.g., right after screenshot capture),
-    /// defers the pulse until it returns to `.dormant` so the golden sweep is never silently dropped.
+    /// If the gold rim is temporarily replaced (e.g., Weft hanging or task beam), defers `.result` pulses
+    /// until the gold rim returns so the golden sweep is never silently dropped.
     func triggerGoldRimPulse() {
         guard liveMonitoringEnabled,
               goldRimStyle != .hidden,
@@ -594,7 +628,7 @@ extension IslandStageHost {
             pendingGoldRimPulse = false
             return
         }
-        guard context.state == .dormant, !isWeftVisible else {
+        guard isGoldRimVisibleInCurrentState else {
             if context.state == .result {
                 pendingGoldRimPulse = true
             }
@@ -624,10 +658,10 @@ extension IslandStageHost {
         if isScreenAsleep || isSessionInactive || isPanelOccluded || reduceMotion || goldRimStyle == .hidden || ProcessInfo.processInfo.isLowPowerModeEnabled {
             pendingGoldRimPulse = false
         }
-        if pendingGoldRimPulse && context.state == .dormant && !isWeftVisible {
+        if pendingGoldRimPulse && isGoldRimVisibleInCurrentState {
             pendingGoldRimPulse = false
             // Defer token bump onto the next main runloop turn so SwiftUI mounts `DormantGoldRimNSView`
-            // for `.dormant` first, ensuring the deferred pulse plays cleanly on the fresh view.
+            // first, ensuring the deferred pulse plays cleanly on the fresh view.
             DispatchQueue.main.async { [weak self] in
                 self?.triggerGoldRimPulse()
             }
@@ -637,8 +671,7 @@ extension IslandStageHost {
             || (isMediaPlaybackActive && goldRimStyle != .hidden)
         let shouldRunAmbient = liveMonitoringEnabled
             && wantsAmbientFlow
-            && context.state == .dormant
-            && !isWeftVisible
+            && isGoldRimVisibleInCurrentState
             && !reduceMotion
             && !isScreenAsleep
             && !isSessionInactive

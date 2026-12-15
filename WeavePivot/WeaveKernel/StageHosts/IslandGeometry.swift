@@ -559,10 +559,10 @@ public struct IslandSizeSpec: Sendable, Equatable {
             let compactSymmetricWidth: CGFloat = mode == .notchFused ? max(gapWidth + 100, 286) : 132
             if transientPulseMode == .headsetCard && !isWeftVisible {
                 return IslandSizeSpec(
-                    width: mode == .notchFused ? max(gapWidth + 168, 356) : 344,
-                    belowNeckHeight: mode == .notchFused ? 152 : 172,
+                    width: mode == .notchFused ? max(gapWidth + 190, 380) : 360,
+                    belowNeckHeight: mode == .notchFused ? 174 : 192,
                     earRadius: isTopDocked ? 10 : 0,
-                    bottomRadius: scaledRadius(20)
+                    bottomRadius: scaledRadius(22)
                 )
             }
             if transientPulseMode == .actionBanner && !isWeftVisible {

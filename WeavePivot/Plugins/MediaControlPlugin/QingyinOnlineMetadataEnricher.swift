@@ -277,6 +277,7 @@ public actor QingyinOnlineMetadataEnricher {
     private var negativeLyricsCooldown: [String: Date] = [:]
     private var negativeArtworkCooldown: [String: Date] = [:]
     private var activeTaskKey: String?
+    private var activeTaskIsUserInitiated = false
     private var activeTask: Task<Void, Never>?
 
     public init(nowProvider: @escaping @Sendable () -> Date = { Date() }) {
@@ -299,6 +300,7 @@ public actor QingyinOnlineMetadataEnricher {
         activeTask?.cancel()
         activeTask = nil
         activeTaskKey = nil
+        activeTaskIsUserInitiated = false
         networkBroker = nil
         dataDirectory = nil
         onEnriched = nil
@@ -308,6 +310,7 @@ public actor QingyinOnlineMetadataEnricher {
         activeTask?.cancel()
         activeTask = nil
         activeTaskKey = nil
+        activeTaskIsUserInitiated = false
         negativeLyricsCooldown.removeAll()
         negativeArtworkCooldown.removeAll()
     }
@@ -326,7 +329,10 @@ public actor QingyinOnlineMetadataEnricher {
 
     /// Schedules a deduplicated, cancellable online lookup when `snapshot` lacks cover art or lyrics
     /// and the user has explicitly authorized Qingyin outbound networking (`ADR-026` / `ADR-031`).
-    public func scheduleEnrichmentIfNeeded(for snapshot: MediaPlaybackSnapshot) async {
+    public func scheduleEnrichmentIfNeeded(
+        for snapshot: MediaPlaybackSnapshot,
+        isUserInitiated: Bool = true
+    ) async {
         guard !isMistEnabled(),
               let broker = networkBroker,
               let query = QingyinMetadataQuery.sanitize(from: snapshot) else {
@@ -357,11 +363,14 @@ public actor QingyinOnlineMetadataEnricher {
             && !isInCooldown(negativeArtworkCooldown[query.cacheKey], now: now)
         guard shouldFetchLyrics || shouldFetchArtwork else { return }
 
-        if activeTaskKey == query.cacheKey, activeTask != nil {
+        if activeTaskKey == query.cacheKey,
+           activeTask != nil,
+           (activeTaskIsUserInitiated || !isUserInitiated) {
             return
         }
         activeTask?.cancel()
         activeTaskKey = query.cacheKey
+        activeTaskIsUserInitiated = isUserInitiated
 
         activeTask = Task { [weak self] in
             guard let self else { return }
@@ -369,7 +378,8 @@ public actor QingyinOnlineMetadataEnricher {
                 query: query,
                 broker: broker,
                 fetchLyrics: shouldFetchLyrics,
-                fetchArtwork: shouldFetchArtwork
+                fetchArtwork: shouldFetchArtwork,
+                isUserInitiated: isUserInitiated
             )
             await self.finishActiveTask(for: query.cacheKey, didUpdate: updated)
         }
@@ -377,7 +387,10 @@ public actor QingyinOnlineMetadataEnricher {
 
     /// Synchronous-await helper for deterministic unit tests and immediate refresh paths.
     @discardableResult
-    public func enrichNow(for snapshot: MediaPlaybackSnapshot) async -> MediaPlaybackSnapshot {
+    public func enrichNow(
+        for snapshot: MediaPlaybackSnapshot,
+        isUserInitiated: Bool = true
+    ) async -> MediaPlaybackSnapshot {
         guard !isMistEnabled(),
               let broker = networkBroker,
               let query = QingyinMetadataQuery.sanitize(from: snapshot) else {
@@ -407,7 +420,8 @@ public actor QingyinOnlineMetadataEnricher {
             query: query,
             broker: broker,
             fetchLyrics: shouldFetchLyrics,
-            fetchArtwork: shouldFetchArtwork
+            fetchArtwork: shouldFetchArtwork,
+            isUserInitiated: isUserInitiated
         )
         return await applyCachedEnrichment(to: snapshot)
     }
@@ -415,11 +429,18 @@ public actor QingyinOnlineMetadataEnricher {
     private func finishActiveTask(for key: String, didUpdate: Bool) {
         if activeTaskKey == key {
             activeTaskKey = nil
+            activeTaskIsUserInitiated = false
             activeTask = nil
         }
         if didUpdate && !isMistEnabled() {
             onEnriched?()
         }
+    }
+
+    private enum FetchOutcome<Value: Sendable>: Sendable {
+        case found(Value)
+        case notFound
+        case blockedByPolicy
     }
 
     private struct LyricsFetchResult: Sendable {
@@ -432,23 +453,38 @@ public actor QingyinOnlineMetadataEnricher {
         let durationSeconds: Double?
     }
 
+    private static func isPolicyBlock(_ error: Error) -> Bool {
+        guard let networkError = error as? PluginNetworkError else { return false }
+        switch networkError {
+        case .backgroundRequestDisallowed,
+             .blockedByMistShield,
+             .networkDisabledByUser,
+             .safeModeBlocked,
+             .domainNotAuthorized:
+            return true
+        default:
+            return false
+        }
+    }
+
     private func performFetch(
         query: QingyinMetadataQuery,
         broker: any PluginNetworkBroker,
         fetchLyrics: Bool,
-        fetchArtwork: Bool
+        fetchArtwork: Bool,
+        isUserInitiated: Bool
     ) async -> Bool {
         guard !Task.isCancelled, !isMistEnabled() else { return false }
 
-        async let fetchedLyrics: LyricsFetchResult? = fetchLyrics
-            ? Self.fetchLyricsFromLRCLIB(query: query, broker: broker)
-            : nil
-        async let fetchedArtwork: ArtworkFetchResult? = fetchArtwork
-            ? Self.fetchArtworkFromDeezer(query: query, broker: broker)
-            : nil
+        async let fetchedLyrics: FetchOutcome<LyricsFetchResult> = fetchLyrics
+            ? Self.fetchLyricsFromLRCLIB(query: query, broker: broker, isUserInitiated: isUserInitiated)
+            : .notFound
+        async let fetchedArtwork: FetchOutcome<ArtworkFetchResult> = fetchArtwork
+            ? Self.fetchArtworkFromDeezer(query: query, broker: broker, isUserInitiated: isUserInitiated)
+            : .notFound
 
-        let lyricsResult = await fetchedLyrics
-        let artworkResult = await fetchedArtwork
+        let lyricsOutcome = await fetchedLyrics
+        let artworkOutcome = await fetchedArtwork
         guard !Task.isCancelled, !isMistEnabled() else { return false }
 
         let now = nowProvider()
@@ -464,22 +500,27 @@ public actor QingyinOnlineMetadataEnricher {
         )
 
         if fetchLyrics {
-            if let result = lyricsResult, !result.lyrics.isEmpty {
+            switch lyricsOutcome {
+            case .found(let result) where !result.lyrics.isEmpty:
                 entry.lyrics = Array(result.lyrics.prefix(Self.maxLyricLines))
                 if let dur = result.durationSeconds, dur.isFinite, dur > 0 {
                     entry.durationSeconds = entry.durationSeconds ?? dur
                 }
                 negativeLyricsCooldown.removeValue(forKey: query.cacheKey)
                 didChange = true
-            } else {
+            case .found, .notFound:
                 negativeLyricsCooldown[query.cacheKey] = now
+            case .blockedByPolicy:
+                // Never poison the 15-minute not-found cooldown when a background fetch was simply policy-blocked.
+                break
             }
         }
 
         if fetchArtwork {
-            if let result = artworkResult,
-               !result.artwork.base64JPEG.isEmpty,
-               result.artwork.base64JPEG.count <= Self.maxArtworkBase64Length {
+            switch artworkOutcome {
+            case .found(let result)
+                where !result.artwork.base64JPEG.isEmpty
+                    && result.artwork.base64JPEG.count <= Self.maxArtworkBase64Length:
                 entry.artworkBase64 = result.artwork.base64JPEG
                 entry.artworkDominantHex = result.artwork.ambientHex
                 if let dur = result.durationSeconds, dur.isFinite, dur > 0 {
@@ -487,8 +528,10 @@ public actor QingyinOnlineMetadataEnricher {
                 }
                 negativeArtworkCooldown.removeValue(forKey: query.cacheKey)
                 didChange = true
-            } else {
+            case .found, .notFound:
                 negativeArtworkCooldown[query.cacheKey] = now
+            case .blockedByPolicy:
+                break
             }
         }
 
@@ -505,47 +548,59 @@ public actor QingyinOnlineMetadataEnricher {
 
     private static func fetchLyricsFromLRCLIB(
         query: QingyinMetadataQuery,
-        broker: any PluginNetworkBroker
-    ) async -> LyricsFetchResult? {
+        broker: any PluginNetworkBroker,
+        isUserInitiated: Bool
+    ) async -> FetchOutcome<LyricsFetchResult> {
         // 1. Exact lookup when artist is known.
         if !query.artist.isEmpty, let getURL = buildLRCLIBGetURL(query: query) {
-            if let response = try? await broker.send(
+            do {
+                let response = try await broker.send(
+                    PluginHTTPRequest(
+                        url: getURL,
+                        method: .get,
+                        headers: [
+                            "Accept": "application/json",
+                            "User-Agent": userAgent
+                        ],
+                        timeoutSeconds: requestTimeoutSeconds,
+                        isUserInitiated: isUserInitiated
+                    )
+                )
+                if response.statusCode == 200,
+                   let record = try? JSONDecoder().decode(LrcLibRecord.self, from: response.body),
+                   let parsed = parseLyrics(from: record), !parsed.isEmpty {
+                    return .found(LyricsFetchResult(lyrics: parsed, durationSeconds: record.duration))
+                }
+            } catch {
+                if isPolicyBlock(error) { return .blockedByPolicy }
+            }
+        }
+
+        guard !Task.isCancelled else { return .notFound }
+
+        // 2. Fallback search lookup (supports artist-less browser titles & alternate spellings).
+        guard let searchURL = buildLRCLIBSearchURL(query: query) else { return .notFound }
+        let response: PluginHTTPResponse
+        do {
+            response = try await broker.send(
                 PluginHTTPRequest(
-                    url: getURL,
+                    url: searchURL,
                     method: .get,
                     headers: [
                         "Accept": "application/json",
                         "User-Agent": userAgent
                     ],
                     timeoutSeconds: requestTimeoutSeconds,
-                    isUserInitiated: true
+                    isUserInitiated: isUserInitiated
                 )
-            ), response.statusCode == 200,
-               let record = try? JSONDecoder().decode(LrcLibRecord.self, from: response.body),
-               let parsed = parseLyrics(from: record), !parsed.isEmpty {
-                return LyricsFetchResult(lyrics: parsed, durationSeconds: record.duration)
-            }
-        }
-
-        guard !Task.isCancelled else { return nil }
-
-        // 2. Fallback search lookup (supports artist-less browser titles & alternate spellings).
-        guard let searchURL = buildLRCLIBSearchURL(query: query) else { return nil }
-        guard let response = try? await broker.send(
-            PluginHTTPRequest(
-                url: searchURL,
-                method: .get,
-                headers: [
-                    "Accept": "application/json",
-                    "User-Agent": userAgent
-                ],
-                timeoutSeconds: requestTimeoutSeconds,
-                isUserInitiated: true
             )
-        ), response.statusCode == 200,
+        } catch {
+            return isPolicyBlock(error) ? .blockedByPolicy : .notFound
+        }
+        guard response.statusCode == 200,
               let records = try? JSONDecoder().decode([LrcLibRecord].self, from: response.body),
               !records.isEmpty else {
-            return nil
+            return .notFound
         }
 
         let ranked = records
@@ -576,7 +631,10 @@ public actor QingyinOnlineMetadataEnricher {
             }
             .sorted { $0.score > $1.score }
 
-        return ranked.first?.result
+        if let best = ranked.first?.result {
+            return .found(best)
+        }
+        return .notFound
     }
 
     private static func buildLRCLIBGetURL(query: QingyinMetadataQuery) -> URL? {
@@ -626,8 +684,9 @@ public actor QingyinOnlineMetadataEnricher {
 
     private static func fetchArtworkFromDeezer(
         query: QingyinMetadataQuery,
-        broker: any PluginNetworkBroker
-    ) async -> ArtworkFetchResult? {
+        broker: any PluginNetworkBroker,
+        isUserInitiated: Bool
+    ) async -> FetchOutcome<ArtworkFetchResult> {
         var searchTerms: [String] = []
         if !query.artist.isEmpty {
             searchTerms.append("\(query.title) \(query.artist)")
@@ -643,20 +702,27 @@ public actor QingyinOnlineMetadataEnricher {
 
         var matchedTracks: [DeezerSearchResponse.Track] = []
         for term in searchTerms {
-            guard !Task.isCancelled else { return nil }
+            guard !Task.isCancelled else { return .notFound }
             guard let searchURL = buildDeezerSearchURL(searchTerm: term) else { continue }
-            guard let searchResponse = try? await broker.send(
-                PluginHTTPRequest(
-                    url: searchURL,
-                    method: .get,
-                    headers: [
-                        "Accept": "application/json",
-                        "User-Agent": userAgent
-                    ],
-                    timeoutSeconds: requestTimeoutSeconds,
-                    isUserInitiated: true
+            let searchResponse: PluginHTTPResponse
+            do {
+                searchResponse = try await broker.send(
+                    PluginHTTPRequest(
+                        url: searchURL,
+                        method: .get,
+                        headers: [
+                            "Accept": "application/json",
+                            "User-Agent": userAgent
+                        ],
+                        timeoutSeconds: requestTimeoutSeconds,
+                        isUserInitiated: isUserInitiated
+                    )
                 )
-            ), searchResponse.statusCode == 200,
+            } catch {
+                if isPolicyBlock(error) { return .blockedByPolicy }
+                continue
+            }
+            guard searchResponse.statusCode == 200,
                   let payload = try? JSONDecoder().decode(DeezerSearchResponse.self, from: searchResponse.body),
                   let tracks = payload.data, !tracks.isEmpty else {
                 continue
@@ -667,27 +733,33 @@ public actor QingyinOnlineMetadataEnricher {
 
         guard !matchedTracks.isEmpty,
               let best = pickBestMatch(from: matchedTracks, query: query) else {
-            return nil
+            return .notFound
         }
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled else { return .notFound }
 
-        guard let imageResponse = try? await broker.send(
-            PluginHTTPRequest(
-                url: best.url,
-                method: .get,
-                headers: [
-                    "Accept": "image/jpeg,image/png,image/*",
-                    "User-Agent": userAgent
-                ],
-                timeoutSeconds: requestTimeoutSeconds,
-                isUserInitiated: true
+        let imageResponse: PluginHTTPResponse
+        do {
+            imageResponse = try await broker.send(
+                PluginHTTPRequest(
+                    url: best.url,
+                    method: .get,
+                    headers: [
+                        "Accept": "image/jpeg,image/png,image/*",
+                        "User-Agent": userAgent
+                    ],
+                    timeoutSeconds: requestTimeoutSeconds,
+                    isUserInitiated: isUserInitiated
+                )
             )
-        ), imageResponse.statusCode == 200, !imageResponse.body.isEmpty,
+        } catch {
+            return isPolicyBlock(error) ? .blockedByPolicy : .notFound
+        }
+        guard imageResponse.statusCode == 200, !imageResponse.body.isEmpty,
               let processed = MediaArtworkProcessor.process(rawData: imageResponse.body, maxDimension: 160) else {
-            return nil
+            return .notFound
         }
 
-        return ArtworkFetchResult(artwork: processed, durationSeconds: best.durationSeconds)
+        return .found(ArtworkFetchResult(artwork: processed, durationSeconds: best.durationSeconds))
     }
 
     private static func buildDeezerSearchURL(searchTerm: String) -> URL? {

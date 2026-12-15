@@ -256,6 +256,12 @@ public struct DeskHubView: View {
                 isAliasFieldFocused = false
                 isTagFieldFocused = false
                 newTagDraft = ""
+                showingWorksets = false
+                quickPreviewAsset = nil
+                showingBatchMenu = false
+                showingBatchFlowMenu = false
+                isDropTargeted = false
+                quickLookRequestGeneration &+= 1
             }
         }
         .jadeModal(item: $quickPreviewAsset) { asset in
@@ -331,9 +337,6 @@ public struct DeskHubView: View {
                 localize: localize,
                 close: { showingWorksets = false }
             )
-        }
-        .onChange(of: store.mistEnabled) { _, enabled in
-            if enabled { showingWorksets = false }
         }
         .deskRunResults(store: store, localize: localize)
     }
@@ -412,16 +415,18 @@ public struct DeskHubView: View {
                 height: 38,
                 radius: 19,
                 fontSize: 15,
-                fixedWidth: 132
+                fixedWidth: 168
             )
 
             JadeIconGroup {
                 JadeIconButton(icon: .plus, title: localize("desk.action.import"), size: 35, standAlone: false) {
                     presentImportPanel()
                 }
+                .disabled(store.mistEnabled)
                 JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 35, standAlone: false) {
                     pasteIntoDesk()
                 }
+                .disabled(store.mistEnabled)
                 JadeIconButton(icon: .workBag, title: localize("desk.worksets.title"), size: 35, standAlone: false) {
                     showingWorksets = true
                 }
@@ -501,7 +506,7 @@ public struct DeskHubView: View {
                 cleanMissingReferences()
             }
             .disabled(store.isCleaningMissingReferences)
-            JadeIconButton(icon: .xmark, title: localize("component.action.cancel"), size: 26) {
+            JadeIconButton(icon: .xmark, title: localize("component.action.dismiss"), size: 26) {
                 dismissedMissingCount = store.missingExternalCount
             }
         }
@@ -539,7 +544,7 @@ public struct DeskHubView: View {
                 cleanStaleUnpinnedAssets()
             }
             .disabled(store.isCleaningStaleUnpinned)
-            JadeIconButton(icon: .xmark, title: localize("component.action.cancel"), size: 26) {
+            JadeIconButton(icon: .xmark, title: localize("component.action.dismiss"), size: 26) {
                 dismissedStaleUnpinnedCount = store.staleUnpinnedCount
             }
         }
@@ -744,7 +749,7 @@ public struct DeskHubView: View {
                     asset: asset,
                     model: model,
                     isList: isList,
-                    icon: jadeIcon(for: asset),
+                    icon: jadeIcon(for: asset, masked: store.mistEnabled),
                     extensionBadge: resolvedExtensionBadge(for: asset),
                     missingSourceLabel: localize("component.asset.missingSource"),
                     fileIconProvider: { resolvedFileIcon(for: asset) }
@@ -827,6 +832,7 @@ public struct DeskHubView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.90))
+                    .disabled(store.mistEnabled)
                     .jadeTooltip(
                         localize(isCopied ? "clipboard.copied" : "capture.action.copy"),
                         icon: isCopied ? .check : .copy
@@ -1015,7 +1021,14 @@ private struct DeskMorphThumbnailSurface: View {
 
     var body: some View {
         let cornerRadius: CGFloat = isList ? 10 : 12
-        if asset.sourceAvailability == .missingExternalFile {
+        if store.mistEnabled {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(JadePalette.recessedWell)
+                JadeIcon(name: .mistVeil, size: isList ? 24 : 32, style: .relief)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if asset.sourceAvailability == .missingExternalFile {
             ZStack {
                 if isList {
                     JadeGlyph(.locateFile, size: 32)
@@ -1030,42 +1043,33 @@ private struct DeskMorphThumbnailSurface: View {
                 filePaths: asset.allExternalFilePaths,
                 bundleThumbnails: store.filePathThumbnails,
                 fallbackThumbnail: store.thumbnails[asset.id],
-                isMasked: store.mistEnabled,
+                isMasked: false,
                 isList: isList,
                 cornerRadius: cornerRadius
             )
         } else if let thumb = store.thumbnails[asset.id] {
-            if store.mistEnabled {
-                ZStack {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(JadePalette.recessedWell)
-                    JadeIcon(name: .mistVeil, size: isList ? 24 : 32, style: .relief)
+            let isVideo = icon == .video
+            let isDocumentCrop = asset.kind == .file && !isVideo && icon != .image
+            // `Color.clear` adopts the exact proposed box from `DeskMorphCardContentLayout`
+            // without expanding to the image's aspect-filled overflow dimensions.
+            Color.clear
+                .overlay(alignment: isDocumentCrop ? .top : .center) {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFill()
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                let isVideo = icon == .video
-                let isDocumentCrop = asset.kind == .file && !isVideo && icon != .image
-                // `Color.clear` adopts the exact proposed box from `DeskMorphCardContentLayout`
-                // without expanding to the image's aspect-filled overflow dimensions.
-                Color.clear
-                    .overlay(alignment: isDocumentCrop ? .top : .center) {
-                        Image(nsImage: thumb)
-                            .resizable()
-                            .scaledToFill()
+                .clipped()
+                .clipShape(.rect(cornerRadius: cornerRadius))
+                .overlay {
+                    if isVideo {
+                        JadeVideoPlayBadge(diameter: isList ? 22 : 28)
                     }
-                    .clipped()
-                    .clipShape(.rect(cornerRadius: cornerRadius))
-                    .overlay {
-                        if isVideo {
-                            JadeVideoPlayBadge(diameter: isList ? 22 : 28)
-                        }
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .strokeBorder(.white.opacity(0.68), lineWidth: 0.85)
-                    }
-                    .accessibilityHidden(true)
-            }
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.68), lineWidth: 0.85)
+                }
+                .accessibilityHidden(true)
         } else if asset.kind == .file {
             ZStack {
                 if !isList {

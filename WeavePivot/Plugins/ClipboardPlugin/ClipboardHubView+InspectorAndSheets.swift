@@ -9,19 +9,38 @@ import WeaveMediaUI
 extension ClipboardHubView {
     // MARK: - Right Inspector Column (`26.4%`)
 
+    func refreshInspectorCache(for asset: WeaveAsset?, forceUnmasked: Bool = false) {
+        guard let asset else {
+            cachedInspectorAssetID = nil
+            cachedInspectorHint = nil
+            cachedInspectorSourceInfo = nil
+            return
+        }
+        cachedInspectorAssetID = asset.id
+        if store.mistEnabled && !forceUnmasked {
+            cachedInspectorHint = nil
+            cachedInspectorSourceInfo = nil
+            return
+        }
+        cachedInspectorHint = detectedHint(for: asset)
+        cachedInspectorSourceInfo = SourceAppMetadataResolver.shared.resolve(
+            bundleID: asset.sourceBundleID,
+            fallbackName: localize("app.name")
+        )
+    }
+
     var inspectorColumn: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let asset = selectedAsset {
-                let contextHint = detectedHint(for: asset)
+                let cacheMatches = cachedInspectorAssetID == asset.id
+                let contextHint: AssetContextHint? = cacheMatches ? cachedInspectorHint : nil
                 let isMasked = store.mistEnabled && !isInspectorPeeking
                 let copied = copiedAssetID == asset.id
-                let sourceInfo = SourceAppMetadataResolver.shared.resolve(
-                    bundleID: asset.sourceBundleID,
-                    fallbackName: localize("app.name")
-                )
+                let sourceInfo = (cacheMatches ? cachedInspectorSourceInfo : nil)
+                    ?? SourceAppInfo(bundleID: asset.sourceBundleID ?? "", displayName: localize("app.name"), icon: nil)
 
                 HStack(spacing: 6) {
-                    JadeGlyph(JadeIconName.forAsset(asset), size: 38)
+                    JadeGlyph(isMasked ? .mistVeil : JadeIconName.forAsset(asset), size: 38)
                     Text(filterTitle(for: asset.kind))
                         .font(.system(size: 19, weight: .semibold))
                         .lineLimit(1)
@@ -513,7 +532,7 @@ extension ClipboardHubView {
             isMasked: isMasked,
             displayTitle: asset.preferredDisplayTitle,
             displayBody: asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText,
-            fileFallbackIcon: JadeIconName.forAsset(asset),
+            fileFallbackIcon: isMasked ? .mistVeil : JadeIconName.forAsset(asset),
             onOpenURL: { url in
                 guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
                 NSWorkspace.shared.open(url)
@@ -619,7 +638,7 @@ extension ClipboardHubView {
         return JadeSheetContainer(
             title: localize(isEditing ? "clipboard.boards.edit" : "clipboard.boards.new"),
             icon: JadeIconName.resolve(boardIconDraft, fallback: .bookmark),
-            iconMaterial: JadeMaterial(rawValue: boardMaterialDraft) ?? .celadonJade,
+            iconMaterial: Self.resolvedPinboardMaterial(boardMaterialDraft),
             minWidth: 390,
             idealWidth: 410
         ) {
@@ -635,7 +654,7 @@ extension ClipboardHubView {
                         let icon = JadeIconName.resolve(rawIcon, fallback: .bookmark)
                         JadeIconButton(
                             icon: icon,
-                            title: icon.rawValue,
+                            title: localize(Self.pinboardIconTitleKey(for: rawIcon)),
                             selected: boardIconDraft == rawIcon,
                             size: 32
                         ) {
@@ -645,13 +664,13 @@ extension ClipboardHubView {
                 }
                 HStack(spacing: 8) {
                     ForEach(ClipboardPinboard.availableMaterialRaws, id: \.self) { rawMat in
-                        let mat = JadeMaterial(rawValue: rawMat) ?? .celadonJade
+                        let mat = Self.resolvedPinboardMaterial(rawMat)
                         let active = boardMaterialDraft == rawMat
                         JadeColorSwatchButton(
                             color: mat.spec.body,
                             selected: active,
                             size: 24,
-                            accessibilityLabel: rawMat
+                            accessibilityLabel: localize(Self.pinboardMaterialTitleKey(for: rawMat))
                         ) {
                             boardMaterialDraft = rawMat
                         }
@@ -684,6 +703,39 @@ extension ClipboardHubView {
             }
             .keyboardShortcut(.defaultAction)
             .disabled(trimmed.isEmpty)
+        }
+    }
+
+    private static func resolvedPinboardMaterial(_ raw: String) -> JadeMaterial {
+        if raw == "obsidianJade" {
+            return .obsidianInk
+        }
+        return JadeMaterial(rawValue: raw) ?? .celadonJade
+    }
+
+    private static func pinboardIconTitleKey(for rawIcon: String) -> String {
+        switch rawIcon {
+        case "bookmark": "clipboard.boards.icon.bookmark"
+        case "star": "clipboard.boards.icon.star"
+        case "workBag": "clipboard.boards.icon.workBag"
+        case "code": "clipboard.boards.icon.code"
+        case "palette": "clipboard.boards.icon.palette"
+        case "book": "clipboard.boards.icon.book"
+        case "flask": "clipboard.boards.icon.flask"
+        case "link": "clipboard.boards.icon.link"
+        default: "clipboard.boards.icon.bookmark"
+        }
+    }
+
+    private static func pinboardMaterialTitleKey(for rawMaterial: String) -> String {
+        switch rawMaterial {
+        case "celadonJade": "jade.material.celadonJade"
+        case "imperialEmerald": "jade.material.imperialEmerald"
+        case "blueWater": "jade.material.blueWater"
+        case "amberHoney": "jade.material.amberHoney"
+        case "cinnabarRed": "jade.material.cinnabarRed"
+        case "obsidianJade", "obsidianInk": "jade.material.obsidianInk"
+        default: "jade.material.celadonJade"
         }
     }
 

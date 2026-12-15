@@ -21,7 +21,7 @@ extension DeskHubView {
                 let isInspectorMasked = store.mistEnabled && !isStagePeeking
 
                 HStack(spacing: 6) {
-                    JadeGlyph(jadeIcon(for: asset), size: 38)
+                    JadeGlyph(jadeIcon(for: asset, masked: isInspectorMasked), size: 38)
                     Text(kindTitle(for: asset.kind))
                         .font(.system(size: 19, weight: .semibold))
                         .lineLimit(1)
@@ -139,6 +139,7 @@ extension DeskHubView {
                     ) {
                         copyAsset(asset)
                     }
+                    .disabled(store.mistEnabled)
 
                     JadeCaptionAction(
                         icon: asset.isPinned ? .pinFilled : .pin,
@@ -154,13 +155,14 @@ extension DeskHubView {
                     if let onSendToFlow {
                         JadeCaptionAction(
                             icon: .flow,
-                            title: localize("flow.sidebar.title"),
+                            title: localize("desk.batch.sendToFlow"),
                             height: 36,
                             showsTitle: false,
                             circular: true
                         ) {
                             onSendToFlow([asset.id])
                         }
+                        .disabled(store.mistEnabled)
                     } else if let revealURL {
                         JadeCaptionAction(
                             icon: .folderOpen,
@@ -182,6 +184,7 @@ extension DeskHubView {
                             store.selection.selectSingle(asset.id)
                             presentExportDestinationPanel()
                         }
+                        .disabled(store.mistEnabled)
                     }
 
                     JadeCaptionAction(
@@ -203,6 +206,7 @@ extension DeskHubView {
                     ) {
                         openQuickLook(for: asset)
                     }
+                    .disabled(store.mistEnabled)
                 }
             } else {
                 VStack(spacing: 10) {
@@ -249,7 +253,7 @@ extension DeskHubView {
             isMasked: isMasked,
             displayTitle: model.visibleTitle(isPeeking: isPeeking),
             displayBody: isMasked ? MistShieldMask.fixedPlaceholder : rawBody,
-            fileFallbackIcon: jadeIcon(for: asset),
+            fileFallbackIcon: jadeIcon(for: asset, masked: isMasked),
             missingSourceBadgeText: localize("component.asset.missingSource"),
             relocateActionTitle: localize("component.asset.relocate"),
             onRelocate: { store.presentRelocatePanel(for: asset) },
@@ -263,114 +267,6 @@ extension DeskHubView {
                 _ = store.previewBundleFileWithQuickLook(asset, fileIndex: idx)
             }
         )
-    }
-
-    @ViewBuilder
-    func previewSurface(for asset: WeaveAsset, model: AssetTileModel, height: CGFloat, interactive: Bool) -> some View {
-        let isMasked = store.mistEnabled && !(interactive && isStagePeeking)
-        if asset.sourceAvailability == .missingExternalFile {
-            VStack(spacing: 10) {
-                StatusBadge(kind: .missingSource, text: localize("component.asset.missingSource"))
-                if interactive {
-                    JadePill(localize("component.asset.relocate"), icon: .locateFile, selected: true, height: 34) {
-                        store.presentRelocatePanel(for: asset)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .jadeSurface(.inset, radius: 13)
-        } else if let thumb = store.thumbnails[asset.id] {
-            if isMasked {
-                ZStack {
-                    JadeIcon(name: .mistVeil, size: 34, style: .relief)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-                .jadeSurface(.inset, radius: 13)
-            } else {
-                let isVideo = jadeIcon(for: asset) == .video
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: height)
-                    .clipShape(.rect(cornerRadius: 12))
-                    .overlay {
-                        if isVideo {
-                            JadeVideoPlayBadge(diameter: 30)
-                        }
-                    }
-                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.68), lineWidth: 0.9) }
-                    .accessibilityLabel(model.visibleTitle(isPeeking: interactive && isStagePeeking))
-            }
-        } else if asset.kind == .file {
-            VStack(spacing: 7) {
-                if let ext = resolvedExtensionBadge(for: asset), ext == "ZIP" {
-                    JadeArchiveBadge(width: 48, height: 52)
-                } else {
-                    let resolved = jadeIcon(for: asset)
-                    if resolved != .document {
-                        JadeGlyph(resolved, size: 48)
-                    } else if let icon = resolvedFileIcon(for: asset) {
-                        Image(nsImage: icon)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 48, height: 48)
-                    } else {
-                        JadeGlyph(resolved, size: 48)
-                    }
-                }
-                Text(model.visibleTitle(isPeeking: interactive && isStagePeeking))
-                    .font(JadeTypography.control)
-                    .foregroundStyle(JadePalette.ink)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .jadeSurface(.inset, radius: 13)
-        } else {
-            JadeScrollViewport {
-                VStack(alignment: .leading, spacing: 8) {
-                    if interactive,
-                       case .inlineText(let rawText) = asset.payloadLocation,
-                       !isMasked,
-                       let hint = AssetContextDetector.detect(in: rawText) {
-                        switch hint {
-                        case .hexColor(let hex, let rgba):
-                            HStack(spacing: 8) {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(rgba.swiftUIColor)
-                                    .frame(width: 26, height: 26)
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.75), lineWidth: 1)
-                                    }
-                                Text(hex)
-                                    .font(JadeTypography.code.weight(.semibold))
-                                    .foregroundStyle(JadePalette.ink)
-                            }
-                        case .webURL(let url):
-                            JadePill(url.host ?? url.absoluteString, icon: .openExternal, emphasis: .soft, height: 30, horizontalPadding: 10) {
-                                NSWorkspace.shared.open(url)
-                            }
-                        case .prettyJSON:
-                            EmptyView()
-                        }
-                    }
-
-                    Text(model.visibleSummary(isPeeking: interactive && isStagePeeking))
-                        .font(asset.kind == .text ? JadeTypography.code : JadeTypography.body)
-                        .foregroundStyle(JadePalette.ink)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(11)
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .jadeSurface(.inset, radius: 13)
-        }
     }
 
     // MARK: - Retained Bottom Floating Liquid-Glass Batch Toolbar
@@ -414,7 +310,7 @@ extension DeskHubView {
                 DeskBatchActionButton(
                     title: localize("desk.action.export"),
                     icon: .export,
-                    disabled: !hasSelection
+                    disabled: !hasSelection || store.mistEnabled
                 ) {
                     presentExportDestinationPanel()
                 }
@@ -426,7 +322,7 @@ extension DeskHubView {
                     DeskBatchActionButton(
                         title: localize("desk.batch.sendToFlow"),
                         icon: .flow,
-                        disabled: !hasSelection
+                        disabled: !hasSelection || store.mistEnabled
                     ) {
                         if !matchingFlows.isEmpty, onRunFlowForAssets != nil {
                             showingBatchFlowMenu.toggle()
@@ -495,7 +391,7 @@ extension DeskHubView {
                 .jadePopover(isPresented: $showingBatchMenu, edge: .top) {
                     VStack(alignment: .leading, spacing: 3) {
                         JadeSelectableRow(
-                            localize("clipboard.filter.all"),
+                            localize("desk.action.selectAll"),
                             selected: false,
                             height: 30,
                             radius: 9,
@@ -508,7 +404,7 @@ extension DeskHubView {
                         .disabled(displayedItems.isEmpty)
 
                         JadeSelectableRow(
-                            localize("component.action.cancel"),
+                            localize("desk.action.clearSelection"),
                             selected: false,
                             height: 30,
                             radius: 9,
@@ -520,7 +416,8 @@ extension DeskHubView {
                         )
                         .disabled(store.selection.selectedIDs.isEmpty)
 
-                        if let anchor = inspectedAsset,
+                        if !store.mistEnabled,
+                           let anchor = inspectedAsset,
                            let actions = pluginContextActions?(anchor),
                            !actions.isEmpty {
                             JadeDivider(opacity: 0.2)
@@ -588,7 +485,7 @@ extension DeskHubView {
                 JadePill(localize("auto.rule.action.mute"), emphasis: .regular, height: 32, horizontalPadding: 11) {
                     onDisableRuleSuggestions?()
                 }
-                JadeIconButton(icon: .xmark, title: localize("component.action.cancel"), size: 28) {
+                JadeIconButton(icon: .xmark, title: localize("component.action.dismiss"), size: 28) {
                     store.dismissRuleSuggestion()
                 }
             }
@@ -639,7 +536,7 @@ extension DeskHubView {
 
     @ViewBuilder
     var dropTargetOverlay: some View {
-        if isDropTargeted {
+        if isDropTargeted && !store.mistEnabled {
             let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
             shape
                 .fill(accentMaterial.spec.body.opacity(0.08))
@@ -681,10 +578,10 @@ extension DeskHubView {
 
     func quickPreviewSheet(for asset: WeaveAsset) -> some View {
         let model = makeTileModel(for: asset)
-        let revealURL = store.resolveExternalFileURL(for: asset)
+        let revealURL = store.mistEnabled ? nil : store.resolveExternalFileURL(for: asset)
         return JadeSheetContainer(
             title: model.visibleTitle(isPeeking: false),
-            icon: jadeIcon(for: asset),
+            icon: jadeIcon(for: asset, masked: store.mistEnabled),
             minWidth: 500,
             headerTrailing: {
                 JadeTagPill(title: localize(model.isExternalReference ? "desk.preview.externalRef" : "desk.preview.managedCopy"))
@@ -701,7 +598,7 @@ extension DeskHubView {
                     NSWorkspace.shared.activateFileViewerSelecting([revealURL])
                 }
             }
-            JadePill(localize("component.action.confirm"), selected: true, height: 34) {
+            JadePill(localize("component.action.close"), selected: true, height: 34) {
                 quickPreviewAsset = nil
             }
             .keyboardShortcut(.defaultAction)
@@ -710,66 +607,68 @@ extension DeskHubView {
 
     @JadeMenuBuilder
     func assetMenuEntries(_ asset: WeaveAsset) -> [JadeMenuEntry] {
-        JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
-            copyAsset(asset)
-        }
-        JadeMenuEntry.item(localize("desk.action.preview"), icon: .eye) {
-            openQuickLook(for: asset)
-        }
-        if let url = store.resolveExternalFileURL(for: asset) {
-            JadeMenuEntry.item(localize("desk.preview.revealInFinder"), icon: .folderOpen) {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+        if !store.mistEnabled {
+            JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
+                copyAsset(asset)
             }
-        }
-        if let onSendToFlow {
-            let targets = store.selection.selectedIDs.contains(asset.id)
-                ? displayedItems.filter { store.selection.selectedIDs.contains($0.id) }
-                : [asset]
-            let targetIDs = targets.map(\.id)
-            let matchingFlows = store.mistEnabled ? [] : (matchingFlowsForAssets?(targets) ?? [])
-            if !matchingFlows.isEmpty, let onRunFlowForAssets {
-                JadeMenuEntry.submenu(
-                    localize("desk.batch.sendToFlow"),
-                    icon: .flow,
-                    items: matchingFlows.prefix(6).map { flow in
-                        JadeMenuEntry.item(
-                            flow.name,
-                            id: "desk.flow.run.\(flow.id.uuidString)",
-                            icon: JadeIconName.resolve(flow.iconName, fallback: .flow)
-                        ) {
-                            onRunFlowForAssets(flow.id, targetIDs)
-                        }
-                    } + [
-                        JadeMenuEntry.divider(id: "desk.flow.div.\(asset.id)"),
-                        JadeMenuEntry.item(
-                            localize("flow.action.openInStudio"),
-                            id: "desk.flow.open.\(asset.id)",
-                            icon: .openExternal
-                        ) {
-                            onSendToFlow(targetIDs)
-                        }
-                    ]
-                )
-            } else {
-                JadeMenuEntry.item(localize("desk.batch.sendToFlow"), icon: .flow) {
-                    onSendToFlow(targetIDs)
+            JadeMenuEntry.item(localize("desk.action.preview"), icon: .eye) {
+                openQuickLook(for: asset)
+            }
+            if let url = store.resolveExternalFileURL(for: asset) {
+                JadeMenuEntry.item(localize("desk.preview.revealInFinder"), icon: .folderOpen) {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
                 }
             }
-        }
-        if let dynamicActions = pluginContextActions?(asset), !dynamicActions.isEmpty {
-            JadeMenuEntry.divider(id: "desk.ctx.plugin.\(asset.id)")
-            for entry in dynamicActions {
-                let icon = JadeIconName.resolve(entry.descriptor.iconSystemName, fallback: .plugins)
-                JadeMenuEntry.item(
-                    localize(entry.descriptor.titleKey),
-                    id: "desk.plugin.\(entry.pluginID).\(entry.descriptor.id)",
-                    icon: icon
-                ) {
-                    onExecutePluginContextAction?(entry.pluginID, entry.descriptor.id, [asset])
+            if let onSendToFlow {
+                let targets = store.selection.selectedIDs.contains(asset.id)
+                    ? displayedItems.filter { store.selection.selectedIDs.contains($0.id) }
+                    : [asset]
+                let targetIDs = targets.map(\.id)
+                let matchingFlows = matchingFlowsForAssets?(targets) ?? []
+                if !matchingFlows.isEmpty, let onRunFlowForAssets {
+                    JadeMenuEntry.submenu(
+                        localize("desk.batch.sendToFlow"),
+                        icon: .flow,
+                        items: matchingFlows.prefix(6).map { flow in
+                            JadeMenuEntry.item(
+                                flow.name,
+                                id: "desk.flow.run.\(flow.id.uuidString)",
+                                icon: JadeIconName.resolve(flow.iconName, fallback: .flow)
+                            ) {
+                                onRunFlowForAssets(flow.id, targetIDs)
+                            }
+                        } + [
+                            JadeMenuEntry.divider(id: "desk.flow.div.\(asset.id)"),
+                            JadeMenuEntry.item(
+                                localize("flow.action.openInStudio"),
+                                id: "desk.flow.open.\(asset.id)",
+                                icon: .openExternal
+                            ) {
+                                onSendToFlow(targetIDs)
+                            }
+                        ]
+                    )
+                } else {
+                    JadeMenuEntry.item(localize("desk.batch.sendToFlow"), icon: .flow) {
+                        onSendToFlow(targetIDs)
+                    }
                 }
             }
+            if let dynamicActions = pluginContextActions?(asset), !dynamicActions.isEmpty {
+                JadeMenuEntry.divider(id: "desk.ctx.plugin.\(asset.id)")
+                for entry in dynamicActions {
+                    let icon = JadeIconName.resolve(entry.descriptor.iconSystemName, fallback: .plugins)
+                    JadeMenuEntry.item(
+                        localize(entry.descriptor.titleKey),
+                        id: "desk.plugin.\(entry.pluginID).\(entry.descriptor.id)",
+                        icon: icon
+                    ) {
+                        onExecutePluginContextAction?(entry.pluginID, entry.descriptor.id, [asset])
+                    }
+                }
+            }
+            JadeMenuEntry.divider(id: "desk.ctx.1.\(asset.id)")
         }
-        JadeMenuEntry.divider(id: "desk.ctx.1.\(asset.id)")
         JadeMenuEntry.item(
             localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
             icon: asset.isPinned ? .pinFilled : .pin
@@ -809,7 +708,15 @@ extension DeskHubView {
         }
     }
 
-    func jadeIcon(for asset: WeaveAsset) -> JadeIconName {
+    func jadeIcon(for asset: WeaveAsset, masked: Bool = false) -> JadeIconName {
+        if masked {
+            switch asset.kind {
+            case .image: return .image
+            case .text: return .text
+            case .file: return .document
+            case .link: return .link
+            }
+        }
         if asset.kind == .file, let badge = resolvedExtensionBadge(for: asset) {
             let fromBadge = JadeIconName.forFileExtension(badge)
             if fromBadge != .document { return fromBadge }
@@ -846,7 +753,7 @@ extension DeskHubView {
     }
 
     func resolvedExtensionBadge(for asset: WeaveAsset) -> String? {
-        guard asset.kind == .file else { return nil }
+        guard !store.mistEnabled, asset.kind == .file else { return nil }
         let ext = (asset.defaultDisplayTitle as NSString).pathExtension
         return ext.isEmpty ? nil : ext.uppercased()
     }
@@ -901,15 +808,29 @@ extension DeskHubView {
         )
     }
 
+    static func applySelectionClick(
+        assetID: UUID,
+        in orderedIDs: [UUID],
+        selection: inout DeskSelectionModel,
+        modifiers: NSEvent.ModifierFlags
+    ) {
+        if modifiers.contains(.shift) {
+            selection.extendRange(to: assetID, in: orderedIDs)
+        } else if modifiers.contains(.command) {
+            selection.toggle(assetID)
+        } else {
+            selection.selectSingle(assetID)
+        }
+    }
+
     func handleStreamRowClick(_ asset: WeaveAsset) {
         let flags = NSApp?.currentEvent?.modifierFlags ?? []
-        if flags.contains(.shift) {
-            store.selection.extendRange(to: asset.id, in: displayedItems.map(\.id))
-        } else if flags.contains(.command) {
-            store.selection.toggle(asset.id)
-        } else {
-            store.selection.selectSingle(asset.id)
-        }
+        Self.applySelectionClick(
+            assetID: asset.id,
+            in: displayedItems.map(\.id),
+            selection: &store.selection,
+            modifiers: flags
+        )
     }
 
     var isMetadataFieldFocused: Bool {
@@ -1008,12 +929,7 @@ extension DeskHubView {
     }
 
     func handleGridSelect(_ asset: WeaveAsset) {
-        let flags = NSApp?.currentEvent?.modifierFlags ?? []
-        if flags.contains(.shift) {
-            store.selection.extendRange(to: asset.id, in: displayedItems.map(\.id))
-        } else {
-            store.selection.selectSingle(asset.id)
-        }
+        handleStreamRowClick(asset)
         isListFocused = true
     }
 
@@ -1050,6 +966,7 @@ extension DeskHubView {
     }
 
     func presentImportPanel() {
+        guard !store.mistEnabled else { return }
         Task { @MainActor in
             let urls = await JadeFileDialog.open(selection: .filesAndFolders, allowsMultiple: true)
             if !urls.isEmpty {
@@ -1059,6 +976,7 @@ extension DeskHubView {
     }
 
     func presentExportDestinationPanel() {
+        guard !store.mistEnabled else { return }
         Task { @MainActor in
             if let destination = await JadeFileDialog.open(
                 selection: .folders,

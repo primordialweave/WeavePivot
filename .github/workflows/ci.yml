@@ -121,7 +121,7 @@ jobs:
         run: python3 scripts/wp.py plugin --self-test
 
   swiftpm-dag-and-core-tests:
-    name: macOS 26+ SwiftPM 14-Module DAG & Core Tests
+    name: macOS 26+ SwiftPM 16-Module DAG & Core Tests
     runs-on: macos-26
     needs: standards-and-tooling
     if: needs.standards-and-tooling.outputs.run_macos == 'true'
@@ -147,7 +147,7 @@ jobs:
             spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift') }}-
             spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
 
-      - name: Verify SwiftPM 14-Module DAG & Headless Core Tests
+      - name: Verify SwiftPM 16-Module DAG & Headless Core Tests
         env:
           CLEAN_MODE: ${{ needs.standards-and-tooling.outputs.clean_mode }}
         run: |

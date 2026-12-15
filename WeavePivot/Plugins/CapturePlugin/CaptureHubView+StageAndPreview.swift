@@ -364,10 +364,15 @@ extension CaptureHubView {
         cropSession.cancel()
         textAnnotationInput = ""
         isLoadingProject = false
+        isScanningRedact = false
+        isAnalyzingVision = false
+        isExtractingForeground = false
         guard !isRecording(asset), let onLoadProject else {
             loadedProject = nil
             workingDocument = CaptureAnnotationDocument()
             savedDocument = CaptureAnnotationDocument()
+            redactCandidates = []
+            visionResult = nil
             return
         }
         isLoadingProject = true
@@ -400,6 +405,9 @@ extension CaptureHubView {
         cropSession.cancel()
         textAnnotationInput = ""
         isLoadingProject = false
+        isScanningRedact = false
+        isAnalyzingVision = false
+        isExtractingForeground = false
         frameDraftConfig = CaptureGalleryFrameConfig(isEnabled: false)
         previewFramedOutput = false
         redactCandidates = []
@@ -469,15 +477,33 @@ extension CaptureHubView {
     }
 
     func runSmartRedactScan(on image: CGImage) {
+        guard !deskStore.mistEnabled else { return }
         isScanningRedact = true
-        let target = matchingTransformedImage(forBaseImage: image) ?? workingDocument.transformedBaseImage(from: image)
+        let expectedGeneration = loadGeneration
+        let targetAssetID = loadedProject?.assetID
+        let cachedTransformed = matchingTransformedImage(forBaseImage: image)
+        let docSnapshot = workingDocument
         Task { @MainActor in
+            let target: CGImage
+            if let cachedTransformed {
+                target = cachedTransformed
+            } else {
+                target = await Task.detached(priority: .userInitiated) {
+                    docSnapshot.transformedBaseImage(from: image)
+                }.value
+            }
+            guard loadGeneration == expectedGeneration,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
             let results: [CaptureRedactionCandidate]
             if let onSmartRedactScan {
                 results = await onSmartRedactScan(target)
             } else {
                 results = await CaptureSmartRedactEngine.detectCandidates(in: target)
             }
+            guard loadGeneration == expectedGeneration,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
             isScanningRedact = false
             redactCandidates = results
             if results.isEmpty {
@@ -487,16 +513,28 @@ extension CaptureHubView {
     }
 
     func runVisionAnalysis(on image: CGImage) {
+        guard !deskStore.mistEnabled else { return }
         isAnalyzingVision = true
         resetTranslation()
-        let target = workingDocument.render(onto: image) ?? image
+        let expectedGeneration = loadGeneration
+        let targetAssetID = loadedProject?.assetID
+        let docSnapshot = workingDocument
         Task { @MainActor in
+            let target = await Task.detached(priority: .userInitiated) {
+                docSnapshot.render(onto: image) ?? image
+            }.value
+            guard loadGeneration == expectedGeneration,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
             let result: CaptureVisionAnalysisResult
             if let onAnalyzeVision {
                 result = await onAnalyzeVision(target)
             } else {
                 result = await CaptureVisionIntelligenceEngine.analyze(image: target)
             }
+            guard loadGeneration == expectedGeneration,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
             isAnalyzingVision = false
             visionResult = result
             if result.cleanedFullText.isEmpty && result.barcodes.isEmpty {
@@ -595,11 +633,28 @@ extension CaptureHubView {
     }
 
     func runForegroundCutout(from image: CGImage, sourceBundleID: String?) {
-        guard let onForegroundCutout else { return }
+        guard !deskStore.mistEnabled, let onForegroundCutout else { return }
         isExtractingForeground = true
-        let target = matchingTransformedImage(forBaseImage: image) ?? workingDocument.transformedBaseImage(from: image)
+        let expectedGeneration = loadGeneration
+        let targetAssetID = loadedProject?.assetID
+        let cachedTransformed = matchingTransformedImage(forBaseImage: image)
+        let docSnapshot = workingDocument
         Task { @MainActor in
+            let target: CGImage
+            if let cachedTransformed {
+                target = cachedTransformed
+            } else {
+                target = await Task.detached(priority: .userInitiated) {
+                    docSnapshot.transformedBaseImage(from: image)
+                }.value
+            }
+            guard loadGeneration == expectedGeneration,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
             let created = await onForegroundCutout(target, sourceBundleID)
+            guard loadGeneration == expectedGeneration,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
             isExtractingForeground = false
             if created != nil {
                 JadeToastPresenter.shared.show(localize("capture.vision.cutoutSuccess"), tone: .success)

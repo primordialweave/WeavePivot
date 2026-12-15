@@ -83,14 +83,18 @@ extension CaptureHubView {
                             }
                         }
 
-                        if !mist, let project = loadedProject, project.assetID == asset.id {
-                            if sampledForeground != nil || activeRulerMeasurement != nil {
-                                precisionInstrumentReadoutCard
+                        if !mist {
+                            if let project = loadedProject, project.assetID == asset.id {
+                                if sampledForeground != nil || activeRulerMeasurement != nil {
+                                    precisionInstrumentReadoutCard
+                                }
+                                smartRedactDisclosure(for: project.originalImage)
+                                galleryFrameDisclosure
+                                visionIntelligenceDisclosure(for: asset, image: project.originalImage)
+                                composeAndRecordDisclosure(for: asset, originalImage: project.originalImage)
+                            } else {
+                                composeAndRecordDisclosure(for: asset, originalImage: nil)
                             }
-                            smartRedactDisclosure(for: project.originalImage)
-                            galleryFrameDisclosure
-                            visionIntelligenceDisclosure(for: asset, image: project.originalImage)
-                            composeAndRecordDisclosure(for: asset, originalImage: project.originalImage)
                         }
                     } else {
                         VStack(spacing: 8) {
@@ -108,63 +112,66 @@ extension CaptureHubView {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
             if let asset = selectedCapture {
+                let mist = deskStore.mistEnabled
                 let copied = copiedAssetID == asset.id
                 let inDesk = asset.scopes.contains(.deskResident)
                 // Unified circular icon-only carved jade inspector action dock (matches Clipboard & Desk)
                 JadeInspectorActionDock {
-                    JadeCaptionAction(
-                        icon: copied ? .check : .copy,
-                        title: localize(copied ? "clipboard.copied" : "capture.action.copy"),
-                        height: 36,
-                        selected: copied,
-                        showsTitle: false,
-                        circular: true
-                    ) {
-                        copyCapture(asset)
-                    }
-
-                    JadeCaptionAction(
-                        icon: .saveToDesk,
-                        title: localize(inDesk ? "island.result.collected" : "capture.action.collect"),
-                        height: 36,
-                        selected: inDesk,
-                        showsTitle: false,
-                        circular: true
-                    ) {
-                        collectCaptureToDesk(asset)
-                    }
-
-                    if !isRecording(asset) {
+                    if !mist {
                         JadeCaptionAction(
-                            icon: .pinOnScreen,
-                            title: localize("capture.action.pin"),
+                            icon: copied ? .check : .copy,
+                            title: localize(copied ? "clipboard.copied" : "capture.action.copy"),
                             height: 36,
+                            selected: copied,
                             showsTitle: false,
                             circular: true
                         ) {
-                            commitThenRun(for: asset) { updated in onPinAsset(updated) }
+                            copyCapture(asset)
                         }
 
                         JadeCaptionAction(
-                            icon: .ocr,
-                            title: localize("capture.action.ocr"),
+                            icon: .saveToDesk,
+                            title: localize(inDesk ? "island.result.collected" : "capture.action.collect"),
                             height: 36,
+                            selected: inDesk,
                             showsTitle: false,
                             circular: true
                         ) {
-                            commitThenRun(for: asset) { updated in onExtractText(updated) }
+                            collectCaptureToDesk(asset)
                         }
-                    }
 
-                    if let onSendToFlow {
-                        JadeCaptionAction(
-                            icon: .flow,
-                            title: localize("desk.batch.sendToFlow"),
-                            height: 36,
-                            showsTitle: false,
-                            circular: true
-                        ) {
-                            commitThenRun(for: asset) { updated in onSendToFlow(updated) }
+                        if !isRecording(asset) {
+                            JadeCaptionAction(
+                                icon: .pinOnScreen,
+                                title: localize("capture.action.pin"),
+                                height: 36,
+                                showsTitle: false,
+                                circular: true
+                            ) {
+                                commitThenRun(for: asset) { updated in onPinAsset(updated) }
+                            }
+
+                            JadeCaptionAction(
+                                icon: .ocr,
+                                title: localize("capture.action.ocr"),
+                                height: 36,
+                                showsTitle: false,
+                                circular: true
+                            ) {
+                                commitThenRun(for: asset) { updated in onExtractText(updated) }
+                            }
+                        }
+
+                        if let onSendToFlow {
+                            JadeCaptionAction(
+                                icon: .flow,
+                                title: localize("desk.batch.sendToFlow"),
+                                height: 36,
+                                showsTitle: false,
+                                circular: true
+                            ) {
+                                commitThenRun(for: asset) { updated in onSendToFlow(updated) }
+                            }
                         }
                     }
 
@@ -496,7 +503,7 @@ extension CaptureHubView {
 
     // MARK: - Phase 3 Multi-Image Compose, Diff Curtain & Quick Record (`CAP-P3-01`, `CAP-P3-04`)
 
-    func composeAndRecordDisclosure(for asset: WeaveAsset, originalImage: CGImage) -> some View {
+    func composeAndRecordDisclosure(for asset: WeaveAsset, originalImage: CGImage?) -> some View {
         JadeFoundationDisclosure(
             title: localize("capture.phase3.sectionTitle"),
             icon: .overlayLayers,
@@ -505,74 +512,76 @@ extension CaptureHubView {
             collapsedLabel: localize("gallery.base.collapsed")
         ) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 5) {
-                    JadePill(
-                        localize("capture.compose.pasteLayer"),
-                        icon: .clipboard,
-                        emphasis: .soft,
-                        height: 28,
-                        horizontalPadding: 8,
-                        fullWidth: true
-                    ) {
-                        appendImageFromPasteboard()
-                    }
-                    JadePill(
-                        localize("capture.compose.addFile"),
-                        icon: .folderOpen,
-                        emphasis: .regular,
-                        height: 28,
-                        horizontalPadding: 8,
-                        fullWidth: true
-                    ) {
-                        appendImageFromFilePicker()
-                    }
-                }
-
-                if !workingDocument.compositeImages.isEmpty {
-                    JadeTagPill(
-                        title: String(format: localize("capture.compose.layerCount"), workingDocument.compositeImages.count),
-                        material: .celadonJade,
-                        emphasis: .soft
-                    )
-                }
-
-                JadeDivider()
-
-                HStack(spacing: 5) {
-                    JadePill(
-                        localize("capture.diff.openPin"),
-                        icon: .layoutSplit,
-                        emphasis: .soft,
-                        height: 28,
-                        horizontalPadding: 8,
-                        fullWidth: true
-                    ) {
-                        let afterImage = workingDocument.render(onto: originalImage) ?? originalImage
-                        onPinDiffComparison?(originalImage, afterImage)
-                    }
-                    JadePill(
-                        localize("capture.diff.exportGIF"),
-                        icon: .export,
-                        emphasis: .regular,
-                        height: 28,
-                        horizontalPadding: 8,
-                        fullWidth: true
-                    ) {
-                        guard !isExportingDiffGIF, let onExportDiffGIF else { return }
-                        isExportingDiffGIF = true
-                        let afterImage = workingDocument.render(onto: originalImage) ?? originalImage
-                        Task { @MainActor in
-                            let saved = await onExportDiffGIF(originalImage, afterImage, .curtainWipe)
-                            isExportingDiffGIF = false
-                            if saved != nil {
-                                JadeToastPresenter.shared.show(localize("capture.diff.exportedToast"), tone: .success)
-                            }
+                if let originalImage {
+                    HStack(spacing: 5) {
+                        JadePill(
+                            localize("capture.compose.pasteLayer"),
+                            icon: .clipboard,
+                            emphasis: .soft,
+                            height: 28,
+                            horizontalPadding: 8,
+                            fullWidth: true
+                        ) {
+                            appendImageFromPasteboard()
+                        }
+                        JadePill(
+                            localize("capture.compose.addFile"),
+                            icon: .folderOpen,
+                            emphasis: .regular,
+                            height: 28,
+                            horizontalPadding: 8,
+                            fullWidth: true
+                        ) {
+                            appendImageFromFilePicker()
                         }
                     }
-                    .disabled(isExportingDiffGIF)
-                }
 
-                JadeDivider()
+                    if !workingDocument.compositeImages.isEmpty {
+                        JadeTagPill(
+                            title: String(format: localize("capture.compose.layerCount"), workingDocument.compositeImages.count),
+                            material: .celadonJade,
+                            emphasis: .soft
+                        )
+                    }
+
+                    JadeDivider()
+
+                    HStack(spacing: 5) {
+                        JadePill(
+                            localize("capture.diff.openPin"),
+                            icon: .layoutSplit,
+                            emphasis: .soft,
+                            height: 28,
+                            horizontalPadding: 8,
+                            fullWidth: true
+                        ) {
+                            let afterImage = workingDocument.render(onto: originalImage) ?? originalImage
+                            onPinDiffComparison?(originalImage, afterImage)
+                        }
+                        JadePill(
+                            localize("capture.diff.exportGIF"),
+                            icon: .export,
+                            emphasis: .regular,
+                            height: 28,
+                            horizontalPadding: 8,
+                            fullWidth: true
+                        ) {
+                            guard !isExportingDiffGIF, let onExportDiffGIF else { return }
+                            isExportingDiffGIF = true
+                            let afterImage = workingDocument.render(onto: originalImage) ?? originalImage
+                            Task { @MainActor in
+                                let saved = await onExportDiffGIF(originalImage, afterImage, .curtainWipe)
+                                isExportingDiffGIF = false
+                                if saved != nil {
+                                    JadeToastPresenter.shared.show(localize("capture.diff.exportedToast"), tone: .success)
+                                }
+                            }
+                        }
+                        .disabled(isExportingDiffGIF)
+                    }
+
+                    JadeDivider()
+                }
 
                 HStack(spacing: 6) {
                     JadeSegmentedControl(
@@ -726,6 +735,8 @@ extension CaptureHubView {
                     currentFormat: project.currentFormat
                 )
                 JadeToastPresenter.shared.show(localize("capture.studio.savedToast"), tone: .success)
+            } else {
+                JadeToastPresenter.shared.show(localize("desk.task.status.failed"), tone: .error)
             }
         }
     }
@@ -767,21 +778,28 @@ extension CaptureHubView {
     }
 
     func exportCurrentCapture(for asset: WeaveAsset) {
-        guard let project = loadedProject,
-              project.assetID == asset.id,
-              let onExportProject else {
+        guard !deskStore.mistEnabled, !isRecording(asset), let onExportProject else { return }
+        if let project = loadedProject, project.assetID == asset.id {
+            if cropSession.isActive {
+                if cropSession.canApply {
+                    _ = cropSession.confirm(applyingTo: &workingDocument)
+                } else {
+                    cropSession.cancel()
+                }
+            }
+            let docSnapshot = workingDocument
+            Task { @MainActor in
+                guard !deskStore.mistEnabled else { return }
+                if await onExportProject(asset, project.originalImage, docSnapshot) {
+                    JadeToastPresenter.shared.show(localize("capture.studio.exportedToast"), tone: .success)
+                }
+            }
             return
         }
-        if cropSession.isActive {
-            if cropSession.canApply {
-                _ = cropSession.confirm(applyingTo: &workingDocument)
-            } else {
-                cropSession.cancel()
-            }
-        }
-        let docSnapshot = workingDocument
+        guard let onLoadProject else { return }
         Task { @MainActor in
-            if await onExportProject(asset, project.originalImage, docSnapshot) {
+            guard !deskStore.mistEnabled, let loaded = await onLoadProject(asset), !deskStore.mistEnabled else { return }
+            if await onExportProject(asset, loaded.originalImage, loaded.document) {
                 JadeToastPresenter.shared.show(localize("capture.studio.exportedToast"), tone: .success)
             }
         }
@@ -791,6 +809,7 @@ extension CaptureHubView {
         for asset: WeaveAsset,
         action: @escaping @MainActor (WeaveAsset) -> Void
     ) {
+        guard !deskStore.mistEnabled else { return }
         if hasUnsavedChanges,
            let project = loadedProject,
            project.assetID == asset.id,
@@ -798,8 +817,12 @@ extension CaptureHubView {
             isSavingProject = true
             let docSnapshot = workingDocument
             Task { @MainActor in
-                let updated = await onSaveProject(asset, project.originalImage, docSnapshot) ?? asset
+                let updated = await onSaveProject(asset, project.originalImage, docSnapshot)
                 isSavingProject = false
+                guard let updated else {
+                    JadeToastPresenter.shared.show(localize("desk.task.status.failed"), tone: .error)
+                    return
+                }
                 if loadedProject?.assetID == asset.id {
                     savedDocument = docSnapshot
                     loadedProject = CaptureLoadedProject(
@@ -810,6 +833,7 @@ extension CaptureHubView {
                         currentFormat: project.currentFormat
                     )
                 }
+                guard !deskStore.mistEnabled else { return }
                 action(updated)
             }
         } else {
@@ -818,8 +842,10 @@ extension CaptureHubView {
     }
 
     func copyCapture(_ asset: WeaveAsset) {
+        guard !deskStore.mistEnabled else { return }
         commitThenRun(for: asset) { updated in
             Task { @MainActor in
+                guard !deskStore.mistEnabled else { return }
                 guard await deskStore.copyToPasteboard(updated) else { return }
                 copiedAssetID = updated.id
                 try? await Task.sleep(for: .seconds(0.9))
@@ -829,8 +855,10 @@ extension CaptureHubView {
     }
 
     func collectCaptureToDesk(_ asset: WeaveAsset) {
+        guard !deskStore.mistEnabled else { return }
         commitThenRun(for: asset) { updated in
             Task { @MainActor in
+                guard !deskStore.mistEnabled else { return }
                 let promoted: WeaveAsset?
                 if let onCollectToDesk {
                     promoted = await onCollectToDesk(updated)

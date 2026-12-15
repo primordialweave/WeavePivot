@@ -120,7 +120,7 @@ final class MenuBarGestureRevealController {
     static let defaultHoverDwellDuration: Duration = .milliseconds(220)
     static let defaultScrollCooldown: TimeInterval = 0.45
     static let islandHorizontalSafetyMargin: CGFloat = 24
-    static let minimumScrollDelta: CGFloat = 4.0
+    nonisolated static let minimumScrollDelta: CGFloat = 4.0
 
     private let hoverDwellDuration: Duration
     private let scrollCooldown: TimeInterval
@@ -326,17 +326,41 @@ final class MenuBarGestureRevealController {
         }
         if globalScrollMonitor == nil {
             globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                Task { @MainActor [weak self] in
-                    self?.processLiveScrollEvent(event)
+                guard Self.passesFastScrollPreFilter(event) else { return }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated {
+                        self?.processLiveScrollEvent(event)
+                    }
+                } else {
+                    Task { @MainActor [weak self] in
+                        self?.processLiveScrollEvent(event)
+                    }
                 }
             }
         }
         if localScrollMonitor == nil {
             localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self else { return event }
+                guard let self, Self.passesFastScrollPreFilter(event) else { return event }
                 self.processLiveScrollEvent(event)
                 return event
             }
+        }
+    }
+
+    private nonisolated static func passesFastScrollPreFilter(_ event: NSEvent) -> Bool {
+        guard event.momentumPhase.isEmpty else { return false }
+        let rawDeltaX = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : event.deltaX * 10
+        let rawDeltaY = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.deltaY * 10
+        guard max(abs(rawDeltaY), abs(rawDeltaX)) >= minimumScrollDelta else { return false }
+        guard Thread.isMainThread else { return true }
+        return MainActor.assumeIsolated {
+            let pointer = NSEvent.mouseLocation
+            guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })
+                ?? NSScreen.main else {
+                return false
+            }
+            let menuBarHeight = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
+            return pointer.y >= screen.frame.maxY - menuBarHeight
         }
     }
 

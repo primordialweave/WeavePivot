@@ -10,8 +10,38 @@ import WeaveMediaUI
 
 
 extension ClipboardPluginSettingsView {
+    func openRuleEditor(for rule: ClipboardAutomationRule, settings: UserSettings) {
+        editingRuleID = rule.id
+        ruleNameDraft = rule.name
+        ruleKindDraft = rule.matchKind
+        ruleSmartGroupDraft = rule.matchSmartGroup
+        ruleSourceBundleDraft = rule.matchSourceBundleID ?? ""
+        ruleRegexDraft = rule.matchRegexPattern ?? ""
+        ruleTagDraft = ""
+        ruleBoardIDDraft = settings.clipboardPinboards.first?.id
+        ruleTransformDraft = .cleanTrackingURL
+        ruleWorkflowIDDraft = controller.workflowOrchestrator.workflows.first?.id
+        switch rule.action {
+        case .addTag(let tag):
+            ruleActionTypeDraft = 0
+            ruleTagDraft = tag
+        case .assignToPinboard(let boardID):
+            ruleActionTypeDraft = 1
+            ruleBoardIDDraft = boardID
+        case .pinItem:
+            ruleActionTypeDraft = 2
+        case .applyTextTransform(let raw):
+            ruleActionTypeDraft = 3
+            ruleTransformDraft = TextTransformKind(rawValue: raw) ?? .cleanTrackingURL
+        case .runWorkflow(let wfID):
+            ruleActionTypeDraft = 4
+            ruleWorkflowIDDraft = wfID
+        }
+        showingRuleEditorSheet = true
+    }
+
     var automationRuleEditorSheet: some View {
-        let currentSettings = controller.clipboardStore.settings
+        let currentSettings = controller.currentUserSettings
         let boards = currentSettings.clipboardPinboards
         let workflows = controller.workflowOrchestrator.workflows
         let anyLabel = controller.text("settings.clipboard.ruleMatchAny")
@@ -43,20 +73,22 @@ extension ClipboardPluginSettingsView {
                 let tag = ruleTagDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                 return tag.isEmpty ? nil : .addTag(tag)
             case 1:
-                return ruleBoardIDDraft.map { .assignToPinboard($0) }
+                let selectedBoardID = boards.first(where: { $0.id == ruleBoardIDDraft })?.id ?? boards.first?.id
+                return selectedBoardID.map { .assignToPinboard($0) }
             case 2:
                 return .pinItem
             case 3:
                 return .applyTextTransform(ruleTransformDraft.rawValue)
             case 4:
-                return ruleWorkflowIDDraft.map { .runWorkflow($0) }
+                let selectedWorkflowID = workflows.first(where: { $0.id == ruleWorkflowIDDraft })?.id ?? workflows.first?.id
+                return selectedWorkflowID.map { .runWorkflow($0) }
             default:
                 return nil
             }
         }()
 
         return JadeSheetContainer(
-            title: controller.text("settings.clipboard.rulesAdd"),
+            title: controller.text(editingRuleID == nil ? "settings.clipboard.rulesAdd" : "settings.clipboard.ruleEdit"),
             icon: .bolt,
             minWidth: 460,
             idealWidth: 480
@@ -127,15 +159,22 @@ extension ClipboardPluginSettingsView {
                         height: 32,
                         clearLabel: controller.text("component.search.clear")
                     )
-                } else if ruleActionTypeDraft == 1, !boards.isEmpty {
-                    SettingsDropdownRow(
-                        title: controller.text("clipboard.boards.section"),
-                        selection: Binding(
-                            get: { boards.first(where: { $0.id == ruleBoardIDDraft })?.name ?? boards[0].name },
-                            set: { name in ruleBoardIDDraft = boards.first(where: { $0.name == name })?.id }
-                        ),
-                        options: boards.map(\.name)
-                    )
+                } else if ruleActionTypeDraft == 1 {
+                    if boards.isEmpty {
+                        Text(controller.text("settings.clipboard.ruleNoBoardsHint"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        SettingsDropdownRow(
+                            title: controller.text("clipboard.boards.section"),
+                            selection: Binding(
+                                get: { boards.first(where: { $0.id == ruleBoardIDDraft })?.name ?? boards[0].name },
+                                set: { name in ruleBoardIDDraft = boards.first(where: { $0.name == name })?.id }
+                            ),
+                            options: boards.map(\.name)
+                        )
+                    }
                 } else if ruleActionTypeDraft == 3 {
                     SettingsDropdownRow(
                         title: controller.text("clipboard.action.transform"),
@@ -149,37 +188,60 @@ extension ClipboardPluginSettingsView {
                         ),
                         options: TextTransformKind.allCases.map { controller.text($0.localizationKey) }
                     )
-                } else if ruleActionTypeDraft == 4, !workflows.isEmpty {
-                    SettingsDropdownRow(
-                        title: controller.text("settings.clipboard.ruleActionFlow"),
-                        selection: Binding(
-                            get: { workflows.first(where: { $0.id == ruleWorkflowIDDraft })?.name ?? workflows[0].name },
-                            set: { name in ruleWorkflowIDDraft = workflows.first(where: { $0.name == name })?.id }
-                        ),
-                        options: workflows.map(\.name)
-                    )
+                } else if ruleActionTypeDraft == 4 {
+                    if workflows.isEmpty {
+                        Text(controller.text("settings.clipboard.ruleNoFlowsHint"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        SettingsDropdownRow(
+                            title: controller.text("settings.clipboard.ruleActionFlow"),
+                            selection: Binding(
+                                get: { workflows.first(where: { $0.id == ruleWorkflowIDDraft })?.name ?? workflows[0].name },
+                                set: { name in ruleWorkflowIDDraft = workflows.first(where: { $0.name == name })?.id }
+                            ),
+                            options: workflows.map(\.name)
+                        )
+                    }
                 }
             }
         } footer: {
             Spacer()
             JadePill(controller.text("component.action.cancel"), height: 32) {
+                editingRuleID = nil
                 showingRuleEditorSheet = false
             }
             .keyboardShortcut(.cancelAction)
             JadePill(controller.text("component.action.confirm"), selected: true, height: 32) {
                 guard let action = resolvedAction, hasCondition, regexValid else { return }
-                let rule = ClipboardAutomationRule(
-                    name: ruleNameDraft,
-                    isEnabled: true,
-                    matchKind: ruleKindDraft,
-                    matchSourceBundleID: ruleSourceBundleDraft,
-                    matchSmartGroup: ruleSmartGroupDraft,
-                    matchRegexPattern: trimmedRegex.isEmpty ? nil : trimmedRegex,
-                    action: action
-                )
                 var updated = controller.settingsStore.current.userSettings
-                updated.clipboardAutomationRules.append(rule)
+                if let editID = editingRuleID,
+                   let idx = updated.clipboardAutomationRules.firstIndex(where: { $0.id == editID }) {
+                    updated.clipboardAutomationRules[idx] = ClipboardAutomationRule(
+                        id: editID,
+                        name: ruleNameDraft,
+                        isEnabled: updated.clipboardAutomationRules[idx].isEnabled,
+                        matchKind: ruleKindDraft,
+                        matchSourceBundleID: ruleSourceBundleDraft,
+                        matchSmartGroup: ruleSmartGroupDraft,
+                        matchRegexPattern: trimmedRegex.isEmpty ? nil : trimmedRegex,
+                        action: action
+                    )
+                } else {
+                    let rule = ClipboardAutomationRule(
+                        name: ruleNameDraft,
+                        isEnabled: true,
+                        matchKind: ruleKindDraft,
+                        matchSourceBundleID: ruleSourceBundleDraft,
+                        matchSmartGroup: ruleSmartGroupDraft,
+                        matchRegexPattern: trimmedRegex.isEmpty ? nil : trimmedRegex,
+                        action: action
+                    )
+                    updated.clipboardAutomationRules.append(rule)
+                }
                 controller.updateClipboardSettings(updated)
+                editingRuleID = nil
                 showingRuleEditorSheet = false
             }
             .keyboardShortcut(.defaultAction)
@@ -250,7 +312,7 @@ extension ClipboardPluginSettingsView {
     }
 
     var clipboardBackupImportSheet: some View {
-        let canImport = !backupPasswordDraft.isEmpty && !isRunningBackup
+        let canImport = !backupPasswordDraft.isEmpty && !isRunningBackup && !controller.clipboardStore.mistEnabled
 
         return JadeSheetContainer(
             title: controller.text("settings.clipboard.backup.importTitle"),
@@ -274,7 +336,7 @@ extension ClipboardPluginSettingsView {
                 if let error = backupErrorMessage {
                     Text(error)
                         .font(JadeTypography.caption)
-                        .foregroundStyle(JadePalette.secondaryInk)
+                        .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
                 }
             }
         } footer: {
@@ -416,7 +478,7 @@ extension ClipboardPluginSettingsView {
 
     func clipboardTypeCheckbox(_ key: String, _ setting: WritableKeyPath<UserSettings, Bool>) -> some View {
         Toggle(isOn: Binding(
-            get: { controller.clipboardStore.settings[keyPath: setting] },
+            get: { controller.currentUserSettings[keyPath: setting] },
             set: { setClipboardPreference(setting, $0) }
         )) {
             Text(controller.text(key))

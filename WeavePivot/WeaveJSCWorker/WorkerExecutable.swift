@@ -14,6 +14,9 @@ enum JSCWorkerExecutable {
 
     static func run() {
         let session = WorkerSession()
+        // Signal parent once dyld + Swift runtime + JavaScriptCore bootstrap completes so
+        // cold-start launch overhead is budgeted separately from JS `activate` execution time.
+        writeMessage(["ready": true])
         while let line = session.nextInboundLine() {
             guard let data = line.data(using: .utf8),
                   let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

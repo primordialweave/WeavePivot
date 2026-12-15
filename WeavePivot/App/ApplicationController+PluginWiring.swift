@@ -12,6 +12,7 @@ import WeaveMediaUI
 import WeaveArchiveConvertPlugin
 import WeaveCapturePlugin
 import WeaveClipboardPlugin
+import WeaveDeskPlugin
 import WeaveFlowPlugin
 
 @MainActor
@@ -388,6 +389,7 @@ extension ApplicationController {
                 self.openCaptureForLiveEditing(asset.id)
                 return
             }
+            self.selectedDynamicPluginTabID = nil
             self.selectedHubTab = asset.scopes.contains(.clipboardHistory) ? .clipboard : .desk
             self.apply(.openHub)
         }
@@ -879,6 +881,38 @@ extension ApplicationController {
             let scope: RetentionScope = asset.scopes.contains(.deskResident) ? .deskResident : .captureHistory
             self?.sendSelectionToFlow([asset.id], from: scope)
         }
+    }
+
+    var isClipboardPluginEnabled: Bool {
+        isPluginEnabled(ClipboardPlugin.pluginID)
+    }
+
+    var isArchiveConvertPluginEnabled: Bool {
+        isPluginEnabled(ArchiveConvertPlugin.pluginID)
+    }
+
+    var isFlowPluginEnabled: Bool {
+        isPluginEnabled(FlowPlugin.pluginID)
+    }
+
+    var isCapturePluginEnabled: Bool {
+        isPluginEnabled(CapturePlugin.pluginID)
+    }
+
+    var deskPluginID: String {
+        DeskPlugin.pluginID
+    }
+
+    func applyFlowWorkspaceModeRawValue(_ rawValue: String) {
+        flowWorkspaceMode = FlowWorkspaceMode(rawValue: rawValue) ?? .studio
+    }
+
+    func clearAllClipboardDragStagingFiles() async throws {
+        try await ClipboardDragProviderFactory.clearStagedFiles()
+    }
+
+    func clearAllDeskDragStagingFiles() async throws {
+        try await DeskDragProviderFactory.clearStagedFiles()
     }
 
     func stopRunLoop() {

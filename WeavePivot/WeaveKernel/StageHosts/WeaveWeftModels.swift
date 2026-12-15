@@ -307,19 +307,29 @@ public enum WeaveWeftFullScreenDetector {
             return true
         }
 
-        // 2. Auto-hidden menu bar Space on non-notch or notch-covering fullscreen displays.
-        let topBarGap = screenFrame.maxY - visibleFrame.maxY
-        let expectedMenuGap: CGFloat = safeAreaTop > 0 ? safeAreaTop : 20
-        if topBarGap < max(4, expectedMenuGap - 14) {
-            return true
-        }
-
         // Convert AppKit bottom-up screenFrame into Quartz top-down global coordinates to match CGWindowBounds.
         let quartzScreenTop = primaryScreenHeight - screenFrame.maxY
         let quartzScreenBottom = quartzScreenTop + screenFrame.height
         let screenW = screenFrame.width
         let screenH = screenFrame.height
+        let topBarGap = screenFrame.maxY - visibleFrame.maxY
+        let expectedMenuGap: CGFloat = safeAreaTop > 0 ? safeAreaTop : 20
         let notchReserve = max(safeAreaTop, topBarGap)
+
+        // 2. Auto-hidden menu bar Space (e.g. non-notch native fullscreen or Split View fullscreen).
+        // Do NOT treat an auto-hidden menu bar ("Always") on a desktop Space as fullscreen: require
+        // `axFullScreen != false` AND a frontmost window on this display actually covering top-to-bottom.
+        if topBarGap < max(4, expectedMenuGap - 14), axFullScreen != false {
+            let hasTopCoveringWindow = frontmostWindowRects.contains { rect in
+                let overlapsScreenX = rect.maxX > screenFrame.minX + 4 && rect.minX < screenFrame.maxX - 4
+                let touchesTopEdge = rect.minY <= quartzScreenTop + 4
+                let spansFullHeight = rect.maxY >= quartzScreenBottom - 4 && rect.height >= screenH - 4
+                return overlapsScreenX && rect.width >= screenW * 0.25 && touchesTopEdge && spansFullHeight
+            }
+            if hasTopCoveringWindow {
+                return true
+            }
+        }
 
         for rect in frontmostWindowRects {
             guard abs(rect.minX - screenFrame.minX) <= 4,

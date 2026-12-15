@@ -81,6 +81,7 @@ private struct JadeModalModifier<Item: Identifiable, Dialog: View>: ViewModifier
                         .environment(\.jadeAppearance, appearance)
                         .environment(\.jadeLanguage, language)
                         .environment(\.jadeTypography, typography)
+                        .fontDesign(appearance.fontStyle.swiftUIDesign)
                         .environment(\.jadeSurfacePalette, palette)
                         .environment(\.jadeForceOpaqueFallback, opaque)
                         .environment(\.colorScheme, colorScheme)

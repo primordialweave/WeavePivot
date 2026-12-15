@@ -186,16 +186,20 @@ private actor MediaPluginStateActor {
     }
 
     func updateSettings(_ values: [String: PluginSettingValue]) {
-        if let raw = (values["preferredMediaPlayer"] ?? values["preferredPlayer"])?.stringValue, !raw.isEmpty {
+        if let raw = values["preferredMediaPlayer"]?.stringValue, !raw.isEmpty {
             preferredPlayerRaw = raw
         }
         if let showLyrics = values["showLyricsByDefault"]?.boolValue {
             showLyricsByDefault = showLyrics
+            // Explicit setting changes or defaults reset must override any prior session-local toggle.
+            showsLyricsOverride = nil
         }
-        if let rawMode = values["playbackMode"]?.stringValue,
-           let parsedMode = JadeMediaPlaybackMode(rawValue: rawMode) {
-            playbackMode = parsedMode
-        }
+    }
+
+    func resetTransientSessionState() {
+        showsLyricsOverride = nil
+        localPlaybackModeLockUntil = nil
+        lastSnapshot = .idle
     }
 
     func cyclePlaybackMode() -> JadeMediaPlaybackMode {
@@ -309,12 +313,6 @@ public final class MediaControlPlugin: @unchecked Sendable,
                                 id: "showLyricsByDefault",
                                 titleKey: "media.settings.showLyrics",
                                 control: .toggle(defaultValue: true)
-                            ),
-                            PluginSettingField(
-                                id: "automationPermissionLink",
-                                titleKey: "privacy.permission.automation.title",
-                                control: .permissionLink(permission: .automation),
-                                requiresCapability: .mediaAutomation
                             )
                         ]
                     )
@@ -357,7 +355,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
         let preferred = await context.services?.settings?.value(forKey: "preferredMediaPlayer")?.stringValue ?? "auto"
         let showLyrics = await context.services?.settings?.value(forKey: "showLyricsByDefault")?.boolValue ?? true
         await stateActor.updateSettings([
-            "preferredPlayer": .string(preferred),
+            "preferredMediaPlayer": .string(preferred),
             "showLyricsByDefault": .bool(showLyrics)
         ])
         await onlineEnricher.configure(
@@ -369,16 +367,23 @@ public final class MediaControlPlugin: @unchecked Sendable,
         await provider.startObserving { [weak self] snapshot in
             guard let self else { return }
             Task {
-                let enriched = await self.onlineEnricher.applyCachedEnrichment(to: snapshot)
+                let preferred = await self.stateActor.preferredTarget()
+                let effectiveRaw: MediaPlaybackSnapshot
+                if let preferred, !Self.matchesPreferredTarget(snapshot, preferred: preferred) {
+                    effectiveRaw = await self.provider.currentSnapshot(preferredPlayer: preferred)
+                } else {
+                    effectiveRaw = snapshot
+                }
+                let enriched = await self.onlineEnricher.applyCachedEnrichment(to: effectiveRaw)
                 await self.stateActor.update(snapshot: enriched)
-                await self.onlineEnricher.scheduleEnrichmentIfNeeded(for: enriched)
+                await self.onlineEnricher.scheduleEnrichmentIfNeeded(for: enriched, isUserInitiated: false)
                 self.hostActions.onPlaybackStateChanged?()
             }
         }
         let rawInitial = await provider.currentSnapshot(preferredPlayer: await stateActor.preferredTarget())
         let initial = await onlineEnricher.applyCachedEnrichment(to: rawInitial)
         await stateActor.update(snapshot: initial)
-        await onlineEnricher.scheduleEnrichmentIfNeeded(for: initial)
+        await onlineEnricher.scheduleEnrichmentIfNeeded(for: initial, isUserInitiated: false)
         if initial.isPlaying {
             hostActions.onPlaybackStateChanged?()
         }
@@ -387,6 +392,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
     public func deactivate() async {
         await provider.stopObserving()
         await onlineEnricher.resetForDeactivation()
+        await stateActor.resetTransientSessionState()
         contextLock.withLock { activeContext = nil }
     }
 
@@ -397,7 +403,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
         let rawSnap = await provider.currentSnapshot(preferredPlayer: preferred)
         let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
         await stateActor.update(snapshot: snap)
-        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: true)
         hostActions.onPlaybackStateChanged?()
     }
 
@@ -414,7 +420,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
     public func handleSettingChanged(key: String, value: PluginSettingValue?) async {
         switch key {
         case "preferredMediaPlayer":
-            await stateActor.updateSettings(["preferredPlayer": .string(value?.stringValue ?? "auto")])
+            await stateActor.updateSettings(["preferredMediaPlayer": .string(value?.stringValue ?? "auto")])
         case "showLyricsByDefault":
             await stateActor.updateSettings(["showLyricsByDefault": .bool(value?.boolValue ?? true)])
         default:
@@ -424,7 +430,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
         let rawSnap = await provider.currentSnapshot(preferredPlayer: preferred)
         let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
         await stateActor.update(snapshot: snap)
-        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: true)
         hostActions.onPlaybackStateChanged?()
     }
 
@@ -435,17 +441,17 @@ public final class MediaControlPlugin: @unchecked Sendable,
             let rawSnap = await provider.perform(.playPause, preferredPlayer: preferred)
             let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
             await stateActor.update(snapshot: snap)
-            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: true)
         case "media.next":
             let rawSnap = await provider.perform(.nextTrack, preferredPlayer: preferred)
             let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
             await stateActor.update(snapshot: snap)
-            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: true)
         case "media.previous":
             let rawSnap = await provider.perform(.previousTrack, preferredPlayer: preferred)
             let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
             await stateActor.update(snapshot: snap)
-            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: true)
         default:
             break
         }
@@ -498,7 +504,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
         var snap = await provider.currentSnapshot(preferredPlayer: preferred)
         if mode == .live {
             snap = await onlineEnricher.applyCachedEnrichment(to: snap)
-            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+            await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: true)
         }
         await stateActor.update(snapshot: snap)
 
@@ -584,7 +590,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
         guard rawSnap.isPlaying else { return nil }
         let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
         await stateActor.update(snapshot: snap)
-        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap)
+        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: false)
         return IslandWidgetLiveWingSnapshot(
             widgetID: Self.widgetID,
             iconName: "music",
@@ -593,6 +599,20 @@ public final class MediaControlPlugin: @unchecked Sendable,
             badgeCount: nil,
             priority: 18
         )
+    }
+
+    private static func matchesPreferredTarget(
+        _ snapshot: MediaPlaybackSnapshot,
+        preferred: MediaPlayerTarget
+    ) -> Bool {
+        if snapshot.player == preferred {
+            return true
+        }
+        if !preferred.bundleIdentifier.isEmpty,
+           snapshot.sourceBundleID == preferred.bundleIdentifier {
+            return true
+        }
+        return false
     }
 
     public func diagnosticMetrics() async -> [String: String] {

@@ -71,12 +71,6 @@ struct WeaveWeftView: View {
 
                 WeftCardTrack(host: host, assets: assets, layout: layout, cardAreaHeight: cardAreaH)
 
-                if !host.fallingCards.isEmpty {
-                    WeftFreeFallOverlay(host: host, cardAreaHeight: cardAreaH)
-                        .zIndex(6)
-                        .allowsHitTesting(false)
-                }
-
                 if host.isSearchActive {
                     searchBar(width: width, yOffset: cardAreaH + 8)
                         .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
@@ -114,6 +108,7 @@ struct WeaveWeftView: View {
                 searchFieldFocused = true
             }
         }
+        .environment(\.jadeWarmTabActivity, host.stageActivity)
         .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeTooltipVisualStyle, .obsidianGold)
         .environment(\.jadeSurfacePalette, .obsidianGold)
@@ -507,19 +502,44 @@ private struct JadeClaspView: View {
     }
 }
 
+/// Full-screen click-through stage view hosting detached Golden Weft cards (`WeaveWeftFreeFallPanel`)
+/// so free-falling cards travel smoothly from the top weft cord all the way to the bottom edge of the screen.
+struct WeftFreeFallStageView: View {
+    @Bindable var host: WeaveWeftHost
+
+    var body: some View {
+        let _ = host.localizationGeneration
+
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            if !host.fallingCards.isEmpty {
+                WeftFreeFallOverlay(host: host)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+        .environment(\.jadeTooltipActiveAlways, true)
+        .environment(\.jadeTooltipVisualStyle, .obsidianGold)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
+        .environment(\.jadeAccentMaterial, .obsidianGold)
+        .environment(\.jadeAppearance, host.appearancePreferences)
+        .environment(\.jadeTypography, JadeTypographyScale(preferences: host.appearancePreferences))
+        .environment(\.colorScheme, .dark)
+        .fontDesign(host.appearancePreferences.fontStyle.swiftUIDesign)
+    }
+}
+
 /// Renders detached Golden Weft cards undergoing 120 Hz rigid-body free-fall (`takeDown`).
 /// Each card reads ONLY its own `WeftFreeFallCardChannel` so gravity acceleration & tumble
 /// mutate GPU transforms without invalidating hanging cards on the cord.
 private struct WeftFreeFallOverlay: View {
     let host: WeaveWeftHost
-    let cardAreaHeight: CGFloat
 
     var body: some View {
         ForEach(host.fallingCards) { snapshot in
             WeftFreeFallCardView(
                 snapshot: snapshot,
-                host: host,
-                cardAreaHeight: cardAreaHeight
+                host: host
             )
         }
     }
@@ -528,10 +548,10 @@ private struct WeftFreeFallOverlay: View {
 private struct WeftFreeFallCardView: View {
     let snapshot: WeftFreeFallCardSnapshot
     let host: WeaveWeftHost
-    let cardAreaHeight: CGFloat
 
     var body: some View {
         let channel = snapshot.channel
+        let cardAreaHeight = WeaveWeftLayout.photoMaxHeight(size: snapshot.sizePreset) + 90
         let baseY = snapshot.ropeY - WeaveWeftLayout.pinAbove
         let claspPop = channel.claspReleaseProgress
 
@@ -764,15 +784,15 @@ private struct WeftHangingCardView: View {
                     value: hovering
                 )
                 .overlay(alignment: .topLeading) {
-                    if hovering && !isHeld {
+                    if hovering && !isHeld && !asset.isPinned {
                         Button {
                             host.takeDown(asset)
                         } label: {
                             JadeIcon(
-                                name: asset.isPinned ? .pinFilled : .xmark,
+                                name: .xmark,
                                 size: 11,
                                 style: .engraved,
-                                monochromeColor: asset.isPinned ? champagne : ObsidianGoldPalette.primaryText
+                                monochromeColor: ObsidianGoldPalette.primaryText
                             )
                             .frame(width: 21, height: 21)
                             .background(ObsidianGoldPalette.badgeObsidian.opacity(0.95), in: Circle())
@@ -782,41 +802,89 @@ private struct WeftHangingCardView: View {
                         .jadeCursor(.pointer)
                         .focusEffectDisabled()
                         .jadeTooltip(
-                            host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.takedown"),
-                            icon: asset.isPinned ? .pinFilled : .xmark
+                            host.text("weft.action.takedown"),
+                            icon: .xmark
                         )
                         .padding(6)
                         .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.65)))
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if isSelected {
-                        ZStack {
-                            Circle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [champagne, warmGold],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
+                    let hasStatusBadge = isSelected
+                        || host.queueOrdinalByID[asset.id] != nil
+                        || (shortcutNumber != nil && host.isSearchActive)
+                    let showClaspButton = hovering && !isHeld
+
+                    if hasStatusBadge || showClaspButton {
+                        HStack(spacing: 4) {
+                            if isSelected {
+                                ZStack {
+                                    Circle()
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [champagne, warmGold],
+                                                startPoint: .topLeading,
+                                                endPoint: .bottomTrailing
+                                            )
+                                        )
+                                    JadeIcon(name: .check, size: 11, style: .engraved, monochromeColor: ObsidianGoldPalette.shell, strokeScale: 1.25)
+                                }
+                                .frame(width: 20, height: 20)
+                                .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
+                            } else if let ordinal = host.queueOrdinalByID[asset.id] {
+                                Text(ClipboardPasteQueue.circledBadge(for: ordinal))
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .foregroundStyle(ObsidianGoldPalette.shell)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(champagne.opacity(0.95), in: Capsule())
+                                    .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
+                            } else if let shortcutNumber, host.isSearchActive {
+                                JadeKeycapBadge("⌘\(shortcutNumber)")
+                            }
+
+                            if showClaspButton {
+                                Button {
+                                    host.togglePin(asset)
+                                } label: {
+                                    JadeIcon(
+                                        name: asset.isPinned ? .pinFilled : .pin,
+                                        size: 11,
+                                        style: .engraved,
+                                        monochromeColor: asset.isPinned ? ObsidianGoldPalette.shell : champagne
                                     )
+                                    .frame(width: 21, height: 21)
+                                    .background {
+                                        if asset.isPinned {
+                                            Circle().fill(
+                                                LinearGradient(
+                                                    colors: [champagne, warmGold],
+                                                    startPoint: .topLeading,
+                                                    endPoint: .bottomTrailing
+                                                )
+                                            )
+                                        } else {
+                                            Circle().fill(ObsidianGoldPalette.badgeObsidian.opacity(0.95))
+                                        }
+                                    }
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            asset.isPinned ? champagne.opacity(0.85) : warmGold.opacity(0.55),
+                                            lineWidth: 0.85
+                                        )
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .jadeCursor(.pointer)
+                                .focusEffectDisabled()
+                                .jadeTooltip(
+                                    host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
+                                    icon: asset.isPinned ? .pinFilled : .pin
                                 )
-                            JadeIcon(name: .check, size: 11, style: .engraved, monochromeColor: ObsidianGoldPalette.shell, strokeScale: 1.25)
+                                .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.65)))
+                            }
                         }
-                        .frame(width: 20, height: 20)
-                        .shadow(color: .black.opacity(0.32), radius: 2, y: 1)
                         .padding(6)
-                    } else if let ordinal = host.queueOrdinalByID[asset.id] {
-                        Text(ClipboardPasteQueue.circledBadge(for: ordinal))
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(ObsidianGoldPalette.shell)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(champagne.opacity(0.95), in: Capsule())
-                            .shadow(color: .black.opacity(0.28), radius: 2, y: 1)
-                            .padding(6)
-                    } else if let shortcutNumber, host.isSearchActive {
-                        JadeKeycapBadge("⌘\(shortcutNumber)")
-                            .padding(6)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -877,9 +945,9 @@ private struct WeftHangingCardView: View {
                     host.handleCardLongPress(asset)
                 })
             .onHover { inside in
+                guard host.isRevealed else { return }
                 host.setCardHovering(asset, hovering: inside)
             }
-            .jadeContextMenu { host.contextMenuEntries(for: asset) }
         }
             .offset(y: arrived || host.reduceMotion ? 0 : -40)
             .opacity(arrived || host.reduceMotion ? 1 : 0)

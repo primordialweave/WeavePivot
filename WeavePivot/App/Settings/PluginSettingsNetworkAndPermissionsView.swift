@@ -176,6 +176,8 @@ struct PluginNetworkAccessSection: View {
                         }
                     )
                 )
+                .disabled(!currentAuth.isEnabled)
+                .opacity(currentAuth.isEnabled ? 1 : 0.55)
                 SettingsToggleCardRow(
                     title: controller.text("settings.plugin.network.foregroundOnly"),
                     isOn: Binding(
@@ -187,6 +189,8 @@ struct PluginNetworkAccessSection: View {
                         }
                     )
                 )
+                .disabled(!currentAuth.isEnabled)
+                .opacity(currentAuth.isEnabled ? 1 : 0.55)
 
                 JadeDivider(opacity: 0.16)
                 VStack(alignment: .leading, spacing: 8) {

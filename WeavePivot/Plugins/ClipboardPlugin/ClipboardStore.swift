@@ -330,6 +330,14 @@ public final class ClipboardStore {
     @ObservationIgnored var isApplyingAutomationRule = false
     @ObservationIgnored var suppressViewPreferenceCallback = false
     @ObservationIgnored var suppressFilterReload = false
+    static let prefersPlainTextDidChangeNotification = Notification.Name(
+        "com.primordialweave.WeavePivot.clipboardPrefersPlainTextDidChange"
+    )
+    static let requestPrefersPlainTextSyncNotification = Notification.Name(
+        "com.primordialweave.WeavePivot.requestClipboardPrefersPlainTextSync"
+    )
+
+    @ObservationIgnored var plainTextPreferenceRequestObserver: NSObjectProtocol?
     @ObservationIgnored var inventoryGeneration: UInt64 = 0
     @ObservationIgnored var historyGeneration: UInt64 = 0
     @ObservationIgnored var historyReloadTask: Task<Void, Never>?
@@ -398,9 +406,33 @@ public final class ClipboardStore {
             self.invalidateScreenshotCapture()
             self.onPassiveCaptureChanged?()
         }
+        if broker.board.name == .general {
+            publishPrefersPlainTextPreference()
+            plainTextPreferenceRequestObserver = NotificationCenter.default.addObserver(
+                forName: Self.requestPrefersPlainTextSyncNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.publishPrefersPlainTextPreference()
+                }
+            }
+        }
+    }
+
+    func publishPrefersPlainTextPreference() {
+        guard broker.board.name == .general else { return }
+        NotificationCenter.default.post(
+            name: Self.prefersPlainTextDidChangeNotification,
+            object: nil,
+            userInfo: ["prefersPlainText": settings.clipboardPrefersPlainText]
+        )
     }
 
     isolated deinit {
+        if let plainTextPreferenceRequestObserver {
+            NotificationCenter.default.removeObserver(plainTextPreferenceRequestObserver)
+        }
         activeStorageSwitchTask?.cancel()
         activeStorageSwitchTask = nil
         broker.onCaptureStateChanged = nil
@@ -1025,7 +1057,7 @@ public final class ClipboardStore {
             }
             return finalAsset
         } catch {
-            lastErrorSummary = String(describing: error)
+            lastErrorSummary = LogRedactor.redact(String(describing: error))
             return nil
         }
     }

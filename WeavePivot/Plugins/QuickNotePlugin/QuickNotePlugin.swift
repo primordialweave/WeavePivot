@@ -134,16 +134,21 @@ private actor QuickNoteStoreActor {
     func configure(dataDirectory: (any PluginDataDirectoryBroker)?, showCompleted: Bool) async {
         self.dataDirectory = dataDirectory
         self.showCompleted = showCompleted
-        if let dataDirectory,
-           let data = try? await dataDirectory.readFile(relativePath: Self.storageFilename),
-           let doc = try? JSONDecoder().decode(QuickNoteDocument.self, from: data) {
-            self.items = Array(doc.items.prefix(Self.maxItems))
+        if let dataDirectory {
+            if let data = try? await dataDirectory.readFile(relativePath: Self.storageFilename),
+               let doc = try? JSONDecoder().decode(QuickNoteDocument.self, from: data) {
+                self.items = Array(doc.items.prefix(Self.maxItems))
+            } else {
+                self.items = []
+            }
             self.revision &+= 1
         }
     }
 
     func detach() {
         dataDirectory = nil
+        items = []
+        revision &+= 1
     }
 
     func setShowCompleted(_ enabled: Bool) {
@@ -171,12 +176,22 @@ private actor QuickNoteStoreActor {
         let bounded = String(trimmed.prefix(Self.maxTextLength))
         let item = QuickNoteItem(text: bounded, isPinned: pinned)
         items.insert(item, at: 0)
-        if items.count > Self.maxItems {
-            items = Array(items.prefix(Self.maxItems))
-        }
+        trimToCapacity()
         revision &+= 1
         await persist()
         return item
+    }
+
+    private func trimToCapacity() {
+        while items.count > Self.maxItems {
+            if let doneIdx = items.lastIndex(where: { $0.isDone && !$0.isPinned }) {
+                items.remove(at: doneIdx)
+            } else if let unpinnedIdx = items.lastIndex(where: { !$0.isPinned }) {
+                items.remove(at: unpinnedIdx)
+            } else {
+                items.removeLast()
+            }
+        }
     }
 
     @discardableResult

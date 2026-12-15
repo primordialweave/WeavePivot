@@ -44,6 +44,7 @@ final class AppUpdateCoordinator {
     @ObservationIgnored private var installerBeforeCheck: URL?
     @ObservationIgnored private var transferTask: Task<Void, Never>?
     @ObservationIgnored private var transferID: UUID?
+    @ObservationIgnored private var isTransferCancelRequested = false
     @ObservationIgnored private var lastAnnouncedReleaseID: String?
 
     init(
@@ -140,6 +141,7 @@ final class AppUpdateCoordinator {
               phase == .available || phase == .failed(.transfer) else { return }
         let ticket = UUID()
         transferID = ticket
+        isTransferCancelRequested = false
         phase = .downloading(nil)
         transferTask = Task { @MainActor [weak self, transferRelease] in
             do {
@@ -149,10 +151,15 @@ final class AppUpdateCoordinator {
                     }
                 }
                 guard let self, self.transferID == ticket else { return }
+                let wasCancelled = self.isTransferCancelRequested || self.phase == .cancelling || Task.isCancelled
                 self.finishTransfer()
+                if wasCancelled {
+                    self.phase = .available
+                    self.showsDialog = false
+                    return
+                }
                 switch result {
                 case .restartScheduled:
-                    // Installation may finish while a late cancel is being delivered.
                     self.phase = .restarting
                     self.restart()
                 case .downloadedInstaller(let url):
@@ -161,9 +168,14 @@ final class AppUpdateCoordinator {
                 }
             } catch {
                 guard let self, self.transferID == ticket else { return }
+                let wasCancelled = self.isTransferCancelRequested
+                    || self.phase == .cancelling
+                    || Task.isCancelled
+                    || error is CancellationError
                 self.finishTransfer()
-                if Task.isCancelled || error is CancellationError {
+                if wasCancelled {
                     self.phase = .available
+                    self.showsDialog = false
                 } else {
                     self.phase = .failed(.transfer)
                     if !self.showsDialog { self.notify(.transferFailed) }
@@ -180,8 +192,14 @@ final class AppUpdateCoordinator {
             release = nil
             phase = .idle
         case .downloading, .verifying:
+            isTransferCancelRequested = true
             phase = .cancelling
-            transferTask?.cancel()
+            if let task = transferTask {
+                task.cancel()
+                return
+            }
+            isTransferCancelRequested = false
+            phase = .available
         case .installing, .restarting, .cancelling:
             return
         default:
@@ -190,14 +208,23 @@ final class AppUpdateCoordinator {
         showsDialog = false
     }
 
+    func reportInstallerOpenFailure() {
+        guard case .installerReady = phase else { return }
+        installerBeforeCheck = nil
+        phase = .failed(.transfer)
+    }
+
     func stop() {
         setAutomaticChecksEnabled(false)
         cancelCheck()
-        transferTask?.cancel()
+        if transferTask != nil {
+            isTransferCancelRequested = true
+            transferTask?.cancel()
+        }
     }
 
     private func applyProgress(_ progress: AppUpdateProgress, ticket: UUID) {
-        guard transferID == ticket else { return }
+        guard transferID == ticket, !isTransferCancelRequested, phase != .cancelling else { return }
         switch progress {
         case .downloading(let fraction):
             guard case .downloading = phase else { return }
@@ -206,7 +233,11 @@ final class AppUpdateCoordinator {
             guard case .downloading = phase else { return }
             phase = .verifying
         case .installing:
-            phase = .installing
+            if case .downloading = phase {
+                phase = .installing
+            } else if phase == .verifying {
+                phase = .installing
+            }
         }
     }
 
@@ -234,5 +265,6 @@ final class AppUpdateCoordinator {
     private func finishTransfer() {
         transferTask = nil
         transferID = nil
+        isTransferCancelRequested = false
     }
 }

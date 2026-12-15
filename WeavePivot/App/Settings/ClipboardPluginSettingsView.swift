@@ -33,6 +33,7 @@ struct ClipboardPluginSettingsView: View {
     @State var showingPlainTextAppPicker = false
     @State var plainTextAppPickerFilter: String = ""
     @State var showingRuleEditorSheet = false
+    @State var editingRuleID: UUID? = nil
     @State var ruleNameDraft: String = ""
     @State var ruleKindDraft: AssetKind? = nil
     @State var ruleSmartGroupDraft: ClipboardRuleSmartGroup? = nil
@@ -157,7 +158,7 @@ struct ClipboardPluginSettingsView: View {
 
     var clipboardRecordingSettings: some View {
         let store = controller.clipboardStore
-        let currentSettings = store.settings
+        let currentSettings = controller.currentUserSettings
         return VStack(alignment: .leading, spacing: 10) {
             JadeSectionHeader(controller.text("settings.clipboard.recordingSection"), showsRule: true)
             VStack(alignment: .leading, spacing: 12) {
@@ -185,8 +186,12 @@ struct ClipboardPluginSettingsView: View {
                     .jadeSurface(.inset, radius: 12)
                 }
 
+                JadeDivider(opacity: 0.16)
                 clipboardRecordingToggle("settings.clipboard.recordOtherDevices", \.captureUniversalClipboardEnabled)
+                JadeDivider(opacity: 0.16)
                 clipboardRecordingToggle("settings.clipboard.autoOCR", \.clipboardAutoOCRImagesEnabled)
+                    .disabled(!currentSettings.captureImagesEnabled)
+                    .opacity(currentSettings.captureImagesEnabled ? 1 : 0.48)
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)
@@ -198,7 +203,7 @@ struct ClipboardPluginSettingsView: View {
 
     var clipboardRetentionSettings: some View {
         let store = controller.clipboardStore
-        let settings = store.settings
+        let settings = controller.currentUserSettings
         return VStack(alignment: .leading, spacing: 10) {
             JadeSectionHeader(controller.text("settings.clipboard.retentionSection"), showsRule: true)
             VStack(alignment: .leading, spacing: 12) {
@@ -216,6 +221,7 @@ struct ClipboardPluginSettingsView: View {
                 .disabled(controller.isStorageDegraded)
                 .opacity(controller.isStorageDegraded ? 0.55 : 1.0)
 
+                JadeDivider(opacity: 0.16)
                 SettingsDropdownRow(
                     title: controller.text("settings.clipboard.retentionDays"),
                     selection: Binding(
@@ -274,6 +280,7 @@ struct ClipboardPluginSettingsView: View {
                     options: [ephemeralBurnDisplayName(nil)] + UserSettings.allowedEphemeralBurnMinutes.map(ephemeralBurnDisplayName)
                 )
 
+                JadeDivider(opacity: 0.18)
                 HStack(spacing: 8) {
                     JadePill(
                         controller.text("settings.clipboard.backup.export"),
@@ -301,6 +308,7 @@ struct ClipboardPluginSettingsView: View {
                         backupErrorMessage = nil
                         showingBackupImportSheet = true
                     }
+                    .disabled(store.mistEnabled)
 
                     Spacer(minLength: 0)
                     JadeCommandMenu(
@@ -341,7 +349,7 @@ struct ClipboardPluginSettingsView: View {
     }
 
     var clipboardPasteSettings: some View {
-        let store = controller.clipboardStore
+        let currentSettings = controller.currentUserSettings
         return VStack(alignment: .leading, spacing: 10) {
             JadeSectionHeader(controller.text("settings.clipboard.pasteSection"), showsRule: true)
             VStack(alignment: .leading, spacing: 12) {
@@ -352,31 +360,28 @@ struct ClipboardPluginSettingsView: View {
                         controller.text("settings.clipboard.actionPaste")
                     ],
                     selection: Binding(
-                        get: { store.settings.clipboardAutoPasteEnabled ? 1 : 0 },
+                        get: { currentSettings.clipboardAutoPasteEnabled ? 1 : 0 },
                         set: { setClipboardPreference(\.clipboardAutoPasteEnabled, $0 == 1) }
                     )
                 )
-                if store.settings.clipboardAutoPasteEnabled {
+                if currentSettings.clipboardAutoPasteEnabled && !clipboardAccessibilityTrusted {
                     HStack(spacing: 8) {
                         JadeTagPill(
-                            title: controller.text(clipboardAccessibilityTrusted
-                                ? "settings.clipboard.accessibilityGranted" : "settings.clipboard.directPasteFallback"),
-                            icon: clipboardAccessibilityTrusted ? .checkCircle : .warning,
-                            material: clipboardAccessibilityTrusted ? .imperialEmerald : .amberHoney,
+                            title: controller.text("settings.clipboard.directPasteFallback"),
+                            icon: .warning,
+                            material: .amberHoney,
                             emphasis: .soft
                         )
                         Spacer(minLength: 0)
-                        if !clipboardAccessibilityTrusted {
-                            JadePill(
-                                controller.text("settings.clipboard.grantAccessibility"),
-                                icon: .accessibility,
-                                emphasis: .soft,
-                                height: 30,
-                                horizontalPadding: 11
-                            ) {
-                                controller.presentPermissionCenter(focusing: .accessibility, openSystemSettings: true)
-                                updateClipboardAccessibilityState()
-                            }
+                        JadePill(
+                            controller.text("settings.clipboard.grantAccessibility"),
+                            icon: .accessibility,
+                            emphasis: .soft,
+                            height: 30,
+                            horizontalPadding: 11
+                        ) {
+                            controller.presentPermissionCenter(focusing: .accessibility, openSystemSettings: true)
+                            updateClipboardAccessibilityState()
                         }
                     }
                     .padding(.horizontal, 10)
@@ -384,6 +389,7 @@ struct ClipboardPluginSettingsView: View {
                     .jadeSurface(.inset, radius: 11)
                 }
 
+                JadeDivider(opacity: 0.16)
                 SettingsSegmentedRow(
                     title: controller.text("settings.clipboard.defaultFormat"),
                     options: [
@@ -391,37 +397,42 @@ struct ClipboardPluginSettingsView: View {
                         controller.text("settings.clipboard.formatPlainText")
                     ],
                     selection: Binding(
-                        get: { store.settings.clipboardPrefersPlainText ? 1 : 0 },
+                        get: { currentSettings.clipboardPrefersPlainText ? 1 : 0 },
                         set: { setClipboardPreference(\.clipboardPrefersPlainText, $0 == 1) }
                     )
                 )
 
+                JadeDivider(opacity: 0.16)
                 SettingsToggleCardRow(
                     title: controller.text("settings.clipboard.keepBrowserHTML"),
                     isOn: Binding(
-                        get: { store.settings.clipboardPreservesBrowserHTML },
+                        get: { currentSettings.clipboardPreservesBrowserHTML },
                         set: { enabled in setClipboardPreference(\.clipboardPreservesBrowserHTML, enabled) }
                     )
                 )
 
+                JadeDivider(opacity: 0.16)
                 SettingsToggleCardRow(
                     title: controller.text("settings.clipboard.moveToTopOnPaste"),
                     isOn: Binding(
-                        get: { store.settings.clipboardMoveToTopOnPaste },
+                        get: { currentSettings.clipboardMoveToTopOnPaste },
                         set: { enabled in setClipboardPreference(\.clipboardMoveToTopOnPaste, enabled) }
                     )
                 )
 
+                JadeDivider(opacity: 0.16)
                 SettingsToggleCardRow(
                     title: controller.text("settings.clipboard.allowUniversalHandoff"),
                     isOn: Binding(
-                        get: { store.settings.clipboardAllowUniversalHandoffOnCopy },
+                        get: { currentSettings.clipboardAllowUniversalHandoffOnCopy },
                         set: { enabled in setClipboardPreference(\.clipboardAllowUniversalHandoffOnCopy, enabled) }
                     )
                 )
 
-                JadeDivider(opacity: 0.20)
-                clipboardPlainTextAppsControl(store.settings)
+                if !currentSettings.clipboardPrefersPlainText {
+                    JadeDivider(opacity: 0.18)
+                    clipboardPlainTextAppsControl(currentSettings)
+                }
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)
@@ -482,7 +493,7 @@ struct ClipboardPluginSettingsView: View {
                                     .lineLimit(1)
                                     .jadeTooltip(bundleID)
                                 Spacer(minLength: 0)
-                                JadeIconButton(icon: .trash, title: controller.text("a11y.excludedApp.remove"), size: 28) {
+                                JadeIconButton(icon: .trash, title: controller.text("settings.clipboard.plainTextAppRemove"), size: 28) {
                                     var updated = controller.settingsStore.current.userSettings
                                     updated.clipboardPlainTextBundleIDs.remove(bundleID)
                                     controller.updateClipboardSettings(updated)
@@ -507,7 +518,7 @@ struct ClipboardPluginSettingsView: View {
         }
         return VStack(alignment: .leading, spacing: 8) {
             JadeTextField(
-                placeholder: controller.text("nav.search.placeholder"),
+                placeholder: controller.text("settings.clipboard.searchApps"),
                 text: $plainTextAppPickerFilter,
                 icon: .search,
                 height: 32,
@@ -557,12 +568,12 @@ struct ClipboardPluginSettingsView: View {
     }
 
     var clipboardAutomationRulesSettings: some View {
-        let store = controller.clipboardStore
-        let currentSettings = store.settings
+        let currentSettings = controller.currentUserSettings
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 JadeSectionHeader(controller.text("settings.clipboard.rulesSection"), showsRule: true)
                 JadePill(controller.text("settings.clipboard.rulesAdd"), icon: .plus, emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    editingRuleID = nil
                     ruleNameDraft = ""
                     ruleKindDraft = .link
                     ruleSmartGroupDraft = nil
@@ -611,6 +622,9 @@ struct ClipboardPluginSettingsView: View {
                         ))
                         .labelsHidden()
                         .toggleStyle(.jadeSwitch)
+                        JadeIconButton(icon: .pencil, title: controller.text("settings.clipboard.ruleEdit"), size: 28) {
+                            openRuleEditor(for: rule, settings: currentSettings)
+                        }
                         JadeIconButton(icon: .trash, title: controller.text("settings.clipboard.ruleDelete"), size: 28) {
                             var updated = controller.settingsStore.current.userSettings
                             updated.clipboardAutomationRules.removeAll { $0.id == rule.id }
@@ -630,7 +644,7 @@ struct ClipboardPluginSettingsView: View {
 
     var clipboardIntelligenceSettings: some View {
         let store = controller.clipboardStore
-        let currentSettings = store.settings
+        let currentSettings = controller.currentUserSettings
         let availability = store.onDeviceIntelligenceAvailability
         return VStack(alignment: .leading, spacing: 10) {
             JadeSectionHeader(controller.text("settings.clipboard.ai.section"), showsRule: true)
@@ -642,15 +656,10 @@ struct ClipboardPluginSettingsView: View {
                         set: { enabled in setClipboardPreference(\.clipboardOnDeviceIntelligenceEnabled, enabled) }
                     )
                 )
-                HStack(spacing: 8) {
-                    JadeTagPill(
-                        title: controller.text(availability.localizationKey),
-                        icon: .lightbulbHint,
-                        material: availability.usesAppleIntelligence ? .imperialEmerald : .celadonJade,
-                        emphasis: .soft
-                    )
-                    Spacer(minLength: 0)
-                }
+                SettingsAppleIntelligenceStatusPill(
+                    availability: availability,
+                    controller: controller
+                )
             }
             .padding(14)
             .jadeSurface(.card, radius: 16)

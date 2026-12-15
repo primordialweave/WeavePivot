@@ -119,6 +119,9 @@ public struct CursorShakeDetector: Sendable, Equatable {
 @MainActor
 final class FloatingPouchHost {
     static let pouchDimension: CGFloat = 88
+    /// Outer transparent shadow & 1.06× hover-scale gutter per side so the circular drop shadow
+    /// and expanded gold ring never clip against the borderless panel bounds.
+    static let windowGutter: CGFloat = 22
 
     private(set) var isVisible = false
     private var panel: FloatingPouchPanel?
@@ -161,14 +164,16 @@ final class FloatingPouchHost {
 
         guard presentsWindow, NSApp != nil else { return }
 
+        let panelFrame = targetFrame.insetBy(dx: -Self.windowGutter, dy: -Self.windowGutter)
+
         if let existing = panel {
-            existing.setFrame(targetFrame, display: true)
+            existing.setFrame(panelFrame, display: true)
             existing.orderFrontRegardless()
             return
         }
 
         let created = FloatingPouchPanel(
-            frame: targetFrame,
+            frame: panelFrame,
             localize: localize,
             onHoverChanged: { [weak self] hovered in
                 self?.isDropHovered = hovered
@@ -224,7 +229,7 @@ private final class FloatingPouchPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         backgroundColor = .clear
         isOpaque = false
-        hasShadow = true
+        hasShadow = false
         isReleasedWhenClosed = false
 
         let dropView = FloatingPouchDropView(
@@ -352,6 +357,7 @@ private struct FloatingPouchBadgeView: View {
         )
         .scaleEffect(appeared ? (isTargeted ? 1.06 : 1.0) : 0.90)
         .opacity(appeared ? 1.0 : 0.0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(
             JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion),
             value: isTargeted

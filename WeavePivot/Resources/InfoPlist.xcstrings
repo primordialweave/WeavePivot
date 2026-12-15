@@ -41,13 +41,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WeavePivot sends local playback commands to Apple Music or Spotify only when you click playback controls inside the Now Playing widget on Weave Island. Playback data stays 100% on-device."
+            "value": "WeavePivot sends local playback commands to Apple Music or Spotify only when you click playback controls inside the Qingyin widget on Weave Island. Playback data stays 100% on-device."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅当你点击织岛「正在播放」微件中的播放控制按钮时，织枢才会向 Apple Music 或 Spotify 发送本地控制指令。播放数据 100% 保留在本机。"
+            "value": "仅当你点击织岛「清音」小组件中的播放控制按钮时，织枢才会向 Apple Music 或 Spotify 发送本地控制指令。播放数据 100% 保留在本机。"
           }
         }
       }
@@ -58,13 +58,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WeavePivot reads your local calendar events on-device only when you enable the Calendar widget on Weave Island. Calendar data is never uploaded or modified."
+            "value": "WeavePivot reads your local calendar events on-device only when you enable the Yueling Calendar widget on Weave Island. Calendar data is never uploaded or modified."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅当你在织岛启用日历微件时，织枢才会在本地读取你的日历日程。日历数据绝不会上传或修改。"
+            "value": "仅当你在织岛启用「月令」日历小组件时，织枢才会在本地读取你的日历日程。日历数据绝不会上传或修改。"
           }
         }
       }
@@ -75,13 +75,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "WeavePivot reads your local calendar events on-device only when you enable the Calendar widget on Weave Island. Calendar data is never uploaded or modified."
+            "value": "WeavePivot reads your local calendar events on-device only when you enable the Yueling Calendar widget on Weave Island. Calendar data is never uploaded or modified."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅当你在织岛启用日历微件时，织枢才会在本地读取你的日历日程。日历数据绝不会上传或修改。"
+            "value": "仅当你在织岛启用「月令」日历小组件时，织枢才会在本地读取你的日历日程。日历数据绝不会上传或修改。"
           }
         }
       }

@@ -2,7 +2,7 @@
 """
 WeavePivot Unified Engineering Standards Static Guard.
 
-Enforces the 47 active engineering, architecture, security & integrity rules:
+Enforces the 48 active engineering, architecture, security & integrity rules:
   - JUI-01..15  (docs/design/JADE_UI_STANDARD.md via check-jade-ui-standard.py)
   - BKD-01..07  (docs/engineering/SWIFT_BACKEND_STANDARD.md)
   - BKD-08      (Cross-layer module boundaries: WeaveMediaUI DAG, App 8-file composition root, Plugins x StageHosts)
@@ -12,7 +12,7 @@ Enforces the 47 active engineering, architecture, security & integrity rules:
   - BKD-12      (Production classes/actors holding NSEvent monitors, DispatchSource, or stored POSIX FDs must declare primary deinit / isolated deinit)
   - MOT-01..12  (docs/design/MOTION_STANDARD.md V3.0 — Perceptual Spring single source, A2 Jade floating surfaces, auto-sleeping CADisplayLink allowlist, zero .shadow(.inner), zero Animatable GlassEffectContainer, zero matchedGeometryEffect, zero .easeIn(, zero StageHosts ViewThatFits)
   - TST-01..02  (docs/engineering/TESTING_AND_L10N_STANDARD.md)
-  - L10N-01..03 (docs/engineering/TESTING_AND_L10N_STANDARD.md)
+  - L10N-01..04 (docs/engineering/TESTING_AND_L10N_STANDARD.md & docs/design/TERMINOLOGY_STANDARD.md SSOT)
   - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
   - PRJ-02      (Zero bundled third-party .ttf/.otf/.ttc/.woff/.woff2 font files)
   - SEC-01      (Zero real local /Users/<real-user> paths or embedded private keys/API tokens in Swift/JSON/YAML/scripts/pbxproj/xcstrings)
@@ -31,6 +31,8 @@ import json
 import pathlib
 import posixpath
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -1065,6 +1067,188 @@ def check_l10n(root: pathlib.Path) -> list[Violation]:
     return violations
 
 
+TERMINOLOGY_DOC_REL = "docs/design/TERMINOLOGY_STANDARD.md"
+TERMINOLOGY_BLOCK_START = "<!-- L10N-04-RULES-START -->"
+TERMINOLOGY_BLOCK_END = "<!-- L10N-04-RULES-END -->"
+
+
+def _load_terminology_rules(root: pathlib.Path) -> tuple[list[dict[str, object]], list[Violation]]:
+    doc_path = root / TERMINOLOGY_DOC_REL
+    if not doc_path.exists():
+        return [], [
+            Violation(
+                "L10N-04",
+                TERMINOLOGY_DOC_REL,
+                1,
+                "",
+                "Missing terminology standard SSOT document (docs/design/TERMINOLOGY_STANDARD.md).",
+            )
+        ]
+
+    raw = doc_path.read_text(encoding="utf-8")
+    start_idx = raw.find(TERMINOLOGY_BLOCK_START)
+    end_idx = raw.find(TERMINOLOGY_BLOCK_END)
+    if start_idx == -1 or end_idx == -1 or end_idx <= start_idx:
+        return [], [
+            Violation(
+                "L10N-04",
+                TERMINOLOGY_DOC_REL,
+                1,
+                "",
+                f"Missing {TERMINOLOGY_BLOCK_START} ... {TERMINOLOGY_BLOCK_END} JSON rule block.",
+            )
+        ]
+
+    block_line = raw[:start_idx].count("\n") + 1
+    body = raw[start_idx + len(TERMINOLOGY_BLOCK_START) : end_idx].strip()
+    body = re.sub(r"^```(?:json)?\s*", "", body)
+    body = re.sub(r"\s*```$", "", body).strip()
+
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError as exc:
+        return [], [
+            Violation(
+                "L10N-04",
+                TERMINOLOGY_DOC_REL,
+                block_line,
+                body.splitlines()[0] if body else "",
+                f"Invalid JSON in L10N-04 terminology rule block: {exc}",
+            )
+        ]
+
+    rules_raw = payload.get("rules") if isinstance(payload, dict) else None
+    if not isinstance(rules_raw, list) or not rules_raw:
+        return [], [
+            Violation(
+                "L10N-04",
+                TERMINOLOGY_DOC_REL,
+                block_line,
+                "",
+                "L10N-04 terminology rule block must define a non-empty 'rules' array.",
+            )
+        ]
+
+    compiled: list[dict[str, object]] = []
+    violations: list[Violation] = []
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(rules_raw):
+        if not isinstance(entry, dict):
+            violations.append(
+                Violation("L10N-04", TERMINOLOGY_DOC_REL, block_line, str(entry), f"Rule #{idx} must be an object.")
+            )
+            continue
+        rule_id = str(entry.get("id", "")).strip()
+        lang = str(entry.get("lang", "")).strip()
+        pattern = str(entry.get("pattern", ""))
+        canonical = str(entry.get("canonical", "")).strip()
+        reason = str(entry.get("reason", "")).strip()
+        ignore_case = bool(entry.get("ignoreCase", False))
+        allow_keys = entry.get("allowKeys", [])
+        if not rule_id or lang not in ("zh-Hans", "en") or not pattern or not canonical:
+            violations.append(
+                Violation(
+                    "L10N-04",
+                    TERMINOLOGY_DOC_REL,
+                    block_line,
+                    rule_id or f"rule#{idx}",
+                    "Each L10N-04 rule requires non-empty id, lang ('zh-Hans'|'en'), pattern, and canonical.",
+                )
+            )
+            continue
+        if rule_id in seen_ids:
+            violations.append(
+                Violation("L10N-04", TERMINOLOGY_DOC_REL, block_line, rule_id, f"Duplicate L10N-04 rule id '{rule_id}'.")
+            )
+            continue
+        seen_ids.add(rule_id)
+        if not isinstance(allow_keys, list) or not all(isinstance(k, str) for k in allow_keys):
+            violations.append(
+                Violation("L10N-04", TERMINOLOGY_DOC_REL, block_line, rule_id, f"allowKeys in '{rule_id}' must be a string list.")
+            )
+            continue
+        try:
+            rx = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
+        except re.error as exc:
+            violations.append(
+                Violation("L10N-04", TERMINOLOGY_DOC_REL, block_line, pattern, f"Invalid regex in rule '{rule_id}': {exc}")
+            )
+            continue
+        compiled.append(
+            {
+                "id": rule_id,
+                "lang": lang,
+                "regex": rx,
+                "canonical": canonical,
+                "reason": reason,
+                "allowKeys": set(allow_keys),
+            }
+        )
+    return compiled, violations
+
+
+def check_terminology(root: pathlib.Path) -> list[Violation]:
+    """Enforce L10N-04 terminology consistency across WeavePivot/Resources/*.xcstrings using docs/design/TERMINOLOGY_STANDARD.md."""
+    rules, violations = _load_terminology_rules(root)
+    if violations or not rules:
+        return violations
+
+    res_dir = root / "WeavePivot/Resources"
+    xc_paths = sorted(res_dir.glob("*.xcstrings"))
+    if not xc_paths:
+        return violations
+
+    rules_by_lang: dict[str, list[dict[str, object]]] = {"zh-Hans": [], "en": []}
+    for rule in rules:
+        rules_by_lang[str(rule["lang"])].append(rule)
+
+    key_decl_rx = re.compile(r'^\s{4}"([^"]+)"\s*:\s*\{')
+    for xc_path in xc_paths:
+        rel_path = xc_path.relative_to(root).as_posix()
+        raw_text = xc_path.read_text(encoding="utf-8")
+        key_lines: dict[str, int] = {}
+        for line_no, line in enumerate(raw_text.splitlines(), 1):
+            km = key_decl_rx.match(line)
+            if km:
+                key_lines[km.group(1)] = line_no
+
+        try:
+            data = json.loads(raw_text)
+        except json.JSONDecodeError:
+            continue
+
+        strings = data.get("strings", {})
+        if not isinstance(strings, dict):
+            continue
+
+        for key, entry in strings.items():
+            if not isinstance(entry, dict):
+                continue
+            locs = entry.get("localizations", {})
+            if not isinstance(locs, dict):
+                continue
+            for lang, lang_rules in rules_by_lang.items():
+                val = locs.get(lang, {}).get("stringUnit", {}).get("value", "")
+                if not isinstance(val, str) or not val:
+                    continue
+                for rule in lang_rules:
+                    if key in rule["allowKeys"]:
+                        continue
+                    match = rule["regex"].search(val)
+                    if match:
+                        reason_suffix = f" ({rule['reason']})" if rule["reason"] else ""
+                        violations.append(
+                            Violation(
+                                "L10N-04",
+                                rel_path,
+                                key_lines.get(key, 1),
+                                f"{key} [{lang}] = {val}",
+                                f"Terminology drift [{rule['id']}] matched '{match.group(0)}' — use '{rule['canonical']}'{reason_suffix}. See {TERMINOLOGY_DOC_REL}.",
+                            )
+                        )
+    return violations
+
+
 def audit_unused_l10n_keys(root: pathlib.Path) -> tuple[int, list[str]]:
     """Non-blocking audit returning (total_keys, unreferenced_static_keys)."""
     res_dir = root / "WeavePivot/Resources"
@@ -1227,10 +1411,13 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
     violations: list[Violation] = []
 
     pkg_path = root / "Package.swift"
+    spm_helper_dirs: set[str] = set()
     if not pkg_path.exists():
         violations.append(Violation("PRJ-01", "Package.swift", 1, "Package.swift", "Missing Package.swift manifest at repo root."))
     else:
         pkg_text = pkg_path.read_text(encoding="utf-8")
+        for hm in re.finditer(r'path:\s*"(WeavePivot/Helpers/[^"]+)"', pkg_text):
+            spm_helper_dirs.add(posixpath.normpath(hm.group(1)))
         for prod_name in CANONICAL_SPM_PRODUCTS:
             if not re.search(rf'\.library\s*\(\s*name:\s*"{re.escape(prod_name)}"', pkg_text):
                 violations.append(
@@ -1383,6 +1570,7 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
     target_xcstrings: dict[str, set[str]] = {}
     target_pkg_deps: dict[str, list[tuple[str, str, str]]] = {}
     target_fw_product_refs: dict[str, set[str]] = {}
+    shell_script_inputs: set[str] = set()
     for tid in root_proj.get("targets", []):  # type: ignore[union-attr]
         if not isinstance(tid, str):
             continue
@@ -1440,6 +1628,15 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                     bf = objects.get(str(bfid))
                     if isinstance(bf, dict) and isinstance(bf.get("productRef"), str):
                         fw_refs.add(str(bf["productRef"]))
+            elif bp_isa == "PBXShellScriptBuildPhase":
+                for inp in bp.get("inputPaths", []):  # type: ignore[union-attr]
+                    raw_inp = str(inp).strip()
+                    for prefix in ("$(SRCROOT)/", "${SRCROOT}/", "$(PROJECT_DIR)/", "${PROJECT_DIR}/"):
+                        if raw_inp.startswith(prefix):
+                            raw_inp = raw_inp[len(prefix):]
+                            break
+                    if raw_inp:
+                        shell_script_inputs.add(posixpath.normpath(raw_inp))
         target_fw_product_refs[tname] = fw_refs
         target_xcstrings[tname] = xcstrings_paths
 
@@ -1632,6 +1829,54 @@ def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
                     f"Xcode target 'WeavePivot' PBXResourcesBuildPhase references String Catalog '{stale_cat}', which is missing on disk.",
                 )
             )
+
+    # Ensure every Objective-C helper under WeavePivot/Helpers/ is owned by SwiftPM or an Xcode
+    # PBXShellScriptBuildPhase, and syntax-check shell-script-only .m bridges (which `swift build` skips).
+    helpers_dir = root / "WeavePivot/Helpers"
+    if helpers_dir.is_dir():
+        can_clang = sys.platform == "darwin" and shutil.which("xcrun") is not None
+        for m_file in sorted(helpers_dir.rglob("*.m")):
+            rel_m = m_file.relative_to(root).as_posix()
+            in_spm = any(rel_m.startswith(d + "/") for d in spm_helper_dirs)
+            in_shell = rel_m in shell_script_inputs
+            if not in_spm and not in_shell:
+                violations.append(
+                    Violation(
+                        "PRJ-01",
+                        rel_m,
+                        1,
+                        rel_m,
+                        f"Objective-C helper '{rel_m}' is neither owned by a Package.swift target nor listed in a PBXShellScriptBuildPhase inputPaths.",
+                    )
+                )
+            elif in_shell and not in_spm and can_clang:
+                proc = subprocess.run(
+                    [
+                        "xcrun",
+                        "clang",
+                        "-fobjc-arc",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        "-fsyntax-only",
+                        str(m_file),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    first_err = next((ln.strip() for ln in proc.stderr.splitlines() if ln.strip()), "clang failed")
+                    violations.append(
+                        Violation(
+                            "PRJ-01",
+                            rel_m,
+                            1,
+                            first_err[:140],
+                            f"Shell-script-built Objective-C helper '{rel_m}' failed clang syntax/warning check.",
+                        )
+                    )
     return violations
 
 
@@ -1806,6 +2051,7 @@ def run_all_checks(root: pathlib.Path) -> tuple[int, list[Violation]]:
         violations.extend(check_test_source(rel, p.read_text(encoding="utf-8")))
 
     violations.extend(check_l10n(root))
+    violations.extend(check_terminology(root))
     violations.extend(check_jade_icon_catalog(root))
     violations.extend(check_pbxproj_sync(root))
     violations.extend(check_bundled_fonts_and_privacy(root))
@@ -1992,6 +2238,10 @@ def run_self_test() -> int:
         (tmp_root / "WeavePivot/WeaveKernel/StageHosts/SameName.swift").write_text("struct StageSameName {}\n", encoding="utf-8")
         (tmp_root / "WeavePivot/WeaveServices/SameName.swift").write_text("struct SvcSameName {}\n", encoding="utf-8")
         (tmp_root / "WeavePivot/WeaveJSCWorker/WorkerMain.swift").write_text("struct WorkerMain {}\n", encoding="utf-8")
+        (tmp_root / "WeavePivot/Helpers/OrphanBridge/OrphanBridge.m").parent.mkdir(parents=True, exist_ok=True)
+        (tmp_root / "WeavePivot/Helpers/OrphanBridge/OrphanBridge.m").write_text("int ok_fn(void) { return 0; }\n", encoding="utf-8")
+        (tmp_root / "WeavePivot/Helpers/BrokenBridge/BrokenBridge.m").parent.mkdir(parents=True, exist_ok=True)
+        (tmp_root / "WeavePivot/Helpers/BrokenBridge/BrokenBridge.m").write_text("int broken_fn(void) { return missing_symbol; }\n", encoding="utf-8")
         (tmp_root / "Tests/Unit/DummyTests.swift").write_text("struct DummyTests {}\n", encoding="utf-8")
         (tmp_root / "WeavePivot.xcodeproj/project.pbxproj").write_text(
             f"""// !$*UTF8*$!
@@ -2044,7 +2294,8 @@ def run_self_test() -> int:
         FP_APP = {{ isa = PBXFrameworksBuildPhase; files = (FW_A1, FW_A2, FW_A3, FW_A4, FW_A5); }};
         FP_WRK = {{ isa = PBXFrameworksBuildPhase; files = (); }};
         FP_TST = {{ isa = PBXFrameworksBuildPhase; files = (FW_T1, FW_T2, FW_T3, FW_T4, FW_T6); }};
-        TGT_APP = {{ isa = PBXNativeTarget; name = WeavePivot; packageProductDependencies = (DEP_A1, DEP_A2, DEP_A3, DEP_A4, DEP_A5); buildPhases = (SP_APP, FP_APP); }};
+        SH_BRG = {{ isa = PBXShellScriptBuildPhase; inputPaths = ("$(SRCROOT)/WeavePivot/Helpers/BrokenBridge/BrokenBridge.m"); }};
+        TGT_APP = {{ isa = PBXNativeTarget; name = WeavePivot; packageProductDependencies = (DEP_A1, DEP_A2, DEP_A3, DEP_A4, DEP_A5); buildPhases = (SP_APP, FP_APP, SH_BRG); }};
         TGT_WORKER = {{ isa = PBXNativeTarget; name = WeaveJSCWorker; packageProductDependencies = (DEP_W1); buildPhases = (SP_WRK, FP_WRK); }};
         TGT_TESTS = {{ isa = PBXNativeTarget; name = WeavePivotTests; packageProductDependencies = (DEP_T1, DEP_T2, DEP_T3, DEP_T4, DEP_T5, DEP_T6); buildPhases = (SP_TST, FP_TST); }};
     }};
@@ -2091,8 +2342,14 @@ def run_self_test() -> int:
             or not any("WeaveDeskPlugin" in v.hint and "WeaveClipboardPlugin" in v.hint for v in prj_hits)
             or not any("WeaveDesignSystem" in v.hint and "PBXFrameworksBuildPhase" in v.hint for v in prj_hits)
             or not any("WeaveJSCWorker" in v.hint and "SwiftPM" in v.hint for v in prj_hits)
+            or not any(v.path == "WeavePivot/Helpers/OrphanBridge/OrphanBridge.m" for v in prj_hits)
+            or (
+                sys.platform == "darwin"
+                and shutil.which("xcrun") is not None
+                and not any(v.path == "WeavePivot/Helpers/BrokenBridge/BrokenBridge.m" for v in prj_hits)
+            )
         ):
-            print(f"SELF-TEST FAILED: PRJ-01 missed same-basename/duplicate-SPM/product-link/sibling-plugin checks: {prj_hits}", file=sys.stderr)
+            print(f"SELF-TEST FAILED: PRJ-01 missed same-basename/duplicate-SPM/product-link/sibling-plugin/helper-bridge checks: {prj_hits}", file=sys.stderr)
             return 1
 
         sec_paths = {v.path for v in sec_hits}
@@ -2105,9 +2362,103 @@ def run_self_test() -> int:
             if not any(v.rule == "L10N-02" and f"'{key}'" in v.hint for v in l10n_hits):
                 print(f"SELF-TEST FAILED: L10N-02 missed {key}", file=sys.stderr)
                 return 1
-        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + l10n_hits + prj_hits + sec_hits
+
+        # Verify L10N-04: missing SSOT doc, malformed JSON, zh/en drift detection, and allowKeys exemption
+        missing_term_hits = check_terminology(tmp_root)
+        if not any(v.rule == "L10N-04" and "Missing terminology standard" in v.hint for v in missing_term_hits):
+            print(f"SELF-TEST FAILED: L10N-04 missed absent TERMINOLOGY_STANDARD.md: {missing_term_hits}", file=sys.stderr)
+            return 1
+
+        term_doc = tmp_root / TERMINOLOGY_DOC_REL
+        term_doc.parent.mkdir(parents=True, exist_ok=True)
+        term_doc.write_text(
+            f"{TERMINOLOGY_BLOCK_START}\n```json\n{{broken json\n```\n{TERMINOLOGY_BLOCK_END}\n",
+            encoding="utf-8",
+        )
+        malformed_term_hits = check_terminology(tmp_root)
+        if not any(v.rule == "L10N-04" and "Invalid JSON" in v.hint for v in malformed_term_hits):
+            print(f"SELF-TEST FAILED: L10N-04 missed malformed JSON block: {malformed_term_hits}", file=sys.stderr)
+            return 1
+
+        term_doc.write_text(
+            f"{TERMINOLOGY_BLOCK_START}\n```json\n"
+            + json.dumps(
+                {
+                    "version": 1,
+                    "rules": [
+                        {
+                            "id": "zh-workflow-drift",
+                            "lang": "zh-Hans",
+                            "pattern": "工作流",
+                            "canonical": "织流",
+                            "reason": "统一为织流",
+                        },
+                        {
+                            "id": "en-pasteboard-drift",
+                            "lang": "en",
+                            "pattern": r"\bpasteboard\b",
+                            "ignoreCase": True,
+                            "canonical": "clipboard",
+                            "reason": "use clipboard",
+                            "allowKeys": ["demo.allowed"],
+                        },
+                    ],
+                },
+                ensure_ascii=False,
+            )
+            + f"\n```\n{TERMINOLOGY_BLOCK_END}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / "WeavePivot/Resources/TerminologyFixture.xcstrings").write_text(
+            json.dumps(
+                {
+                    "sourceLanguage": "en",
+                    "version": "1.0",
+                    "strings": {
+                        "demo.badZh": {
+                            "localizations": {
+                                "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建工作流"}},
+                                "en": {"stringUnit": {"state": "translated", "value": "New Flow"}},
+                            }
+                        },
+                        "demo.badEn": {
+                            "localizations": {
+                                "zh-Hans": {"stringUnit": {"state": "translated", "value": "清空剪贴板"}},
+                                "en": {"stringUnit": {"state": "translated", "value": "Clear Pasteboard"}},
+                            }
+                        },
+                        "demo.allowed": {
+                            "localizations": {
+                                "zh-Hans": {"stringUnit": {"state": "translated", "value": "允许豁免"}},
+                                "en": {"stringUnit": {"state": "translated", "value": "Legacy pasteboard note"}},
+                            }
+                        },
+                        "demo.clean": {
+                            "localizations": {
+                                "zh-Hans": {"stringUnit": {"state": "translated", "value": "新建织流"}},
+                                "en": {"stringUnit": {"state": "translated", "value": "New Flow"}},
+                            }
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        l10n04_hits = check_terminology(tmp_root)
+        if (
+            len(l10n04_hits) != 2
+            or not any("zh-workflow-drift" in v.hint and "demo.badZh" in v.snippet for v in l10n04_hits)
+            or not any("en-pasteboard-drift" in v.hint and "demo.badEn" in v.snippet for v in l10n04_hits)
+            or any("demo.allowed" in v.snippet or "demo.clean" in v.snippet for v in l10n04_hits)
+        ):
+            print(f"SELF-TEST FAILED: L10N-04 terminology drift detection inaccurate: {l10n04_hits}", file=sys.stderr)
+            return 1
+
+        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + l10n_hits + l10n04_hits + prj_hits + sec_hits
         fixture_rules = {v.rule for v in fixture_hits}
-        missing_fixture = sorted({"BKD-03", "BKD-08", "BKD-12", "L10N-01", "L10N-02", "PRJ-01", "PRJ-02", "SEC-01"} - fixture_rules)
+        missing_fixture = sorted({"BKD-03", "BKD-08", "BKD-12", "L10N-01", "L10N-02", "L10N-04", "PRJ-01", "PRJ-02", "SEC-01"} - fixture_rules)
         if missing_fixture:
             print(f"SELF-TEST FAILED: temp fixture missed rules {missing_fixture}: {fixture_hits}", file=sys.stderr)
             return 1
@@ -2386,7 +2737,7 @@ def run_self_test() -> int:
         return 1
     print(
         f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/test/l10n rules + "
-        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/PRJ-01/PRJ-02/SEC-01 verified (47 active rules)."
+        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/L10N-04/PRJ-01/PRJ-02/SEC-01 verified (48 active rules)."
     )
     return 0
 
@@ -2416,7 +2767,7 @@ def main() -> int:
 
     print(
         f"Engineering Standards check PASSED (0 violations across {total_files} Swift files, "
-        f"project.pbxproj & Localizable.xcstrings; 47 rules active: 15 UI + 12 BKD + 12 MOT + 2 TST + 3 L10N + 2 PRJ + 1 SEC)."
+        f"project.pbxproj & *.xcstrings; 48 rules active: 15 UI + 12 BKD + 12 MOT + 2 TST + 4 L10N + 2 PRJ + 1 SEC)."
     )
     return 0
 

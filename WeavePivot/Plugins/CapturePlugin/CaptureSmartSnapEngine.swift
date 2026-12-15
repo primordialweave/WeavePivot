@@ -379,11 +379,13 @@ public enum CaptureAXElementInspector {
         let quartzY = Float(primaryDisplayHeight - globalPoint.y)
 
         let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, 0.04)
         var elementRef: AXUIElement?
         guard AXUIElementCopyElementAtPosition(systemWide, quartzX, quartzY, &elementRef) == .success,
               let element = elementRef else {
             return nil
         }
+        AXUIElementSetMessagingTimeout(element, 0.04)
 
         var pid: pid_t = 0
         if AXUIElementGetPid(element, &pid) == .success, pid == excludingPID {
@@ -422,6 +424,11 @@ public enum CaptureAXElementInspector {
 public enum CaptureFilenameFormatter {
     public static let defaultTemplate = "WeavePivot_{date}_{time}"
 
+    public static func normalizedTemplate(_ raw: String?) -> String {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultTemplate : trimmed
+    }
+
     public static func format(
         template: String,
         date: Date = Date(),
@@ -430,8 +437,7 @@ public enum CaptureFilenameFormatter {
         pixelHeight: Int,
         extension ext: String
     ) -> String {
-        let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseTemplate = trimmed.isEmpty ? defaultTemplate : trimmed
+        let baseTemplate = normalizedTemplate(template)
 
         let dateFmt = DateFormatter()
         dateFmt.locale = Locale(identifier: "en_US_POSIX")

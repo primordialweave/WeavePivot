@@ -306,7 +306,7 @@ extension ClipboardStore {
             await reload()
             return items.first { $0.id == saved.id } ?? saved
         } catch {
-            lastErrorSummary = String(describing: error)
+            lastErrorSummary = LogRedactor.redact(String(describing: error))
             return nil
         }
     }
@@ -356,13 +356,14 @@ extension ClipboardStore {
             await reload()
             return updated
         } catch {
-            lastErrorSummary = String(describing: error)
+            lastErrorSummary = LogRedactor.redact(String(describing: error))
             return nil
         }
     }
 
     @discardableResult
     public func undoLastTextEdit() async -> Bool {
+        guard !mistEnabled else { return false }
         guard let backup = textEditUndoStack.popLast() else { return false }
         syncUndoFlags()
         guard backup.repository === repository else { return false }

@@ -1,7 +1,14 @@
 #import "WeaveBluetoothHeadsetBridge.h"
+#import <ctype.h>
 #import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+
+#if __OBJC_BOOL_IS_BOOL
+#define WV_OBJC_BOOL_ENC "B"
+#else
+#define WV_OBJC_BOOL_ENC "c"
+#endif
 
 @interface WeaveBluetoothHeadsetRecord ()
 @property (nonatomic, copy, readwrite) NSString *address;
@@ -30,6 +37,7 @@ typedef id _Nullable (*WVMsgSendObj)(id, SEL);
 typedef BOOL (*WVMsgSendBool)(id, SEL);
 typedef uint8_t (*WVMsgSendUInt8)(id, SEL);
 typedef uint16_t (*WVMsgSendUInt16)(id, SEL);
+typedef uint32_t (*WVMsgSendUInt32)(id, SEL);
 typedef NSInteger (*WVMsgSendInt)(id, SEL);
 typedef void (*WVMsgSendSetUInt8)(id, SEL, uint8_t);
 typedef id _Nullable (*WVMsgSendRegisterConnect)(id, SEL, id, SEL);
@@ -47,27 +55,46 @@ static Class _Nullable WVBluetoothDeviceClass(void) {
     return sClass;
 }
 
-static BOOL WVInstanceMethodHasEncoding(Class cls, SEL sel, const char *expected) {
+static BOOL WVEncodingMatchesNormalized(const char *actual, const char *expectedNormalized) {
+    if (actual == NULL || expectedNormalized == NULL) {
+        return NO;
+    }
+    const char *p = actual;
+    const char *q = expectedNormalized;
+    while (*p != '\0' || *q != '\0') {
+        while (*p != '\0' && isdigit((unsigned char)*p)) {
+            p++;
+        }
+        if (*p != *q) {
+            return NO;
+        }
+        if (*p != '\0') {
+            p++;
+            q++;
+        }
+    }
+    return YES;
+}
+
+static BOOL WVInstanceMethodHasEncoding(Class cls, SEL sel, const char *expectedNormalized) {
     Method m = class_getInstanceMethod(cls, sel);
     if (m == NULL) {
         return NO;
     }
-    const char *enc = method_getTypeEncoding(m);
-    return enc != NULL && strcmp(enc, expected) == 0;
+    return WVEncodingMatchesNormalized(method_getTypeEncoding(m), expectedNormalized);
 }
 
-static BOOL WVClassMethodHasEncoding(Class cls, SEL sel, const char *expected) {
+static BOOL WVClassMethodHasEncoding(Class cls, SEL sel, const char *expectedNormalized) {
     Method m = class_getClassMethod(cls, sel);
     if (m == NULL) {
         return NO;
     }
-    const char *enc = method_getTypeEncoding(m);
-    return enc != NULL && strcmp(enc, expected) == 0;
+    return WVEncodingMatchesNormalized(method_getTypeEncoding(m), expectedNormalized);
 }
 
 static BOOL WVReadBool(id obj, SEL sel, BOOL fallback) {
     Class cls = object_getClass(obj);
-    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "B16@0:8")) {
+    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, WV_OBJC_BOOL_ENC "@:")) {
         return ((WVMsgSendBool)objc_msgSend)(obj, sel);
     }
     return fallback;
@@ -75,7 +102,7 @@ static BOOL WVReadBool(id obj, SEL sel, BOOL fallback) {
 
 static uint8_t WVReadUInt8(id obj, SEL sel, uint8_t fallback) {
     Class cls = object_getClass(obj);
-    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "C16@0:8")) {
+    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "C@:")) {
         return ((WVMsgSendUInt8)objc_msgSend)(obj, sel);
     }
     return fallback;
@@ -83,8 +110,16 @@ static uint8_t WVReadUInt8(id obj, SEL sel, uint8_t fallback) {
 
 static uint16_t WVReadUInt16(id obj, SEL sel, uint16_t fallback) {
     Class cls = object_getClass(obj);
-    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "S16@0:8")) {
+    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "S@:")) {
         return ((WVMsgSendUInt16)objc_msgSend)(obj, sel);
+    }
+    return fallback;
+}
+
+static uint32_t WVReadUInt32(id obj, SEL sel, uint32_t fallback) {
+    Class cls = object_getClass(obj);
+    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "I@:")) {
+        return ((WVMsgSendUInt32)objc_msgSend)(obj, sel);
     }
     return fallback;
 }
@@ -100,7 +135,7 @@ static NSInteger WVReadBatteryPercentUInt8(id obj, SEL sel) {
 static NSInteger WVReadHeadsetBatteryInt(id obj) {
     SEL sel = sel_registerName("headsetBattery");
     Class cls = object_getClass(obj);
-    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "q16@0:8")) {
+    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "q@:")) {
         NSInteger val = ((WVMsgSendInt)objc_msgSend)(obj, sel);
         if (val >= 1 && val <= 100) {
             return val;
@@ -111,7 +146,7 @@ static NSInteger WVReadHeadsetBatteryInt(id obj) {
 
 static NSString *WVReadString(id obj, SEL sel) {
     Class cls = object_getClass(obj);
-    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "@16@0:8")) {
+    if (cls != Nil && WVInstanceMethodHasEncoding(cls, sel, "@@:")) {
         id value = ((WVMsgSendObj)objc_msgSend)(obj, sel);
         if ([value isKindOfClass:[NSString class]]) {
             return (NSString *)value;
@@ -132,7 +167,10 @@ static NSString *WVReadString(id obj, SEL sel) {
 - (void)handleDeviceConnected:(id)notification device:(id)device {
     (void)notification;
     (void)device;
-    WeaveBluetoothConnectionChangeBlock cb = self.onChange;
+    WeaveBluetoothConnectionChangeBlock cb = nil;
+    @synchronized (self) {
+        cb = self.onChange;
+    }
     if (cb != nil) {
         dispatch_async(dispatch_get_main_queue(), ^{
             cb();
@@ -141,13 +179,16 @@ static NSString *WVReadString(id obj, SEL sel) {
 }
 
 - (void)invalidate {
-    id notif = self.connectNotification;
-    self.connectNotification = nil;
-    self.onChange = nil;
+    id notif = nil;
+    @synchronized (self) {
+        notif = self.connectNotification;
+        self.connectNotification = nil;
+        self.onChange = nil;
+    }
     if (notif != nil) {
         SEL unregisterSel = sel_registerName("unregister");
         Class cls = object_getClass(notif);
-        if (cls != Nil && WVInstanceMethodHasEncoding(cls, unregisterSel, "v16@0:8")) {
+        if (cls != Nil && WVInstanceMethodHasEncoding(cls, unregisterSel, "v@:")) {
             ((WVMsgSendVoid)objc_msgSend)(notif, unregisterSel);
         }
     }
@@ -168,10 +209,10 @@ static NSString *WVReadString(id obj, SEL sel) {
     if (cls == Nil) {
         return NO;
     }
-    return WVClassMethodHasEncoding(cls, sel_registerName("pairedDevices"), "@16@0:8")
-        && WVInstanceMethodHasEncoding(cls, sel_registerName("isConnected"), "B16@0:8")
-        && WVInstanceMethodHasEncoding(cls, sel_registerName("vendorID"), "S16@0:8")
-        && WVInstanceMethodHasEncoding(cls, sel_registerName("productID"), "S16@0:8");
+    return WVClassMethodHasEncoding(cls, sel_registerName("pairedDevices"), "@@:")
+        && WVInstanceMethodHasEncoding(cls, sel_registerName("isConnected"), WV_OBJC_BOOL_ENC "@:")
+        && WVInstanceMethodHasEncoding(cls, sel_registerName("vendorID"), "S@:")
+        && WVInstanceMethodHasEncoding(cls, sel_registerName("productID"), "S@:");
 }
 
 + (NSArray<WeaveBluetoothHeadsetRecord *> *)connectedHeadsets {
@@ -205,10 +246,18 @@ static NSString *WVReadString(id obj, SEL sel) {
     SEL selListeningMode = sel_registerName("listeningMode");
     SEL selHeadset = sel_registerName("isHeadsetDevice");
     SEL selAppleAudio = sel_registerName("isAdvancedAppleAudioDevice");
-    SEL selMultiBattery = sel_registerName("isMultiBatteryDevice");
+    SEL selA2DPSink = sel_registerName("isA2DPSink");
+    SEL selAudioSink = sel_registerName("isAudioSink");
+    SEL selHandsFree = sel_registerName("isHandsFreeDevice");
+    SEL selMajorClass = sel_registerName("deviceClassMajor");
 
     for (id dev in devices) {
         if (!WVReadBool(dev, selConnected, NO)) {
+            continue;
+        }
+        // Strictly exclude Bluetooth HID peripherals (Magic Mouse / Keyboard / Trackpad: CoD Major == 0x05).
+        uint32_t majorClass = WVReadUInt32(dev, selMajorClass, 0);
+        if (majorClass == 0x05) {
             continue;
         }
         uint16_t vendor = WVReadUInt16(dev, selVendor, 0);
@@ -218,6 +267,11 @@ static NSString *WVReadString(id obj, SEL sel) {
         uint16_t product = WVReadUInt16(dev, selProduct, 0);
         if (product == 0) {
             product = WVReadUInt16(dev, selPnPProduct, 0);
+        }
+        // Apple HID peripherals (Magic Mouse 0x0269/0x0323, Trackpad 0x0265/0x0324, Keyboard 0x029C) use 0x02xx/0x03xx,
+        // whereas Apple AirPods & Beats audio devices strictly use 0x20xx.
+        if (vendor == 0x004C && product != 0 && (product & 0xFF00) != 0x2000) {
+            continue;
         }
         NSInteger left = WVReadBatteryPercentUInt8(dev, selLeft);
         NSInteger right = WVReadBatteryPercentUInt8(dev, selRight);
@@ -229,8 +283,13 @@ static NSString *WVReadString(id obj, SEL sel) {
         }
         BOOL isAppleAudio = WVReadBool(dev, selAppleAudio, NO);
         BOOL isHeadset = WVReadBool(dev, selHeadset, NO);
-        BOOL isMultiBattery = WVReadBool(dev, selMultiBattery, NO);
-        BOOL hasAudioSignature = isAppleAudio || isHeadset || isMultiBattery
+        BOOL isAudioProfile = WVReadBool(dev, selA2DPSink, NO)
+            || WVReadBool(dev, selAudioSink, NO)
+            || WVReadBool(dev, selHandsFree, NO);
+        BOOL hasAudioSignature = (majorClass == 0x04)
+            || isAppleAudio
+            || isHeadset
+            || isAudioProfile
             || left > 0 || right > 0 || box > 0
             || (vendor == 0x004C && (product & 0xFF00) == 0x2000);
         if (!hasAudioSignature) {
@@ -284,7 +343,7 @@ static NSString *WVReadString(id obj, SEL sel) {
             continue;
         }
         Class devClass = object_getClass(dev);
-        if (devClass != Nil && WVInstanceMethodHasEncoding(devClass, selSetMode, "v20@0:8C16")) {
+        if (devClass != Nil && WVInstanceMethodHasEncoding(devClass, selSetMode, "v@:C")) {
             ((WVMsgSendSetUInt8)objc_msgSend)(dev, selSetMode, mode);
             return YES;
         }
@@ -298,11 +357,13 @@ static NSString *WVReadString(id obj, SEL sel) {
         return nil;
     }
     SEL registerSel = sel_registerName("registerForConnectNotifications:selector:");
-    if (!WVClassMethodHasEncoding(cls, registerSel, "@32@0:8@16:24")) {
+    if (!WVClassMethodHasEncoding(cls, registerSel, "@@:@:")) {
         return nil;
     }
     WVBluetoothConnectionObserver *observer = [[WVBluetoothConnectionObserver alloc] init];
-    observer.onChange = onChange;
+    @synchronized (observer) {
+        observer.onChange = onChange;
+    }
     id notif = ((WVMsgSendRegisterConnect)objc_msgSend)(
         cls,
         registerSel,
@@ -310,9 +371,14 @@ static NSString *WVReadString(id obj, SEL sel) {
         @selector(handleDeviceConnected:device:)
     );
     if (notif == nil) {
+        @synchronized (observer) {
+            observer.onChange = nil;
+        }
         return nil;
     }
-    observer.connectNotification = notif;
+    @synchronized (observer) {
+        observer.connectNotification = notif;
+    }
     return observer;
 }
 

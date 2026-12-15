@@ -44,6 +44,13 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         let isOverflowed: Bool
     }
 
+    private struct DisplayMenuBarBounds: Sendable {
+        /// Display bounds converted into Quartz global coordinates (origin top-left of primary screen, +Y downward).
+        let quartzFrame: CGRect
+        /// Screen-local X offset where the right side of a physical notch ends (`0` on non-notched displays).
+        let notchRightLocalX: CGFloat
+    }
+
     public init() {}
 
     public func isAccessibilityTrusted() -> Bool {
@@ -90,25 +97,15 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         }
         let candidatesByPID = Dictionary(uniqueKeysWithValues: candidates.map { ($0.pid, $0) })
 
-        let mainScreenWidth = await MainActor.run {
-            NSScreen.main?.frame.width ?? 1440
-        }
-        let notchRightBoundary = await MainActor.run { () -> CGFloat in
-            guard let screen = NSScreen.main,
-                  let rightArea = screen.auxiliaryTopRightArea else {
-                return 0
-            }
-            return rightArea.minX
+        let displays = await MainActor.run {
+            Self.captureDisplayMenuBarBounds()
         }
 
         // Run the MenuBarAgent slot walk in parallel with the 8-lane AXExtrasMenuBar sweep.
         // Recording every non-agent ownerPID inside MenuBarAgent catches items that are folded behind
         // macOS's overflow arrow/notch as well as Electron/SwiftUI apps whose own AXExtrasMenuBar is empty.
         async let agentSlotsTask = Task.detached(priority: .userInitiated) {
-            Self.scanMenuBarAgentSlots(
-                mainScreenWidth: mainScreenWidth,
-                notchRightBoundary: notchRightBoundary
-            )
+            Self.scanMenuBarAgentSlots(displays: displays)
         }.value
 
         async let extrasItemsTask = Task.detached(priority: .userInitiated) {
@@ -121,8 +118,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
                     group.addTask {
                         Self.inspectAppExtras(
                             candidate: next,
-                            mainScreenWidth: mainScreenWidth,
-                            notchRightBoundary: notchRightBoundary
+                            displays: displays
                         )
                     }
                 }
@@ -248,28 +244,13 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
                 let appElement = AXUIElementCreateApplication(host.pid)
                 AXUIElementSetMessagingTimeout(appElement, Self.axTimeoutSeconds)
 
-                var extrasRef: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(
-                    appElement,
-                    kAXExtrasMenuBarAttribute as CFString,
-                    &extrasRef
-                ) == .success,
-                let extrasBar = extrasRef else {
+                guard let barElement = Self.axElementAttribute(appElement, kAXExtrasMenuBarAttribute) else {
                     continue
                 }
-
-                // swiftlint:disable:next force_cast
-                let barElement = extrasBar as! AXUIElement
                 AXUIElementSetMessagingTimeout(barElement, Self.axTimeoutSeconds)
 
-                var childrenRef: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(
-                    barElement,
-                    kAXChildrenAttribute as CFString,
-                    &childrenRef
-                ) == .success,
-                let children = childrenRef as? [AXUIElement],
-                !children.isEmpty else {
+                let children = Self.axElementsAttribute(barElement, kAXChildrenAttribute)
+                guard !children.isEmpty else {
                     continue
                 }
 
@@ -362,28 +343,13 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         let appElement = AXUIElementCreateApplication(item.pid)
         AXUIElementSetMessagingTimeout(appElement, axTimeoutSeconds)
 
-        var extrasRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            appElement,
-            kAXExtrasMenuBarAttribute as CFString,
-            &extrasRef
-        ) == .success,
-        let extrasBar = extrasRef else {
+        guard let barElement = axElementAttribute(appElement, kAXExtrasMenuBarAttribute) else {
             return false
         }
-
-        // swiftlint:disable:next force_cast
-        let barElement = extrasBar as! AXUIElement
         AXUIElementSetMessagingTimeout(barElement, axTimeoutSeconds)
 
-        var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            barElement,
-            kAXChildrenAttribute as CFString,
-            &childrenRef
-        ) == .success,
-        let children = childrenRef as? [AXUIElement],
-        !children.isEmpty else {
+        let children = axElementsAttribute(barElement, kAXChildrenAttribute)
+        guard !children.isEmpty else {
             return false
         }
 
@@ -407,12 +373,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         let root = AXUIElementCreateApplication(agentPID)
         AXUIElementSetMessagingTimeout(root, axTimeoutSeconds)
 
-        var roots: [AXUIElement] = []
-        var windowsRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-           let windows = windowsRef as? [AXUIElement] {
-            roots.append(contentsOf: windows)
-        }
+        let roots = axElementsAttribute(root, kAXWindowsAttribute)
 
         var matchedElement: AXUIElement?
         func find(_ element: AXUIElement, depth: Int) {
@@ -426,11 +387,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
             }
 
             guard depth < maxSlotWalkDepth else { return }
-            var childrenRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-                  let children = childrenRef as? [AXUIElement] else {
-                return
-            }
+            let children = axElementsAttribute(element, kAXChildrenAttribute)
             for child in children {
                 guard matchedElement == nil, Date() < deadline else { break }
                 find(child, depth: depth + 1)
@@ -448,34 +405,18 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
 
     private static func inspectAppExtras(
         candidate: CandidateApp,
-        mainScreenWidth: CGFloat,
-        notchRightBoundary: CGFloat
+        displays: [DisplayMenuBarBounds]
     ) -> [MenuBarItemEntry] {
         let appElement = AXUIElementCreateApplication(candidate.pid)
         AXUIElementSetMessagingTimeout(appElement, axTimeoutSeconds)
 
-        var extrasRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            appElement,
-            kAXExtrasMenuBarAttribute as CFString,
-            &extrasRef
-        ) == .success,
-        let extrasBar = extrasRef else {
+        guard let barElement = axElementAttribute(appElement, kAXExtrasMenuBarAttribute) else {
             return []
         }
-
-        // swiftlint:disable:next force_cast
-        let barElement = extrasBar as! AXUIElement
         AXUIElementSetMessagingTimeout(barElement, axTimeoutSeconds)
 
-        var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(
-            barElement,
-            kAXChildrenAttribute as CFString,
-            &childrenRef
-        ) == .success,
-        let children = childrenRef as? [AXUIElement],
-        !children.isEmpty else {
+        let children = axElementsAttribute(barElement, kAXChildrenAttribute)
+        guard !children.isEmpty else {
             return []
         }
 
@@ -486,11 +427,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
             AXUIElementSetMessagingTimeout(child, axTimeoutSeconds)
             let label = axLabel(for: child) ?? candidate.appName
             let frame = axFrame(for: child)
-            let geometricallyOccluded = isFrameOccluded(
-                frame,
-                mainScreenWidth: mainScreenWidth,
-                notchRightBoundary: notchRightBoundary
-            )
+            let geometricallyOccluded = isFrameOccluded(frame, displays: displays)
 
             entries.append(
                 MenuBarItemEntry(
@@ -512,8 +449,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
     /// Walks `MenuBarAgent` AX windows down to `maxSlotWalkDepth` within `slotWalkBudgetSeconds`
     /// and collects EVERY non-agent `ownerPID` slot (visible, folded, or Electron/SwiftUI-hosted).
     private static func scanMenuBarAgentSlots(
-        mainScreenWidth: CGFloat,
-        notchRightBoundary: CGFloat
+        displays: [DisplayMenuBarBounds]
     ) -> [pid_t: AgentSlotInfo] {
         guard let agentApp = menuBarAgentApplication() else {
             return [:]
@@ -524,18 +460,9 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         let root = AXUIElementCreateApplication(agentPID)
         AXUIElementSetMessagingTimeout(root, axTimeoutSeconds)
 
-        var rootElements: [AXUIElement] = []
-        var windowsRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-           let windows = windowsRef as? [AXUIElement] {
-            rootElements.append(contentsOf: windows)
-        }
+        var rootElements = axElementsAttribute(root, kAXWindowsAttribute)
         if rootElements.isEmpty {
-            var childrenRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(root, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-               let children = childrenRef as? [AXUIElement] {
-                rootElements.append(contentsOf: children)
-            }
+            rootElements = axElementsAttribute(root, kAXChildrenAttribute)
         }
         guard !rootElements.isEmpty else { return [:] }
 
@@ -551,7 +478,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
                 let frame = axFrame(for: element)
                 let label = axLabel(for: element)
                 let occluded = frame.map {
-                    isFrameOccluded($0, mainScreenWidth: mainScreenWidth, notchRightBoundary: notchRightBoundary)
+                    isFrameOccluded($0, displays: displays)
                 } ?? false
 
                 if let existing = slots[ownerPID] {
@@ -572,11 +499,7 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
             }
 
             guard depth < maxSlotWalkDepth else { return }
-            var childrenRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-                  let children = childrenRef as? [AXUIElement] else {
-                return
-            }
+            let children = axElementsAttribute(element, kAXChildrenAttribute)
             for child in children {
                 guard Date() < deadline else { break }
                 walk(child, depth: depth + 1)
@@ -653,17 +576,57 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         return nil
     }
 
+    @MainActor
+    private static func captureDisplayMenuBarBounds() -> [DisplayMenuBarBounds] {
+        let screens = NSScreen.screens
+        guard !screens.isEmpty else { return [] }
+        let primaryScreen = screens.first(where: { $0.frame.origin == .zero }) ?? screens[0]
+        let primaryHeight = primaryScreen.frame.height
+        return screens.map { screen in
+            let appKitFrame = screen.frame
+            let quartzFrame = CGRect(
+                x: appKitFrame.minX,
+                y: primaryHeight - appKitFrame.maxY,
+                width: appKitFrame.width,
+                height: appKitFrame.height
+            )
+            let notchRightLocalX: CGFloat
+            if screen.auxiliaryTopLeftArea != nil,
+               let rightArea = screen.auxiliaryTopRightArea {
+                notchRightLocalX = max(0, rightArea.minX - appKitFrame.minX)
+            } else {
+                notchRightLocalX = 0
+            }
+            return DisplayMenuBarBounds(
+                quartzFrame: quartzFrame,
+                notchRightLocalX: notchRightLocalX
+            )
+        }
+    }
+
     private static func isFrameOccluded(
         _ frame: CGRect?,
-        mainScreenWidth: CGFloat,
-        notchRightBoundary: CGFloat
+        displays: [DisplayMenuBarBounds]
     ) -> Bool {
         guard let frame else { return false }
-        return frame.width <= 1.0
-            || frame.maxX <= 1.0
-            || frame.minY < -2.0
-            || frame.minX >= mainScreenWidth
-            || (notchRightBoundary > 0 && frame.minX < notchRightBoundary)
+        if frame.width <= 1.0 {
+            return true
+        }
+        guard !displays.isEmpty else {
+            return frame.maxX <= 1.0 || frame.minY < -2.0
+        }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        guard let display = displays.first(where: { $0.quartzFrame.contains(center) })
+            ?? displays.first(where: { $0.quartzFrame.intersects(frame) }) else {
+            return true
+        }
+        let localMinX = frame.minX - display.quartzFrame.minX
+        let localMaxX = frame.maxX - display.quartzFrame.minX
+        let localMinY = frame.minY - display.quartzFrame.minY
+        return localMaxX <= 1.0
+            || localMinY < -2.0
+            || localMinX >= display.quartzFrame.width
+            || (display.notchRightLocalX > 0 && localMinX < display.notchRightLocalX)
     }
 
     private static func axLabel(for element: AXUIElement) -> String? {
@@ -680,21 +643,44 @@ public final class LiveAXMenuBarScanner: MenuBarScanning, Sendable {
         return nil
     }
 
+    private static func axElementAttribute(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &valueRef) == .success,
+              let value = valueRef,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        return unsafeDowncast(value, to: AXUIElement.self)
+    }
+
+    private static func axElementsAttribute(_ element: AXUIElement, _ attribute: String) -> [AXUIElement] {
+        var valueRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &valueRef) == .success,
+              let value = valueRef,
+              CFGetTypeID(value) == CFArrayGetTypeID(),
+              let items = value as? [CFTypeRef] else {
+            return []
+        }
+        return items.compactMap { item in
+            CFGetTypeID(item) == AXUIElementGetTypeID() ? unsafeDowncast(item, to: AXUIElement.self) : nil
+        }
+    }
+
     private static func axFrame(for element: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
               let posVal = posRef,
-              let sizeVal = sizeRef else {
+              let sizeVal = sizeRef,
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
             return nil
         }
         var point = CGPoint.zero
         var size = CGSize.zero
-        // swiftlint:disable:next force_cast
-        guard AXValueGetValue(posVal as! AXValue, .cgPoint, &point),
-              // swiftlint:disable:next force_cast
-              AXValueGetValue(sizeVal as! AXValue, .cgSize, &size) else {
+        guard AXValueGetValue(unsafeDowncast(posVal, to: AXValue.self), .cgPoint, &point),
+              AXValueGetValue(unsafeDowncast(sizeVal, to: AXValue.self), .cgSize, &size) else {
             return nil
         }
         return CGRect(origin: point, size: size)

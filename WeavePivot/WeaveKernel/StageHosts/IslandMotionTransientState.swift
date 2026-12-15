@@ -206,8 +206,8 @@ final class IslandMotionTransientState {
     }
 
     func triggerWukongDizzy(duration: TimeInterval = 1.45, reduceMotion: Bool) {
-        wukongOverrideTemperament = .dizzySwirl
         guard !reduceMotion else { return }
+        wukongOverrideTemperament = .dizzySwirl
         dizzyRemaining = duration
         headTiltSpring.impulse(6.5)
         earSpring.impulse(9.0)

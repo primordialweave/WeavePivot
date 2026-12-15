@@ -200,6 +200,7 @@ public final class JadeFileDialog {
     private let panel: NSSavePanel
     private var onComplete: (@MainActor ([URL]) -> Void)?
     private weak var sheetHost: NSWindow?
+    private var isCancelled = false
 
     internal static var testingActiveDialogCount: Int { activeDialogs.count }
     internal var testingPanel: NSSavePanel { panel }
@@ -210,12 +211,17 @@ public final class JadeFileDialog {
     }
 
     public func cancel() {
+        isCancelled = true
         guard onComplete != nil else { return }
         panel.cancel(nil)
         completePresentation([])
     }
 
     private func present(relativeTo host: NSWindow?, completion: @escaping @MainActor ([URL]) -> Void) {
+        guard !Task.isCancelled, !isCancelled else {
+            completion([])
+            return
+        }
         guard let application = NSApp else {
             completion([])
             return

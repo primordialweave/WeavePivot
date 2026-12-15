@@ -202,15 +202,43 @@ struct JadeSchemaSettingsRenderer: View {
         controller.localizedPluginText(key, pluginID: pluginID)
     }
 
+    private var fieldsByID: [String: PluginSettingField] {
+        var result: [String: PluginSettingField] = [:]
+        for section in schema.sections {
+            for field in section.fields {
+                result[field.id] = field
+            }
+        }
+        return result
+    }
+
+    private func isFieldVisible(_ field: PluginSettingField, lookup: [String: PluginSettingField]) -> Bool {
+        if case .permissionLink(let permission) = field.control, footerPermissions.contains(permission) {
+            return false
+        }
+        guard let condition = field.visibleWhen else { return true }
+        let referencedValue: PluginSettingValue?
+        if let referencedField = lookup[condition.fieldID] {
+            referencedValue = controller.declarativeSettingValue(for: referencedField, pluginID: pluginID)
+        } else {
+            referencedValue = controller.pluginSettingsStore.value(forKey: condition.fieldID, pluginID: pluginID)
+        }
+        let currentToken: String? = switch referencedValue {
+        case .string(let value): value
+        case .bool(let flag): flag ? "true" : "false"
+        case .double(let number): number.rounded() == number ? "\(Int(number))" : "\(number)"
+        default: nil
+        }
+        guard let currentToken else { return false }
+        return condition.matchingValues.contains(currentToken)
+    }
+
     var body: some View {
+        let _ = controller.pluginSettingsRevision
+        let lookup = fieldsByID
         VStack(alignment: .leading, spacing: 16) {
             ForEach(schema.sections) { section in
-                let fields = section.fields.filter { field in
-                    if case .permissionLink(let permission) = field.control {
-                        return !footerPermissions.contains(permission)
-                    }
-                    return true
-                }
+                let fields = section.fields.filter { isFieldVisible($0, lookup: lookup) }
                 if !fields.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         JadeSectionHeader(pText(section.titleKey), showsRule: true)
@@ -234,17 +262,42 @@ struct JadeSchemaSettingsRenderer: View {
     private func renderField(_ field: PluginSettingField) -> some View {
         switch field.control {
         case .toggle(let defaultValue):
-            SettingsToggleCardRow(
-                title: pText(field.titleKey),
-                isOn: Binding(
-                    get: {
-                        controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
-                    },
-                    set: { newValue in
-                        controller.setDeclarativeSettingValue(.bool(newValue), for: field, pluginID: pluginID)
-                    }
+            let currentBool = controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
+            let isRowDisabled = pluginID == BuiltInPluginID.menuBar
+                && field.id == "hoverRevealPopoverEnabled"
+                && !controller.pluginState.isPluginPinnedToMenuBar(BuiltInPluginID.menuBar)
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsToggleCardRow(
+                    title: pText(field.titleKey),
+                    isOn: Binding(
+                        get: {
+                            controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
+                        },
+                        set: { newValue in
+                            controller.setDeclarativeSettingValue(.bool(newValue), for: field, pluginID: pluginID)
+                        }
+                    )
                 )
-            )
+                .disabled(isRowDisabled)
+                .opacity(isRowDisabled ? 0.55 : 1)
+                if pluginID == BuiltInPluginID.capture,
+                   field.id == "watchSystemScreenshotsEnabled",
+                   currentBool,
+                   let reasonKey = controller.screenshotWatcherInactiveReasonKey {
+                    Text(controller.text(reasonKey))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if pluginID == BuiltInPluginID.flow,
+                   field.id == "flowOnDeviceAIEnabled" {
+                    SettingsAppleIntelligenceStatusPill(
+                        availability: controller.workflowOrchestrator.onDeviceAIAvailability,
+                        controller: controller
+                    )
+                    .padding(.top, 4)
+                }
+            }
         case .segmented(let options, let defaultID):
             let currentID = controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultID
             SettingsSegmentedRow(
@@ -418,7 +471,7 @@ private struct MenuBarSettingsExtrasSection: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             transferCard
             if controller.menuBarShowSystemIndicatorsGuideEnabled {
                 systemIndicatorsCard
@@ -431,9 +484,7 @@ private struct MenuBarSettingsExtrasSection: View {
 
     private var transferCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(pText("plugin.menubar.settings.transferSection"))
-                .font(JadeTypography.sectionHeader)
-                .foregroundStyle(JadePalette.ink)
+            JadeSectionHeader(pText("plugin.menubar.settings.transferSection"), showsRule: true)
 
             HStack(spacing: 10) {
                 JadePill(
@@ -460,74 +511,76 @@ private struct MenuBarSettingsExtrasSection: View {
 
                 Spacer(minLength: 0)
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .jadeSurface(.card, radius: 16)
     }
 
     private var systemIndicatorsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(pText("plugin.menubar.settings.systemIndicatorsSection"))
-                    .font(JadeTypography.sectionHeader)
-                    .foregroundStyle(JadePalette.ink)
-                Spacer(minLength: 8)
-                JadePill(
-                    pText("plugin.menubar.settings.refreshSystemIndicators"),
-                    icon: .refresh,
-                    emphasis: .soft,
-                    height: 28,
-                    horizontalPadding: 10
-                ) {
-                    Task {
-                        await reloadSystemIndicators()
-                    }
-                }
-                .disabled(isScanningIndicators)
+            JadeSectionHeader(pText("plugin.menubar.settings.systemIndicatorsSection"), showsRule: true)
 
-                JadePill(
-                    pText("plugin.menubar.settings.openControlCenter"),
-                    icon: .openExternal,
-                    emphasis: .prominent,
-                    height: 28,
-                    horizontalPadding: 10
-                ) {
-                    controller.openControlCenterSystemSettings()
-                }
-            }
-
-            if systemIndicators.isEmpty {
-                Text(pText("plugin.menubar.settings.systemIndicatorsEmpty"))
-                    .font(JadeTypography.caption)
-                    .foregroundStyle(JadePalette.muted)
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(systemIndicators) { indicator in
-                        HStack(spacing: 8) {
-                            Text(indicator.displayName)
-                                .font(JadeTypography.label)
-                                .foregroundStyle(JadePalette.ink)
-                                .lineLimit(1)
-                            Spacer(minLength: 8)
-                            if let widthPoints = indicator.widthPoints {
-                                JadeTagPill(
-                                    title: "\(widthPoints) pt",
-                                    material: .celadonJade,
-                                    emphasis: .soft
-                                )
-                            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    JadePill(
+                        pText("plugin.menubar.settings.refreshSystemIndicators"),
+                        icon: .refresh,
+                        emphasis: .soft,
+                        height: 28,
+                        horizontalPadding: 10
+                    ) {
+                        Task {
+                            await reloadSystemIndicators()
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 6)
-                        .jadeSurface(.inset, radius: 10)
+                    }
+                    .disabled(isScanningIndicators)
+
+                    JadePill(
+                        pText("plugin.menubar.settings.openControlCenter"),
+                        icon: .openExternal,
+                        emphasis: .prominent,
+                        height: 28,
+                        horizontalPadding: 10
+                    ) {
+                        controller.openControlCenterSystemSettings()
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                if systemIndicators.isEmpty {
+                    Text(pText("plugin.menubar.settings.systemIndicatorsEmpty"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(systemIndicators) { indicator in
+                            HStack(spacing: 8) {
+                                Text(indicator.displayName)
+                                    .font(JadeTypography.label)
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                if let widthPoints = indicator.widthPoints {
+                                    JadeTagPill(
+                                        title: "\(widthPoints) pt",
+                                        material: .celadonJade,
+                                        emphasis: .soft
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .jadeSurface(.inset, radius: 10)
+                        }
                     }
                 }
             }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .jadeSurface(.card, radius: 16)
     }
 
     private func reloadSystemIndicators() async {

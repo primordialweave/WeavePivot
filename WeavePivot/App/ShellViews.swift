@@ -38,14 +38,13 @@ struct ShellHubView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Namespace private var sidebarSelectionNamespace
     @State private var searchFocusRequest = 0
     @State private var searchResignFocusRequest = 0
     @State private var flowSearchQuery = ""
     @State private var captureSearchQuery = ""
     @State private var toolboxSearchQuery = ""
     @State private var settingsSearchQuery = ""
-    @State private var dynamicPluginSearchQuery = ""
+    @State private var dynamicPluginSearchQueries: [String: String] = [:]
     @State private var showingPluginSearchPopover = false
     /// Non-observable direction carrier (`+1` downward, `-1` upward) read synchronously by
     /// `JadeWarmTabDeck` without triggering extra `ShellHubView.body` invalidation passes.
@@ -85,7 +84,7 @@ struct ShellHubView: View {
     private func searchQuery(for deckKey: ShellHubDeckKey) -> String {
         switch deckKey {
         case .builtIn(let tab): searchQuery(for: tab)
-        case .dynamicPlugin: dynamicPluginSearchQuery
+        case .dynamicPlugin(let pluginID): dynamicPluginSearchQueries[pluginID] ?? ""
         }
     }
 
@@ -133,11 +132,11 @@ struct ShellHubView: View {
     }
 
     private var activeSearchBinding: Binding<String> {
-        if controller.appearanceState.selectedDynamicPluginTabID != nil {
+        if let dynamicID = controller.appearanceState.selectedDynamicPluginTabID {
             return Binding(
-                get: { dynamicPluginSearchQuery },
+                get: { dynamicPluginSearchQueries[dynamicID] ?? "" },
                 set: { newValue in
-                    dynamicPluginSearchQuery = newValue
+                    dynamicPluginSearchQueries[dynamicID] = newValue
                     controller.updateWorkspacePluginSearch(query: newValue)
                 }
             )
@@ -290,7 +289,7 @@ struct ShellHubView: View {
                                 DynamicPluginHubPane(
                                     controller: controller,
                                     pluginID: dynamicPluginID,
-                                    searchQuery: dynamicPluginSearchQuery
+                                    searchQuery: dynamicPluginSearchQueries[dynamicPluginID] ?? ""
                                 )
                             }
                         }
@@ -350,6 +349,8 @@ struct ShellHubView: View {
                 to: sidebarOrderIndex(forBuiltIn: newTab)
             )
             navigationDirectionBox.direction = dir
+            showingPluginSearchPopover = false
+            controller.invalidateWorkspacePluginSearch()
             if NSApp?.keyWindow?.firstResponder is NSTextView {
                 searchResignFocusRequest += 1
             }
@@ -361,6 +362,8 @@ struct ShellHubView: View {
                 ?? sidebarOrderIndex(forBuiltIn: activeTab)
             let dir = JadeSharedAxisSpec.direction(from: fromIndex, to: toIndex)
             navigationDirectionBox.direction = dir
+            showingPluginSearchPopover = false
+            controller.invalidateWorkspacePluginSearch()
             if NSApp?.keyWindow?.firstResponder is NSTextView {
                 searchResignFocusRequest += 1
             }
@@ -518,8 +521,7 @@ struct ShellHubView: View {
             icon: icon,
             count: nil,
             selected: selected,
-            compact: compact,
-            selectionNamespace: sidebarSelectionNamespace
+            compact: compact
         ) {
             if let targetIndex = sidebarOrderIndex(forDynamicPluginID: pluginID) {
                 recordNavigationDirection(to: targetIndex)
@@ -538,8 +540,7 @@ struct ShellHubView: View {
             icon: tab.jadeIcon,
             count: nil,
             selected: selected,
-            compact: compact,
-            selectionNamespace: sidebarSelectionNamespace
+            compact: compact
         ) {
             recordNavigationDirection(to: sidebarOrderIndex(forBuiltIn: tab))
             controller.appearanceState.selectedDynamicPluginTabID = nil
@@ -929,7 +930,7 @@ private struct ShellWorkspaceTopBarActions: View {
 
             JadeIconButton(
                 icon: .palette,
-                title: controller.text("settings.appearance.themeSection"),
+                title: controller.text("nav.appearance.themeMode"),
                 selected: showingThemeMenu,
                 size: 32,
                 standAlone: false,
@@ -940,7 +941,7 @@ private struct ShellWorkspaceTopBarActions: View {
             }
             .jadePopover(isPresented: $showingThemeMenu, edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(controller.text("settings.appearance.themeSection"))
+                    Text(controller.text("nav.appearance.themeMode"))
                         .font(JadeTypography.captionMedium)
                         .foregroundStyle(JadePalette.muted)
                         .padding(.horizontal, 8)
@@ -1014,7 +1015,6 @@ private struct ShellSidebarNavItem: View {
     let count: Int?
     let selected: Bool
     var compact: Bool = false
-    let selectionNamespace: Namespace.ID
     let action: () -> Void
 
     var body: some View {
@@ -1176,7 +1176,7 @@ private struct DynamicPluginHubPane: View {
                 if controller.pluginSettingsDescriptor(for: pluginID) != nil {
                     JadeIconButton(
                         icon: .settings,
-                        title: controller.text("settings.tab.plugins"),
+                        title: controller.text("nav.plugin.openSettings"),
                         size: 30
                     ) {
                         controller.openPluginSettings(pluginID: pluginID)

@@ -7,12 +7,22 @@ struct AppUpdateDialog: View {
     let updater: AppUpdateCoordinator
     let localize: (String) -> String
 
+    private var hasActions: Bool {
+        switch updater.phase {
+        case .installing, .restarting, .cancelling:
+            false
+        default:
+            true
+        }
+    }
+
     var body: some View {
         JadeSheetContainer(
             title: localize("settings.update.title"),
             icon: .refresh,
             minWidth: 390,
-            idealWidth: 460
+            idealWidth: 460,
+            showsFooter: hasActions
         ) {
             details
         } footer: {
@@ -77,7 +87,7 @@ struct AppUpdateDialog: View {
             }
             .frame(height: 190)
             .jadeSurface(.inset, radius: 13)
-            .accessibilityElement(children: .contain)
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: notes))
 
             Text(localize(
@@ -122,7 +132,16 @@ struct AppUpdateDialog: View {
             closeButton
             Spacer()
             JadePill(localize("settings.update.openInstaller"), icon: .folderOpen, selected: true, height: 32) {
-                NSWorkspace.shared.open(url)
+                if FileManager.default.fileExists(atPath: url.path) && NSWorkspace.shared.open(url) {
+                    updater.showsDialog = false
+                } else {
+                    updater.reportInstallerOpenFailure()
+                    JadeToastPresenter.shared.show(
+                        localize("settings.update.transferFailed"),
+                        tone: .warning,
+                        position: .screenBottomTrailing
+                    )
+                }
             }
         case .failed(let failure):
             closeButton

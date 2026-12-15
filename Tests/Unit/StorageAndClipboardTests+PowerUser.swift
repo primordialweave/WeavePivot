@@ -865,6 +865,16 @@ extension StorageAndClipboardTests {
             XCTAssertEqual(error, .symlinkRejected)
         }
 
+        // Mist Shield must also block encrypted backup import.
+        destStore.setMistEnabled(true)
+        do {
+            _ = try await destStore.importEncryptedBackup(from: archiveURL, password: "correct-horse-battery")
+            XCTFail("Expected Mist Shield to block import")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .blockedByMistShield)
+        }
+        destStore.setMistEnabled(false)
+
         // Pre-seed one duplicate snippet (without board membership) in destination store.
         _ = try await destRepo.upsert(WeaveAsset(
             kind: .text,

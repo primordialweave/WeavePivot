@@ -359,8 +359,8 @@ extension ClipboardHubView {
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "z")) { press in
-            guard isHistoryFocused, press.modifiers == .command else { return .ignored }
-            guard (!store.mistEnabled && store.canUndoLastDelete) || store.canUndoLastTextEdit else { return .ignored }
+            guard isHistoryFocused, press.modifiers == .command, !store.mistEnabled else { return .ignored }
+            guard store.canUndoLastDelete || store.canUndoLastTextEdit else { return .ignored }
             performUndo()
             return .handled
         }
@@ -374,6 +374,24 @@ extension ClipboardHubView {
             }
             return .handled
         }
+        .onKeyPress(.escape) {
+            guard isHistoryFocused, selectedAssetIDs.count > 1 else { return .ignored }
+            selectedAssetIDs = selectedAsset.map { [$0.id] } ?? []
+            return .handled
+        }
+        .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+            guard isHistoryFocused, !store.mistEnabled else { return .ignored }
+            if selectedAssetIDs.count > 1 {
+                let ids = selectedAssetIDs
+                selectedAssetIDs.removeAll()
+                Task { await store.removeBatch(ids) }
+                return .handled
+            }
+            guard let selectedAsset else { return .ignored }
+            selectedAssetIDs.remove(selectedAsset.id)
+            Task { await store.remove(selectedAsset) }
+            return .handled
+        }
     }
 
     func handleRowSelection(_ asset: WeaveAsset) {
@@ -384,10 +402,13 @@ extension ClipboardHubView {
             }
             if selectedAssetIDs.contains(asset.id) {
                 selectedAssetIDs.remove(asset.id)
+                if selectedAssetID == asset.id {
+                    selectedAssetID = displayedItems.first(where: { selectedAssetIDs.contains($0.id) })?.id
+                }
             } else {
                 selectedAssetIDs.insert(asset.id)
+                selectedAssetID = asset.id
             }
-            selectedAssetID = asset.id
         } else if flags.contains(.shift),
                   let anchorID = selectedAssetID,
                   let startIdx = displayedItems.firstIndex(where: { $0.id == anchorID }),
@@ -416,7 +437,7 @@ extension ClipboardHubView {
             index: index,
             isList: isList,
             queueOrdinal: queueOrdinal,
-            isSelected: isInspected || selectedAssetIDs.contains(asset.id)
+            isSelected: selectedAssetIDs.isEmpty ? isInspected : selectedAssetIDs.contains(asset.id)
         )
         .background {
             if onOpenAssetWindow != nil && (isInspected || portalWindowIDs.contains(asset.id)) {
@@ -1114,11 +1135,15 @@ private struct ClipboardHistoryThumbnail: View {
             .clipShape(.rect(cornerRadius: cornerRadius))
         } else {
             ZStack {
-                if !isList {
+                if !isList || isMasked {
                     RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                         .fill(JadePalette.recessedWell)
                 }
-                JadeGlyph(JadeIconName.forAsset(asset), size: isList ? 48 : 46)
+                if isMasked {
+                    JadeIcon(name: .mistVeil, size: isList ? 24 : 32, style: .relief)
+                } else {
+                    JadeGlyph(JadeIconName.forAsset(asset), size: isList ? 48 : 46)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()

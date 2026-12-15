@@ -116,7 +116,7 @@ extension CaptureHubView {
                             .task(id: "\(asset.id.uuidString)|\(asset.payloadLocation.ownedBlobID?.uuidString ?? "")") {
                                 deskStore.ensureThumbnail(for: asset)
                             }
-                            .onDrag { deskStore.dragItemProvider(for: asset) }
+                            .onDrag { deskStore.mistEnabled ? NSItemProvider() : deskStore.dragItemProvider(for: asset) }
                             .jadeContextMenu { captureContextMenuEntries(for: asset) }
                         }
                     }
@@ -157,7 +157,7 @@ extension CaptureHubView {
             canvasHistoryControls
 
             AssetZoomPercentDropdown(
-                label: localize("capture.sidebar.title"),
+                label: localize("capture.canvas.zoom"),
                 zoomModel: zoomModel
             ) { percent in
                 requestCanvasZoom(percent)
@@ -305,64 +305,66 @@ extension CaptureHubView {
 
     @JadeMenuBuilder
     func captureContextMenuEntries(for asset: WeaveAsset) -> [JadeMenuEntry] {
-        JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
-            copyCapture(asset)
-        }
-        JadeMenuEntry.item(localize("capture.action.collect"), icon: .saveToDesk) {
-            collectCaptureToDesk(asset)
-        }
-        if isRecording(asset) {
-            JadeMenuEntry.item(localize("desk.action.preview"), icon: .play) {
-                openRecordingPreview(asset)
+        if !deskStore.mistEnabled {
+            JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
+                copyCapture(asset)
             }
-        } else {
-            JadeMenuEntry.item(localize("capture.action.save"), icon: .export) {
-                exportCurrentCapture(for: asset)
+            JadeMenuEntry.item(localize("capture.action.collect"), icon: .saveToDesk) {
+                collectCaptureToDesk(asset)
             }
-            JadeMenuEntry.item(localize("capture.action.pin"), icon: .pinOnScreen) {
-                commitThenRun(for: asset) { onPinAsset($0) }
-            }
-            JadeMenuEntry.item(localize("capture.action.ocr"), icon: .ocr) {
-                commitThenRun(for: asset) { onExtractText($0) }
-            }
-        }
-        if let onSendToFlow {
-            let matchingFlows = deskStore.mistEnabled ? [] : (matchingFlowsForAsset?(asset) ?? [])
-            if !matchingFlows.isEmpty, let onRunFlowForAsset {
-                JadeMenuEntry.submenu(
-                    localize("desk.batch.sendToFlow"),
-                    icon: .flow,
-                    items: matchingFlows.prefix(6).map { flow in
-                        JadeMenuEntry.item(
-                            flow.name,
-                            id: "capture.flow.run.\(flow.id.uuidString)",
-                            icon: JadeIconName.resolve(flow.iconName, fallback: .flow)
-                        ) {
-                            commitThenRun(for: asset) { onRunFlowForAsset(flow.id, $0) }
-                        }
-                    } + [
-                        JadeMenuEntry.divider(id: "capture.flow.div.\(asset.id)"),
-                        JadeMenuEntry.item(
-                            localize("flow.action.openInStudio"),
-                            id: "capture.flow.open.\(asset.id)",
-                            icon: .openExternal
-                        ) {
-                            commitThenRun(for: asset) { onSendToFlow($0) }
-                        }
-                    ]
-                )
+            if isRecording(asset) {
+                JadeMenuEntry.item(localize("desk.action.preview"), icon: .play) {
+                    openRecordingPreview(asset)
+                }
             } else {
-                JadeMenuEntry.item(localize("desk.batch.sendToFlow"), icon: .flow) {
-                    commitThenRun(for: asset) { onSendToFlow($0) }
+                JadeMenuEntry.item(localize("capture.action.save"), icon: .export) {
+                    exportCurrentCapture(for: asset)
+                }
+                JadeMenuEntry.item(localize("capture.action.pin"), icon: .pinOnScreen) {
+                    commitThenRun(for: asset) { onPinAsset($0) }
+                }
+                JadeMenuEntry.item(localize("capture.action.ocr"), icon: .ocr) {
+                    commitThenRun(for: asset) { onExtractText($0) }
                 }
             }
-        }
-        if hasAnyEdits, loadedProject?.assetID == asset.id {
-            JadeMenuEntry.item(localize("capture.studio.revertOriginal"), icon: .revertOriginal) {
-                revertToOriginal(for: asset)
+            if let onSendToFlow {
+                let matchingFlows = matchingFlowsForAsset?(asset) ?? []
+                if !matchingFlows.isEmpty, let onRunFlowForAsset {
+                    JadeMenuEntry.submenu(
+                        localize("desk.batch.sendToFlow"),
+                        icon: .flow,
+                        items: matchingFlows.prefix(6).map { flow in
+                            JadeMenuEntry.item(
+                                flow.name,
+                                id: "capture.flow.run.\(flow.id.uuidString)",
+                                icon: JadeIconName.resolve(flow.iconName, fallback: .flow)
+                            ) {
+                                commitThenRun(for: asset) { onRunFlowForAsset(flow.id, $0) }
+                            }
+                        } + [
+                            JadeMenuEntry.divider(id: "capture.flow.div.\(asset.id)"),
+                            JadeMenuEntry.item(
+                                localize("flow.action.openInStudio"),
+                                id: "capture.flow.open.\(asset.id)",
+                                icon: .openExternal
+                            ) {
+                                commitThenRun(for: asset) { onSendToFlow($0) }
+                            }
+                        ]
+                    )
+                } else {
+                    JadeMenuEntry.item(localize("desk.batch.sendToFlow"), icon: .flow) {
+                        commitThenRun(for: asset) { onSendToFlow($0) }
+                    }
+                }
             }
+            if hasAnyEdits, loadedProject?.assetID == asset.id {
+                JadeMenuEntry.item(localize("capture.studio.revertOriginal"), icon: .revertOriginal) {
+                    revertToOriginal(for: asset)
+                }
+            }
+            JadeMenuEntry.divider(id: "capture.ctx.\(asset.id)")
         }
-        JadeMenuEntry.divider(id: "capture.ctx.\(asset.id)")
         JadeMenuEntry.item(localize("component.asset.removeReference"), icon: .trash, role: .destructive) {
             pendingRemovalIDs = [asset.id]
         }
@@ -458,7 +460,7 @@ private struct CaptureHistoryRailTile: View {
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: isSelected)
-        .accessibilityLabel("\(title) · \(sourceName)")
+        .accessibilityLabel(mistEnabled ? MistShieldMask.fixedPlaceholder : "\(title) · \(sourceName)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
