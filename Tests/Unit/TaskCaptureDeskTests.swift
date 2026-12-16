@@ -538,7 +538,7 @@ final class TaskCaptureDeskTests: XCTestCase {
         let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine())
         let capture = WeaveAsset(
             kind: .image,
-            scopes: [.deskResident],
+            scopes: [.deskResident, .captureHistory],
             payloadLocation: .inlineText("Screenshot"),
             contentFingerprint: "capture-png:test"
         )
@@ -571,6 +571,8 @@ final class TaskCaptureDeskTests: XCTestCase {
         XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
 
         await deskStore.removeAssets(ids: [capture.id])
+        XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
+        await deskStore.removeCaptures(ids: [capture.id])
         XCTAssertTrue(deskStore.captureItems.isEmpty)
         XCTAssertEqual(deskStore.items.map(\.id), [otherImage.id])
     }

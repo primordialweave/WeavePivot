@@ -166,6 +166,7 @@ extension ArchiveConvertStore {
     @discardableResult
     public func packSelectedURLsToDesk() async -> WeaveAsset? {
         lastErrorMessage = nil
+        lastPackResult = nil
         let inputs = packSourceURLs
         guard !inputs.isEmpty else { return nil }
         let baseName = packArchiveBaseName
@@ -190,7 +191,7 @@ extension ArchiveConvertStore {
             lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Archive packing failed")
             return nil
         }
-        guard let packed = resultBox else { return nil }
+        guard !Task.isCancelled, await taskEngine.record(id: taskID)?.state == .succeeded, let packed = resultBox else { return nil }
         lastPackResult = packed
         return await publishBinaryAssetToDesk(
             data: packed.data,
@@ -205,6 +206,7 @@ extension ArchiveConvertStore {
     @discardableResult
     public func packSelectedURLsToFolder(destinationRoot: URL) async -> URL? {
         lastErrorMessage = nil
+        lastPackResult = nil
         let inputs = packSourceURLs
         guard !inputs.isEmpty else { return nil }
         let baseName = packArchiveBaseName
@@ -221,6 +223,7 @@ extension ArchiveConvertStore {
                 archiveBaseName: baseName,
                 excludeMacJunk: stripJunk
             )
+            try Task.checkCancellation()
             let stem = URL(fileURLWithPath: packed.suggestedFilename).deletingPathExtension().lastPathComponent
             let exported = try NonOverwritingExport.publish(
                 in: destinationRoot, stem: stem, fileExtension: "zip", suffixSeparator: "-"
@@ -239,6 +242,7 @@ extension ArchiveConvertStore {
             lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Archive export failed")
             return nil
         }
+        guard await taskEngine.record(id: taskID)?.state == .succeeded else { return nil }
         if let resultBox { lastPackResult = resultBox }
         return writtenURL
     }

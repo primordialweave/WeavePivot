@@ -55,6 +55,7 @@ extension ClipboardStore {
         let sourceRepo = repository
         let writeToken = beginRepositoryWrite(on: sourceRepo)
         defer { endRepositoryWrite(writeToken) }
+        let removalGeneration = clipboardClearGeneration
         var snapshots: [DeletedAssetSnapshot] = []
         var snapshotBlobBytes: Int64 = 0
         if !mistEnabled {
@@ -81,11 +82,13 @@ extension ClipboardStore {
         }
         var deletedAssets: [WeaveAsset] = []
         do {
+            guard removalGeneration == clipboardClearGeneration, sourceRepo === repository else { return }
             deletedAssets = try await sourceRepo.remove(ids: ids, from: .clipboardHistory)
         } catch {
             lastErrorSummary = LogRedactor.redact(error.localizedDescription)
+            snapshots.removeAll()
         }
-        if !snapshots.isEmpty && sourceRepo === repository && !mistEnabled {
+        if !snapshots.isEmpty && sourceRepo === repository && removalGeneration == clipboardClearGeneration && !mistEnabled {
             deletedAssetUndoStack.append(DeletedClipboardBatch(entries: snapshots, repository: sourceRepo))
             if deletedAssetUndoStack.count > 5 {
                 deletedAssetUndoStack.removeFirst(deletedAssetUndoStack.count - 5)
@@ -132,7 +135,8 @@ extension ClipboardStore {
                 stagingDirectory: dragStagingDirectory
             )
         }
-        await thumbnailService?.removeThumbnails(for: removedAssets)
+        await thumbnailService?.removeThumbnails(for: removedAssets.filter { $0.scopes.count == 1 })
+        publishQueueState()
     }
 
     // MARK: - Custom Alias & Tags (`CLP-20`)

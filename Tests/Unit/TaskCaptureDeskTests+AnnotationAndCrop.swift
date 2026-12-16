@@ -118,7 +118,7 @@ extension TaskCaptureDeskTests {
             _ = try await blobStore.writeBlob(id: blobID, data: png, fileExtension: "png")
             let asset = WeaveAsset(
                 kind: .image,
-                scopes: [.deskResident],
+                scopes: [.deskResident, .captureHistory],
                 payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
                 contentFingerprint: "capture-png:cap-hub-visual-\(idx)-\(UUID().uuidString)",
                 sourceBundleID: spec.3,
@@ -748,7 +748,7 @@ extension TaskCaptureDeskTests {
         _ = try await blobStore.writeBlob(id: blobID, data: png, fileExtension: "png")
         let asset = WeaveAsset(
             kind: .image,
-            scopes: [.deskResident],
+            scopes: [.deskResident, .captureHistory],
             payloadLocation: .managedBlob(blobID: blobID, fileExtension: "png"),
             contentFingerprint: "capture-png:edited-topbar-\(UUID().uuidString)",
             sourceBundleID: "com.apple.TextEdit",
@@ -958,6 +958,14 @@ extension TaskCaptureDeskTests {
         XCTAssertEqual(deskStore.items.count, 1)
         XCTAssertEqual(deskStore.totalDeskCount, 1)
         XCTAssertEqual(deskStore.captureItems.count, 1, "Promoting to Desk must not duplicate capture history rows")
+
+        await deskStore.removeCaptures(ids: [copiedCapture.id])
+        XCTAssertTrue(deskStore.captureItems.isEmpty)
+        XCTAssertEqual(deskStore.items.first?.scopes, [.deskResident])
+        var sharedAgain = try XCTUnwrap(deskStore.items.first)
+        sharedAgain.scopes.insert(.captureHistory)
+        _ = try await deskStore.repository.upsert(sharedAgain)
+        await deskStore.reload()
 
         // 6. Removing from Desk strips only `.deskResident` and keeps the capture in Recent Captures
         await deskStore.removeAssets(ids: [copiedCapture.id])

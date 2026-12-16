@@ -131,21 +131,38 @@ private actor QuickNoteStoreActor {
     private var revision: UInt64 = 1
     private var dataDirectory: (any PluginDataDirectoryBroker)?
 
-    func configure(dataDirectory: (any PluginDataDirectoryBroker)?, showCompleted: Bool) async {
+    private var session: UInt64 = 0
+    private var writable = true
+    private var saving = false
+
+    func configure(dataDirectory: (any PluginDataDirectoryBroker)?, showCompleted: Bool) async throws {
+        session &+= 1
+        let token = session
+        writable = false
+        var loaded: [QuickNoteItem] = []
+        if let dataDirectory {
+            do {
+                let data = try await dataDirectory.readFile(relativePath: Self.storageFilename)
+                let doc = try JSONDecoder().decode(QuickNoteDocument.self, from: data)
+                guard doc.schemaVersion <= 2, doc.items.count <= Self.maxItems else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                loaded = doc.items
+            } catch PluginDataStoreError.fileNotFound {
+                // First run, unlike a format error or an unreadable existing file.
+            }
+        }
+        guard session == token else { throw CancellationError() }
         self.dataDirectory = dataDirectory
         self.showCompleted = showCompleted
-        if let dataDirectory {
-            if let data = try? await dataDirectory.readFile(relativePath: Self.storageFilename),
-               let doc = try? JSONDecoder().decode(QuickNoteDocument.self, from: data) {
-                self.items = Array(doc.items.prefix(Self.maxItems))
-            } else {
-                self.items = []
-            }
-            self.revision &+= 1
-        }
+        items = loaded
+        writable = true
+        revision &+= 1
     }
 
     func detach() {
+        session &+= 1
+        writable = false
         dataDirectory = nil
         items = []
         revision &+= 1
@@ -161,84 +178,56 @@ private actor QuickNoteStoreActor {
     }
 
     func replaceAll(_ nextItems: [QuickNoteItem]) async {
-        items = Array(nextItems.prefix(Self.maxItems))
-        revision &+= 1
-        await persist()
+        _ = await commit(Array(nextItems.prefix(Self.maxItems)))
     }
 
-    @discardableResult
-    func addItem(_ rawText: String, pinned: Bool = false) async -> QuickNoteItem? {
+    enum AddResult { case saved, full, failed }
+
+    func addItem(_ rawText: String) async -> AddResult {
         let trimmed = rawText
             .replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let bounded = String(trimmed.prefix(Self.maxTextLength))
-        let item = QuickNoteItem(text: bounded, isPinned: pinned)
-        items.insert(item, at: 0)
-        trimToCapacity()
-        revision &+= 1
-        await persist()
-        return item
-    }
-
-    private func trimToCapacity() {
-        while items.count > Self.maxItems {
-            if let doneIdx = items.lastIndex(where: { $0.isDone && !$0.isPinned }) {
-                items.remove(at: doneIdx)
-            } else if let unpinnedIdx = items.lastIndex(where: { !$0.isPinned }) {
-                items.remove(at: unpinnedIdx)
-            } else {
-                items.removeLast()
-            }
+        guard !trimmed.isEmpty else { return .failed }
+        var next = items
+        if next.count >= Self.maxItems {
+            guard let victim = next.lastIndex(where: { $0.isDone && !$0.isPinned })
+                    ?? next.lastIndex(where: { !$0.isPinned }) else { return .full }
+            next.remove(at: victim)
         }
+        next.insert(QuickNoteItem(text: String(trimmed.prefix(Self.maxTextLength))), at: 0)
+        return await commit(next) ? .saved : .failed
     }
 
-    @discardableResult
     func toggleItem(id: UUID) async -> Bool {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
-        items[index].isDone.toggle()
-        if items[index].isDone {
-            items[index].isPinned = false
-        }
-        items[index].updatedAt = Date()
-        revision &+= 1
-        await persist()
-        return true
+        var next = items
+        next[index].isDone.toggle()
+        if next[index].isDone { next[index].isPinned = false }
+        next[index].updatedAt = Date()
+        return await commit(next)
     }
 
-    @discardableResult
     func togglePin(id: UUID) async -> Bool {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
-        items[index].isPinned.toggle()
-        if items[index].isPinned {
-            items[index].isDone = false
-        }
-        items[index].updatedAt = Date()
-        revision &+= 1
-        await persist()
-        return true
+        var next = items
+        next[index].isPinned.toggle()
+        if next[index].isPinned { next[index].isDone = false }
+        next[index].updatedAt = Date()
+        return await commit(next)
     }
 
-    @discardableResult
     func deleteItem(id: UUID) async -> Bool {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return false }
-        items.remove(at: index)
-        revision &+= 1
-        await persist()
-        return true
+        var next = items
+        next.remove(at: index)
+        return await commit(next)
     }
 
-    @discardableResult
-    func clearCompleted() async -> Int {
-        let before = items.count
-        items.removeAll(where: \.isDone)
-        let removed = before - items.count
-        if removed > 0 {
-            revision &+= 1
-            await persist()
-        }
-        return removed
+    func clearCompleted() async -> Bool {
+        let next = items.filter { !$0.isDone }
+        guard next.count != items.count else { return false }
+        return await commit(next)
     }
 
     func exportTextForCopyOrDesk() -> (body: String, alias: String)? {
@@ -262,14 +251,23 @@ private actor QuickNoteStoreActor {
         return pinnedActive + regularActive + completed
     }
 
-    private func persist() async {
-        guard let dataDirectory else { return }
-        let doc = QuickNoteDocument(items: items)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        if let data = try? encoder.encode(doc) {
-            try? await dataDirectory.writeFile(data, relativePath: Self.storageFilename)
+    /// Publish only after the broker confirms the write. Reject overlapping mutations
+    /// instead of overwriting a newer revision when an actor call resumes.
+    private func commit(_ next: [QuickNoteItem]) async -> Bool {
+        guard writable, !saving, !Task.isCancelled else { return false }
+        let token = session
+        saving = true
+        defer { saving = false }
+        if let dataDirectory {
+            do {
+                let data = try JSONEncoder().encode(QuickNoteDocument(items: next))
+                try await dataDirectory.writeFile(data, relativePath: Self.storageFilename)
+            } catch { return false }
         }
+        guard token == session else { return false }
+        items = next
+        revision &+= 1
+        return true
     }
 }
 
@@ -360,7 +358,7 @@ public final class QuickNotePlugin: @unchecked Sendable,
             activeContext = context
         }
         let showCompleted = await context.services?.settings?.value(forKey: "showCompletedNotes")?.boolValue ?? true
-        await store.configure(
+        try await store.configure(
             dataDirectory: context.services?.dataDirectory,
             showCompleted: showCompleted
         )
@@ -412,15 +410,7 @@ public final class QuickNotePlugin: @unchecked Sendable,
     ) async -> JadeDeclarativeViewSnapshot {
         let state = await store.snapshotState()
         let deckLayout = resolveDeckLayout(size: size, isCompartment: isCompartment)
-        let isPreviewSample = (mode == .preview && state.items.isEmpty)
-        let effectiveItems: [QuickNoteItem] = isPreviewSample ? makePreviewSampleItems() : state.items
-
-        let activeCount = effectiveItems.filter { !$0.isDone }.count
-        let doneCount = effectiveItems.count - activeCount
-        let pinnedCount = effectiveItems.filter { !$0.isDone && $0.isPinned }.count
-        let subtitle = activeCount > 0 ? "\(activeCount)" : nil
-
-        if mode == .live && hostActions.isMistEnabled() {
+        if hostActions.isMistEnabled() {
             let mistModel = JadeNoteDeckModel(
                 layout: deckLayout,
                 status: .mistRedacted,
@@ -428,21 +418,29 @@ public final class QuickNotePlugin: @unchecked Sendable,
                 draft: "",
                 placeholder: "quicknote.input.placeholder",
                 items: [],
-                totalCount: effectiveItems.count,
-                activeCount: activeCount,
-                doneCount: doneCount,
-                pinnedCount: pinnedCount,
+                totalCount: 0,
+                activeCount: 0,
+                doneCount: 0,
+                pinnedCount: 0,
                 showCompleted: state.showCompleted,
-                isPreviewMode: false
+                isPreviewMode: mode == .preview
             )
             return JadeDeclarativeViewSnapshot(
                 title: "quicknote.widget.title",
-                subtitle: subtitle,
+                subtitle: nil,
                 iconName: "quickNote",
                 nodes: [.noteDeck(id: "quicknote.deck", model: mistModel)],
                 revision: state.revision
             )
         }
+
+        let isPreviewSample = (mode == .preview && state.items.isEmpty)
+        let effectiveItems: [QuickNoteItem] = isPreviewSample ? makePreviewSampleItems() : state.items
+
+        let activeCount = effectiveItems.filter { !$0.isDone }.count
+        let doneCount = effectiveItems.count - activeCount
+        let pinnedCount = effectiveItems.filter { !$0.isDone && $0.isPinned }.count
+        let subtitle = activeCount > 0 ? "\(activeCount)" : nil
 
         let orderedItems = await store.orderedItems(from: effectiveItems, includeCompleted: state.showCompleted)
         let maxVisibleItems: Int = switch deckLayout {
@@ -479,7 +477,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
             doneCount: doneCount,
             pinnedCount: pinnedCount,
             showCompleted: state.showCompleted,
-            isPreviewMode: mode == .preview
+            isPreviewMode: mode == .preview,
+            acceptedDraftID: fieldValues["acceptedDraftID"]?.stringValue
         )
 
         return JadeDeclarativeViewSnapshot(
@@ -500,14 +499,17 @@ public final class QuickNotePlugin: @unchecked Sendable,
         let context = contextLock.withLock { activeContext }
         if event.actionID == "quicknote.add" || event.actionID == "submit:draft" {
             let draft = event.fieldValues["draft"]?.stringValue ?? ""
-            if await store.addItem(draft) != nil {
+            let outcome = await store.addItem(draft)
+            if outcome == .saved {
                 await context?.services?.feedback?.performHaptic(.confirmation)
+            } else {
+                let key = outcome == .full ? "quicknote.toast.full" : "quicknote.toast.failed"
+                await context?.services?.feedback?.showToast(message: hostActions.localize(key), tone: .error)
             }
+            var fields: [String: PluginSettingValue] = ["draft": .string(outcome == .saved ? "" : draft)]
+            if outcome == .saved { fields["acceptedDraftID"] = event.fieldValues["draftID"] }
             return await renderIslandWidget(
-                widgetID: widgetID,
-                size: size,
-                isCompartment: isCompartment,
-                fieldValues: ["draft": .string("")]
+                widgetID: widgetID, size: size, isCompartment: isCompartment, fieldValues: fields
             )
         }
 
@@ -515,6 +517,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
             let rawUUID = String(event.actionID.dropFirst("toggle:note.".count))
             if let id = UUID(uuidString: rawUUID), await store.toggleItem(id: id) {
                 await context?.services?.feedback?.performHaptic(.alignment)
+            } else {
+                await context?.services?.feedback?.showToast(message: hostActions.localize("quicknote.toast.failed"), tone: .error)
             }
             return await renderIslandWidget(
                 widgetID: widgetID,
@@ -528,6 +532,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
             let rawUUID = String(event.actionID.dropFirst("quicknote.pin.".count))
             if let id = UUID(uuidString: rawUUID), await store.togglePin(id: id) {
                 await context?.services?.feedback?.performHaptic(.alignment)
+            } else {
+                await context?.services?.feedback?.showToast(message: hostActions.localize("quicknote.toast.failed"), tone: .error)
             }
             return await renderIslandWidget(
                 widgetID: widgetID,
@@ -541,6 +547,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
             let rawUUID = String(event.actionID.dropFirst("quicknote.delete.".count))
             if let id = UUID(uuidString: rawUUID), await store.deleteItem(id: id) {
                 await context?.services?.feedback?.performHaptic(.alignment)
+            } else {
+                await context?.services?.feedback?.showToast(message: hostActions.localize("quicknote.toast.failed"), tone: .error)
             }
             return await renderIslandWidget(
                 widgetID: widgetID,
@@ -552,10 +560,10 @@ public final class QuickNotePlugin: @unchecked Sendable,
 
         if event.actionID == "quicknote.copy" {
             if let exported = await store.exportTextForCopyOrDesk() {
-                _ = await context?.services?.pasteboard?.writeText(exported.body, currentHostOnly: false)
+                let copied = await context?.services?.pasteboard?.writeText(exported.body, currentHostOnly: false) == true
                 await context?.services?.feedback?.showToast(
-                    message: hostActions.localize("quicknote.toast.copied"),
-                    tone: .success
+                    message: hostActions.localize(copied ? "quicknote.toast.copied" : "quicknote.toast.failed"),
+                    tone: copied ? .success : .error
                 )
             }
             return await renderIslandWidget(
@@ -568,16 +576,16 @@ public final class QuickNotePlugin: @unchecked Sendable,
 
         if event.actionID == "quicknote.saveToDesk" {
             if let exported = await store.exportTextForCopyOrDesk() {
-                _ = try? await context?.services?.assets?.saveTextToDesk(
+                let saved = try? await context?.services?.assets?.saveTextToDesk(
                     exported.body,
                     alias: exported.alias,
                     tags: ["quick-note"],
                     triggerReturnFlight: true
                 )
-                await hostActions.onDeskAssetsMutated()
+                if saved != nil { await hostActions.onDeskAssetsMutated() }
                 await context?.services?.feedback?.showToast(
-                    message: hostActions.localize("quicknote.toast.savedToDesk"),
-                    tone: .success
+                    message: hostActions.localize(saved != nil ? "quicknote.toast.savedToDesk" : "quicknote.toast.failed"),
+                    tone: saved != nil ? .success : .error
                 )
             }
             return await renderIslandWidget(
@@ -589,9 +597,10 @@ public final class QuickNotePlugin: @unchecked Sendable,
         }
 
         if event.actionID == "quicknote.clearDone" {
-            let removed = await store.clearCompleted()
-            if removed > 0 {
+            if await store.clearCompleted() {
                 await context?.services?.feedback?.performHaptic(.alignment)
+            } else {
+                await context?.services?.feedback?.showToast(message: hostActions.localize("quicknote.toast.failed"), tone: .error)
             }
             return await renderIslandWidget(
                 widgetID: widgetID,

@@ -397,6 +397,7 @@ public actor SQLiteAssetRepository: AssetRepository {
     private nonisolated static func configureAndCreateSchema(on box: ConnectionBox, persistent: Bool) throws {
         try box.withPointer { db in
             guard let db else { throw SQLiteRepositoryError.closed }
+            if persistent { _ = try Self.checkedSchemaVersion(on: db) }
             try Self.configurePragmas(on: db, persistent: persistent)
             try Self.createSchema(on: db)
         }

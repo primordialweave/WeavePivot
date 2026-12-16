@@ -504,28 +504,9 @@ public final class DeskStore: CaptureDeskBacking {
                         limit: 500
                     )
                 )
-                let legacyDeskCaptures = try await activeRepository.query(
-                    AssetQuery(
-                        scope: .deskResident,
-                        kind: .image,
-                        limit: 500,
-                        contentFingerprintPrefix: "capture-png:"
-                    )
-                )
                 guard reloadGeneration == generation, activeRepository === repository else { return }
-                var seenCaptureIDs = Set<UUID>()
-                seenCaptureIDs.reserveCapacity(historyCaptures.count + legacyDeskCaptures.count)
-                var mergedCaptures: [WeaveAsset] = []
-                mergedCaptures.reserveCapacity(historyCaptures.count + legacyDeskCaptures.count)
-                for asset in historyCaptures + legacyDeskCaptures where seenCaptureIDs.insert(asset.id).inserted {
-                    mergedCaptures.append(asset)
-                }
-                mergedCaptures.sort {
-                    if $0.isPinned != $1.isPinned { return $0.isPinned }
-                    if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
-                    return $0.id.uuidString < $1.id.uuidString
-                }
-                captureItems = Array(mergedCaptures.prefix(500))
+                // A fingerprint identifies content, not ownership. Removed captures may still live on Desk.
+                captureItems = historyCaptures
             }
 
             let queryText = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1077,7 +1058,7 @@ public final class DeskStore: CaptureDeskBacking {
         }
     }
 
-    /// Removes screenshots from Recent Captures and Weave Desk, preserving any clipboard history and external user files.
+    /// Remove only the capture membership. Keep Desk and Clipboard references intact.
     public func removeCaptures(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
         let targetRepo = repository
@@ -1099,8 +1080,7 @@ public final class DeskStore: CaptureDeskBacking {
             }
         }
         do {
-            deletedAssets.append(contentsOf: try await targetRepo.remove(ids: ids, from: .captureHistory))
-            deletedAssets.append(contentsOf: try await targetRepo.remove(ids: ids, from: .deskResident))
+            deletedAssets = try await targetRepo.remove(ids: ids, from: .captureHistory)
             removedBlobIDs.formUnion(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
             stagedIDs.formUnion(removedBlobIDs)
         } catch {

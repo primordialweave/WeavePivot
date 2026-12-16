@@ -142,6 +142,33 @@ extension StorageAndClipboardTests {
     }
 
     @MainActor
+    func testClipboardMergeBackupAndUndoRespectOnlyCurrentOwnership() async throws {
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+        let first = UUID(), second = UUID()
+        let a = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory, .deskResident],
+            payloadLocation: .inlineText("alpha"), contentFingerprint: "a", boardIDs: [first]))
+        let b = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("beta"), contentFingerprint: "b", boardIDs: [second]))
+        let merged = try await repo.updateTextContent(id: a.id, newText: "beta", newFingerprint: "b")
+        XCTAssertEqual(merged?.boardIDs, [second, first])
+        _ = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("newer"), contentFingerprint: "c"))
+        let candidates = try await repo.clipboardBackupCandidates(pinnedOrBoardedOnly: true, limit: 1)
+        XCTAssertEqual(candidates.map(\.id), [b.id])
+        XCTAssertEqual(candidates.first?.boardIDs, [second, first])
+        await store.remove(try XCTUnwrap(merged))
+        _ = try await repo.remove(ids: [b.id], from: .deskResident)
+        let count = await store.undoLastDelete()
+        XCTAssertEqual(count, 1)
+        let restored = try await repo.asset(contentFingerprint: "b")
+        XCTAssertEqual(restored?.scopes, [.clipboardHistory])
+        await repo.close()
+    }
+
+    @MainActor
     func testMultiStepTextUndoDeleteUndoAndQueueReorder() async throws {
         let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
         let board = NSPasteboard.withUniqueName()

@@ -23,6 +23,13 @@ extension SQLiteAssetRepository {
         try await query(filter, excludingPinned: false)
     }
 
+    public func clipboardBackupCandidates(pinnedOrBoardedOnly: Bool, limit: Int) async throws -> [WeaveAsset] {
+        try await query(
+            AssetQuery(scope: .clipboardHistory, limit: limit), excludingPinned: false,
+            pinnedOrBoardedOnly: pinnedOrBoardedOnly
+        )
+    }
+
     public func overlayInventory(in scope: RetentionScope, limit: Int) async throws -> [WeaveAsset] {
         let loose = try await query(AssetQuery(scope: scope, limit: limit), excludingPinned: true)
         let pinned = try await query(AssetQuery(scope: scope, pinnedOnly: true, limit: limit), excludingPinned: false)
@@ -46,7 +53,8 @@ extension SQLiteAssetRepository {
     func query(
         _ filter: AssetQuery, excludingPinned: Bool, after cursor: WeaveAsset? = nil,
         reversed: Bool = false, externalReferencesOnly: Bool = false,
-        sourceAvailability: SourceAvailability? = nil, includingSubstrings: Bool = false
+        sourceAvailability: SourceAvailability? = nil, includingSubstrings: Bool = false,
+        pinnedOrBoardedOnly: Bool = false
     ) async throws -> [WeaveAsset] {
         let db = try await openHandle()
         var clauses: [String] = []
@@ -86,6 +94,9 @@ extension SQLiteAssetRepository {
         if let sourceBundleID = filter.sourceBundleID, !sourceBundleID.isEmpty {
             clauses.append("a.source_bundle_id = ?")
             bindings.append(.text(sourceBundleID))
+        }
+        if pinnedOrBoardedOnly {
+            clauses.append("(a.is_pinned != 0 OR (a.board_ids_json IS NOT NULL AND a.board_ids_json != '[]'))")
         }
         if filter.pinnedOnly {
             clauses.append("a.is_pinned = 1")

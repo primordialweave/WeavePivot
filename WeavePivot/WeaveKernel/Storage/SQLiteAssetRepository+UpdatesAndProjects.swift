@@ -263,6 +263,7 @@ extension SQLiteAssetRepository {
                         collision.customAlias = alias
                     }
                     collision.tags = WeaveAsset.normalizedTags(collision.tags + existing.tags)
+                    collision.boardIDs = WeaveAsset.normalizedBoardIDs(collision.boardIDs + existing.boardIDs)
                     collision.updatedAt = now
                     let (mergedTitle, mergedSearchText) = Self.indexedFields(for: collision)
                     let mergedSmartMask = AssetSmartGroupMask.compute(for: collision)
@@ -274,7 +275,7 @@ extension SQLiteAssetRepository {
                             UPDATE assets
                             SET scopes_mask = ?, is_pinned = ?, updated_at = ?,
                                 custom_alias = ?, tags_json = ?, title = ?, search_text = ?,
-                                smart_group_mask = ?, pinyin_search = ?
+                                smart_group_mask = ?, pinyin_search = ?, board_ids_json = ?
                             WHERE id = ?;
                             """,
                             on: db
@@ -289,7 +290,8 @@ extension SQLiteAssetRepository {
                         bindText(mergedSearchText, at: 7, in: stmt)
                         bindInt64(Int64(mergedSmartMask), at: 8, in: stmt)
                         bindOptionalText(mergedPinyin, at: 9, in: stmt)
-                        bindText(collision.id.uuidString, at: 10, in: stmt)
+                        bindOptionalText(Self.encodeUUIDListJSON(collision.boardIDs), at: 10, in: stmt)
+                        bindText(collision.id.uuidString, at: 11, in: stmt)
                         try stepDone(stmt, on: db)
                     }
                     try upsertFTSEntry(id: collision.id, title: mergedTitle, searchText: mergedSearchText, pinyinSearch: mergedPinyin, on: db)

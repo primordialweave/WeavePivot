@@ -343,8 +343,8 @@ public struct CaptureHubView: View {
         ) {
             ConfirmSheet(
                 model: ConfirmSheetModel(
-                    title: localize("desk.remove.confirmTitle"),
-                    scopeSummary: localize("desk.remove.confirmScope"),
+                    title: localize("capture.remove.confirmTitle"),
+                    scopeSummary: localize("capture.remove.confirmScope"),
                     externalFilesNotice: localize("component.confirm.externalSafe"),
                     confirmTitle: localize("component.asset.removeReference"),
                     cancelTitle: localize("component.action.cancel")

@@ -395,7 +395,7 @@ extension ClipboardStore {
         drafts.reserveCapacity(batch.entries.count)
         for entry in batch.entries {
             var asset = entry.asset
-            asset.scopes.insert(.clipboardHistory)
+            asset.scopes = [.clipboardHistory]
             if case .managedBlob(_, let ext) = asset.payloadLocation {
                 guard let blobData = entry.blobData else { continue }
                 asset.payloadLocation = .managedBlob(blobID: UUID(), fileExtension: ext)

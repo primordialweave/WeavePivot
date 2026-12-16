@@ -419,6 +419,27 @@ final class AsyncSQLiteBootstrapTests: XCTestCase {
 
     // MARK: - 3. Async v4 -> v7 Migration & External User File Protection
 
+    func testRejectsFutureSchemaBeforeCreatingTablesOrChangingJournalMode() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("future.sqlite")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "PRAGMA user_version = 999; CREATE TABLE future(id INTEGER);", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        let original = try Data(contentsOf: url)
+        let blobs = try ManagedBlobStore(mode: .memoryOnly)
+        XCTAssertThrowsError(try SQLiteAssetRepository(mode: .persistent(databaseURL: url), blobStore: blobs))
+        do {
+            let repo = try await SQLiteAssetRepository.openAsync(mode: .persistent(databaseURL: url), blobStore: blobs)
+            await repo.close()
+            XCTFail("Future database accepted")
+        } catch SQLiteRepositoryError.openFailed(let code, _) {
+            XCTAssertEqual(code, SQLITE_SCHEMA)
+        }
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     func testOpenAsyncMigratesV4ToV7AndProtectsExternalFiles() async throws {
         let root = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

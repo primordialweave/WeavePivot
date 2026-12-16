@@ -895,9 +895,11 @@ extension StorageAndClipboardTests {
         var burnSettings = UserSettings.defaults
         burnSettings.ephemeralBurnMinutes = 15
         let evicted = try await repo.enforceRetention(settings: burnSettings, now: now)
-        XCTAssertEqual(evicted, 1)
+        XCTAssertEqual(evicted, 2)
         let survivors = try await repo.query(AssetQuery(scope: .clipboardHistory))
-        XCTAssertEqual(Set(survivors.map(\.id)), [freshTemp.id, oldPinned.id, oldDesk.id])
+        XCTAssertEqual(Set(survivors.map(\.id)), [freshTemp.id, oldPinned.id])
+        let deskCopy = try await repo.asset(id: oldDesk.id, in: .deskResident)
+        XCTAssertEqual(deskCopy?.scopes, [.deskResident])
 
         // Verify backward-compatible UserSettings decoding for all Phase 3 fields.
         let legacyJSON = #"{"clipboardPersistenceEnabled":true}"#

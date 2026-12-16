@@ -115,6 +115,15 @@ final class ToolboxDocumentAndCodecTests: XCTestCase {
         try Data("hidden".utf8).write(to: junkDir.appendingPathComponent("ghost.txt"))
 
         XCTAssertTrue(ToolboxArchivePacker.isMacJunkName("._readme.txt"))
+        let input = folder.appendingPathComponent("readme.txt")
+        let missing = folder.appendingPathComponent("moved.txt")
+        XCTAssertThrowsError(try ToolboxArchivePacker.pack(urls: [input, missing]))
+        XCTAssertThrowsError(try ToolboxArchivePacker.pack(
+            urls: [input, missing], policy: ZipSecurityPolicy(maxTotalUncompressedBytes: 4)
+        )) { error in
+            guard case SafeZipError.securityViolation(let reasons) = error else { return XCTFail("Budget checked too late") }
+            XCTAssertEqual(reasons, [.uncompressedBudgetExceeded(bytes: 5, limit: 4)])
+        }
         XCTAssertTrue(ToolboxArchivePacker.isMacJunkName(".DS_Store"))
         XCTAssertTrue(ToolboxArchivePacker.isMacJunkName("__MACOSX"))
         XCTAssertFalse(ToolboxArchivePacker.isMacJunkName("readme.txt"))

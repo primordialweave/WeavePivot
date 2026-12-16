@@ -77,19 +77,25 @@ extension SQLiteAssetRepository {
         }
     }
 
+    static func checkedSchemaVersion(on db: OpaquePointer) throws -> Int32 {
+        var stmt: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else { throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db)) }
+        defer { sqlite3_finalize(stmt) }
+        let step = sqlite3_step(stmt)
+        guard step == SQLITE_ROW else { throw SQLiteRepositoryError.executionFailed(step, lastErrorMessage(db)) }
+        let version = sqlite3_column_int(stmt, 0)
+        guard version >= 0, version <= currentSchemaVersion else {
+            throw SQLiteRepositoryError.openFailed(SQLITE_SCHEMA, "Unsupported database version")
+        }
+        return version
+    }
+
     static func migrateSchemaIfNeeded(
         on db: OpaquePointer,
         beforeCommit: (@Sendable () throws -> Void)? = nil
     ) throws {
-        let version: Int32 = try {
-            var s: OpaquePointer?
-            let rc = sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &s, nil)
-            guard rc == SQLITE_OK, let s else {
-                throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
-            }
-            defer { sqlite3_finalize(s) }
-            return sqlite3_step(s) == SQLITE_ROW ? Int32(sqlite3_column_int(s, 0)) : 0
-        }()
+        let version = try checkedSchemaVersion(on: db)
         try Task.checkCancellation()
         guard version < currentSchemaVersion else { return }
 

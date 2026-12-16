@@ -418,46 +418,46 @@ public struct DeskHubView: View {
                 fixedWidth: 168
             )
 
-            JadeIconGroup {
-                JadeIconButton(icon: .plus, title: localize("desk.action.import"), size: 35, standAlone: false) {
+            JadeIconGroup(radius: 19) {
+                JadeIconButton(icon: .plus, title: localize("desk.action.import"), size: 33, standAlone: false) {
                     presentImportPanel()
                 }
                 .disabled(store.mistEnabled)
-                JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 35, standAlone: false) {
+                JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 33, standAlone: false) {
                     pasteIntoDesk()
                 }
                 .disabled(store.mistEnabled)
-                JadeIconButton(icon: .workBag, title: localize("desk.worksets.title"), size: 35, standAlone: false) {
+                JadeIconButton(icon: .workBag, title: localize("desk.worksets.title"), size: 33, standAlone: false) {
                     showingWorksets = true
                 }
                 .disabled(store.mistEnabled)
                 .accessibilityIdentifier("desk.worksets.open")
                 if let onStartCapture {
-                    JadeIconButton(icon: .capture, title: localize("shortcut.action.captureRegion"), size: 35, standAlone: false) {
+                    JadeIconButton(icon: .capture, title: localize("shortcut.action.captureRegion"), size: 33, standAlone: false) {
                         onStartCapture()
                     }
                 }
+                JadeIconButton(
+                    icon: .broom,
+                    title: localize("component.cleanup.missing.action"),
+                    selected: !store.mistEnabled && store.missingExternalCount > 0,
+                    size: 33,
+                    standAlone: false
+                ) {
+                    cleanMissingReferences()
+                }
+                .disabled(store.mistEnabled || store.isCheckingReferences || store.isCleaningMissingReferences)
+                .accessibilityIdentifier("desk.cleanup.missing")
             }
 
             Spacer(minLength: 0)
 
             if store.showsMissingReferences {
-                JadeIconButton(icon: .refresh, title: localize("desk.discovery.recheck"), size: 35) {
+                JadeIconButton(icon: .refresh, title: localize("desk.discovery.recheck"), size: 38) {
                     Task { await store.showMissingReferences() }
                 }
                 .disabled(store.isCheckingReferences)
             }
-
-            JadeIconButton(
-                icon: .broom,
-                title: localize("component.cleanup.missing.action"),
-                selected: !store.mistEnabled && store.missingExternalCount > 0,
-                size: 35
-            ) {
-                cleanMissingReferences()
-            }
-            .disabled(store.mistEnabled || store.isCheckingReferences || store.isCleaningMissingReferences)
-            .accessibilityIdentifier("desk.cleanup.missing")
 
             JadeLayoutModeSwitch(
                 isList: store.viewMode == .list,

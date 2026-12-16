@@ -17,6 +17,7 @@ extension SQLiteAssetRepository {
     private func removeAssets(
         ids: Set<UUID>,
         from scope: RetentionScope?,
+        reportScopeRemovals: Bool = false,
         matching shouldRemove: (WeaveAsset) -> Bool = { _ in true }
     ) async throws -> [WeaveAsset] {
         guard !ids.isEmpty else { return [] }
@@ -38,6 +39,7 @@ extension SQLiteAssetRepository {
                             bindInt64(Int64(Self.encodeScopes(remainingScopes)), at: 1, in: update)
                             bindText(id.uuidString, at: 2, in: update)
                             try stepDone(update, on: db)
+                            if reportScopeRemovals { deleted.append(asset) }
                             continue
                         }
                     }
@@ -65,7 +67,7 @@ extension SQLiteAssetRepository {
             }
 
             // Delete ONLY owned managed blobs (rendered + distinct original capture blob); external user files are never touched (ADR-009).
-            for asset in deleted {
+            for asset in deleted where scope == nil || asset.scopes.count == 1 {
                 if case .managedBlob(let blobID, let ext) = asset.payloadLocation {
                     clipboardBlobsPendingRemoval[blobID] = ext
                 }
@@ -297,20 +299,20 @@ extension SQLiteAssetRepository {
     public func enforceRetentionReturningRemoved(settings: UserSettings, now: Date = Date()) async throws -> [WeaveAsset] {
         try await withTrackedWrite {
             let candidates = try await clipboardRetentionCandidates(settings: settings, now: now)
-            return try await removeAssets(ids: Set(candidates.keys), from: .clipboardHistory) { asset in
-                !asset.isPinned && asset.boardIDs.isEmpty && asset.scopes == [.clipboardHistory] && candidates[asset.id] == asset.updatedAt
+            return try await removeAssets(ids: Set(candidates.keys), from: .clipboardHistory, reportScopeRemovals: true) { asset in
+                !asset.isPinned && asset.boardIDs.isEmpty && asset.scopes.contains(.clipboardHistory) && candidates[asset.id] == asset.updatedAt
             }
         }
     }
 
-    /// Returns the earliest `updatedAt` among unpinned, unboarded clipboard-history-only items, or `nil` when none exist.
+    /// Returns the earliest `updatedAt` among unpinned, unboarded clipboard-history items, including shared assets, or `nil` when none exist.
     public func earliestUnpinnedClipboardDate() async throws -> Date? {
         let db = try await openHandle()
         let statement = try prepare(
             """
             SELECT MIN(updated_at)
             FROM assets
-            WHERE scopes_mask = ? AND is_pinned = 0 AND (board_ids_json IS NULL OR board_ids_json = '[]');
+            WHERE (scopes_mask & ?) != 0 AND is_pinned = 0 AND (board_ids_json IS NULL OR board_ids_json = '[]');
             """,
             on: db
         )
@@ -383,9 +385,9 @@ extension SQLiteAssetRepository {
             """
             SELECT id, updated_at,
                    CASE WHEN is_pinned != 0 OR (board_ids_json IS NOT NULL AND board_ids_json != '[]') THEN 1 ELSE 0 END,
-                   CASE WHEN storage_kind = 'blob' THEN byte_count ELSE 0 END
+                   CASE WHEN scopes_mask = ?1 AND storage_kind = 'blob' THEN byte_count ELSE 0 END
             FROM assets
-            WHERE scopes_mask = ?
+            WHERE (scopes_mask & ?1) != 0
             ORDER BY updated_at DESC, id;
             """,
             on: db

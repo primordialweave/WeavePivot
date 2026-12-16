@@ -37,8 +37,8 @@ extension DeskHubView {
                     JadePill(
                         localize("detail.action.openWindow"),
                         icon: .openExternal,
-                        height: 34,
-                        horizontalPadding: 9
+                        height: 38,
+                        horizontalPadding: 10
                     ) {
                         guard !store.mistEnabled else { return }
                         if let onOpenAssetWindow {
