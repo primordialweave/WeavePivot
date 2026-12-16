@@ -54,6 +54,7 @@ public struct JadeTextField: View {
     }
 
     @Environment(\.jadeTypography) private var typography
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @FocusState private var isFocused: Bool
 
     public var body: some View {
@@ -93,7 +94,7 @@ public struct JadeTextField: View {
                     .focusEffectDisabled()
                     .focused(focus)
                     .font(font)
-                    .foregroundStyle(JadePalette.ink)
+                    .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     .onSubmit { onSubmit?() }
             } else {
                 TextField(placeholder, text: $text, prompt: fieldPrompt)
@@ -101,7 +102,7 @@ public struct JadeTextField: View {
                     .focusEffectDisabled()
                     .focused(focus)
                     .font(font)
-                    .foregroundStyle(JadePalette.ink)
+                    .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     .onSubmit { onSubmit?() }
             }
 
@@ -109,7 +110,7 @@ public struct JadeTextField: View {
                 Button {
                     text = ""
                 } label: {
-                    JadeIcon(name: .xmark, size: 11.5, style: .engraved, monochromeColor: JadePalette.muted)
+                    JadeIcon(name: .xmark, size: 11.5, style: .engraved, monochromeColor: JadePalette.muted(for: surfacePalette))
                         .frame(width: 20, height: 20)
                 }
                 .buttonStyle(.plain)
@@ -142,6 +143,7 @@ public struct JadeTextArea: View {
     }
 
     @Environment(\.jadeTypography) private var typography
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @FocusState private var isFocused: Bool
 
     public var body: some View {
@@ -150,7 +152,7 @@ public struct JadeTextArea: View {
 
         TextEditor(text: $text)
             .font(monospaced ? typography.code : typography.body)
-            .foregroundStyle(JadePalette.ink)
+            .foregroundStyle(JadePalette.ink(for: surfacePalette))
             .scrollContentBackground(.hidden)
             .focusEffectDisabled()
             .focused($isFocused)

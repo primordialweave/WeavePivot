@@ -219,6 +219,190 @@ public enum JadePalette {
     public static let zipTop = Color(red: 0.995, green: 0.835, blue: 0.365)
     public static let zipBottom = Color(red: 0.865, green: 0.495, blue: 0.055)
     public static let pdfRed = Color(red: 0.925, green: 0.255, blue: 0.175)
+
+    // MARK: - Palette-Aware Semantic Resolvers (`.celadon` Workbench <-> `.obsidianGold` Island)
+    public static func ink(for palette: JadeSurfacePalette) -> Color {
+        palette == .obsidianGold ? JadeObsidianPalette.primaryInk : ink
+    }
+
+    public static func secondaryInk(for palette: JadeSurfacePalette) -> Color {
+        palette == .obsidianGold ? JadeObsidianPalette.secondaryInk : secondaryInk
+    }
+
+    public static func muted(for palette: JadeSurfacePalette) -> Color {
+        palette == .obsidianGold ? JadeObsidianPalette.tertiaryInk : muted
+    }
+
+    public static func hairline(for palette: JadeSurfacePalette) -> Color {
+        palette == .obsidianGold ? JadeObsidianPalette.champagne.opacity(0.24) : divider.opacity(0.24)
+    }
+
+    public static func recessedFill(for palette: JadeSurfacePalette) -> Color {
+        palette == .obsidianGold ? JadeObsidianPalette.wellBottom : recessedWell
+    }
+}
+
+/// Canonical single source of truth for Obsidian Gold (`鎏金墨玉`, `ADR-030`) surfaces, typography inks,
+/// and 5-layer 3D cabochon Jade optical specs across Weave Island, Golden Weft, and Obsidian Bento decks.
+public enum JadeObsidianPalette {
+    // MARK: - Deterministic sRGB Tuples (WCAG Contrast Tested; Pure Velvet Obsidian `R >= B`, Zero Muddy Brown)
+    public static let champagneBrightSRGB = JadePalette.SRGB(0.992, 0.918, 0.722)
+    public static let champagneSRGB = JadePalette.SRGB(0.933, 0.796, 0.478)
+    public static let burnishedGoldSRGB = JadePalette.SRGB(0.840, 0.628, 0.235)
+    public static let antiqueBronzeSRGB = JadePalette.SRGB(0.545, 0.365, 0.102)
+
+    public static let primaryInkSRGB = JadePalette.SRGB(0.976, 0.969, 0.953)
+    public static let secondaryInkSRGB = JadePalette.SRGB(0.768, 0.752, 0.722)
+    public static let tertiaryInkSRGB = JadePalette.SRGB(0.568, 0.552, 0.525)
+    public static let obsidianGlyphSRGB = JadePalette.SRGB(0.075, 0.052, 0.018)
+
+    public static let shellSRGB = JadePalette.SRGB(0.036, 0.036, 0.035)
+    public static let tileSRGB = JadePalette.SRGB(0.068, 0.068, 0.066)
+    public static let tileHoverSRGB = JadePalette.SRGB(0.094, 0.094, 0.091)
+    public static let wellTopSRGB = JadePalette.SRGB(0.068, 0.067, 0.065)
+    public static let wellBottomSRGB = JadePalette.SRGB(0.044, 0.044, 0.043)
+    public static let controlCrownSRGB = JadePalette.SRGB(0.194, 0.192, 0.188)
+    public static let controlBodySRGB = JadePalette.SRGB(0.112, 0.111, 0.109)
+    public static let controlDeepSRGB = JadePalette.SRGB(0.048, 0.048, 0.047)
+    public static let controlHoverCrownSRGB = JadePalette.SRGB(0.240, 0.232, 0.214)
+    public static let controlHoverBodySRGB = JadePalette.SRGB(0.140, 0.136, 0.128)
+
+    public static let emeraldGlowSRGB = JadePalette.SRGB(0.285, 0.875, 0.615)
+    public static let amberGlowSRGB = JadePalette.SRGB(0.985, 0.755, 0.285)
+    public static let cinnabarSRGB = JadePalette.SRGB(0.945, 0.355, 0.275)
+    public static let blueWaterSRGB = JadePalette.SRGB(0.385, 0.765, 0.990)
+    public static let lavenderGlowSRGB = JadePalette.SRGB(0.765, 0.635, 0.990)
+
+    // MARK: - Luminous Imperial Champagne Gold Accents
+    public static let champagneBright = Color(red: 0.992, green: 0.918, blue: 0.722)
+    public static let champagne = Color(red: 0.933, green: 0.796, blue: 0.478)
+    public static let burnishedGold = Color(red: 0.840, green: 0.628, blue: 0.235)
+    public static let antiqueBronze = Color(red: 0.545, green: 0.365, blue: 0.102)
+
+    // MARK: - Crisp Warm-Alabaster Typography Hierarchy (Zero Green Tint)
+    public static let primaryInk = Color(red: 0.976, green: 0.969, blue: 0.953)
+    public static let secondaryInk = Color(red: 0.768, green: 0.752, blue: 0.722)
+    public static let tertiaryInk = Color(red: 0.568, green: 0.552, blue: 0.525)
+    public static let obsidianGlyph = Color(red: 0.075, green: 0.052, blue: 0.018)
+
+    // MARK: - Pure Velvet Ink-Obsidian Surfaces & Recessed Wells
+    public static let voidBlack = Color.black
+    public static let shell = Color(red: 0.036, green: 0.036, blue: 0.035)
+    public static let tile = Color(red: 0.068, green: 0.068, blue: 0.066)
+    public static let tileHover = Color(red: 0.094, green: 0.094, blue: 0.091)
+    public static let stackUnderLip = Color(red: 0.050, green: 0.050, blue: 0.049)
+    public static let drawerWell = Color(red: 0.048, green: 0.048, blue: 0.047)
+    public static let badgeObsidian = Color(red: 0.105, green: 0.105, blue: 0.103)
+
+    public static let wellTop = Color(red: 0.068, green: 0.067, blue: 0.065)
+    public static let wellBottom = Color(red: 0.044, green: 0.044, blue: 0.043)
+    public static let controlCrown = Color(red: 0.194, green: 0.192, blue: 0.188)
+    public static let controlBody = Color(red: 0.112, green: 0.111, blue: 0.109)
+    public static let controlDeep = Color(red: 0.048, green: 0.048, blue: 0.047)
+    public static let controlHoverCrown = Color(red: 0.240, green: 0.232, blue: 0.214)
+    public static let controlHoverBody = Color(red: 0.140, green: 0.136, blue: 0.128)
+
+    public static let warmWash = Color(red: 1.0, green: 0.975, blue: 0.925).opacity(0.065)
+    public static let warmWashHover = Color(red: 1.0, green: 0.975, blue: 0.925).opacity(0.115)
+    public static let goldWash = Color(red: 0.933, green: 0.796, blue: 0.478).opacity(0.18)
+    public static let goldWashActive = Color(red: 0.933, green: 0.796, blue: 0.478).opacity(0.28)
+
+    // MARK: - Harmonized Jewel Semantic Accents on Obsidian
+    public static let emeraldGlow = Color(red: 0.285, green: 0.875, blue: 0.615)
+    public static let amberGlow = Color(red: 0.985, green: 0.755, blue: 0.285)
+    public static let cinnabar = Color(red: 0.945, green: 0.355, blue: 0.275)
+    public static let blueWater = Color(red: 0.385, green: 0.765, blue: 0.990)
+    public static let lavenderGlow = Color(red: 0.765, green: 0.635, blue: 0.990)
+
+    // MARK: - Authentic 5-Layer 3D Cabochon Jade Optical Specs (`蛋面鎏金墨玉`)
+
+    /// Luminous 3D Imperial Gold cabochon gem (`帝王鎏金玉`): sunlit champagne crown, molten gold body,
+    /// deep roasted amber underside, radiant lower subsurface caustic glow.
+    public static let prominentGoldSpec = JadeMaterial.OpticalSpec(
+        crown: Color(red: 0.992, green: 0.905, blue: 0.655),
+        body: Color(red: 0.845, green: 0.625, blue: 0.220),
+        deepEdge: Color(red: 0.505, green: 0.305, blue: 0.045),
+        caustic: Color(red: 1.000, green: 0.925, blue: 0.620),
+        rimLight: Color(red: 1.000, green: 0.980, blue: 0.900),
+        castShadow: Color(red: 0.620, green: 0.395, blue: 0.055),
+        foreground: Color(red: 0.075, green: 0.052, blue: 0.018),
+        luster: 0.64,
+        isLight: false
+    )
+
+    /// Translucent 3D Gold-Infused Obsidian cabochon (`金沁墨玉`): deep smoked obsidian stone with a warm
+    /// liquid-gold subsurface caustic radiating through the lower belly (Obsidian mirror of `.celadonJade` soft pills).
+    public static let softGoldObsidianSpec = JadeMaterial.OpticalSpec(
+        crown: Color(red: 0.265, green: 0.210, blue: 0.115),
+        body: Color(red: 0.148, green: 0.116, blue: 0.065),
+        deepEdge: Color(red: 0.062, green: 0.048, blue: 0.028),
+        caustic: Color(red: 0.975, green: 0.805, blue: 0.410),
+        rimLight: Color(red: 0.995, green: 0.925, blue: 0.725),
+        castShadow: Color(red: 0.060, green: 0.042, blue: 0.015),
+        foreground: Color(red: 0.992, green: 0.935, blue: 0.770),
+        luster: 0.58,
+        isLight: false
+    )
+
+    /// Polished 3D Black Nephrite cabochon (`抛光玄墨玉`): pure neutral charcoal-obsidian dome with wet specular
+    /// crown and warm champagne edge catchlight (Obsidian mirror of `.muttonFatWhite` regular controls).
+    public static let regularObsidianSpec = JadeMaterial.OpticalSpec(
+        crown: Color(red: 0.205, green: 0.203, blue: 0.199),
+        body: Color(red: 0.114, green: 0.113, blue: 0.111),
+        deepEdge: Color(red: 0.046, green: 0.046, blue: 0.045),
+        caustic: Color(red: 0.905, green: 0.775, blue: 0.480),
+        rimLight: Color(red: 0.965, green: 0.915, blue: 0.790),
+        castShadow: .black,
+        foreground: Color(red: 0.976, green: 0.969, blue: 0.953),
+        luster: 0.52,
+        isLight: false
+    )
+
+    /// Hovered lift for Polished 3D Black Nephrite cabochon: brighter sunlit obsidian crown with warmer gold refraction.
+    public static let regularObsidianHoverSpec = JadeMaterial.OpticalSpec(
+        crown: Color(red: 0.258, green: 0.248, blue: 0.228),
+        body: Color(red: 0.146, green: 0.141, blue: 0.132),
+        deepEdge: Color(red: 0.058, green: 0.056, blue: 0.052),
+        caustic: Color(red: 0.965, green: 0.835, blue: 0.515),
+        rimLight: Color(red: 0.995, green: 0.945, blue: 0.815),
+        castShadow: .black,
+        foreground: Color(red: 0.992, green: 0.918, blue: 0.722),
+        luster: 0.58,
+        isLight: false
+    )
+
+    /// Plump 3D Champagne-Ivory Pearl bead (`羊脂金珠`) for slider thumbs & switch knobs on Obsidian Gold tracks.
+    public static let pearlGoldKnobSpec = JadeMaterial.OpticalSpec(
+        crown: Color(red: 1.000, green: 0.992, blue: 0.969),
+        body: Color(red: 0.945, green: 0.885, blue: 0.745),
+        deepEdge: Color(red: 0.675, green: 0.530, blue: 0.245),
+        caustic: Color(red: 1.000, green: 0.965, blue: 0.865),
+        rimLight: .white,
+        castShadow: Color(red: 0.080, green: 0.055, blue: 0.020),
+        foreground: Color(red: 0.075, green: 0.052, blue: 0.018),
+        luster: 0.76,
+        isLight: true
+    )
+
+    /// Resolves a harmonious accent color on dark obsidian for a given `JadeMaterial`.
+    public static func accentColor(for material: JadeMaterial) -> Color {
+        switch material {
+        case .obsidianGold, .muttonFatWhite, .obsidianInk:
+            return champagne
+        case .imperialEmerald, .celadonJade:
+            return emeraldGlow
+        case .blueWater:
+            return blueWater
+        case .amberHoney:
+            return amberGlow
+        case .cinnabarRed:
+            return cinnabar
+        case .lavenderViolet:
+            return lavenderGlow
+        case .roseHibiscus:
+            return Color(red: 0.975, green: 0.540, blue: 0.670)
+        }
+    }
 }
 
 /// Canonical spacing grid (`4 / 8 / 12 / 16 / 24 / 32 pt`) in the `Jade*` namespace.

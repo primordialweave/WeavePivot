@@ -45,12 +45,16 @@ public struct JadeScopeCheckbox<ID: Hashable>: View {
     }
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
     private var state: JadeSelectionScope.State { JadeSelectionScope.state(scope, selected: selection) }
 
     public var body: some View {
-        let accentFG = accent.resolvedSpec(for: colorScheme).foreground
+        let isObsidian = surfacePalette == .obsidianGold
+        let accentFG = isObsidian
+            ? JadeObsidianPalette.obsidianGlyph
+            : accent.resolvedSpec(for: colorScheme).foreground
         Button {
             withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
                 selection = JadeSelectionScope.toggled(scope, selected: selection)
@@ -60,17 +64,25 @@ public struct JadeScopeCheckbox<ID: Hashable>: View {
                 ZStack {
                     let shape = RoundedRectangle(cornerRadius: 6.5, style: .continuous)
                     if state == .empty {
-                        shape
-                            .fill(
-                                LinearGradient(
-                                    colors: [JadePalette.recessedWell.opacity(0.65), JadePalette.milky],
-                                    startPoint: .top,
-                                    endPoint: .bottom
+                        if isObsidian {
+                            shape
+                                .fill(JadeObsidianPalette.wellTop)
+                                .overlay {
+                                    shape.strokeBorder(JadeObsidianPalette.champagne.opacity(isHovered ? 0.56 : 0.36), lineWidth: 1)
+                                }
+                        } else {
+                            shape
+                                .fill(
+                                    LinearGradient(
+                                        colors: [JadePalette.recessedWell.opacity(0.65), JadePalette.milky],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
                                 )
-                            )
-                            .overlay {
-                                shape.strokeBorder(JadePalette.deep.opacity(isHovered ? 0.52 : 0.32), lineWidth: 1)
-                            }
+                                .overlay {
+                                    shape.strokeBorder(JadePalette.deep.opacity(isHovered ? 0.52 : 0.32), lineWidth: 1)
+                                }
+                        }
                     } else {
                         JadeGemSurface(shape: shape, hovered: isHovered)
                         if state == .mixed {
@@ -91,7 +103,7 @@ public struct JadeScopeCheckbox<ID: Hashable>: View {
                 .frame(width: 22, height: 22)
                 Text(title)
                     .font(JadeTypography.controlCompact)
-                    .foregroundStyle(JadePalette.ink)
+                    .foregroundStyle(JadePalette.ink(for: surfacePalette))
             }
             .contentShape(Rectangle())
         }
@@ -121,12 +133,14 @@ public struct JadeRadioChoices<ID: Hashable>: View {
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredID: ID?
 
     public var body: some View {
         let isFocused = focused
-        let accentSpec = accent.resolvedSpec(for: colorScheme)
+        let isObsidian = surfacePalette == .obsidianGold
+        let accentSpec = isObsidian ? JadeObsidianPalette.prominentGoldSpec : accent.resolvedSpec(for: colorScheme)
         VStack(alignment: .leading, spacing: 5) {
             ForEach(choices) { choice in
                 let isSelected = choice.id == selection
@@ -139,6 +153,13 @@ public struct JadeRadioChoices<ID: Hashable>: View {
                                 .fill(accentSpec.foreground)
                                 .frame(width: 7.5, height: 7.5)
                                 .shadow(color: accentSpec.deepEdge.opacity(0.32), radius: 1, y: 0.5)
+                        } else if isObsidian {
+                            Circle()
+                                .fill(JadeObsidianPalette.wellTop)
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(JadeObsidianPalette.champagne.opacity(isHovered ? 0.56 : 0.36), lineWidth: 1)
+                                }
                         } else {
                             Circle()
                                 .fill(
@@ -157,7 +178,7 @@ public struct JadeRadioChoices<ID: Hashable>: View {
                     .frame(width: 20, height: 20)
                     Text(choice.title)
                         .font(JadeTypography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 6)
@@ -165,7 +186,7 @@ public struct JadeRadioChoices<ID: Hashable>: View {
                 .background {
                     if isHovered {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(JadePalette.celadonMist.opacity(0.55))
+                            .fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.celadonMist.opacity(0.55))
                     }
                 }
                 .opacity(choice.enabled ? 1 : 0.48)
@@ -266,6 +287,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
     @State private var searchFocused = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     private var visible: [JadeChoice<ID>] {
         query.isEmpty ? choices : choices.filter { $0.title.localizedStandardContains(query) || $0.detail.localizedStandardContains(query) }
     }
@@ -273,6 +295,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
     public var body: some View {
         let selected = choices.first { $0.id == selection }
         let isTriggerFocused = triggerFocused
+        let isObsidian = surfacePalette == .obsidianGold
         Button {
             query = ""
             highlighted = selection
@@ -281,26 +304,40 @@ public struct JadeChoicePicker<ID: Hashable>: View {
             HStack(spacing: 6) {
                 Text(selected?.title ?? placeholder)
                     .font(JadeTypography.controlCompact)
-                    .foregroundStyle(selected == nil ? JadePalette.muted : JadePalette.ink)
+                    .foregroundStyle(selected == nil ? JadePalette.muted(for: surfacePalette) : JadePalette.ink(for: surfacePalette))
                     .lineLimit(1)
                 if let selected, !selected.detail.isEmpty {
                     Text(selected.detail)
                         .font(JadeTypography.caption)
-                        .foregroundStyle(JadePalette.muted)
+                        .foregroundStyle(JadePalette.muted(for: surfacePalette))
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                JadeIcon(name: .chevronDown, size: 14.5, style: .engraved, monochromeColor: JadePalette.muted, active: isHovered || presented)
+                JadeIcon(
+                    name: .chevronDown,
+                    size: 14.5,
+                    style: .engraved,
+                    monochromeColor: isObsidian ? JadeObsidianPalette.champagne : JadePalette.muted,
+                    active: isHovered || presented
+                )
             }
             .padding(.horizontal, 13)
             .frame(minHeight: 35)
             .background {
-                JadeStoneSurface(
-                    shape: Capsule(),
-                    material: .muttonFatWhite,
-                    hovered: isHovered || presented,
-                    elevation: 0.72
-                )
+                if isObsidian {
+                    JadeObsidianSculptedSurface(
+                        shape: Capsule(),
+                        tone: .regular,
+                        hovered: isHovered || presented
+                    )
+                } else {
+                    JadeStoneSurface(
+                        shape: Capsule(),
+                        material: .muttonFatWhite,
+                        hovered: isHovered || presented,
+                        elevation: 0.72
+                    )
+                }
             }
             .contentShape(Capsule())
         }
@@ -310,7 +347,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
         .jadeFocusRing(isTriggerFocused, in: Capsule())
         .accessibilityLabel(label)
         .accessibilityValue([selected?.title, selected?.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
-        .jadePopover(isPresented: $presented, edge: .bottom) {
+        .jadePopover(isPresented: $presented, edge: .bottom, colorScheme: isObsidian ? .dark : nil) {
             VStack(alignment: .leading, spacing: 8) {
                 if let searchLabel {
                     JadeSearchCapsule(hasQuery: !query.isEmpty, focused: searchFocused, clearLabel: clearLabel,
@@ -318,7 +355,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
                         JadeChoiceQueryEditor(query: $query, focused: $searchFocused, label: searchLabel,
                                               move: moveHighlight, submit: commitHighlighted, cancel: { presented = false })
                     }.frame(width: 240)
-                    if visible.isEmpty { Text(emptyLabel).font(JadeTypography.caption).foregroundStyle(JadePalette.muted) }
+                    if visible.isEmpty { Text(emptyLabel).font(JadeTypography.caption).foregroundStyle(JadePalette.muted(for: surfacePalette)) }
                 }
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -332,12 +369,14 @@ public struct JadeChoicePicker<ID: Hashable>: View {
                                         name: .check,
                                         size: 14,
                                         style: .engraved,
-                                        monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
+                                        monochromeColor: isObsidian
+                                            ? JadeObsidianPalette.champagneBright
+                                            : accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
                                     )
                                     .opacity(isChosen ? 1 : 0)
                                     .frame(width: 16)
                                 }, trailing: {
-                                    Text(choice.detail).font(JadeTypography.caption).foregroundStyle(JadePalette.muted)
+                                    Text(choice.detail).font(JadeTypography.caption).foregroundStyle(JadePalette.muted(for: surfacePalette))
                                 })
                                 .disabled(!choice.enabled)
                                 .accessibilityAddTraits(isChosen ? .isSelected : [])
@@ -356,7 +395,7 @@ public struct JadeChoicePicker<ID: Hashable>: View {
                 }
             }
             .padding(10)
-            .foregroundStyle(JadePalette.ink)
+            .foregroundStyle(JadePalette.ink(for: surfacePalette))
             .onMoveCommand { direction in
                 guard !searchFocused, direction == .down || direction == .up else { return }
                 moveHighlight(direction == .down ? 1 : -1)
@@ -478,6 +517,7 @@ public struct JadeFoundationEditor: View {
     @State private var error: String?
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.isEnabled) private var enabled
 
     public static var hasMarkedText: Bool {
@@ -486,22 +526,25 @@ public struct JadeFoundationEditor: View {
 
     public var body: some View {
         let isFocused = focused
+        let isObsidian = surfacePalette == .obsidianGold
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk)
+            Text(title).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
             HStack(alignment: multiline ? .top : .center, spacing: 6) {
                 Group {
                     if readOnly {
                         Text(verbatim: value)
-                            .foregroundStyle(JadePalette.secondaryInk)
+                            .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else if multiline {
                         TextEditor(text: $value)
+                            .foregroundStyle(JadePalette.ink(for: surfacePalette))
                             .scrollContentBackground(.hidden)
                             .frame(minHeight: 54)
                     } else {
                         TextField(placeholder, text: $value)
                             .textFieldStyle(.plain)
+                            .foregroundStyle(JadePalette.ink(for: surfacePalette))
                             .onSubmit { if validateValue() { onSubmit() } }
                     }
                 }
@@ -524,7 +567,9 @@ public struct JadeFoundationEditor: View {
                 if error != nil || isFocused {
                     RoundedRectangle(cornerRadius: 11, style: .continuous)
                         .strokeBorder(
-                            error != nil ? JadeMaterial.cinnabarRed.spec.deepEdge : WeaveColorToken.borderJadeFocus.color,
+                            error != nil
+                                ? JadeMaterial.cinnabarRed.spec.deepEdge
+                                : (isObsidian ? JadeObsidianPalette.champagne : WeaveColorToken.borderJadeFocus.color),
                             lineWidth: 1.5
                         )
                         .allowsHitTesting(false)
@@ -538,12 +583,12 @@ public struct JadeFoundationEditor: View {
                     }
                     Text(error)
                         .font(WeaveTypography.caption.font)
-                        .foregroundStyle(JadeMaterial.destructiveForeground(for: colorScheme))
+                        .foregroundStyle(isObsidian ? JadeObsidianPalette.cinnabar : JadeMaterial.destructiveForeground(for: colorScheme))
                 }
             } else if !help.isEmpty {
                 Text(help)
                     .font(WeaveTypography.caption.font)
-                    .foregroundStyle(JadePalette.muted)
+                    .foregroundStyle(JadePalette.muted(for: surfacePalette))
             }
         }
         .onChange(of: focused) { was, now in if was && !now { _ = validateValue() } }
@@ -606,13 +651,15 @@ public struct JadePreciseNumber: View {
     @State private var invalid = false
     @FocusState private var focused: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
 
     public var body: some View {
+        let isObsidian = surfacePalette == .obsidianGold
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(label)
                     .font(JadeTypography.controlCompact)
-                    .foregroundStyle(JadePalette.ink)
+                    .foregroundStyle(JadePalette.ink(for: surfacePalette))
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
                     JadeIconButton(icon: .minus, title: minusLabel, size: 28, standAlone: false) {
@@ -624,6 +671,7 @@ public struct JadePreciseNumber: View {
                         TextField("", text: $draft)
                             .textFieldStyle(.plain)
                             .font(JadeTypography.controlCompact.monospacedDigit())
+                            .foregroundStyle(JadePalette.ink(for: surfacePalette))
                             .accessibilityLabel(label)
                             .accessibilityHint(invalidHint)
                             .focusEffectDisabled()
@@ -635,20 +683,22 @@ public struct JadePreciseNumber: View {
                         if !unit.isEmpty {
                             Text(unit)
                                 .font(JadeTypography.captionMedium)
-                                .foregroundStyle(JadePalette.muted)
+                                .foregroundStyle(JadePalette.muted(for: surfacePalette))
                         }
                     }
                     .padding(.horizontal, 7)
                     .frame(height: 28)
                     .background {
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(JadePalette.milky.opacity(0.94))
+                            .fill(isObsidian ? JadeObsidianPalette.wellBottom : JadePalette.milky.opacity(0.94))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(
                                         invalid
                                             ? JadeMaterial.cinnabarRed.spec.deepEdge
-                                            : (focused ? WeaveColorToken.borderJadeFocus.color : JadePalette.deep.opacity(0.14)),
+                                            : (focused
+                                                ? (isObsidian ? JadeObsidianPalette.champagne : WeaveColorToken.borderJadeFocus.color)
+                                                : (isObsidian ? JadeObsidianPalette.champagne.opacity(0.24) : JadePalette.deep.opacity(0.14))),
                                         lineWidth: invalid || focused ? 1.4 : 0.8
                                     )
                             }

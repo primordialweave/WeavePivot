@@ -272,6 +272,7 @@ public struct JadeNoteDeckModel: Codable, Sendable, Equatable {
     public let pinnedCount: Int
     public let showCompleted: Bool
     public let isPreviewMode: Bool
+    public let acceptedDraftID: String?
     public let addActionID: String
     public let toggleActionPrefix: String
     public let pinActionPrefix: String
@@ -293,6 +294,7 @@ public struct JadeNoteDeckModel: Codable, Sendable, Equatable {
         pinnedCount: Int = 0,
         showCompleted: Bool = true,
         isPreviewMode: Bool = false,
+        acceptedDraftID: String? = nil,
         addActionID: String = "quicknote.add",
         toggleActionPrefix: String = "toggle:note.",
         pinActionPrefix: String = "quicknote.pin.",
@@ -313,6 +315,7 @@ public struct JadeNoteDeckModel: Codable, Sendable, Equatable {
         self.pinnedCount = pinnedCount
         self.showCompleted = showCompleted
         self.isPreviewMode = isPreviewMode
+        self.acceptedDraftID = acceptedDraftID
         self.addActionID = addActionID
         self.toggleActionPrefix = toggleActionPrefix
         self.pinActionPrefix = pinActionPrefix

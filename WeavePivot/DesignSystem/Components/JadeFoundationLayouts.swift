@@ -94,10 +94,24 @@ public struct JadeCommandMenu: View {
         let isPrimaryFocused = primaryFocused
         let isTriggerFocused = triggerFocused
         let needsProbe = isHovered || isPrimaryHovered || isTriggerFocused || isMenuOpen
-        let softSpec = accent.resolvedSoftSelectionSpec(for: colorScheme)
-        let surfaceSpec: JadeMaterial.OpticalSpec = material == .celadonJade
-            ? softSpec
-            : material.resolvedSpec(for: colorScheme)
+        let isObsidian = surfacePalette == .obsidianGold
+        let softSpec = isObsidian
+            ? JadeObsidianPalette.softGoldObsidianSpec
+            : accent.resolvedSoftSelectionSpec(for: colorScheme)
+        let surfaceSpec: JadeMaterial.OpticalSpec = {
+            if isObsidian {
+                if material == .celadonJade { return JadeObsidianPalette.softGoldObsidianSpec }
+                if material == .muttonFatWhite || material == .obsidianGold {
+                    return (isHovered || isPrimaryHovered || isMenuOpen)
+                        ? JadeObsidianPalette.regularObsidianHoverSpec
+                        : JadeObsidianPalette.regularObsidianSpec
+                }
+                return material.resolvedSpec(for: .dark)
+            }
+            return material == .celadonJade
+                ? softSpec
+                : material.resolvedSpec(for: colorScheme)
+        }()
         let foreground = surfaceSpec.foreground
 
         HStack(spacing: 0) {
@@ -291,10 +305,12 @@ public struct JadeInlineAction: View {
     }
 
     @FocusState private var focused: Bool
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovered = false
 
     public var body: some View {
         let isFocused = focused
+        let isObsidian = surfacePalette == .obsidianGold
         Button(action: action) {
             HStack(spacing: 5) {
                 Text(title)
@@ -308,14 +324,14 @@ public struct JadeInlineAction: View {
             .padding(.vertical, 3)
             .background {
                 if isHovered {
-                    Capsule().fill(JadePalette.celadonMist.opacity(0.72))
+                    Capsule().fill(isObsidian ? JadeObsidianPalette.goldWash : JadePalette.celadonMist.opacity(0.72))
                 }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .jadeCursor(.pointer)
-        .foregroundStyle(JadePalette.deep)
+        .foregroundStyle(isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.deep)
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .focused($focused)
         .jadeFocusRing(isFocused, in: Capsule(), outset: 1.5)
@@ -610,6 +626,7 @@ public struct JadeFoundationDisclosure<Content: View>: View {
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovered = false
 
     private var flat: Bool {
@@ -617,10 +634,13 @@ public struct JadeFoundationDisclosure<Content: View>: View {
     }
 
     public var body: some View {
-        let isDark = colorScheme == .dark
+        let isObsidian = surfacePalette == .obsidianGold
+        let isDark = isObsidian || colorScheme == .dark
         let isHeaderFocused = headerFocused
         let containerShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let softSpec = accent.resolvedSoftSelectionSpec(for: colorScheme)
+        let softSpec = isObsidian
+            ? JadeObsidianPalette.softGoldObsidianSpec
+            : accent.resolvedSoftSelectionSpec(for: colorScheme)
 
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -630,12 +650,20 @@ public struct JadeFoundationDisclosure<Content: View>: View {
             } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        JadeStoneSurface(
-                            shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
-                            material: .muttonFatWhite,
-                            hovered: isHovered || expanded,
-                            elevation: expanded ? 0.78 : 0.45
-                        )
+                        if isObsidian {
+                            JadeObsidianSculptedSurface(
+                                shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
+                                tone: expanded ? .soft : .regular,
+                                hovered: isHovered || expanded
+                            )
+                        } else {
+                            JadeStoneSurface(
+                                shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
+                                material: .muttonFatWhite,
+                                hovered: isHovered || expanded,
+                                elevation: expanded ? 0.78 : 0.45
+                            )
+                        }
                         JadeIcon(
                             name: icon,
                             size: 16,
@@ -647,60 +675,82 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                     .overlay {
                         if expanded {
                             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                .strokeBorder(accent.spec.body.opacity(0.36), lineWidth: 0.9)
+                                .strokeBorder(
+                                    (isObsidian ? JadeObsidianPalette.champagne : accent.spec.body).opacity(0.36),
+                                    lineWidth: 0.9
+                                )
                                 .allowsHitTesting(false)
                         }
                     }
 
                     Text(title)
                         .font(JadeTypography.control)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                         .lineLimit(1)
 
                     Spacer(minLength: 8)
 
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(expanded ? accent.spec.body : JadePalette.muted.opacity(0.55))
+                            .fill(
+                                expanded
+                                    ? (isObsidian ? JadeObsidianPalette.champagneBright : accent.spec.body)
+                                    : JadePalette.muted(for: surfacePalette).opacity(0.65)
+                            )
                             .frame(width: 5.5, height: 5.5)
                         Text(expanded ? expandedLabel : collapsedLabel)
                             .font(JadeTypography.captionMedium)
-                            .foregroundStyle(expanded ? softSpec.foreground : JadePalette.secondaryInk)
+                            .foregroundStyle(expanded ? softSpec.foreground : JadePalette.secondaryInk(for: surfacePalette))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 8.5)
                     .padding(.vertical, 3.5)
                     .background {
-                        Capsule()
-                            .fill(
-                                expanded
-                                    ? softSpec.body.opacity(flat ? 0.28 : 0.34)
-                                    : JadePalette.milky.opacity(flat ? 1 : 0.85)
-                            )
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(
-                                        expanded
-                                            ? accent.spec.body.opacity(0.28)
-                                            : JadePalette.deep.opacity(0.12),
-                                        lineWidth: 0.7
-                                    )
-                            }
+                        if isObsidian {
+                            JadeObsidianSculptedSurface(shape: Capsule(), tone: expanded ? .soft : .regular, elevation: 0.55)
+                        } else {
+                            Capsule()
+                                .fill(
+                                    expanded
+                                        ? softSpec.body.opacity(flat ? 0.28 : 0.34)
+                                        : JadePalette.milky.opacity(flat ? 1 : 0.85)
+                                )
+                                .overlay {
+                                    Capsule()
+                                        .strokeBorder(
+                                            expanded
+                                                ? accent.spec.body.opacity(0.28)
+                                                : JadePalette.deep.opacity(0.12),
+                                            lineWidth: 0.7
+                                        )
+                                }
+                        }
                     }
 
                     ZStack {
-                        JadeStoneSurface(
-                            shape: Circle(),
-                            material: expanded ? .celadonJade : .muttonFatWhite,
-                            hovered: isHovered,
-                            elevation: 0.42
-                        )
+                        if isObsidian {
+                            JadeObsidianSculptedSurface(
+                                shape: Circle(),
+                                tone: expanded ? .soft : .regular,
+                                hovered: isHovered,
+                                elevation: 0.55
+                            )
+                        } else {
+                            JadeStoneSurface(
+                                shape: Circle(),
+                                material: expanded ? .celadonJade : .muttonFatWhite,
+                                hovered: isHovered,
+                                elevation: 0.42
+                            )
+                        }
                         JadeIcon(
                             name: .chevronDown,
                             size: 11,
                             style: .engraved,
-                            monochromeColor: expanded ? softSpec.foreground : JadePalette.deep
+                            monochromeColor: expanded
+                                ? softSpec.foreground
+                                : (isObsidian ? JadeObsidianPalette.champagne : JadePalette.deep)
                         )
                         .rotationEffect(.degrees(expanded ? 0 : -90))
                     }
@@ -721,15 +771,15 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    softSpec.crown.opacity(flat ? 0.14 : 0.26),
-                                    softSpec.body.opacity(flat ? 0.08 : 0.12)
+                                    softSpec.crown.opacity(flat ? 0.16 : 0.28),
+                                    softSpec.body.opacity(flat ? 0.10 : 0.14)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
                     } else if isHovered {
-                        containerShape.fill(JadePalette.celadonMist.opacity(0.52))
+                        containerShape.fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.celadonMist.opacity(0.52))
                     }
                 }
                 .contentShape(containerShape)
@@ -754,7 +804,17 @@ public struct JadeFoundationDisclosure<Content: View>: View {
             }
         }
         .background {
-            if expanded {
+            if isObsidian {
+                containerShape.fill(
+                    LinearGradient(
+                        colors: expanded
+                            ? [JadeObsidianPalette.controlBody.opacity(0.95), JadeObsidianPalette.tile.opacity(0.96)]
+                            : [JadeObsidianPalette.wellBottom.opacity(0.96), JadeObsidianPalette.wellTop.opacity(0.94)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            } else if expanded {
                 if flat {
                     containerShape.fill(JadePalette.milky)
                 } else {
@@ -787,11 +847,17 @@ public struct JadeFoundationDisclosure<Content: View>: View {
         .overlay {
             containerShape.strokeBorder(
                 LinearGradient(
-                    colors: flat
-                        ? [JadePalette.deep.opacity(0.45), JadePalette.deep.opacity(0.45)]
-                        : (expanded
-                            ? [.white.opacity(isDark ? 0.18 : 0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
-                            : [.white.opacity(isDark ? 0.14 : 0.75), JadePalette.deep.opacity(0.13)]),
+                    colors: isObsidian
+                        ? (flat
+                            ? [JadeObsidianPalette.champagne.opacity(0.42), JadeObsidianPalette.champagne.opacity(0.42)]
+                            : (expanded
+                                ? [JadeObsidianPalette.champagneBright.opacity(0.44), JadeObsidianPalette.champagne.opacity(0.24), JadeObsidianPalette.burnishedGold.opacity(0.16)]
+                                : [JadeObsidianPalette.champagne.opacity(0.22), Color.white.opacity(0.06)]))
+                        : (flat
+                            ? [JadePalette.deep.opacity(0.45), JadePalette.deep.opacity(0.45)]
+                            : (expanded
+                                ? [.white.opacity(isDark ? 0.18 : 0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
+                                : [.white.opacity(isDark ? 0.14 : 0.75), JadePalette.deep.opacity(0.13)])),
                     startPoint: .top,
                     endPoint: .bottom
                 ),
@@ -800,7 +866,7 @@ public struct JadeFoundationDisclosure<Content: View>: View {
             .allowsHitTesting(false)
         }
         .shadow(
-            color: JadePalette.deep.opacity(expanded ? (flat ? 0.08 : 0.11) : 0),
+            color: (isObsidian ? Color.black : JadePalette.deep).opacity(expanded ? (flat ? 0.16 : 0.24) : 0),
             radius: expanded ? 10 : 0,
             y: expanded ? 4 : 0
         )
@@ -832,25 +898,28 @@ public struct JadeSortHeader: View {
         self.action = action
     }
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovered = false
 
     public var body: some View {
+        let isObsidian = surfacePalette == .obsidianGold
+        let activeColor = isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.deep
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
                 if active {
-                    JadeIcon(name: .chevronDown, size: 12, style: .engraved, monochromeColor: JadePalette.deep)
+                    JadeIcon(name: .chevronDown, size: 12, style: .engraved, monochromeColor: activeColor)
                         .rotationEffect(.degrees(ascending ? 180 : 0))
                 }
             }
             .font(JadeTypography.captionMedium)
-            .foregroundStyle(active ? JadePalette.deep : JadePalette.secondaryInk)
+            .foregroundStyle(active ? activeColor : JadePalette.secondaryInk(for: surfacePalette))
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background {
                 if isHovered {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(JadePalette.celadonMist.opacity(0.65))
+                        .fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.celadonMist.opacity(0.65))
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

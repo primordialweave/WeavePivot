@@ -722,7 +722,7 @@ public struct JadeLayoutModeSwitch: View {
     public let listTitle: String
     public let gridTitle: String
     public var segmentWidth: CGFloat = 38
-    public var segmentHeight: CGFloat = 31
+    public var segmentHeight: CGFloat = 32
     public let onSelect: (Bool) -> Void
 
     public init(
@@ -730,7 +730,7 @@ public struct JadeLayoutModeSwitch: View {
         listTitle: String,
         gridTitle: String,
         segmentWidth: CGFloat = 38,
-        segmentHeight: CGFloat = 31,
+        segmentHeight: CGFloat = 32,
         onSelect: @escaping (Bool) -> Void
     ) {
         self.isList = isList

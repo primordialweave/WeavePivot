@@ -26,7 +26,7 @@ public struct JadeObsidianCalendarDeckView: View {
         pluginID: String,
         surfaceID: String,
         model: JadeCalendarDeckModel,
-        crownColor: Color = Color(red: 0.902, green: 0.812, blue: 0.627),
+        crownColor: Color = JadeObsidianPalette.champagne,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -38,17 +38,17 @@ public struct JadeObsidianCalendarDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Obsidian Gold Palette
+    // MARK: - Obsidian Gold Palette (Unified `JadeObsidianPalette`)
 
-    private var champagne: Color { Color(red: 0.902, green: 0.812, blue: 0.627) }
-    private var champagneBright: Color { Color(red: 0.965, green: 0.902, blue: 0.761) }
-    private var celadonGlow: Color { Color(red: 0.388, green: 0.761, blue: 0.659) }
-    private var amberGlow: Color { Color(red: 0.929, green: 0.725, blue: 0.369) }
-    private var cinnabarSoft: Color { Color(red: 0.867, green: 0.486, blue: 0.439) }
-    private var primaryInk: Color { Color(red: 0.968, green: 0.953, blue: 0.918) }
-    private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
-    private var tertiaryInk: Color { Color(red: 0.545, green: 0.518, blue: 0.470) }
-    private var obsidianGlyph: Color { Color(red: 0.055, green: 0.051, blue: 0.047) }
+    private var champagne: Color { JadeObsidianPalette.champagne }
+    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
+    private var celadonGlow: Color { JadeObsidianPalette.emeraldGlow }
+    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
+    private var cinnabarSoft: Color { JadeObsidianPalette.cinnabar }
+    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
+    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
+    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
+    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
     private var hairline: Color { champagne.opacity(0.15) }
 
     public var body: some View {
@@ -59,6 +59,7 @@ public struct JadeObsidianCalendarDeckView: View {
                 bentoBody
             }
         }
+        .environment(\.jadeSurfacePalette, .obsidianGold)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(resolveText(model.title))
     }
@@ -1131,8 +1132,7 @@ public struct JadeObsidianCalendarDeckView: View {
     }
 
     private func countdownPill(_ text: String, isOngoing: Bool, compact: Bool) -> some View {
-        let tint = isOngoing ? celadonGlow : champagne
-        return HStack(spacing: 3) {
+        HStack(spacing: 3) {
             if isOngoing {
                 Circle()
                     .fill(celadonGlow)
@@ -1145,11 +1145,14 @@ public struct JadeObsidianCalendarDeckView: View {
         }
         .padding(.horizontal, compact ? 5 : 6.5)
         .padding(.vertical, compact ? 1.5 : 2.5)
-        .background(
-            Capsule()
-                .fill(tint.opacity(isOngoing ? 0.18 : 0.14))
-                .overlay(Capsule().strokeBorder(tint.opacity(0.30), lineWidth: 0.6))
-        )
+        .background {
+            JadeObsidianSculptedSurface(
+                shape: Capsule(),
+                tone: .soft,
+                tint: isOngoing ? .imperialEmerald : .obsidianGold,
+                elevation: 0.45
+            )
+        }
     }
 
     private func meetingProgressTrack(progress: Double, accent: Color, height: CGFloat) -> some View {
@@ -1187,101 +1190,67 @@ public struct JadeObsidianCalendarDeckView: View {
     }
 
     private func monthNavArrow(_ icon: JadeIconName, actionID: String, tooltipKey: String, size: CGFloat) -> some View {
-        Button {
+        JadeIconButton(
+            icon: icon,
+            title: resolveText(tooltipKey),
+            selected: false,
+            size: size,
+            standAlone: true
+        ) {
             dispatch(actionID)
-        } label: {
-            JadeIcon(name: icon, size: size * 0.56, style: .engraved, monochromeColor: secondaryInk)
-                .frame(width: size, height: size)
-                .background(Color.white.opacity(0.06), in: Circle())
         }
-        .buttonStyle(.plain)
-        .jadeCursor(.pointer)
-        .jadeTooltip(resolveText(tooltipKey))
     }
 
     private func compartmentHeaderIconButton(icon: JadeIconName, tooltipKey: String, actionID: String) -> some View {
-        Button {
+        JadeIconButton(
+            icon: icon,
+            title: resolveText(tooltipKey),
+            selected: false,
+            size: 22,
+            standAlone: true
+        ) {
             dispatch(actionID)
-        } label: {
-            JadeIcon(name: icon, size: 11.5, style: .engraved, monochromeColor: secondaryInk)
-                .frame(width: 22, height: 22)
-                .background(
-                    Circle()
-                        .fill(Color.white.opacity(0.06))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6))
-                )
         }
-        .buttonStyle(.plain)
-        .jadeCursor(.pointer)
-        .jadeTooltip(resolveText(tooltipKey))
     }
 
     private func microActionPill(title: String, icon: JadeIconName, prominent: Bool, actionID: String) -> some View {
-        Button {
+        JadePill(
+            title,
+            icon: icon,
+            emphasis: prominent ? .prominent : .soft,
+            material: .obsidianGold,
+            height: 19,
+            horizontalPadding: 7,
+            fontSize: 9.5
+        ) {
             dispatch(actionID)
-        } label: {
-            HStack(spacing: 3.5) {
-                JadeIcon(
-                    name: icon,
-                    size: 9.5,
-                    style: .engraved,
-                    monochromeColor: prominent ? obsidianGlyph : champagneBright
-                )
-                Text(title)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(prominent ? obsidianGlyph : champagneBright)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(
-                Capsule()
-                    .fill(prominent ? champagne : champagne.opacity(0.15))
-            )
         }
-        .buttonStyle(.plain)
-        .jadeCursor(.pointer)
     }
 
     private func microIconButton(icon: JadeIconName, tooltipKey: String, actionID: String) -> some View {
-        Button {
+        JadeIconButton(
+            icon: icon,
+            title: resolveText(tooltipKey),
+            selected: false,
+            size: 19,
+            standAlone: true
+        ) {
             dispatch(actionID)
-        } label: {
-            JadeIcon(name: icon, size: 10, style: .engraved, monochromeColor: secondaryInk)
-                .frame(width: 19, height: 19)
-                .background(Color.white.opacity(0.08), in: Circle())
         }
-        .buttonStyle(.plain)
-        .jadeCursor(.pointer)
-        .jadeTooltip(resolveText(tooltipKey))
     }
 
     private func champagneActionButton(title: String, icon: JadeIconName, compact: Bool, actionID: String) -> some View {
-        Button {
+        JadePill(
+            title,
+            icon: icon,
+            emphasis: .prominent,
+            material: .obsidianGold,
+            height: compact ? 22 : 26,
+            horizontalPadding: compact ? 9 : 12,
+            fontSize: compact ? 10 : 11
+        ) {
             dispatch(actionID)
-        } label: {
-            HStack(spacing: 5) {
-                JadeIcon(name: icon, size: compact ? 10.5 : 12, style: .engraved, monochromeColor: obsidianGlyph)
-                Text(title)
-                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
-                    .foregroundStyle(obsidianGlyph)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, compact ? 9 : 12)
-            .padding(.vertical, compact ? 4.5 : 6)
-            .background(
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [champagneBright, champagne],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            )
         }
-        .buttonStyle(.plain)
-        .jadeCursor(.pointer)
     }
 
     // MARK: - Formatting & Color Helpers

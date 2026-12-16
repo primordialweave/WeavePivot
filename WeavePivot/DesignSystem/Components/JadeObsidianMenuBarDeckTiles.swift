@@ -351,9 +351,9 @@ struct MenuBarDeckStarCell: View {
     private var cellFillColor: Color {
         if reduceTransparency {
             if isSelected || isHovered {
-                return Color(red: 0.165, green: 0.145, blue: 0.112)
+                return JadeObsidianPalette.controlBody
             }
-            return Color(red: 0.105, green: 0.098, blue: 0.090)
+            return JadeObsidianPalette.tile
         }
         if isSelected {
             return champagne.opacity(0.20)
@@ -475,23 +475,14 @@ struct MenuBarDeckFilterPill: View {
             .foregroundStyle(isSelected ? obsidianGlyph : (isHovered ? champagneBright : secondaryInk))
             .padding(.horizontal, 7.5)
             .frame(height: 20)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(
-                        isSelected
-                            ? champagneBright
-                            : Color.white.opacity(reduceTransparency ? (isHovered ? 0.16 : 0.10) : (isHovered ? 0.11 : 0.055))
-                    )
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(
-                        isSelected
-                            ? champagneBright
-                            : (isHovered ? champagne.opacity(0.28) : Color.white.opacity(0.09)),
-                        lineWidth: 0.65
-                    )
-            )
+            .background {
+                JadeObsidianSculptedSurface(
+                    shape: Capsule(style: .continuous),
+                    tone: isSelected ? .prominent : .regular,
+                    hovered: isHovered,
+                    elevation: isSelected ? 0.82 : 0.50
+                )
+            }
         }
         .buttonStyle(JadePressableStyle())
         .onHover { isHovered = $0 }

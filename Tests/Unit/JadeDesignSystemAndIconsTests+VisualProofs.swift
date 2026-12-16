@@ -811,7 +811,7 @@ extension JadeDesignSystemAndIconsTests {
 
     /// Enforces `docs/design/JADE_UI_STANDARD.md` across all production SwiftUI views on every test run.
     func testProductionViewsComplyWithJadeUIStandard() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
+        let repoRoot = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -1116,7 +1116,7 @@ extension JadeDesignSystemAndIconsTests {
             guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { continue }
             for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
                 filesChecked += 1
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 let source = try String(contentsOf: fileURL, encoding: .utf8)
                     .replacingOccurrences(of: "\r\n", with: "\n")
                     .replacingOccurrences(of: "\r", with: "\n")
@@ -1235,7 +1235,7 @@ extension JadeDesignSystemAndIconsTests {
             guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { continue }
             for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
                 filesChecked += 1
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 let source = try String(contentsOf: fileURL, encoding: .utf8)
                     .replacingOccurrences(of: "\r\n", with: "\n")
                     .replacingOccurrences(of: "\r", with: "\n")

@@ -328,6 +328,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         }
         var generation: UInt64 = 0
         var lastAccessOrder: UInt64 = 0
+        var needsVisibleBuild: Bool = false
         var hideTask: Task<Void, Never>?
 
         init(
@@ -511,12 +512,16 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             targetSlot = existing
             if existing.lastToken != invalidationToken {
                 existing.lastToken = invalidationToken
-                existing.hostingView.rootView = JadeWarmTabSlotWrapper(
-                    activity: existing.activity,
-                    content: pageBuilder(activeKey)
-                )
+                if !existing.needsVisibleBuild {
+                    existing.hostingView.rootView = JadeWarmTabSlotWrapper(
+                        activity: existing.activity,
+                        content: pageBuilder(activeKey)
+                    )
+                }
             }
-            existing.activity.setActive(true)
+            if !existing.needsVisibleBuild {
+                existing.activity.setActive(true)
+            }
         } else {
             let stageView = JadeWarmTabSlotStageView(frame: bounds)
             stageView.wantsLayer = true
@@ -555,11 +560,21 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         syncFrame(of: targetSlot)
 
         let motionDisabled = disableMotion || rhythm == .reduced
+        func buildPrewarmedSlotIfNeeded() {
+            guard targetSlot.needsVisibleBuild else { return }
+            targetSlot.hostingView.rootView = JadeWarmTabSlotWrapper(
+                activity: targetSlot.activity,
+                content: pageBuilder(activeKey)
+            )
+            targetSlot.needsVisibleBuild = false
+            targetSlot.activity.setActive(true)
+        }
 
         // 3. Initial mount: appear immediately settled without any launch stutter.
         if isInitialMount {
             lastScrubOffsetX = 0
             settleImmediately(slot: targetSlot, hidden: false)
+            buildPrewarmedSlotIfNeeded()
             scheduleIdlePrewarmIfNeeded(
                 keys: prewarmKeys,
                 invalidationToken: invalidationToken,
@@ -577,6 +592,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                     settleImmediately(slot: slot, hidden: true)
                 }
             }
+            buildPrewarmedSlotIfNeeded()
             applyInteractiveScrub(
                 to: targetSlot,
                 offsetX: interactiveScrubOffsetX,
@@ -634,6 +650,9 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             styleDurationScale: styleDurationScale,
             styleBounceScale: styleBounceScale
         )
+        // A prewarmed host can be composed off-window without evaluating lazy SwiftUI content.
+        // Rebuild once after activation so the visible page performs its initial rendering.
+        buildPrewarmedSlotIfNeeded()
 
         // 7. Refresh cursor rects & active-always panel cursor immediately for the new active tab.
         window?.invalidateCursorRects(for: self)
@@ -694,6 +713,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             token: invalidationToken,
             isRestingHidden: true
         )
+        slot.needsVisibleBuild = true
         slot.lastAccessOrder = 0
         slots[key] = slot
         if slotBounds.width > 1 && slotBounds.height > 1 {

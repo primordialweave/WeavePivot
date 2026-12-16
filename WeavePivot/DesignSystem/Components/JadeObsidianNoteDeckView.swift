@@ -26,13 +26,14 @@ public struct JadeObsidianNoteDeckView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var draftText: String = ""
+    @State private var pendingDraft: (id: String, text: String)?
     @State private var isComposerOpen: Bool = false
 
     public init(
         pluginID: String,
         surfaceID: String,
         model: JadeNoteDeckModel,
-        crownColor: Color = Color(red: 0.902, green: 0.812, blue: 0.627),
+        crownColor: Color = JadeObsidianPalette.champagne,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -46,12 +47,12 @@ public struct JadeObsidianNoteDeckView: View {
 
     // MARK: - Obsidian Gold Palette
 
-    private var champagne: Color { Color(red: 0.902, green: 0.812, blue: 0.627) }
-    private var champagneBright: Color { Color(red: 0.965, green: 0.902, blue: 0.761) }
-    private var primaryInk: Color { Color(red: 0.968, green: 0.953, blue: 0.918) }
-    private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
-    private var tertiaryInk: Color { Color(red: 0.545, green: 0.518, blue: 0.470) }
-    private var obsidianGlyph: Color { Color(red: 0.055, green: 0.051, blue: 0.047) }
+    private var champagne: Color { JadeObsidianPalette.champagne }
+    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
+    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
+    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
+    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
+    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
 
     public static func emptyStateText(
         for model: JadeNoteDeckModel,
@@ -75,14 +76,25 @@ public struct JadeObsidianNoteDeckView: View {
     public var body: some View {
         deckBody
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+            .environment(\.jadeAccentMaterial, .obsidianGold)
             .onAppear {
                 if draftText.isEmpty && !model.draft.isEmpty {
                     draftText = model.draft
                 }
             }
-            .onChange(of: model.draft) { _, next in
-                if next != draftText {
-                    draftText = next
+            .onChange(of: model.acceptedDraftID) { _, accepted in
+                guard let pending = pendingDraft, pending.id == accepted else { return }
+                pendingDraft = nil
+                guard draftText == pending.text else { return }
+                draftText = ""
+                isComposerOpen = false
+            }
+            .onChange(of: model.status) { _, status in
+                if status == .mistRedacted {
+                    pendingDraft = nil
+                    draftText = ""
+                    isComposerOpen = false
                 }
             }
     }
@@ -282,7 +294,7 @@ public struct JadeObsidianNoteDeckView: View {
                 fontSize: compact ? 11 : 11.5,
                 onSubmit: {
                     if !trimmedDraft.isEmpty {
-                        submitDraft(dismissInline: true)
+                        submitDraft()
                     } else {
                         isComposerOpen = false
                     }
@@ -296,26 +308,17 @@ public struct JadeObsidianNoteDeckView: View {
 
             Button {
                 if canSubmit {
-                    submitDraft(dismissInline: true)
+                    submitDraft()
                 } else {
                     isComposerOpen = false
                 }
             } label: {
                 ZStack {
-                    Circle()
-                        .fill(
-                            canSubmit
-                                ? LinearGradient(
-                                    colors: [champagneBright, crownColor],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                                : LinearGradient(
-                                    colors: [Color.white.opacity(0.09), Color.white.opacity(0.06)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                        )
+                    JadeObsidianSculptedSurface(
+                        shape: Circle(),
+                        tone: canSubmit ? .prominent : .regular,
+                        elevation: canSubmit ? 0.80 : 0.45
+                    )
                     JadeIcon(
                         name: canSubmit ? .check : .xmark,
                         size: compact ? 8.5 : 9.5,
@@ -326,7 +329,7 @@ public struct JadeObsidianNoteDeckView: View {
                 .frame(width: compact ? 17 : 19, height: compact ? 17 : 19)
                 .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(JadePressableStyle(scale: 0.93))
             .jadeTooltip(resolveText(canSubmit ? "quicknote.action.add" : "component.action.cancel"))
         }
         .padding(.leading, compact ? 8 : 10)
@@ -555,19 +558,17 @@ public struct JadeObsidianNoteDeckView: View {
 
     // MARK: - Action Dispatch
 
-    private func submitDraft(dismissInline: Bool = false) {
+    private func submitDraft() {
         guard !model.isPreviewMode, !trimmedDraft.isEmpty else { return }
         let value = draftText
-        draftText = ""
-        if dismissInline {
-            isComposerOpen = false
-        }
+        let token = UUID().uuidString
+        pendingDraft = (token, value)
         onAction(
             JadeDeclarativeActionEvent(
                 pluginID: pluginID,
                 surfaceID: surfaceID,
                 actionID: model.addActionID,
-                fieldValues: ["draft": .string(value)]
+                fieldValues: ["draft": .string(value), "draftID": .string(token)]
             )
         )
     }
@@ -706,7 +707,7 @@ private struct NoteDeckRowView: View {
                         icon: .trash,
                         tooltip: resolveText("quicknote.action.delete"),
                         tint: secondaryInk.opacity(0.8),
-                        hoverTint: Color(red: 0.94, green: 0.44, blue: 0.42),
+                        hoverTint: JadeObsidianPalette.cinnabar,
                         size: 10,
                         hitSize: compact ? 18 : 20,
                         action: onDelete
@@ -746,19 +747,11 @@ private struct NoteDeckRowView: View {
         let ringSize: CGFloat = compact ? 13 : 14.5
         return ZStack {
             if item.isDone {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [crownColor.opacity(0.96), crownColor.opacity(0.76)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(crownColor.opacity(0.32), lineWidth: 1)
-                            .padding(-1.5)
-                    )
+                JadeObsidianSculptedSurface(
+                    shape: Circle(),
+                    tone: .prominent,
+                    elevation: 0.60
+                )
             } else {
                 Circle()
                     .fill(isHovered ? crownColor.opacity(0.10) : Color.clear)
@@ -805,31 +798,12 @@ private struct NoteDeckAddTriggerButton: View {
         let iconSize: CGFloat = small1x1 ? 8.5 : (compact ? 9.5 : 10.5)
         Button(action: action) {
             ZStack {
-                Circle()
-                    .fill(
-                        isLit
-                            ? LinearGradient(
-                                colors: [champagneBright, crownColor],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            : LinearGradient(
-                                colors: [crownColor.opacity(0.19), crownColor.opacity(0.08)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                    )
-                Circle()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: isLit
-                                ? [champagneBright, crownColor.opacity(0.8)]
-                                : [champagneBright.opacity(0.42), crownColor.opacity(0.18)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.8
-                    )
+                JadeObsidianSculptedSurface(
+                    shape: Circle(),
+                    tone: isLit ? .prominent : .soft,
+                    hovered: isHovered,
+                    elevation: isLit ? 0.95 : 0.65
+                )
                 JadeIcon(
                     name: .plus,
                     size: iconSize,
@@ -838,10 +812,9 @@ private struct NoteDeckAddTriggerButton: View {
                 )
             }
             .frame(width: diameter, height: diameter)
-            .shadow(color: crownColor.opacity(isLit ? 0.30 : 0.10), radius: isLit ? 6 : 3, y: 1.5)
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(JadePressableStyle(scale: 0.94))
         .jadeTooltip(tooltip)
         .onHover { hovering in
             JadeScrollActivity.shared.applyHover(hovering, to: &isHovered)
@@ -923,12 +896,12 @@ private struct NoteDeckAutoFocusTextField: NSViewRepresentable {
         field.lineBreakMode = .byTruncatingHead
         field.cell?.isScrollable = true
         field.font = .systemFont(ofSize: fontSize, weight: .regular)
-        field.textColor = NSColor(srgbRed: 0.968, green: 0.953, blue: 0.918, alpha: 1.0)
+        field.textColor = JadeObsidianPalette.primaryInkSRGB.nsColor
         field.stringValue = text
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
             attributes: [
-                .foregroundColor: NSColor(srgbRed: 0.545, green: 0.518, blue: 0.470, alpha: 1.0),
+                .foregroundColor: JadeObsidianPalette.tertiaryInkSRGB.nsColor,
                 .font: NSFont.systemFont(ofSize: fontSize, weight: .regular)
             ]
         )
@@ -1010,7 +983,7 @@ private final class AutoFocusObsidianTextField: NSTextField {
             }
             window.makeFirstResponder(self)
             if let editor = self.currentEditor() as? NSTextView {
-                editor.insertionPointColor = NSColor(srgbRed: 0.965, green: 0.902, blue: 0.761, alpha: 1.0)
+                editor.insertionPointColor = JadeObsidianPalette.champagneBrightSRGB.nsColor
                 editor.selectedRange = NSRange(location: editor.string.count, length: 0)
             }
         }

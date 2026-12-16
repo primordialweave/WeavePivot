@@ -8,6 +8,7 @@ struct GalleryFoundationNavigation: View {
     let group: GalleryFoundationGroup
     let text: (String) -> String
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var tab = "desk"
     @State private var compact = false
     @State private var expanded = false
@@ -68,30 +69,30 @@ struct GalleryFoundationNavigation: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(t("divider.filigree"))
                         .font(JadeTypography.micro)
-                        .foregroundStyle(JadePalette.muted)
+                        .foregroundStyle(JadePalette.muted(for: surfacePalette))
                     JadeDivider()
                 }
                 JadeDivider(label: t("divider.labeled"))
                 VStack(alignment: .leading, spacing: 6) {
                     Text(t("divider.hairline"))
                         .font(JadeTypography.micro)
-                        .foregroundStyle(JadePalette.muted)
+                        .foregroundStyle(JadePalette.muted(for: surfacePalette))
                     JadeDivider(style: .hairline)
                 }
                 HStack(spacing: 12) {
                     Text(t("desk"))
                         .font(JadeTypography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     JadeDivider(orientation: .vertical)
                         .frame(height: 30)
                     Text(t("notes"))
                         .font(JadeTypography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     JadeDivider(orientation: .vertical, style: .hairline)
                         .frame(height: 22)
                     Text(t("archive"))
                         .font(JadeTypography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     Spacer(minLength: 0)
                 }
                 .padding(.horizontal, 10)
@@ -109,7 +110,7 @@ struct GalleryFoundationNavigation: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(t("assets"))
                         .font(JadeTypography.micro)
-                        .foregroundStyle(JadePalette.muted)
+                        .foregroundStyle(JadePalette.muted(for: surfacePalette))
                         .padding(.horizontal, 6)
                         .padding(.top, 2)
                     ForEach(orderedItems, id: \.self) { item in
@@ -122,12 +123,12 @@ struct GalleryFoundationNavigation: View {
                                 JadeIcon(name: itemIcon(item), size: 19, style: isSelected ? .relief : .duoJade)
                                 Text(t(item))
                                     .font(JadeTypography.controlCompact)
-                                    .foregroundStyle(JadePalette.ink)
+                                    .foregroundStyle(JadePalette.ink(for: surfacePalette))
                                 Spacer()
                                 if item == "notes" { StatusBadge(kind: .missingSource, text: t("missing")) }
                                 Text(date(for: item), format: .number.grouping(.never))
                                     .font(JadeTypography.caption.monospacedDigit())
-                                    .foregroundStyle(JadePalette.muted)
+                                    .foregroundStyle(JadePalette.muted(for: surfacePalette))
                             }
                             .padding(.horizontal, 8)
                             .frame(minHeight: 34)

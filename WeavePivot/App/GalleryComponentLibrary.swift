@@ -41,6 +41,7 @@ struct GalleryComponentLibrary: View {
         let language: ShellLanguage
         let accent: JadeMaterial
         let colorScheme: ColorScheme
+        let previewPalette: JadeSurfacePalette
         let appearance: AppearancePreferences
         let reduceMotion: Bool
         let formWidthBucket: Int
@@ -56,6 +57,7 @@ struct GalleryComponentLibrary: View {
     @Namespace private var railNamespace
     @State private var category = GalleryCategory.foundation
     @State private var showingForm = false
+    @State private var previewPalette: JadeSurfacePalette = .celadon
     @State private var slotDirection = 1
 
     private var activeSlot: SlotKey {
@@ -63,21 +65,26 @@ struct GalleryComponentLibrary: View {
     }
 
     var body: some View {
-        let deckSignature = "\(colorScheme == .dark ? "d" : "l")|\(appearance.backdropStyle.rawValue)|\(language.rawValue)"
+        let deckSignature = "\(colorScheme == .dark ? "d" : "l")|\(previewPalette.rawValue)|\(appearance.backdropStyle.rawValue)|\(language.rawValue)"
         let formWidth = max(320, width - 40)
         let deckToken = LibraryDeckToken(
             language: language,
             accent: accentMaterial,
             colorScheme: colorScheme,
+            previewPalette: previewPalette,
             appearance: appearance,
             reduceMotion: reduceMotion,
             formWidthBucket: showingForm ? Int((formWidth / 24).rounded()) : 0
         )
 
         VStack(alignment: .leading, spacing: 14) {
-            railContents(compact: width < 720)
-                .padding(.horizontal, 20)
-                .padding(.top, 14)
+            HStack(spacing: 10) {
+                railContents(compact: width < 820)
+                Spacer(minLength: 6)
+                palettePreviewSwitcher
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
 
             JadeWarmTabDeck(
                 activeKey: activeSlot,
@@ -88,25 +95,55 @@ struct GalleryComponentLibrary: View {
                 disableMotion: reduceMotion,
                 maxCachedSlots: 6
             ) { slot in
+                let isObsidian = previewPalette == .obsidianGold
+                let effectiveAccent: JadeMaterial = isObsidian ? .obsidianGold : accentMaterial
+                let effectiveScheme: ColorScheme = isObsidian ? .dark : colorScheme
                 JadeScrollViewport {
                     slotContent(for: slot, formWidth: formWidth)
+                        .padding(isObsidian ? 16 : 0)
+                        .background {
+                            if isObsidian {
+                                Color.clear.jadeSurface(.shell, radius: 21)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .padding(.horizontal, 20)
                         .padding(.bottom, 20)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
                 .scrollClipDisabled(false)
                 .clipped()
-                .foregroundStyle(JadePalette.ink)
-                .tint(accentMaterial.resolvedSpec(for: colorScheme).body)
-                .environment(\.jadeAccentMaterial, accentMaterial)
+                .foregroundStyle(JadePalette.ink(for: previewPalette))
+                .tint(effectiveAccent.resolvedSpec(for: effectiveScheme).body)
+                .environment(\.jadeSurfacePalette, previewPalette)
+                .environment(\.jadeAccentMaterial, effectiveAccent)
+                .environment(\.jadeTooltipVisualStyle, isObsidian ? .obsidianGold : .celadonJade)
                 .environment(\.jadeAppearance, appearance)
                 .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
                 .environment(\.jadeLanguage, language)
-                .environment(\.colorScheme, colorScheme)
+                .environment(\.colorScheme, effectiveScheme)
                 .fontDesign(appearance.fontStyle.swiftUIDesign)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+    }
+
+    private var palettePreviewSwitcher: some View {
+        JadeSegmentedControl(
+            titles: [
+                text("jade.material.celadonJade"),
+                text("jade.material.obsidianGold")
+            ],
+            selection: Binding(
+                get: { previewPalette == .obsidianGold ? 1 : 0 },
+                set: { previewPalette = ($0 == 1) ? .obsidianGold : .celadon }
+            ),
+            style: .celadon,
+            height: 28,
+            fontSize: 12,
+            maxWidth: 196,
+            accessibilityIdentifiers: ["gallery.palette.celadon", "gallery.palette.obsidianGold"]
+        )
     }
 
     @ViewBuilder
@@ -249,6 +286,7 @@ enum GalleryScenario: String, CaseIterable, Identifiable {
 
 private struct GalleryScenarioPicker: View {
     let text: (String) -> String
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var selected = GalleryScenario.validatedInput
 
     private var index: Int { GalleryScenario.allCases.firstIndex(of: selected) ?? 0 }
@@ -269,7 +307,7 @@ private struct GalleryScenarioPicker: View {
 
                 Text(verbatim: "\(index + 1) / \(GalleryScenario.allCases.count)")
                     .font(JadeTypography.captionMedium.monospacedDigit())
-                    .foregroundStyle(JadePalette.muted)
+                    .foregroundStyle(JadePalette.muted(for: surfacePalette))
                     .padding(.horizontal, 9)
                     .frame(height: 26)
                     .jadeSurface(.inset, radius: 13)

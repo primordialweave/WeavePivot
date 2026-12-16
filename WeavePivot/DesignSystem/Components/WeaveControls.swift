@@ -33,7 +33,8 @@ public struct WeavePressableButtonStyle: ButtonStyle {
 public typealias WeaveKeycapBadge = JadeKeycapBadge
 #endif
 
-/// Capsule actions sculpted in the Liquid Celadon Jade stone system (`primary` / `secondary` / `quiet` / `destructive`).
+/// Capsule actions sculpted in the Liquid Celadon Jade & Obsidian Gold stone system
+/// (`primary` / `secondary` / `quiet` / `destructive`) with adaptive `.regular`, `.compact`, and `.micro` sizes.
 public struct JadeButton: View {
     public enum Variant: Sendable, CaseIterable {
         case primary
@@ -47,11 +48,19 @@ public struct JadeButton: View {
         case glass
     }
 
+    public enum ControlSize: Sendable {
+        case regular
+        case compact
+        case micro
+    }
+
     private let title: String
     private let iconName: JadeIconName?
     private let shortcutHint: String?
     private let variant: Variant
     private let surfaceStyle: SurfaceStyle
+    private let controlSize: ControlSize
+    private let tintMaterial: JadeMaterial?
     private let isLoading: Bool
     private let action: @MainActor () -> Void
 
@@ -59,6 +68,7 @@ public struct JadeButton: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovering = false
 
     public init(
@@ -66,6 +76,8 @@ public struct JadeButton: View {
         shortcutHint: String? = nil,
         variant: Variant = .secondary,
         surfaceStyle: SurfaceStyle = .solid,
+        size: ControlSize = .regular,
+        tint: JadeMaterial? = nil,
         isLoading: Bool = false,
         action: @escaping @MainActor () -> Void
     ) {
@@ -74,6 +86,8 @@ public struct JadeButton: View {
         self.shortcutHint = shortcutHint
         self.variant = variant
         self.surfaceStyle = surfaceStyle
+        self.controlSize = size
+        self.tintMaterial = tint
         self.isLoading = isLoading
         self.action = action
     }
@@ -85,6 +99,8 @@ public struct JadeButton: View {
         shortcutHint: String? = nil,
         variant: Variant = .secondary,
         surfaceStyle: SurfaceStyle = .solid,
+        size: ControlSize = .regular,
+        tint: JadeMaterial? = nil,
         isLoading: Bool = false,
         action: @escaping @MainActor () -> Void
     ) {
@@ -93,6 +109,8 @@ public struct JadeButton: View {
         self.shortcutHint = shortcutHint
         self.variant = variant
         self.surfaceStyle = surfaceStyle
+        self.controlSize = size
+        self.tintMaterial = tint
         self.isLoading = isLoading
         self.action = action
     }
@@ -104,6 +122,8 @@ public struct JadeButton: View {
         shortcutHint: String? = nil,
         variant: Variant = .secondary,
         surfaceStyle: SurfaceStyle = .solid,
+        size: ControlSize = .regular,
+        tint: JadeMaterial? = nil,
         isLoading: Bool = false,
         action: @escaping @MainActor () -> Void
     ) {
@@ -112,32 +132,88 @@ public struct JadeButton: View {
         self.shortcutHint = shortcutHint
         self.variant = variant
         self.surfaceStyle = surfaceStyle
+        self.controlSize = size
+        self.tintMaterial = tint
         self.isLoading = isLoading
         self.action = action
     }
+
+    private var isObsidianGold: Bool { surfacePalette == .obsidianGold }
+    private var activeMaterial: JadeMaterial { tintMaterial ?? accentMaterial }
 
     private var isSolidCabochon: Bool {
         (variant == .primary && surfaceStyle == .solid) || variant == .destructive
     }
 
+    private var obsidianTone: JadeObsidianSculptedSurface<Capsule>.Tone {
+        switch variant {
+        case .primary: .prominent
+        case .secondary: .regular
+        case .quiet: .quiet
+        case .destructive: .destructive
+        }
+    }
+
+    private var horizontalPadding: CGFloat {
+        switch controlSize {
+        case .regular: title.isEmpty ? 10 : 14
+        case .compact: title.isEmpty ? 6.5 : 10
+        case .micro: title.isEmpty ? 4.5 : 7.5
+        }
+    }
+
+    private var minDimensions: (width: CGFloat, height: CGFloat) {
+        switch controlSize {
+        case .regular: (32, 34)
+        case .compact: (24, 26)
+        case .micro: (20, 20)
+        }
+    }
+
+    private var labelFontSize: CGFloat {
+        switch controlSize {
+        case .regular: 14.5
+        case .compact: 11.5
+        case .micro: 10.0
+        }
+    }
+
+    private var iconPointSize: CGFloat {
+        switch controlSize {
+        case .regular: 16.5
+        case .compact: 12.5
+        case .micro: 10.5
+        }
+    }
+
+    private var contentSpacing: CGFloat {
+        switch controlSize {
+        case .regular: 6
+        case .compact: 4.5
+        case .micro: 3.5
+        }
+    }
+
     public var body: some View {
+        let dims = minDimensions
         Button(action: action) {
             styledLabel {
-                HStack(spacing: 6) {
+                HStack(spacing: contentSpacing) {
                     if isLoading {
-                        JadeSpinner(size: 13.5, lineWidth: 1.8, tint: foregroundColor)
+                        JadeSpinner(size: max(10, iconPointSize - 2), lineWidth: controlSize == .micro ? 1.4 : 1.8, tint: foregroundColor)
                     } else if let iconName {
                         JadeIcon(
                             name: iconName,
-                            size: 16.5,
+                            size: iconPointSize,
                             style: isSolidCabochon ? .engraved : .duoJade,
-                            material: variant == .destructive ? .cinnabarRed : accentMaterial,
+                            material: variant == .destructive ? .cinnabarRed : activeMaterial,
                             monochromeColor: isSolidCabochon ? foregroundColor : nil
                         )
                     }
                     if !title.isEmpty {
                         Text(title)
-                            .font(.system(size: 14.5, weight: isSolidCabochon ? .semibold : .medium))
+                            .font(.system(size: labelFontSize, weight: isSolidCabochon ? .semibold : .medium))
+                            .monospacedDigit()
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
@@ -146,13 +222,13 @@ public struct JadeButton: View {
                     }
                 }
                 .foregroundStyle(foregroundColor)
-                .padding(.horizontal, title.isEmpty ? 10 : 14)
-                .frame(minWidth: 32, minHeight: 34)
+                .padding(.horizontal, horizontalPadding)
+                .frame(minWidth: dims.width, minHeight: dims.height)
                 .opacity(isEnabled && !isLoading ? 1 : 0.48)
                 .environment(\.jadeIconHovered, isHovering && isEnabled)
             }
         }
-        .buttonStyle(JadePressableStyle(scale: 0.97))
+        .buttonStyle(JadePressableStyle(scale: controlSize == .micro ? 0.96 : 0.97))
         .onHover { hovering in
             guard isEnabled else {
                 isHovering = false
@@ -170,19 +246,29 @@ public struct JadeButton: View {
     }
 
     private var foregroundColor: Color {
+        if isObsidianGold {
+            return JadeObsidianSculptedSurface<Capsule>.foregroundColor(
+                for: obsidianTone,
+                tint: variant == .destructive ? .cinnabarRed : tintMaterial,
+                hovered: isHovering && isEnabled
+            )
+        }
         switch variant {
         case .primary:
-            surfaceStyle == .solid ? accentMaterial.resolvedSpec(for: colorScheme).foreground : JadePalette.ink
+            return surfaceStyle == .solid ? activeMaterial.resolvedSpec(for: colorScheme).foreground : JadePalette.ink
         case .secondary:
-            JadePalette.ink
+            return JadePalette.ink
         case .quiet:
-            isHovering && isEnabled ? JadePalette.ink : JadePalette.secondaryInk
+            return isHovering && isEnabled ? JadePalette.ink : JadePalette.secondaryInk
         case .destructive:
-            JadeMaterial.cinnabarRed.resolvedSpec(for: colorScheme).foreground
+            return JadeMaterial.cinnabarRed.resolvedSpec(for: colorScheme).foreground
         }
     }
 
     private var shortcutTone: JadeKeycapBadge.Tone {
+        if isObsidianGold {
+            return isSolidCabochon ? .onSolidPrimary : .onDark
+        }
         guard variant == .primary else { return .standard }
         return surfaceStyle == .solid ? .onSolidPrimary : .onPrimary
     }
@@ -191,64 +277,77 @@ public struct JadeButton: View {
     private func styledLabel<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
         let shape = Capsule()
         let highlighted = isHovering && isEnabled
-        let softSpec = accentMaterial.resolvedSoftSelectionSpec(for: colorScheme)
 
-        if variant == .quiet {
-            label()
-                .background(
-                    highlighted ? softSpec.crown.opacity(0.65) : .clear,
-                    in: shape
-                )
-                .overlay {
-                    shape.strokeBorder(
-                        highlighted ? softSpec.deepEdge.opacity(0.28) : .clear,
-                        lineWidth: 0.85
-                    )
-                    .allowsHitTesting(false)
-                }
-                .contentShape(shape)
-        } else if variant == .destructive {
+        if isObsidianGold {
             label()
                 .background {
-                    JadeStoneSurface(
+                    JadeObsidianSculptedSurface(
                         shape: shape,
-                        material: .cinnabarRed,
-                        hovered: highlighted,
-                        elevation: 0.92
-                    )
-                }
-                .contentShape(shape)
-        } else if surfaceStyle == .glass {
-            label()
-                .nativeJadeGlass(
-                    in: shape,
-                    tint: variant == .primary
-                        ? softSpec.crown.opacity(0.55)
-                        : JadePalette.milky.opacity(0.55),
-                    interactive: true
-                )
-        } else if variant == .primary {
-            label()
-                .background {
-                    JadeStoneSurface(
-                        shape: shape,
-                        material: accentMaterial,
-                        hovered: highlighted,
-                        elevation: 1.0
+                        tone: obsidianTone,
+                        tint: variant == .destructive ? .cinnabarRed : tintMaterial,
+                        hovered: highlighted
                     )
                 }
                 .contentShape(shape)
         } else {
-            label()
-                .background {
-                    JadeStoneSurface(
-                        shape: shape,
-                        material: .muttonFatWhite,
-                        hovered: highlighted,
-                        elevation: 0.78
+            let softSpec = activeMaterial.resolvedSoftSelectionSpec(for: colorScheme)
+            if variant == .quiet {
+                label()
+                    .background(
+                        highlighted ? softSpec.crown.opacity(0.65) : .clear,
+                        in: shape
                     )
-                }
-                .contentShape(shape)
+                    .overlay {
+                        shape.strokeBorder(
+                            highlighted ? softSpec.deepEdge.opacity(0.28) : .clear,
+                            lineWidth: 0.85
+                        )
+                        .allowsHitTesting(false)
+                    }
+                    .contentShape(shape)
+            } else if variant == .destructive {
+                label()
+                    .background {
+                        JadeStoneSurface(
+                            shape: shape,
+                            material: .cinnabarRed,
+                            hovered: highlighted,
+                            elevation: 0.92
+                        )
+                    }
+                    .contentShape(shape)
+            } else if surfaceStyle == .glass {
+                label()
+                    .nativeJadeGlass(
+                        in: shape,
+                        tint: variant == .primary
+                            ? softSpec.crown.opacity(0.55)
+                            : JadePalette.milky.opacity(0.55),
+                        interactive: true
+                    )
+            } else if variant == .primary {
+                label()
+                    .background {
+                        JadeStoneSurface(
+                            shape: shape,
+                            material: activeMaterial,
+                            hovered: highlighted,
+                            elevation: 1.0
+                        )
+                    }
+                    .contentShape(shape)
+            } else {
+                label()
+                    .background {
+                        JadeStoneSurface(
+                            shape: shape,
+                            material: .muttonFatWhite,
+                            hovered: highlighted,
+                            elevation: 0.78
+                        )
+                    }
+                    .contentShape(shape)
+            }
         }
     }
 }
@@ -325,6 +424,7 @@ public struct StatusBadge: View {
     }
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -338,8 +438,9 @@ public struct StatusBadge: View {
     }
 
     public var body: some View {
+        let isObsidian = surfacePalette == .obsidianGold
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
-        let soft = kind.jadeMaterial.resolvedSoftSelectionSpec(for: colorScheme)
+        let soft = kind.jadeMaterial.resolvedSoftSelectionSpec(for: isObsidian ? .dark : colorScheme)
         HStack(spacing: 5) {
             JadeIcon(name: kind.jadeIcon, size: 15, style: .relief, material: kind.jadeMaterial)
             Text(text)
@@ -350,13 +451,19 @@ public struct StatusBadge: View {
         .padding(.leading, 7)
         .padding(.trailing, 9.5)
         .padding(.vertical, 4)
-        .background(
-            Capsule().fill(flat ? soft.crown : soft.crown.opacity(0.88))
-        )
+        .background {
+            if isObsidian {
+                JadeObsidianSculptedSurface(shape: Capsule(), tone: .soft, tint: kind.jadeMaterial, elevation: 0.55)
+            } else {
+                Capsule().fill(flat ? soft.crown : soft.crown.opacity(0.88))
+            }
+        }
         .overlay {
-            Capsule()
-                .strokeBorder(kind.jadeMaterial.spec.body.opacity(flat ? 0.55 : 0.28), lineWidth: 0.9)
-                .allowsHitTesting(false)
+            if !isObsidian {
+                Capsule()
+                    .strokeBorder(kind.jadeMaterial.spec.body.opacity(flat ? 0.55 : 0.28), lineWidth: 0.9)
+                    .allowsHitTesting(false)
+            }
         }
         .accessibilityElement(children: .combine)
     }
@@ -379,6 +486,7 @@ public struct FilterChipItem<ID: Hashable & Sendable>: Identifiable, Equatable, 
 /// Active chip uses celadon-tinted Liquid Glass while all text strictly follows `Color.primary` / `Color.secondary`.
 public struct FilterChipBar<ID: Hashable & Sendable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Namespace private var chipNamespace
     @State private var hoveredID: ID?
 
@@ -393,6 +501,7 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
     }
 
     public var body: some View {
+        let isObsidian = surfacePalette == .obsidianGold
         HStack(spacing: 3) {
             ForEach(items) { item in
                 let isSelected = (item.id == selection)
@@ -409,12 +518,16 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                     HStack(spacing: 5) {
                         Text(item.title)
                             .font(WeaveTypography.caption.font.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? JadePalette.ink : (isHovered ? JadePalette.ink : JadePalette.secondaryInk))
+                            .foregroundStyle(
+                                isSelected
+                                    ? (isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.ink)
+                                    : (isHovered ? JadePalette.ink(for: surfacePalette) : JadePalette.secondaryInk(for: surfacePalette))
+                            )
                             .lineLimit(1)
                         if let count = item.count {
                             Text("\(count)")
                                 .font(WeaveTypography.compactLabel.monospacedDigitFont)
-                                .foregroundStyle(JadePalette.secondaryInk)
+                                .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                         }
                     }
                     .padding(.horizontal, 11)
@@ -430,7 +543,7 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                             }
                         } else if isHovered {
                             Capsule()
-                                .fill(JadePalette.ink.opacity(0.05))
+                                .fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.ink.opacity(0.05))
                         }
                     }
                 }

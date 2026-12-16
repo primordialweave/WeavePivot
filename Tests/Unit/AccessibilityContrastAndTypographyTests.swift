@@ -381,4 +381,108 @@ final class AccessibilityContrastAndTypographyTests: XCTestCase {
         XCTAssertEqual(nearArrivalCount, 0, "onNearArrival must not fire after dismissAll()")
         XCTAssertEqual(arrivedCount, 0, "onArrived must not fire after dismissAll()")
     }
+
+    // MARK: - 9. Dual-Palette Obsidian Gold (`鎏金墨玉`) Contrast & Sculpted Control Parity
+
+    func testJadeObsidianPaletteMeetsWCAGContrastThresholdsAndRendersDualPaletteControls() {
+        // 1. Verify WCAG AA+/AAA contrast across canonical Obsidian Gold typography & control surfaces.
+        let surfaces: [(String, JadePalette.SRGB)] = [
+            ("shell", JadeObsidianPalette.shellSRGB),
+            ("tile", JadeObsidianPalette.tileSRGB),
+            ("wellTop", JadeObsidianPalette.wellTopSRGB),
+            ("controlBody", JadeObsidianPalette.controlBodySRGB),
+        ]
+        for (name, bg) in surfaces {
+            XCTAssertGreaterThanOrEqual(
+                JadeObsidianPalette.primaryInkSRGB.contrastRatio(with: bg),
+                13.0,
+                "primaryInk vs \(name) must exceed WCAG AAA (13:1)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                JadeObsidianPalette.secondaryInkSRGB.contrastRatio(with: bg),
+                7.0,
+                "secondaryInk vs \(name) must meet WCAG AAA (7:1)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                JadeObsidianPalette.champagneBrightSRGB.contrastRatio(with: bg),
+                11.0,
+                "champagneBright vs \(name) must exceed 11:1"
+            )
+        }
+        XCTAssertGreaterThanOrEqual(
+            JadeObsidianPalette.tertiaryInkSRGB.contrastRatio(with: JadeObsidianPalette.tileSRGB),
+            4.5,
+            "tertiaryInk vs tile must meet WCAG AA (4.5:1)"
+        )
+        XCTAssertGreaterThanOrEqual(
+            JadeObsidianPalette.obsidianGlyphSRGB.contrastRatio(with: JadeObsidianPalette.champagneSRGB),
+            10.0,
+            "obsidianGlyph on brushed champagne primary pill must exceed 10:1"
+        )
+        XCTAssertGreaterThanOrEqual(
+            JadeObsidianPalette.obsidianGlyphSRGB.contrastRatio(with: JadeObsidianPalette.champagneBrightSRGB),
+            12.0,
+            "obsidianGlyph on bright champagne crown must exceed 12:1"
+        )
+
+        // 2. Render full core Jade control suite under both `.celadon` & `.obsidianGold` palettes
+        // and confirm compact/micro JadeButton dimensions remain strictly bounded for Island Bento grids.
+        for palette in [JadeSurfacePalette.celadon, .obsidianGold] {
+            let suite = VStack(alignment: .leading, spacing: 8) {
+                JadeSectionHeader("Obsidian Parity", subtitle: palette.rawValue, showsRule: true)
+                HStack(spacing: 6) {
+                    JadeButton("Primary", jadeIcon: .play, variant: .primary, size: .compact) {}
+                    JadeButton("Secondary", variant: .secondary, size: .compact) {}
+                    JadeButton("Quiet", variant: .quiet, size: .micro) {}
+                    JadeButton("Deny", jadeIcon: .xmark, variant: .destructive, size: .micro) {}
+                }
+                HStack(spacing: 6) {
+                    JadePill("25m", emphasis: .prominent, height: 22, horizontalPadding: 8, fontSize: 10) {}
+                    JadeCircleButton(icon: .resetTransform, label: "Reset", size: 27, selected: false) {}
+                    JadeIconButton(icon: .check, title: "Approve", size: 21, standAlone: true, tint: .imperialEmerald) {}
+                    JadeBadge(count: 4, style: .accent, compact: true)
+                    JadeTagPill(title: "Ready", material: .imperialEmerald, emphasis: .soft)
+                    JadeStatusPill(text: "Active", active: true)
+                }
+                JadeSegmentedControl(
+                    titles: ["Pomodoro", "Timer", "Stopwatch"],
+                    selection: .constant(0),
+                    style: .celadon,
+                    height: 22,
+                    fontSize: 10,
+                    maxWidth: 194
+                )
+                JadeSlider(label: "Volume", value: .constant(65), range: 0...100, display: "65%")
+                HStack(spacing: 10) {
+                    Toggle("Enable", isOn: .constant(true)).toggleStyle(.jadeSwitch).labelsHidden()
+                    Toggle("Check", isOn: .constant(true)).toggleStyle(.jadeCheckbox)
+                    JadeDropdown(label: "Mode", value: .constant("Auto"), options: ["Auto", "Manual"], height: 28, maxWidth: 120)
+                }
+                JadeDivider(label: "Section")
+                JadeTextField(placeholder: "Filter", text: .constant("WeavePivot"), height: 28)
+            }
+            .padding(10)
+            .environment(\.jadeSurfacePalette, palette)
+            .environment(\.jadeAccentMaterial, palette == .obsidianGold ? .obsidianGold : .imperialEmerald)
+            .environment(\.colorScheme, palette == .obsidianGold ? .dark : .light)
+
+            let host = NSHostingView(rootView: suite)
+            let fitting = host.fittingSize
+            XCTAssertGreaterThan(fitting.width, 180, "Suite width must be valid for \(palette.rawValue)")
+            XCTAssertGreaterThan(fitting.height, 180, "Suite height must be valid for \(palette.rawValue)")
+        }
+
+        // 3. Verify compact & micro JadeButton vertical footprints fit inside tight Island cards.
+        let microButton = JadeButton("OK", jadeIcon: .check, variant: .primary, size: .micro) {}
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+        let microHost = NSHostingView(rootView: microButton)
+        microHost.sizingOptions = [.minSize]
+        XCTAssertLessThanOrEqual(microHost.fittingSize.height, 22, "Micro JadeButton height must stay <= 22 pt")
+
+        let compactButton = JadeButton("Approve", jadeIcon: .check, variant: .primary, size: .compact) {}
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+        let compactHost = NSHostingView(rootView: compactButton)
+        compactHost.sizingOptions = [.minSize]
+        XCTAssertLessThanOrEqual(compactHost.fittingSize.height, 28, "Compact JadeButton height must stay <= 28 pt")
+    }
 }

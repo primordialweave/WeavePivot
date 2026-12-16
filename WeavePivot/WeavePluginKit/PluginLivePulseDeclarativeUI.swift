@@ -246,29 +246,69 @@ public enum JadeLivePulseAgentPhase: String, Codable, Sendable, Equatable {
     }
 }
 
-/// Sanitized snapshot of one local AI Coding Agent session reported via local hook JSON (`ADR-034` Phase 2).
+/// Sanitized snapshot of one local AI Coding Agent session reported via local hook / AF_UNIX bridge (`ADR-034`, `ADR-038`).
 public struct JadeLivePulseAgentSession: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let agentName: String
+    public let projectName: String?
     public let phase: JadeLivePulseAgentPhase
+    public let riskLevel: JadeAgentToolRiskLevel
     public let toolName: String?
     public let summary: String?
+    public let durationLabel: String?
+    public let terminalName: String?
+    public let pendingApprovalRequestID: String?
+    public let canJumpToTerminal: Bool
     public let progress: Double?
 
     public init(
         id: String,
         agentName: String,
+        projectName: String? = nil,
         phase: JadeLivePulseAgentPhase,
+        riskLevel: JadeAgentToolRiskLevel = .unknown,
         toolName: String? = nil,
         summary: String? = nil,
+        durationLabel: String? = nil,
+        terminalName: String? = nil,
+        pendingApprovalRequestID: String? = nil,
+        canJumpToTerminal: Bool = false,
         progress: Double? = nil
     ) {
         self.id = id
         self.agentName = agentName
+        self.projectName = projectName
         self.phase = phase
+        self.riskLevel = riskLevel
         self.toolName = toolName
         self.summary = summary
+        self.durationLabel = durationLabel
+        self.terminalName = terminalName
+        self.pendingApprovalRequestID = pendingApprovalRequestID
+        self.canJumpToTerminal = canJumpToTerminal
         self.progress = progress.map { min(1.0, max(0.0, $0)) }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, agentName, projectName, phase, riskLevel, toolName, summary, durationLabel, terminalName, pendingApprovalRequestID, canJumpToTerminal, progress
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try c.decode(String.self, forKey: .id),
+            agentName: try c.decode(String.self, forKey: .agentName),
+            projectName: try c.decodeIfPresent(String.self, forKey: .projectName),
+            phase: try c.decode(JadeLivePulseAgentPhase.self, forKey: .phase),
+            riskLevel: try c.decodeIfPresent(JadeAgentToolRiskLevel.self, forKey: .riskLevel) ?? .unknown,
+            toolName: try c.decodeIfPresent(String.self, forKey: .toolName),
+            summary: try c.decodeIfPresent(String.self, forKey: .summary),
+            durationLabel: try c.decodeIfPresent(String.self, forKey: .durationLabel),
+            terminalName: try c.decodeIfPresent(String.self, forKey: .terminalName),
+            pendingApprovalRequestID: try c.decodeIfPresent(String.self, forKey: .pendingApprovalRequestID),
+            canJumpToTerminal: try c.decodeIfPresent(Bool.self, forKey: .canJumpToTerminal) ?? false,
+            progress: try c.decodeIfPresent(Double.self, forKey: .progress)
+        )
     }
 }
 
@@ -409,6 +449,7 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
     public let volumeStepDownActionID: String
     public let volumeStepUpActionID: String
     public let volumeToggleMuteActionID: String
+    public let volumeSetActionPrefix: String
     public let selectAudioOutputActionPrefix: String
     public let downloadOpenActionPrefix: String
     public let downloadRevealActionPrefix: String
@@ -418,6 +459,10 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
     public let volumeEjectActionPrefix: String
     public let copyAgentHookActionID: String
     public let agentClearActionID: String
+    public let agentApproveActionPrefix: String
+    public let agentDenyActionPrefix: String
+    public let agentFocusActionPrefix: String
+    public let agentSocketActive: Bool
     public let focusQuietToggleActionID: String
     public let refreshActionID: String
 
@@ -460,6 +505,7 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
         volumeStepDownActionID: String = "zhiwei.volume.down",
         volumeStepUpActionID: String = "zhiwei.volume.up",
         volumeToggleMuteActionID: String = "zhiwei.volume.toggleMute",
+        volumeSetActionPrefix: String = "zhiwei.volume.set:",
         selectAudioOutputActionPrefix: String = "zhiwei.audio.select:",
         downloadOpenActionPrefix: String = "zhiwei.download.open:",
         downloadRevealActionPrefix: String = "zhiwei.download.reveal:",
@@ -469,6 +515,10 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
         volumeEjectActionPrefix: String = "zhiwei.disk.eject:",
         copyAgentHookActionID: String = "zhiwei.agent.copyHook",
         agentClearActionID: String = "zhiwei.agent.clear",
+        agentApproveActionPrefix: String = "zhiwei.agent.approve:",
+        agentDenyActionPrefix: String = "zhiwei.agent.deny:",
+        agentFocusActionPrefix: String = "zhiwei.agent.focus:",
+        agentSocketActive: Bool = false,
         focusQuietToggleActionID: String = "zhiwei.focusQuiet.toggle",
         refreshActionID: String = "zhiwei.refresh"
     ) {
@@ -510,6 +560,7 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
         self.volumeStepDownActionID = volumeStepDownActionID
         self.volumeStepUpActionID = volumeStepUpActionID
         self.volumeToggleMuteActionID = volumeToggleMuteActionID
+        self.volumeSetActionPrefix = volumeSetActionPrefix
         self.selectAudioOutputActionPrefix = selectAudioOutputActionPrefix
         self.downloadOpenActionPrefix = downloadOpenActionPrefix
         self.downloadRevealActionPrefix = downloadRevealActionPrefix
@@ -519,6 +570,10 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
         self.volumeEjectActionPrefix = volumeEjectActionPrefix
         self.copyAgentHookActionID = copyAgentHookActionID
         self.agentClearActionID = agentClearActionID
+        self.agentApproveActionPrefix = agentApproveActionPrefix
+        self.agentDenyActionPrefix = agentDenyActionPrefix
+        self.agentFocusActionPrefix = agentFocusActionPrefix
+        self.agentSocketActive = agentSocketActive
         self.focusQuietToggleActionID = focusQuietToggleActionID
         self.refreshActionID = refreshActionID
     }

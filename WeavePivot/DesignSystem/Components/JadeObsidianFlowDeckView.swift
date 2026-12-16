@@ -23,7 +23,7 @@ public struct JadeObsidianFlowDeckView: View {
         pluginID: String,
         surfaceID: String,
         model: JadeFlowDeckModel,
-        crownColor: Color = Color(red: 0.902, green: 0.812, blue: 0.627),
+        crownColor: Color = JadeObsidianPalette.champagne,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -37,14 +37,14 @@ public struct JadeObsidianFlowDeckView: View {
 
     // MARK: - Obsidian Gold Palette
 
-    private var champagne: Color { Color(red: 0.902, green: 0.812, blue: 0.627) }
-    private var champagneBright: Color { Color(red: 0.965, green: 0.902, blue: 0.761) }
-    private var celadonGlow: Color { Color(red: 0.388, green: 0.761, blue: 0.659) }
-    private var amberGlow: Color { Color(red: 0.929, green: 0.725, blue: 0.369) }
-    private var cinnabarSoft: Color { Color(red: 0.867, green: 0.486, blue: 0.439) }
-    private var primaryInk: Color { Color(red: 0.968, green: 0.953, blue: 0.918) }
-    private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
-    private var tertiaryInk: Color { Color(red: 0.545, green: 0.518, blue: 0.470) }
+    private var champagne: Color { JadeObsidianPalette.champagne }
+    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
+    private var celadonGlow: Color { JadeObsidianPalette.emeraldGlow }
+    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
+    private var cinnabarSoft: Color { JadeObsidianPalette.cinnabar }
+    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
+    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
+    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
     private var hairline: Color { champagne.opacity(0.14) }
     private var subtleCellFill: Color { Color.white.opacity(0.034) }
     private var subtleCellStroke: Color { champagne.opacity(0.09) }
@@ -58,6 +58,8 @@ public struct JadeObsidianFlowDeckView: View {
                 maxHeight: model.layout == .compartment ? nil : .infinity,
                 alignment: .topLeading
             )
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+            .environment(\.jadeAccentMaterial, .obsidianGold)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(resolveText(model.title))
     }
@@ -610,19 +612,28 @@ public struct JadeObsidianFlowDeckView: View {
             style: .engraved,
             monochromeColor: isRunning
                 ? celadonGlow
-                : (isHovered ? champagneBright : champagne.opacity(0.55))
+                : (isHovered ? champagneBright : champagne.opacity(0.76))
         )
         .frame(width: size, height: size)
-        .background(
-            (isRunning ? celadonGlow : champagne).opacity(isHovered ? 0.18 : 0.08),
-            in: Circle()
-        )
-        .overlay(
-            Circle().strokeBorder(
-                (isRunning ? celadonGlow : champagne).opacity(isHovered ? 0.42 : 0.16),
-                lineWidth: 0.55
-            )
-        )
+        .background {
+            if isRunning {
+                Circle()
+                    .fill(celadonGlow.opacity(isHovered ? 0.18 : 0.10))
+                    .overlay(
+                        Circle().strokeBorder(
+                            celadonGlow.opacity(isHovered ? 0.42 : 0.24),
+                            lineWidth: 0.55
+                        )
+                    )
+            } else {
+                JadeObsidianSculptedSurface(
+                    shape: Circle(),
+                    tone: isHovered ? .soft : .regular,
+                    hovered: isHovered,
+                    elevation: isHovered ? 0.72 : 0.42
+                )
+            }
+        }
     }
 
     private func countBadge(_ count: Int, compact: Bool) -> some View {
@@ -680,66 +691,26 @@ public struct JadeObsidianFlowDeckView: View {
     }
 
     private func studioIconButton(size: CGFloat) -> some View {
-        Button {
+        JadeIconButton(
+            icon: .openExternal,
+            title: resolveText("plugin.flow.cmd.openStudio"),
+            size: size,
+            standAlone: true
+        ) {
             emit(model.openStudioActionID)
-        } label: {
-            JadeIcon(
-                name: .openExternal,
-                size: 9.5,
-                style: .engraved,
-                monochromeColor: isStudioHovered ? champagneBright : champagne.opacity(0.80)
-            )
-            .frame(width: size, height: size)
-            .background(
-                champagne.opacity(isStudioHovered ? 0.16 : 0.08),
-                in: Circle()
-            )
-            .overlay(
-                Circle().strokeBorder(
-                    champagne.opacity(isStudioHovered ? 0.36 : 0.18),
-                    lineWidth: 0.55
-                )
-            )
         }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .focusEffectDisabled()
-        .onHover { hovering in
-            updateStudioHover(hovering)
-        }
-        .accessibilityLabel(resolveText("plugin.flow.cmd.openStudio"))
     }
 
     private var studioHeaderPillButton: some View {
-        Button {
+        JadePill(
+            resolveText("island.widget.flowQuickRuns.studioShort"),
+            icon: .openExternal,
+            emphasis: .soft,
+            height: 21,
+            horizontalPadding: 8,
+            fontSize: 10
+        ) {
             emit(model.openStudioActionID)
-        } label: {
-            HStack(spacing: 4) {
-                Text(resolveText("island.widget.flowQuickRuns.studioShort"))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(isStudioHovered ? champagneBright : champagne)
-                    .lineLimit(1)
-                JadeIcon(
-                    name: .openExternal,
-                    size: 9.5,
-                    style: .engraved,
-                    monochromeColor: isStudioHovered ? champagneBright : champagne
-                )
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 21)
-            .background(
-                champagne.opacity(isStudioHovered ? 0.18 : 0.10),
-                in: Capsule(style: .circular)
-            )
-            .overlay(
-                Capsule(style: .circular)
-                    .strokeBorder(champagne.opacity(isStudioHovered ? 0.40 : 0.24), lineWidth: 0.6)
-            )
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.95))
-        .focusEffectDisabled()
-        .onHover { hovering in
-            updateStudioHover(hovering)
         }
         .accessibilityLabel(resolveText("plugin.flow.cmd.openStudio"))
     }
@@ -758,7 +729,7 @@ public struct JadeObsidianFlowDeckView: View {
                 )
                 Text(title)
                     .font(.system(size: compact ? 9.5 : 10.5, weight: .semibold))
-                    .foregroundStyle(isStudioHovered ? champagneBright : champagne.opacity(0.92))
+                    .foregroundStyle(isStudioHovered ? champagneBright : champagne.opacity(0.94))
                     .lineLimit(1)
                 if !compact {
                     Spacer(minLength: 4)
@@ -766,22 +737,20 @@ public struct JadeObsidianFlowDeckView: View {
                         name: .openExternal,
                         size: 9.5,
                         style: .engraved,
-                        monochromeColor: champagne.opacity(isStudioHovered ? 0.92 : 0.65)
+                        monochromeColor: champagne.opacity(isStudioHovered ? 0.94 : 0.68)
                     )
                 }
             }
             .padding(.horizontal, compact ? 7 : 9)
             .frame(maxWidth: .infinity, minHeight: compact ? 20 : 23, maxHeight: compact ? 20 : 23)
-            .background(
-                champagne.opacity(isStudioHovered ? 0.15 : 0.08),
-                in: shape
-            )
-            .overlay(
-                shape.strokeBorder(
-                    champagne.opacity(isStudioHovered ? 0.36 : 0.18),
-                    lineWidth: 0.6
+            .background {
+                JadeObsidianSculptedSurface(
+                    shape: shape,
+                    tone: .soft,
+                    hovered: isStudioHovered,
+                    elevation: 0.65
                 )
-            )
+            }
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
         .focusEffectDisabled()
@@ -808,26 +777,16 @@ public struct JadeObsidianFlowDeckView: View {
                     .foregroundStyle(secondaryInk)
                     .lineLimit(1)
             }
-            Button {
+            JadePill(
+                resolveText(isTiny ? "island.widget.flowQuickRuns.studioShort" : "plugin.flow.cmd.openStudio"),
+                icon: .plus,
+                emphasis: .soft,
+                height: isTiny ? 20 : 23,
+                horizontalPadding: isTiny ? 8 : 10,
+                fontSize: isTiny ? 9.5 : 10.5
+            ) {
                 emit(model.openStudioActionID)
-            } label: {
-                HStack(spacing: 4) {
-                    JadeIcon(name: .plus, size: 9, style: .engraved, monochromeColor: champagneBright)
-                    Text(resolveText(isTiny ? "island.widget.flowQuickRuns.studioShort" : "plugin.flow.cmd.openStudio"))
-                        .font(.system(size: isTiny ? 9.5 : 10.5, weight: .semibold))
-                        .foregroundStyle(champagneBright)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, isTiny ? 8 : 10)
-                .frame(height: isTiny ? 20 : 23)
-                .background(champagne.opacity(0.12), in: Capsule(style: .circular))
-                .overlay(
-                    Capsule(style: .circular)
-                        .strokeBorder(champagne.opacity(0.28), lineWidth: 0.6)
-                )
             }
-            .buttonStyle(JadePressableStyle(scale: 0.95))
-            .focusEffectDisabled()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.vertical, model.layout == .compartment ? 24 : 2)

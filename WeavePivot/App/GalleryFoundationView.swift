@@ -69,6 +69,7 @@ struct GalleryFoundationView: View {
 private struct GalleryFoundationActions: View {
     let group: GalleryFoundationGroup
     let text: (String) -> String
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var busy = false
     @State private var task: Task<Void, Never>?
     @State private var count = 0
@@ -99,7 +100,7 @@ private struct GalleryFoundationActions: View {
                     HStack { actionButtons }
                     JadeUniformGridLayout(.fixed(2), columnSpacing: 8, rowSpacing: 7) { actionButtons }
                 }
-                if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.muted) }
+                if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.muted(for: surfacePalette)) }
             }.onDisappear { task?.cancel(); busy = false }
         case .iconButtons:
             HStack(spacing: 10) {
@@ -124,7 +125,7 @@ private struct GalleryFoundationActions: View {
                         JadeMenuEntry.item(t("bySpace"), icon: .mergeSpace) { feedback = "mergedSpace" }
                     }
                 }
-                if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk) }
+                if !feedback.isEmpty { Text(feedback == "items" ? "\(t("items")) \(count)" : t(feedback)).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk(for: surfacePalette)) }
             }
         case .links:
             VStack(alignment: .leading, spacing: 8) {
@@ -132,16 +133,16 @@ private struct GalleryFoundationActions: View {
                 if showLocation {
                     HStack(spacing: 6) {
                         JadeIcon(name: .folderOpen, size: 18, style: .relief)
-                        Text(t("sampleFolder")).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                        Text(t("sampleFolder")).font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                     }
                 }
                 JadeInlineAction(title: t("macGuide"), destination: "https://example.invalid/help") { showDestination.toggle() }
-                    .jadePopover(isPresented: $showDestination, edge: .bottom) {
+                    .jadePopover(isPresented: $showDestination, edge: .bottom, colorScheme: surfacePalette == .obsidianGold ? .dark : nil) {
                         HStack(spacing: 7) {
                             JadeIcon(name: .openExternal, size: 15, style: .duoJade)
                             Text(verbatim: "https://example.invalid/help")
                                 .font(JadeTypography.caption)
-                                .foregroundStyle(JadePalette.ink)
+                                .foregroundStyle(JadePalette.ink(for: surfacePalette))
                         }
                         .padding(.horizontal, 13)
                         .padding(.vertical, 10)
@@ -152,7 +153,7 @@ private struct GalleryFoundationActions: View {
                 HStack {
                     Text(t("pause"))
                         .font(JadeTypography.controlCompact)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     Spacer(minLength: 8)
                     Toggle(t("pause"), isOn: $paused)
                         .toggleStyle(.jadeSwitch)
@@ -161,7 +162,7 @@ private struct GalleryFoundationActions: View {
                 HStack {
                     Text(t("record"))
                         .font(JadeTypography.controlCompact)
-                        .foregroundStyle(paused ? JadePalette.muted : JadePalette.ink)
+                        .foregroundStyle(paused ? JadePalette.muted(for: surfacePalette) : JadePalette.ink(for: surfacePalette))
                     Spacer(minLength: 8)
                     Toggle(t("record"), isOn: $mist)
                         .toggleStyle(.jadeSwitch)
@@ -171,7 +172,7 @@ private struct GalleryFoundationActions: View {
                 if paused {
                     Text(t("pausedReason"))
                         .font(JadeTypography.caption)
-                        .foregroundStyle(JadePalette.muted)
+                        .foregroundStyle(JadePalette.muted(for: surfacePalette))
                 }
             }
         case .checkboxes:
@@ -223,7 +224,7 @@ private struct GalleryFoundationActions: View {
                 ], selection: $filter, jadeStyle: true)
                 let results = filter == "all" ? tags : tags.filter { names.contains($0) }
                 Text(results.isEmpty ? t("noMatch") : results.joined(separator: " · "))
-                    .font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk)
+                    .font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
             }
         case .colors:
             VStack(alignment: .leading, spacing: 10) {
@@ -238,12 +239,12 @@ private struct GalleryFoundationActions: View {
                 HStack {
                     Text(text("jade.material." + material.rawValue))
                         .font(JadeTypography.captionMedium)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     Spacer()
                     Text(t("shortcut"))
                         .font(JadeTypography.caption)
-                        .foregroundStyle(JadePalette.secondaryInk)
-                    WeaveKeycapBadge("⌘K")
+                        .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
+                    WeaveKeycapBadge("⌘K", tone: surfacePalette == .obsidianGold ? .onDark : .standard)
                 }
             }
         default: EmptyView()

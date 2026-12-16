@@ -27,7 +27,7 @@ public struct JadeObsidianWeatherDeckView: View {
         pluginID: String,
         surfaceID: String,
         model: JadeWeatherDeckModel,
-        crownColor: Color = Color(red: 0.902, green: 0.812, blue: 0.627),
+        crownColor: Color = JadeObsidianPalette.champagne,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -39,20 +39,20 @@ public struct JadeObsidianWeatherDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Obsidian Gold Palette
+    // MARK: - Obsidian Gold Palette (Unified `JadeObsidianPalette`)
 
-    private var champagne: Color { Color(red: 0.902, green: 0.812, blue: 0.627) }
-    private var champagneBright: Color { Color(red: 0.965, green: 0.902, blue: 0.761) }
-    private var celadonGlow: Color { Color(red: 0.388, green: 0.761, blue: 0.659) }
-    private var aquaRain: Color { Color(red: 0.455, green: 0.776, blue: 0.929) }
-    private var amberGlow: Color { Color(red: 0.945, green: 0.745, blue: 0.388) }
-    private var cinnabarSoft: Color { Color(red: 0.878, green: 0.490, blue: 0.435) }
-    private var primaryInk: Color { Color(red: 0.976, green: 0.964, blue: 0.938) }
-    private var secondaryInk: Color { Color(red: 0.780, green: 0.765, blue: 0.735) }
-    private var tertiaryInk: Color { Color(red: 0.610, green: 0.598, blue: 0.576) }
-    private var hairline: Color { Color.white.opacity(0.14) }
+    private var champagne: Color { JadeObsidianPalette.champagne }
+    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
+    private var celadonGlow: Color { JadeObsidianPalette.emeraldGlow }
+    private var aquaRain: Color { JadeObsidianPalette.blueWater }
+    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
+    private var cinnabarSoft: Color { JadeObsidianPalette.cinnabar }
+    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
+    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
+    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
+    private var hairline: Color { JadeObsidianPalette.champagne.opacity(0.18) }
     private var glassFill: Color {
-        reduceTransparency ? Color(red: 0.08, green: 0.10, blue: 0.12).opacity(0.92) : Color.black.opacity(0.24)
+        reduceTransparency ? JadeObsidianPalette.tile.opacity(0.94) : Color.black.opacity(0.28)
     }
 
     private var statusAccent: Color {
@@ -62,6 +62,14 @@ public struct JadeObsidianWeatherDeckView: View {
         case .offline: secondaryInk
         case .error: cinnabarSoft
         case .mistRedacted: celadonGlow
+        }
+    }
+
+    private var statusMaterial: JadeMaterial {
+        switch model.status {
+        case .live, .mistRedacted: .imperialEmerald
+        case .preview, .offline: .obsidianGold
+        case .error: .cinnabarRed
         }
     }
 
@@ -75,6 +83,7 @@ public struct JadeObsidianWeatherDeckView: View {
                 bentoDeckBody
             }
         }
+        .environment(\.jadeSurfacePalette, .obsidianGold)
         .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: model.condition)
         .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: model.locationName)
         .onAppear {
@@ -177,7 +186,7 @@ public struct JadeObsidianWeatherDeckView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(12)
-        .background(Color(red: 0.06, green: 0.08, blue: 0.09).opacity(0.92), in: shape)
+        .background(JadeObsidianPalette.tile.opacity(0.94), in: shape)
     }
 
     // MARK: - 1×1 Compact Atmospheric Stamp (`~148 × 96 pt`)
@@ -549,42 +558,19 @@ public struct JadeObsidianWeatherDeckView: View {
             HStack(spacing: 6) {
                 if !model.cities.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             ForEach(model.cities) { city in
-                                Button {
+                                JadePill(
+                                    resolveText(city.name),
+                                    icon: city.isLocated ? .locationPin : nil,
+                                    emphasis: city.isSelected ? .prominent : .regular,
+                                    material: .obsidianGold,
+                                    height: 22,
+                                    horizontalPadding: 8,
+                                    fontSize: 10.5
+                                ) {
                                     fireAction(city.actionID)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        if city.isLocated {
-                                            JadeIcon(
-                                                name: .locationPin,
-                                                size: 9.5,
-                                                style: .engraved,
-                                                monochromeColor: city.isSelected
-                                                    ? Color(red: 0.08, green: 0.07, blue: 0.05)
-                                                    : champagneBright
-                                            )
-                                        }
-                                        Text(resolveText(city.name))
-                                            .font(.system(size: 10.5, weight: city.isSelected ? .semibold : .medium))
-                                            .foregroundStyle(city.isSelected ? Color(red: 0.08, green: 0.07, blue: 0.05) : primaryInk.opacity(0.84))
-                                            .lineLimit(1)
-                                    }
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3.5)
-                                    .background(
-                                        city.isSelected
-                                            ? AnyShapeStyle(LinearGradient(colors: [champagneBright, champagne], startPoint: .top, endPoint: .bottom))
-                                            : AnyShapeStyle(glassFill),
-                                        in: Capsule(style: .circular)
-                                    )
-                                    .overlay(
-                                        Capsule(style: .circular)
-                                            .strokeBorder(city.isSelected ? Color.clear : hairline, lineWidth: 0.5)
-                                    )
                                 }
-                                .buttonStyle(JadePressableStyle(scale: 0.95))
-                                .focusEffectDisabled()
                             }
                         }
                     }
@@ -834,9 +820,11 @@ public struct JadeObsidianWeatherDeckView: View {
                 .foregroundStyle(statusAccent)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 6.5)
         .padding(.vertical, 2.5)
-        .background(statusAccent.opacity(0.16), in: Capsule(style: .circular))
+        .background {
+            JadeObsidianSculptedSurface(shape: Capsule(), tone: .soft, tint: statusMaterial, elevation: 0.45)
+        }
     }
 
     private func microIconButton(
@@ -846,34 +834,28 @@ public struct JadeObsidianWeatherDeckView: View {
         labelKey: String? = nil
     ) -> some View {
         let label = resolveText(labelKey ?? "designSystem.icon.\(icon.rawValue)")
-        return Button {
+        return JadeIconButton(
+            icon: icon,
+            title: label,
+            selected: false,
+            size: size,
+            standAlone: true
+        ) {
             fireAction(actionID)
-        } label: {
-            JadeIcon(name: icon, size: size * 0.54, style: .engraved, monochromeColor: champagneBright)
-                .frame(width: size, height: size)
-                .background(glassFill, in: Circle())
-                .overlay(Circle().strokeBorder(hairline, lineWidth: 0.55))
         }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .focusEffectDisabled()
-        .jadeTooltip(label)
-        .accessibilityLabel(label)
     }
 
     private func microTextButton(title: String, actionID: String) -> some View {
-        Button {
+        JadePill(
+            title,
+            emphasis: .regular,
+            material: .obsidianGold,
+            height: 24,
+            horizontalPadding: 7.5,
+            fontSize: 9.5
+        ) {
             fireAction(actionID)
-        } label: {
-            Text(title)
-                .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                .foregroundStyle(champagneBright)
-                .padding(.horizontal, 7)
-                .frame(height: 24)
-                .background(glassFill, in: Capsule(style: .circular))
-                .overlay(Capsule(style: .circular).strokeBorder(hairline, lineWidth: 0.55))
         }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
     }
 
     private func thermalRangeBar(low: Double, high: Double, height: CGFloat) -> some View {

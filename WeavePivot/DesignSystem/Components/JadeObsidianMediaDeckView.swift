@@ -31,7 +31,7 @@ public struct JadeObsidianMediaDeckView: View {
         pluginID: String,
         surfaceID: String,
         model: JadeMediaDeckModel,
-        crownColor: Color = Color(red: 0.902, green: 0.812, blue: 0.627),
+        crownColor: Color = JadeObsidianPalette.champagne,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -55,15 +55,15 @@ public struct JadeObsidianMediaDeckView: View {
         return MediaDeckImageCache.shared.appIcon(for: path)
     }
 
-    // MARK: - Obsidian Gold Tokens
+    // MARK: - Obsidian Gold Tokens (Unified `JadeObsidianPalette`)
 
-    private var champagne: Color { Color(red: 0.902, green: 0.812, blue: 0.627) }
-    private var champagneBright: Color { Color(red: 0.965, green: 0.902, blue: 0.761) }
-    private var primaryInk: Color { Color(red: 0.968, green: 0.953, blue: 0.918) }
-    private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
-    private var obsidianGlyph: Color { Color(red: 0.055, green: 0.051, blue: 0.047) }
-    private var solidObsidianSurface: Color { Color(red: 0.095, green: 0.090, blue: 0.082) }
-    private var solidTrackSurface: Color { Color(red: 0.240, green: 0.228, blue: 0.208) }
+    private var champagne: Color { JadeObsidianPalette.champagne }
+    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
+    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
+    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
+    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
+    private var solidObsidianSurface: Color { JadeObsidianPalette.tile }
+    private var solidTrackSurface: Color { JadeObsidianPalette.controlCrown }
 
     private var accentColor: Color {
         if let hex = model.ambientHex, let parsed = Self.color(fromHex: hex) {
@@ -171,6 +171,7 @@ public struct JadeObsidianMediaDeckView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
         .onAppear {
             syncVinylSpin()
         }
@@ -383,62 +384,28 @@ public struct JadeObsidianMediaDeckView: View {
     }
 
     private func idleFocalPlayButton(diameter: CGFloat, iconSize: CGFloat) -> some View {
-        Button {
+        JadeCircleButton(
+            icon: .play,
+            label: resolveText("media.action.play"),
+            size: diameter,
+            selected: true
+        ) {
             fire(model.playPauseActionID)
-        } label: {
-            JadeIcon(
-                name: .play,
-                size: iconSize,
-                style: .engraved,
-                monochromeColor: obsidianGlyph
-            )
-            .frame(width: diameter, height: diameter)
-            .background(
-                LinearGradient(
-                    colors: [champagneBright, champagne],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                in: Circle()
-            )
-            .shadow(color: champagne.opacity(0.28), radius: 5, y: 1.5)
         }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .focusEffectDisabled()
-        .jadeTooltip(resolveText("media.action.play"))
-        .accessibilityLabel(resolveText("media.action.play"))
     }
 
     private func idlePrimaryPlayPill(compact: Bool) -> some View {
-        Button {
+        JadePill(
+            resolveText("media.action.play"),
+            icon: .play,
+            emphasis: .prominent,
+            material: .obsidianGold,
+            height: compact ? 22 : 25,
+            horizontalPadding: compact ? 10 : 13,
+            fontSize: compact ? 10 : 11
+        ) {
             fire(model.playPauseActionID)
-        } label: {
-            HStack(spacing: 5) {
-                JadeIcon(
-                    name: .play,
-                    size: compact ? 9.5 : 10.5,
-                    style: .engraved,
-                    monochromeColor: obsidianGlyph
-                )
-                Text(resolveText("media.action.play"))
-                    .font(.system(size: compact ? 10 : 11, weight: .semibold))
-                    .foregroundStyle(obsidianGlyph)
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, compact ? 10 : 13)
-            .padding(.vertical, compact ? 4.5 : 5.5)
-            .background(
-                LinearGradient(
-                    colors: [champagneBright, champagne],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: Capsule(style: .circular)
-            )
-            .shadow(color: champagne.opacity(0.24), radius: 5, y: 1.5)
         }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
         .accessibilityLabel(resolveText("media.action.play"))
     }
 
@@ -963,20 +930,16 @@ public struct JadeObsidianMediaDeckView: View {
 
     private func lyricsTogglePill(compact: Bool) -> some View {
         let active = model.showsLyricsMode
-        return Button {
+        return JadePill(
+            resolveText("media.action.lyricsShort"),
+            emphasis: active ? .prominent : .regular,
+            material: .obsidianGold,
+            height: compact ? 18 : 20,
+            horizontalPadding: compact ? 6 : 7.5,
+            fontSize: compact ? 9 : 10
+        ) {
             fire(model.toggleLyricsActionID)
-        } label: {
-            Text(resolveText("media.action.lyricsShort"))
-                .font(.system(size: compact ? 9 : 10, weight: .semibold))
-                .foregroundStyle(active ? obsidianGlyph : champagne.opacity(0.90))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .padding(.horizontal, compact ? 6 : 7.5)
-                .padding(.vertical, compact ? 2.5 : 3)
-                .modifier(OptionalActiveGoldPillModifier(active: active, goldFill: champagneBright))
         }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
         .fixedSize(horizontal: true, vertical: false)
         .jadeTooltip(resolveText("media.action.toggleLyrics"))
         .accessibilityLabel(resolveText("media.action.toggleLyrics"))
@@ -985,38 +948,25 @@ public struct JadeObsidianMediaDeckView: View {
     private func playbackModeButton(size: CGFloat) -> some View {
         let mode = model.playbackMode
         let label = resolveText(mode.titleKey)
-        return Button {
+        return JadeCircleButton(
+            icon: JadeIconName.resolve(mode.iconName, fallback: .playShuffle),
+            label: label,
+            size: size,
+            selected: false
+        ) {
             fire(model.cyclePlaybackModeActionID)
-        } label: {
-            JadeIcon(
-                name: JadeIconName.resolve(mode.iconName, fallback: .playShuffle),
-                size: size >= 26 ? 12 : 11,
-                style: .engraved,
-                monochromeColor: champagne.opacity(0.92)
-            )
-            .frame(width: size, height: size)
-            .jadeSurface(.inset, radius: size * 0.5)
-            .contentShape(Circle())
         }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .focusEffectDisabled()
-        .jadeTooltip(label)
-        .accessibilityLabel(label)
     }
 
     private func openAppIconButton(size: CGFloat) -> some View {
-        Button {
+        JadeCircleButton(
+            icon: .openExternal,
+            label: resolveText("media.action.openPlayer"),
+            size: size,
+            selected: false
+        ) {
             fire(model.openAppActionID)
-        } label: {
-            JadeIcon(name: .openExternal, size: 11, style: .engraved, monochromeColor: secondaryInk)
-                .frame(width: size, height: size)
-                .jadeSurface(.inset, radius: size * 0.5)
-                .contentShape(Circle())
         }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .focusEffectDisabled()
-        .jadeTooltip(resolveText("media.action.openPlayer"))
-        .accessibilityLabel(resolveText("media.action.openPlayer"))
     }
 
     private func transportCluster(
@@ -1026,61 +976,32 @@ public struct JadeObsidianMediaDeckView: View {
         spacing: CGFloat
     ) -> some View {
         HStack(spacing: spacing) {
-            Button {
+            JadeCircleButton(
+                icon: JadeIconName.resolve(model.previousActionIconName, fallback: .skipPrevious),
+                label: resolveText(model.previousActionTitle),
+                size: sideSize,
+                selected: false
+            ) {
                 fire(model.previousActionID)
-            } label: {
-                JadeIcon(
-                    name: JadeIconName.resolve(model.previousActionIconName, fallback: .skipPrevious),
-                    size: iconSize,
-                    style: .engraved,
-                    monochromeColor: primaryInk.opacity(0.88)
-                )
-                .frame(width: sideSize, height: sideSize)
-                .jadeSurface(.inset, radius: sideSize * 0.5)
             }
-            .buttonStyle(JadePressableStyle(scale: 0.90))
-            .focusEffectDisabled()
-            .accessibilityLabel(resolveText(model.previousActionTitle))
 
-            Button {
+            JadeCircleButton(
+                icon: JadeIconName.resolve(model.playPauseActionIconName, fallback: isPlaying ? .pause : .play),
+                label: resolveText(model.playPauseActionTitle),
+                size: focalSize,
+                selected: true
+            ) {
                 fire(model.playPauseActionID)
-            } label: {
-                JadeIcon(
-                    name: JadeIconName.resolve(model.playPauseActionIconName, fallback: isPlaying ? .pause : .play),
-                    size: iconSize + 1.5,
-                    style: .engraved,
-                    monochromeColor: obsidianGlyph
-                )
-                .frame(width: focalSize, height: focalSize)
-                .background(
-                    LinearGradient(
-                        colors: [champagneBright, champagne],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    in: Circle()
-                )
-                .shadow(color: champagne.opacity(0.30), radius: 6, y: 2)
             }
-            .buttonStyle(JadePressableStyle(scale: 0.90))
-            .focusEffectDisabled()
-            .accessibilityLabel(resolveText(model.playPauseActionTitle))
 
-            Button {
+            JadeCircleButton(
+                icon: JadeIconName.resolve(model.nextActionIconName, fallback: .skipNext),
+                label: resolveText(model.nextActionTitle),
+                size: sideSize,
+                selected: false
+            ) {
                 fire(model.nextActionID)
-            } label: {
-                JadeIcon(
-                    name: JadeIconName.resolve(model.nextActionIconName, fallback: .skipNext),
-                    size: iconSize,
-                    style: .engraved,
-                    monochromeColor: primaryInk.opacity(0.88)
-                )
-                .frame(width: sideSize, height: sideSize)
-                .jadeSurface(.inset, radius: sideSize * 0.5)
             }
-            .buttonStyle(JadePressableStyle(scale: 0.90))
-            .focusEffectDisabled()
-            .accessibilityLabel(resolveText(model.nextActionTitle))
         }
     }
 
@@ -1223,22 +1144,17 @@ public struct JadeObsidianMediaDeckView: View {
     }
 
     private func compactActionPill(title: String, icon: JadeIconName, actionID: String) -> some View {
-        Button {
+        JadePill(
+            title,
+            icon: icon,
+            emphasis: .regular,
+            material: .obsidianGold,
+            height: 22,
+            horizontalPadding: 9,
+            fontSize: 10
+        ) {
             fire(actionID)
-        } label: {
-            HStack(spacing: 4) {
-                JadeIcon(name: icon, size: 10, style: .engraved, monochromeColor: champagne)
-                Text(title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(primaryInk.opacity(0.92))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .jadeSurface(.inset, radius: 11)
         }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
     }
 
     // MARK: - Helpers

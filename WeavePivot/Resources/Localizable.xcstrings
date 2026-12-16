@@ -1,6 +1,38 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "quicknote.toast.failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t complete the note action. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "便签操作未完成，请重试。"
+          }
+        }
+      }
+    },
+    "quicknote.toast.full": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All 50 notes are pinned. Unpin a note to add another."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "50 条便签均已固定，请先取消固定其中一条。"
+          }
+        }
+      }
+    },
     "a11y.disclosure.collapsed": {
       "extractionState": "manual",
       "localizations": {

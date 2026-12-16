@@ -1122,18 +1122,22 @@ public struct IslandObsidianSurface: View {
                 .fill(Color.black)
             }
 
-            // Delicate Eastern filigree hairline motif near bottom arc when `.celadonLustre` + `showsFiligree`.
-            if !flat && surfaceStyle == .celadonLustre && showsFiligree {
-                let filigreeWidth = min(bodyBox.width * 0.46, 160)
-                LinearGradient(
-                    colors: [.clear, accentHighlightColor.opacity(0.45), .clear],
-                    startPoint: .leading,
-                    endPoint: .trailing
+            // Song-dynasty etched filigree inside expanded Island shell (bottom corners + side weave nodes;
+            // fades cleanly below the `#000000` notch collar and leaves bottom-center open for the Ruyi staff).
+            if !flat && showsFiligree && showSheen && bodyBox.height > safeAreaTop + 56 {
+                IslandShellFiligreeOverlay(
+                    width: bodyBox.width,
+                    height: bodyHeight,
+                    cornerRadius: effectiveCorner,
+                    collarTop: shape.isNotchFused ? safeAreaTop : 0,
+                    deepColor: rimPalette == .followAccent ? accentColor : JadeObsidianPalette.burnishedGold,
+                    midColor: rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagne,
+                    crownColor: rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagneBright,
+                    opacityScale: surfaceStyle == .celadonLustre ? 1.15 : (surfaceStyle == .pureObsidian ? 0.85 : 1.0)
                 )
-                .frame(width: filigreeWidth, height: 1)
-                .offset(y: max(0, bodyBox.maxY - 5))
+                .frame(width: bodyBox.width, height: bodyHeight)
+                .offset(y: bodyStartY)
                 .modifier(IslandMidXPinEffect(midX: shape.midX))
-                .opacity(showSheen && bodyBox.height > safeAreaTop + 34 ? 1 : 0)
             }
 
             if showDormantGoldRim {

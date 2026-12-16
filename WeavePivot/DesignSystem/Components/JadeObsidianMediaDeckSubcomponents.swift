@@ -25,9 +25,9 @@ struct ObsidianTurntablePlatter: View {
                     .fill(
                         RadialGradient(
                             colors: [
-                                Color(red: 0.140, green: 0.132, blue: 0.122),
-                                Color(red: 0.055, green: 0.052, blue: 0.048),
-                                Color(red: 0.105, green: 0.096, blue: 0.085)
+                                JadeObsidianPalette.controlBody,
+                                JadeObsidianPalette.wellBottom,
+                                JadeObsidianPalette.tile
                             ],
                             center: .center,
                             startRadius: size * 0.12,
@@ -87,7 +87,7 @@ struct ObsidianTurntablePlatter: View {
                         Circle()
                             .fill(
                                 RadialGradient(
-                                    colors: [accentColor.opacity(0.30), Color(red: 0.11, green: 0.10, blue: 0.085)],
+                                    colors: [accentColor.opacity(0.30), JadeObsidianPalette.tile],
                                     center: .center,
                                     startRadius: 2,
                                     endRadius: size * 0.24
@@ -156,21 +156,6 @@ struct ObsidianTurntablePlatter: View {
             }
         }
         .frame(width: size, height: size)
-    }
-}
-
-struct OptionalActiveGoldPillModifier: ViewModifier {
-    let active: Bool
-    let goldFill: Color
-
-    func body(content: Content) -> some View {
-        if active {
-            content
-                .background(goldFill, in: Capsule(style: .circular))
-                .overlay(Capsule().strokeBorder(goldFill.opacity(0.6), lineWidth: 0.55))
-        } else {
-            content.jadeSurface(.inset, radius: 9)
-        }
     }
 }
 

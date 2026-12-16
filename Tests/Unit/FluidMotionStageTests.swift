@@ -1150,7 +1150,7 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertTrue(hovered)
     }
 
-    func testJadeWarmTabDeckPrewarmBuildsHiddenSlotsWithoutRebuildingOnFirstSwitch() {
+    func testJadeWarmTabDeckPrewarmRebuildsOnceWhenFirstShownThenStaysWarm() {
         let deck = JadeWarmTabDeckView<String, Int, Text>(
             frame: NSRect(x: 0, y: 0, width: 420, height: 240)
         )
@@ -1191,7 +1191,8 @@ final class FluidMotionStageTests: XCTestCase {
         deck.prewarmSlotIfNeeded(key: "shelf", invalidationToken: 1, pageBuilder: builder)
         XCTAssertEqual(buildCounts["shelf"], 1)
 
-        // First-ever user switch to prewarmed "shelf" hits warm slot with ZERO SwiftUI rebuild.
+        // The off-window prewarm may not evaluate lazy SwiftUI body closures. Rebuild once
+        // after the slot becomes visible so its content can instantiate.
         deck.apply(
             activeKey: "shelf",
             direction: 1,
@@ -1203,9 +1204,22 @@ final class FluidMotionStageTests: XCTestCase {
             maxCachedSlots: 4,
             pageBuilder: builder
         )
-        XCTAssertEqual(buildCounts["shelf"], 1, "First switch to a pre-warmed compartment must reuse warm slot without rebuilding")
+        XCTAssertEqual(buildCounts["shelf"], 2, "First visible switch must evaluate a prewarmed slot once more")
         XCTAssertEqual(deck.isSlotActive(for: "shelf"), true)
         XCTAssertEqual(deck.isSlotHidden(for: "activity"), true)
+
+        deck.apply(
+            activeKey: "activity",
+            direction: -1,
+            evictionSignature: "island-v2",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: true,
+            transitionStyle: .horizontalDepthParallax(),
+            maxCachedSlots: 4,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(buildCounts["shelf"], 2, "Returning to a warmed page must keep the cached hierarchy")
     }
 
     func testJadeWarmTabDeckParksRestingHiddenAndPrewarmedSlotsOffWindow() {

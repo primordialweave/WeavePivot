@@ -122,7 +122,7 @@ public struct JadeObsidianMenuBarDeckView: View {
         pluginID: String,
         surfaceID: String,
         model: JadeMenuBarDeckModel,
-        crownColor: Color = Color(red: 0.902, green: 0.812, blue: 0.627),
+        crownColor: Color = JadeObsidianPalette.champagne,
         viewportHeight: CGFloat = JadeObsidianMenuBarDeckView.islandCompartmentViewportHeight,
         showsBackdrop: Bool = true,
         autoFocusOnAppear: Bool = false,
@@ -142,16 +142,16 @@ public struct JadeObsidianMenuBarDeckView: View {
         self.onDismiss = onDismiss
     }
 
-    // MARK: - Obsidian Gold Palette
+    // MARK: - Obsidian Gold Palette (Unified `JadeObsidianPalette`)
 
-    private var champagne: Color { Color(red: 0.902, green: 0.812, blue: 0.627) }
-    private var champagneBright: Color { Color(red: 0.965, green: 0.902, blue: 0.761) }
-    private var amberGlow: Color { Color(red: 0.929, green: 0.725, blue: 0.369) }
-    private var primaryInk: Color { Color(red: 0.968, green: 0.953, blue: 0.918) }
-    private var secondaryInk: Color { Color(red: 0.720, green: 0.694, blue: 0.646) }
-    private var tertiaryInk: Color { Color(red: 0.545, green: 0.518, blue: 0.470) }
-    private var obsidianBase: Color { Color(red: 0.056, green: 0.054, blue: 0.052) }
-    private var obsidianGlyph: Color { Color(red: 0.055, green: 0.051, blue: 0.047) }
+    private var champagne: Color { JadeObsidianPalette.champagne }
+    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
+    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
+    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
+    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
+    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
+    private var obsidianBase: Color { JadeObsidianPalette.wellBottom }
+    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -1033,29 +1033,17 @@ public struct JadeObsidianMenuBarDeckView: View {
             Text(resolveText("plugin.menubar.permission.title"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(primaryInk)
-            Button {
+            JadePill(
+                resolveText("plugin.menubar.permission.authorize"),
+                icon: .permissionKey,
+                emphasis: .prominent,
+                material: .obsidianGold,
+                height: 28,
+                horizontalPadding: 14,
+                fontSize: 11.5
+            ) {
                 emitAction(model.requestAccessibilityActionID)
-            } label: {
-                HStack(spacing: 6) {
-                    JadeIcon(name: .permissionKey, size: 12, style: .engraved, material: .obsidianGold)
-                    Text(resolveText("plugin.menubar.permission.authorize"))
-                        .font(.system(size: 11.5, weight: .semibold))
-                }
-                .foregroundStyle(obsidianGlyph)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [champagneBright, champagne],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                )
             }
-            .buttonStyle(JadePressableStyle())
         }
         .frame(maxWidth: .infinity, minHeight: 132)
     }

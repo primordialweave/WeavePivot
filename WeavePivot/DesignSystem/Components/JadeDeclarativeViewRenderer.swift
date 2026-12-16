@@ -13,6 +13,7 @@ public struct JadeDeclarativeViewRenderer: View {
     public let resolveText: (String) -> String
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var fieldValues: [String: PluginSettingValue] = [:]
 
     public init(
@@ -89,12 +90,12 @@ public struct JadeDeclarativeViewRenderer: View {
                                 if let title {
                                     Text(resolveText(title))
                                         .font(JadeTypography.sectionHeader)
-                                        .foregroundStyle(JadePalette.ink)
+                                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                                 }
                                 if let subtitle {
                                     Text(resolveText(subtitle))
                                         .font(JadeTypography.caption)
-                                        .foregroundStyle(JadePalette.secondaryInk)
+                                        .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                                 }
                             }
                             Spacer(minLength: 0)
@@ -113,7 +114,7 @@ public struct JadeDeclarativeViewRenderer: View {
             return AnyView(
                 Text(resolveText(content))
                     .font(font(for: style))
-                    .foregroundStyle(style == .caption ? JadePalette.secondaryInk : JadePalette.ink)
+                    .foregroundStyle(style == .caption ? JadePalette.secondaryInk(for: surfacePalette) : JadePalette.ink(for: surfacePalette))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             )
@@ -123,11 +124,11 @@ public struct JadeDeclarativeViewRenderer: View {
                 HStack(spacing: 10) {
                     Text(resolveText(label))
                         .font(JadeTypography.caption)
-                        .foregroundStyle(JadePalette.secondaryInk)
+                        .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                     Spacer(minLength: 8)
                     Text(value)
                         .font(monospaced ? JadeTypography.code : JadeTypography.label)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                         .textSelection(.enabled)
                         .lineLimit(2)
                 }
@@ -148,25 +149,26 @@ public struct JadeDeclarativeViewRenderer: View {
 
         case .progress(_, let label, let fraction):
             let clamped = min(1.0, max(0.0, fraction))
+            let isObsidian = surfacePalette == .obsidianGold
             return AnyView(
                 VStack(alignment: .leading, spacing: 5) {
                     if let label {
                         HStack {
                             Text(resolveText(label))
                                 .font(JadeTypography.caption)
-                                .foregroundStyle(JadePalette.secondaryInk)
+                                .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                             Spacer()
                             Text("\(Int((clamped * 100).rounded()))%")
                                 .font(JadeTypography.caption.monospacedDigit())
-                                .foregroundStyle(JadePalette.muted)
+                                .foregroundStyle(JadePalette.muted(for: surfacePalette))
                         }
                     }
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
                             Capsule()
-                                .fill(JadePalette.deep.opacity(0.14))
+                                .fill(isObsidian ? JadeObsidianPalette.warmWash : JadePalette.deep.opacity(0.14))
                             Capsule()
-                                .fill(JadePalette.gemMid)
+                                .fill(isObsidian ? JadeObsidianPalette.champagne : JadePalette.gemMid)
                                 .frame(width: max(4, proxy.size.width * clamped))
                         }
                     }
@@ -201,7 +203,7 @@ public struct JadeDeclarativeViewRenderer: View {
                     if let label {
                         Text(resolveText(label))
                             .font(JadeTypography.captionMedium)
-                            .foregroundStyle(JadePalette.secondaryInk)
+                            .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                     }
                     JadeTextField(
                         placeholder: resolveText(placeholder),
@@ -220,7 +222,7 @@ public struct JadeDeclarativeViewRenderer: View {
                 HStack {
                     Text(resolveText(title))
                         .font(JadeTypography.label)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     Spacer(minLength: 8)
                     Toggle(resolveText(title), isOn: Binding(
                         get: { fieldValues[fieldID]?.boolValue ?? defaultOn },
@@ -245,11 +247,11 @@ public struct JadeDeclarativeViewRenderer: View {
                     )
                     Text(resolveText(title))
                         .font(JadeTypography.sectionHeader)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                     if let subtitle {
                         Text(resolveText(subtitle))
                             .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.secondaryInk)
+                            .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                             .multilineTextAlignment(.center)
                     }
                 }
@@ -259,7 +261,10 @@ public struct JadeDeclarativeViewRenderer: View {
             )
 
         case .metric(_, let value, let label, let detail, let iconName, let tone):
-            let toneColor = material(for: tone).spec.crown
+            let toneMaterial = material(for: tone)
+            let toneColor = surfacePalette == .obsidianGold
+                ? JadeObsidianPalette.accentColor(for: toneMaterial)
+                : toneMaterial.spec.crown
             return AnyView(
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 5) {
@@ -273,13 +278,13 @@ public struct JadeDeclarativeViewRenderer: View {
                         }
                         Text(resolveText(value))
                             .font(.system(size: 20, weight: .bold).monospacedDigit())
-                            .foregroundStyle(JadePalette.ink)
+                            .foregroundStyle(JadePalette.ink(for: surfacePalette))
                             .lineLimit(1)
                     }
                     if let label, !label.isEmpty {
                         Text(resolveText(label))
                             .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.secondaryInk)
+                            .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                             .lineLimit(1)
                     }
                     if let detail, !detail.isEmpty {
