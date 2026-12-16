@@ -52,7 +52,7 @@ fi
 
 IS_INTERACTIVE=0
 for arg in "$@"; do
-  if [[ "$arg" == "--interactive" || "$arg" == "--toggle" ]]; then
+  if [[ "$arg" == "--interactive" || "$arg" == "--toggle" || "$arg" == "--toggle-auto" ]]; then
     IS_INTERACTIVE=1
   fi
 done
