@@ -6,29 +6,29 @@ import WeaveMediaUI
 import WeavePluginKit
 import WeaveServices
 
-// MARK: - V4.2 Obsidian & Burnished Champagne Gold Palette (`ADR-030`, Zero Green, Zero Nested Card Borders)
+// MARK: - V4.2 Obsidian & Burnished Champagne Gold Palette (`ADR-030`, backed by `JadeObsidianPalette`)
 
 enum ObsidianGoldPalette {
-    static let shell = Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0)
-    static let tile = Color(red: 19.0 / 255.0, green: 19.0 / 255.0, blue: 23.0 / 255.0)
-    static let tileHover = Color(red: 24.0 / 255.0, green: 24.0 / 255.0, blue: 30.0 / 255.0)
-    static let stackUnderLip = Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 18.0 / 255.0)
-    static let drawerWell = Color(red: 14.0 / 255.0, green: 14.0 / 255.0, blue: 17.0 / 255.0)
-    static let badgeObsidian = Color(red: 28.0 / 255.0, green: 28.0 / 255.0, blue: 34.0 / 255.0)
+    static var shell: Color { JadeObsidianPalette.shell }
+    static var tile: Color { JadeObsidianPalette.tile }
+    static var tileHover: Color { JadeObsidianPalette.tileHover }
+    static var stackUnderLip: Color { JadeObsidianPalette.stackUnderLip }
+    static var drawerWell: Color { JadeObsidianPalette.drawerWell }
+    static var badgeObsidian: Color { JadeObsidianPalette.badgeObsidian }
 
-    static let warmWash = Color(red: 1.0, green: 246.0 / 255.0, blue: 228.0 / 255.0).opacity(0.068)
-    static let warmWashHover = Color(red: 1.0, green: 246.0 / 255.0, blue: 228.0 / 255.0).opacity(0.118)
-    static let goldWash = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0).opacity(0.18)
-    static let goldWashActive = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0).opacity(0.28)
+    static var warmWash: Color { JadeObsidianPalette.warmWash }
+    static var warmWashHover: Color { JadeObsidianPalette.warmWashHover }
+    static var goldWash: Color { JadeObsidianPalette.goldWash }
+    static var goldWashActive: Color { JadeObsidianPalette.goldWashActive }
 
-    static let champagne = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
-    static let burnished = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
-    static let antiqueBronze = Color(red: 158.0 / 255.0, green: 123.0 / 255.0, blue: 59.0 / 255.0)
-    static let cinnabar = Color(red: 224.0 / 255.0, green: 86.0 / 255.0, blue: 59.0 / 255.0)
+    static var champagne: Color { JadeObsidianPalette.champagneBright }
+    static var burnished: Color { JadeObsidianPalette.burnishedGold }
+    static var antiqueBronze: Color { JadeObsidianPalette.antiqueBronze }
+    static var cinnabar: Color { JadeObsidianPalette.cinnabar }
 
-    static let primaryText = Color(red: 247.0 / 255.0, green: 243.0 / 255.0, blue: 234.0 / 255.0)
-    static let secondaryText = Color(red: 247.0 / 255.0, green: 243.0 / 255.0, blue: 234.0 / 255.0).opacity(0.56)
-    static let mutedText = Color(red: 247.0 / 255.0, green: 243.0 / 255.0, blue: 234.0 / 255.0).opacity(0.34)
+    static var primaryText: Color { JadeObsidianPalette.primaryInk }
+    static var secondaryText: Color { JadeObsidianPalette.secondaryInk }
+    static var mutedText: Color { JadeObsidianPalette.tertiaryInk }
 }
 
 // MARK: - Top-Left Collar `金箍火眼` Visor Capsule
@@ -539,7 +539,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     .fill(
                         LinearGradient(
                             colors: [
-                                Color(red: 0.130, green: 0.118, blue: 0.100),
+                                JadeObsidianPalette.controlBody,
                                 ObsidianGoldPalette.stackUnderLip
                             ],
                             startPoint: .top,

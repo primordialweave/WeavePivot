@@ -636,13 +636,23 @@ enum ShellSmokeHarness {
             // and pure Weave Desk Shelf separation + filtering.
             let flowWidgetRegistered = liveHost.registeredIslandWidgets.contains { $0.id == "builtin.flow.quickRuns" }
             liveHost.selectCompartment(.hub)
-            let defaultBlackGoldDeckReady = liveHost.bentoDeckSolution.occupiedCells == 8
-                && liveHost.bentoDeckSolution.placedSlots.count == 6
+            let deck = liveHost.bentoDeckSolution
+            let defaultBlackGoldDeckReady = deck.occupiedCells == 8 && deck.overflowSlotIDs.isEmpty
+                && deck.placedSlots.count == 4
+                && Set(deck.placedSlots.map(\.id)) == ["slot.media", "slot.calendar", "slot.wukong", "slot.focus"]
+                && deck.placedSlots.allSatisfy { placed in
+                    IslandBentoSlotConfig.defaultBlackGoldLayout.contains(placed.slot)
+                }
             controller.updateIslandPreferences { prefs in
                 prefs.bentoSlots = []
                 prefs.widgetPlacements = []
             }
-            let defaultHubCompact = defaultBlackGoldDeckReady
+            let emptyHubCollapsed = await waitUntil {
+                !JadeTransitionActivity.shared.isTransitioning
+                    && liveHost.bentoDeckSolution.isEmpty
+                    && liveHost.layout.bodyRect.height <= 148
+            }
+            let defaultHubCompact = defaultBlackGoldDeckReady && emptyHubCollapsed
                 && liveHost.bentoDeckSolution.isEmpty
                 && liveHost.layout.bodyRect.height <= 148
             let compactHubHeight = liveHost.layout.islandRect.height
@@ -722,8 +732,13 @@ enum ShellSmokeHarness {
                         "flowWidgetRegistered": flowWidgetRegistered,
                         "defaultHubCompact": defaultHubCompact,
                         "hubBentoExpanded": hubBentoExpanded,
+                        "hubBodyHeight": liveHost.layout.bodyRect.height,
+                        "hubIslandHeight": liveHost.layout.islandRect.height,
+                        "activeHubWidgetCount": liveHost.activeHubWidgets.count,
+                        "bentoOccupiedCells": liveHost.bentoDeckSolution.occupiedCells,
                         "pluginTabRegistered": pluginTabRegistered,
                         "pluginTabActive": pluginTabActive,
+                        "activePluginCompartmentID": liveHost.context.activePluginCompartmentID as Any,
                         "deskOnlyNoClipboard": deskOnlyNoClipboard,
                         "filterWorks": filterWorks
                     ]
@@ -929,9 +944,11 @@ enum ShellSmokeHarness {
                 && controller.clipboardPlugin.manifest.version == "1.0.0"
                 && controller.capturePlugin.manifest.version == "1.0.0"
                 && controller.archiveConvertPlugin.manifest.version == "1.0.0"
-                && controller.quickNotePlugin.manifest.version == "1.0.0"
-                && controller.calendarPlugin.manifest.version == "1.0.0"
+                && controller.quickNotePlugin.manifest.version == "2.0.0"
+                && controller.calendarPlugin.manifest.version == "1.1.0"
                 && controller.mediaControlPlugin.manifest.version == "1.0.0"
+                && controller.menuBarPlugin.manifest.version == "1.0.0"
+                && controller.zhiweiPlugin.manifest.version == "1.0.0"
         )
         let diagnosticJSON = await controller.buildDiagnosticJSON()
         let rawHomePrefix = "/" + "Users" + "/"
@@ -1029,12 +1046,12 @@ enum ShellSmokeHarness {
         check("quit-key-equivalent", controller.menus.item(.quit)?.keyEquivalent == "q")
         controller.apply(.chooseLanguage(.en))
         check("english-native-menu", controller.menus.item(.settings)?.title == "Settings…")
-        check("english-settings-title", controller.windows.settings?.title == "Settings…")
+        check("english-settings-title", controller.windows.settings?.title == "Settings")
         let englishHub = await settled(controller.windows.hub)
         let englishSettings = await settled(controller.windows.settings)
         controller.apply(.chooseLanguage(.zhHans))
         check("chinese-native-menu", controller.menus.item(.settings)?.title == "设置…")
-        check("chinese-window-title", controller.windows.hub?.title == "织枢")
+        check("chinese-window-title", controller.windows.hub?.title == "织枢" && controller.windows.settings?.title == "设置")
         await redraws("hub-view-follows-language", controller.windows.hub, from: englishHub)
         await redraws("settings-view-follows-language", controller.windows.settings, from: englishSettings)
         if let outputPath = ProcessInfo.processInfo.environment["WEAVE_CLIPBOARD_SETTINGS_PROOF_DIR"] {

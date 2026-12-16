@@ -53,10 +53,10 @@ struct IslandWingStatusView: View {
         if host.context.state != .expanded,
            tasks == 0,
            let pulse = host.activeTransientPulse {
-            // When the rich below-notch headset card is open in `.dormant`, omit the redundant
-            // truncated `L100·R...` text from the narrow top-right collar (Wukong's left-wing
-            // `.headsetConnect` expression stays active while the card presents all telemetry).
-            if host.context.state == .dormant && pulse.headsetCard != nil {
+            // When a rich below-notch card (Headset or AI Agent) is open in `.dormant`, omit redundant
+            // truncated collar text on the narrow top-right wing while Wukong's left-wing feature
+            // expression stays active and the below-notch card presents full details & actions.
+            if host.context.state == .dormant && (pulse.headsetCard != nil || pulse.agentCard != nil) {
                 return result
             }
             let icon = JadeIconName.resolve(pulse.iconName, fallback: .zhiweiPulse)
@@ -168,9 +168,9 @@ struct IslandWingStatusView: View {
 
     static func accentColor(for tone: JadeDeclarativeTone, optics: IslandAccentOptics) -> Color {
         switch tone {
-        case .emerald: Color(red: 0.36, green: 0.80, blue: 0.62)
-        case .destructive: Color(red: 0.90, green: 0.40, blue: 0.34)
-        case .blue: Color(red: 0.44, green: 0.78, blue: 0.94)
+        case .emerald: JadeObsidianPalette.emeraldGlow
+        case .destructive: JadeObsidianPalette.cinnabar
+        case .blue: JadeObsidianPalette.blueWater
         case .muted: Color.white.opacity(0.42)
         case .amber, .jade: optics.crown
         }

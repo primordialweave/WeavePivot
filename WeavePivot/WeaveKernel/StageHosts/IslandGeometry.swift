@@ -514,6 +514,8 @@ public enum IslandDormantTransientPulseMode: Sendable, Equatable {
     case actionBanner
     /// Below-notch sculpted Obsidian Gold Bluetooth headset battery & charging card (`ADR-036`).
     case headsetCard
+    /// Below-notch sculpted Obsidian Gold AI Coding Agent approval / completion card (`ADR-038`).
+    case agentCard
 }
 
 /// Target island geometry across all 6 states per WEAVE_ISLAND_SPEC section 3 & ADR-024 Dynamic Fluid Sizing.
@@ -563,6 +565,14 @@ public struct IslandSizeSpec: Sendable, Equatable {
                     belowNeckHeight: mode == .notchFused ? 174 : 192,
                     earRadius: isTopDocked ? 10 : 0,
                     bottomRadius: scaledRadius(22)
+                )
+            }
+            if transientPulseMode == .agentCard && !isWeftVisible {
+                return IslandSizeSpec(
+                    width: mode == .notchFused ? max(gapWidth + 236, 424) : 396,
+                    belowNeckHeight: mode == .notchFused ? 114 : 132,
+                    earRadius: isTopDocked ? 10 : 0,
+                    bottomRadius: scaledRadius(20)
                 )
             }
             if transientPulseMode == .actionBanner && !isWeftVisible {

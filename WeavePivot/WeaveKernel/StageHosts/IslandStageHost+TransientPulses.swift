@@ -31,7 +31,7 @@ extension IslandStageHost {
         let previousMode = activeDormantTransientPulseMode
         let nextLive = islandPreferences.showsDormantLiveWings && !isWeftVisible
         let nextMode = dormantTransientPulseMode(for: context, transientPulseOverride: .some(pulse))
-        if nextMode == .actionBanner || nextMode == .headsetCard {
+        if nextMode == .actionBanner || nextMode == .headsetCard || nextMode == .agentCard {
             hoverWakeTimer?.invalidate()
             hoverWakeTimer = nil
         }
@@ -124,6 +124,13 @@ extension IslandStageHost {
     func dismissTransientPulses(forPluginID pluginID: String) {
         guard activeTransientPulse?.pluginID == pluginID else { return }
         dismissTransientPulse()
+    }
+
+    func dismissTransientPulses(forPluginID pluginID: String, idPrefix: String) {
+        guard let pulse = activeTransientPulse,
+              pulse.pluginID == pluginID,
+              pulse.id.hasPrefix(idPrefix) else { return }
+        dismissTransientPulse(id: pulse.id)
     }
 
     func resumeDeferredTransientPulseDismissIfNeeded() {

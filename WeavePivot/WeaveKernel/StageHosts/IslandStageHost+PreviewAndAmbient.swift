@@ -740,7 +740,9 @@ extension IslandStageHost {
     }
 
     var showsTransientPulseActionStrip: Bool {
-        activeDormantTransientPulseMode == .actionBanner || activeDormantTransientPulseMode == .headsetCard
+        activeDormantTransientPulseMode == .actionBanner
+            || activeDormantTransientPulseMode == .headsetCard
+            || activeDormantTransientPulseMode == .agentCard
     }
 
     var activeDormantTransientPulseMode: IslandDormantTransientPulseMode {
@@ -764,6 +766,9 @@ extension IslandStageHost {
         if targetContext.activeTasks == 0, let pulse {
             if pulse.headsetCard != nil {
                 return .headsetCard
+            }
+            if pulse.agentCard != nil {
+                return .agentCard
             }
             if !pulse.actions.isEmpty && !(isMist && pulse.isSensitive) {
                 return .actionBanner

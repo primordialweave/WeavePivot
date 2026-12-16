@@ -376,6 +376,58 @@ public struct IslandTransientPulseHeadsetCard: Codable, Sendable, Equatable {
     }
 }
 
+/// Risk tier for an AI Coding Agent tool call shown on Weave Island (`ADR-038`).
+public enum JadeAgentToolRiskLevel: String, Codable, Sendable, Equatable {
+    case readOnly
+    case edit
+    case command
+    case unknown
+}
+
+/// Rich Obsidian Gold AI Coding Agent approval / completion / error card rendered below the notch (`ADR-038`).
+public struct IslandTransientPulseAgentCard: Codable, Sendable, Equatable {
+    public let sessionID: String
+    public let requestID: String?
+    public let agentName: String
+    public let projectName: String
+    public let phase: JadeLivePulseAgentPhase
+    public let riskLevel: JadeAgentToolRiskLevel
+    public let toolName: String?
+    public let detailPreview: String?
+    public let durationLabel: String?
+    public let canApproveInline: Bool
+    public let terminalName: String?
+    public let activeSessionCount: Int
+
+    public init(
+        sessionID: String,
+        requestID: String? = nil,
+        agentName: String,
+        projectName: String,
+        phase: JadeLivePulseAgentPhase,
+        riskLevel: JadeAgentToolRiskLevel = .unknown,
+        toolName: String? = nil,
+        detailPreview: String? = nil,
+        durationLabel: String? = nil,
+        canApproveInline: Bool = false,
+        terminalName: String? = nil,
+        activeSessionCount: Int = 1
+    ) {
+        self.sessionID = sessionID
+        self.requestID = requestID
+        self.agentName = agentName
+        self.projectName = projectName
+        self.phase = phase
+        self.riskLevel = riskLevel
+        self.toolName = toolName
+        self.detailPreview = detailPreview
+        self.durationLabel = durationLabel
+        self.canApproveInline = canApproveInline
+        self.terminalName = terminalName
+        self.activeSessionCount = max(1, activeSessionCount)
+    }
+}
+
 /// Interactive one-click action button rendered inside an actionable transient Live Activity banner (`ADR-034`).
 public struct IslandTransientPulseAction: Codable, Sendable, Equatable, Identifiable {
     public let id: String
@@ -412,6 +464,7 @@ public struct IslandTransientPulse: Codable, Sendable, Equatable, Identifiable {
     public let isSensitive: Bool
     public let actions: [IslandTransientPulseAction]
     public let headsetCard: IslandTransientPulseHeadsetCard?
+    public let agentCard: IslandTransientPulseAgentCard?
 
     public init(
         id: String,
@@ -426,7 +479,8 @@ public struct IslandTransientPulse: Codable, Sendable, Equatable, Identifiable {
         priority: Int = 20,
         isSensitive: Bool = false,
         actions: [IslandTransientPulseAction] = [],
-        headsetCard: IslandTransientPulseHeadsetCard? = nil
+        headsetCard: IslandTransientPulseHeadsetCard? = nil,
+        agentCard: IslandTransientPulseAgentCard? = nil
     ) {
         self.id = id
         self.pluginID = pluginID
@@ -436,15 +490,17 @@ public struct IslandTransientPulse: Codable, Sendable, Equatable, Identifiable {
         self.value = value
         self.progress = progress.map { min(1.0, max(0.0, $0)) }
         self.tone = tone
-        self.durationSeconds = min(8.0, max(1.2, durationSeconds))
+        let maxDuration: Double = (agentCard?.canApproveInline == true) ? 120.0 : 8.0
+        self.durationSeconds = min(maxDuration, max(1.2, durationSeconds))
         self.priority = priority
         self.isSensitive = isSensitive
         self.actions = Array(actions.prefix(3))
         self.headsetCard = headsetCard
+        self.agentCard = agentCard
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, pluginID, widgetID, iconName, label, value, progress, tone, durationSeconds, priority, isSensitive, actions, headsetCard
+        case id, pluginID, widgetID, iconName, label, value, progress, tone, durationSeconds, priority, isSensitive, actions, headsetCard, agentCard
     }
 
     public init(from decoder: Decoder) throws {
@@ -462,7 +518,8 @@ public struct IslandTransientPulse: Codable, Sendable, Equatable, Identifiable {
             priority: try c.decodeIfPresent(Int.self, forKey: .priority) ?? 20,
             isSensitive: try c.decodeIfPresent(Bool.self, forKey: .isSensitive) ?? false,
             actions: try c.decodeIfPresent([IslandTransientPulseAction].self, forKey: .actions) ?? [],
-            headsetCard: try c.decodeIfPresent(IslandTransientPulseHeadsetCard.self, forKey: .headsetCard)
+            headsetCard: try c.decodeIfPresent(IslandTransientPulseHeadsetCard.self, forKey: .headsetCard),
+            agentCard: try c.decodeIfPresent(IslandTransientPulseAgentCard.self, forKey: .agentCard)
         )
     }
 }

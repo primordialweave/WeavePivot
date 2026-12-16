@@ -8,8 +8,8 @@ import WeaveServices
 // MARK: - Shared Obsidian-Gold System Widget Micro-Tokens & Reusable Primitives
 
 enum SystemBentoOptics {
-    static let celadonGlow = Color(red: 0.388, green: 0.761, blue: 0.659)
-    static let amberGlow = Color(red: 0.929, green: 0.725, blue: 0.369)
+    static let celadonGlow = JadeObsidianPalette.emeraldGlow
+    static let amberGlow = JadeObsidianPalette.amberGlow
     static let hairline = ObsidianGoldPalette.champagne.opacity(0.14)
     static let subtleRowFill = Color.white.opacity(0.032)
     static let subtleRowStroke = ObsidianGoldPalette.champagne.opacity(0.08)

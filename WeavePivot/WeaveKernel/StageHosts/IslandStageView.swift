@@ -152,6 +152,14 @@ struct IslandStageView: View {
                                 optics: optics,
                                 reduceMotion: effectiveReduceMotion
                             )
+                        } else if let agentCard = pulse.agentCard {
+                            IslandAgentPulseCardView(
+                                host: host,
+                                pulse: pulse,
+                                card: agentCard,
+                                optics: optics,
+                                reduceMotion: effectiveReduceMotion
+                            )
                         } else {
                             IslandTransientPulseActionStripView(
                                 host: host,

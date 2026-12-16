@@ -16,11 +16,11 @@ struct IslandHeadsetPulseCardView: View {
     private static let porcelainMid = Color(red: 0.87, green: 0.885, blue: 0.91)
     private static let porcelainShade = Color(red: 0.64, green: 0.665, blue: 0.715)
     private static let porcelainDeep = Color(red: 0.48, green: 0.505, blue: 0.555)
-    private static let champagneGold = Color(red: 0.96, green: 0.87, blue: 0.66)
-    private static let burnishedGold = Color(red: 0.86, green: 0.72, blue: 0.44)
-    private static let emeraldCharge = Color(red: 0.24, green: 0.86, blue: 0.46)
-    private static let amberMid = Color(red: 0.97, green: 0.78, blue: 0.25)
-    private static let cinnabarLow = Color(red: 0.94, green: 0.36, blue: 0.32)
+    private static var champagneGold: Color { JadeObsidianPalette.champagneBright }
+    private static var burnishedGold: Color { JadeObsidianPalette.burnishedGold }
+    private static var emeraldCharge: Color { JadeObsidianPalette.emeraldGlow }
+    private static var amberMid: Color { JadeObsidianPalette.amberGlow }
+    private static var cinnabarLow: Color { JadeObsidianPalette.cinnabar }
 
     var body: some View {
         let isRedacted = host.mistEnabled && pulse.isSensitive
@@ -46,6 +46,7 @@ struct IslandHeadsetPulseCardView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture {}
+        .environment(\.jadeSurfacePalette, .obsidianGold)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("island.transientPulse.headsetCard")
     }
@@ -56,32 +57,22 @@ struct IslandHeadsetPulseCardView: View {
             Text(titleText)
                 .font(.system(size: 14.5, weight: .semibold))
                 .tracking(-0.2)
-                .foregroundStyle(Color.white.opacity(0.96))
+                .foregroundStyle(JadeObsidianPalette.primaryInk)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .padding(.horizontal, 32)
 
             HStack {
                 Spacer(minLength: 0)
-                Button {
+                JadeIconButton(
+                    icon: .xmark,
+                    title: host.text("zhiwei.headset.close"),
+                    selected: false,
+                    size: 22,
+                    standAlone: true
+                ) {
                     host.dismissTransientPulse()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Color.white.opacity(0.10))
-                            .frame(width: 22, height: 22)
-                        Circle()
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6)
-                            .frame(width: 22, height: 22)
-                        DismissCrossCanvas()
-                            .frame(width: 8.5, height: 8.5)
-                    }
-                    .frame(width: 26, height: 26)
-                    .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
-                .jadeCursor(.pointer)
-                .accessibilityLabel(host.text("zhiwei.headset.close"))
                 .accessibilityIdentifier("island.transientPulse.headsetCard.close")
             }
         }
@@ -99,57 +90,23 @@ struct IslandHeadsetPulseCardView: View {
     }
 
     private var ancModeRow: some View {
-        HStack(spacing: 3) {
-            ForEach(pulse.actions) { action in
-                ancModePill(action: action)
-            }
-        }
-        .padding(3)
-        .background(
-            Capsule()
-                .fill(Color.white.opacity(0.065))
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.6)
-        )
-    }
-
-    private func ancModePill(action: IslandTransientPulseAction) -> some View {
-        let isSelected = isListeningModeActionSelected(action.actionID)
-        let inkColor: Color = isSelected ? Color.black.opacity(0.92) : Color.white.opacity(0.76)
-        return Button {
-            host.triggerTransientPulseAction(action)
-        } label: {
-            Text(action.title)
-                .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(inkColor)
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .frame(height: 22)
-                .background {
-                    if isSelected {
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Self.champagneGold, Self.burnishedGold],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(Color.white.opacity(0.32), lineWidth: 0.5)
-                            )
-                    } else {
-                        Capsule().fill(Color.clear)
-                    }
+        let actions = pulse.actions
+        let selectedIndex = actions.firstIndex(where: { isListeningModeActionSelected($0.actionID) }) ?? -1
+        return JadeSegmentedControl(
+            titles: actions.map(\.title),
+            selection: Binding(
+                get: { selectedIndex },
+                set: { idx in
+                    guard actions.indices.contains(idx) else { return }
+                    host.triggerTransientPulseAction(actions[idx])
                 }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .jadeCursor(.pointer)
-        .accessibilityIdentifier("island.transientPulse.headsetCard.action.\(action.id)")
+            ),
+            style: .gem,
+            height: 22,
+            fontSize: 10.5,
+            maxWidth: 230,
+            accessibilityIdentifiers: actions.map { "island.transientPulse.headsetCard.action.\($0.id)" }
+        )
     }
 
     @ViewBuilder
@@ -283,26 +240,6 @@ struct IslandHeadsetPulseCardView: View {
     private func isListeningModeActionSelected(_ actionID: String) -> Bool {
         guard let active = card.listeningMode else { return false }
         return actionID.hasSuffix("|\(active.rawValue)")
-    }
-
-    // MARK: - Ultra-Crisp Obsidian Close Cross
-
-    private struct DismissCrossCanvas: View {
-        var body: some View {
-            Canvas(rendersAsynchronously: false) { ctx, size in
-                let pad: CGFloat = 1.0
-                var path = Path()
-                path.move(to: CGPoint(x: pad, y: pad))
-                path.addLine(to: CGPoint(x: size.width - pad, y: size.height - pad))
-                path.move(to: CGPoint(x: size.width - pad, y: pad))
-                path.addLine(to: CGPoint(x: pad, y: size.height - pad))
-                ctx.stroke(
-                    path,
-                    with: .color(Color.white.opacity(0.82)),
-                    style: StrokeStyle(lineWidth: 1.45, lineCap: .round)
-                )
-            }
-        }
     }
 
     // MARK: - Studio-Shaded 3D Vector Hardware Silhouettes (`rendersAsynchronously: false`)

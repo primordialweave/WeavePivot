@@ -911,7 +911,7 @@ struct IslandDropDockView: View {
             if case .flow = host.context.hoveredDropZone { return true }
             return false
         }()
-        let goldAccent = Color(red: 235.0 / 255.0, green: 196.0 / 255.0, blue: 114.0 / 255.0)
+        let goldAccent = JadeObsidianPalette.champagne
         let flowSlots = host.pinnedDropFlows
 
         GeometryReader { geo in
@@ -941,7 +941,7 @@ struct IslandDropDockView: View {
                         title: host.text("island.drop.weftZone"),
                         icon: .goldenWeft,
                         accent: goldAccent,
-                        bodyTint: Color(red: 196.0 / 255.0, green: 140.0 / 255.0, blue: 48.0 / 255.0),
+                        bodyTint: JadeObsidianPalette.burnishedGold,
                         isActive: weftActive,
                         isYielding: anyPoolActive && !weftActive
                     )

@@ -18,6 +18,35 @@ import XCTest
 @testable import WeaveQuickNotePlugin
 
 extension IslandStageTests {
+    func testQuickNoteRejectedWritesAndFullPinnedDeckPreserveDraft() async throws {
+        struct FailingDirectory: PluginDataDirectoryBroker {
+            func readFile(relativePath: String) async throws -> Data { throw PluginDataStoreError.fileNotFound(relativePath) }
+            func writeFile(_ data: Data, relativePath: String) async throws { throw CocoaError(.fileWriteOutOfSpace) }
+            func deleteFile(relativePath: String) async throws {}
+            func listFiles() async throws -> [String] { [] }
+            func removeAllData() async throws {}
+        }
+        let plugin = QuickNotePlugin()
+        let full = (0..<50).map { QuickNoteItem(text: "pin \($0)", isPinned: true) }
+        await plugin.seedItemsForTesting(full)
+        let ctx = PluginContext(pluginID: QuickNotePlugin.pluginID, grantedCapabilities: [],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(dataDirectory: FailingDirectory()))
+        for expected in [full, []] {
+            if expected.isEmpty { try await plugin.activate(context: ctx) }
+            let snapshot = await plugin.handleIslandWidgetAction(
+                JadeDeclarativeActionEvent(pluginID: QuickNotePlugin.pluginID, surfaceID: QuickNotePlugin.widgetID,
+                    actionID: "quicknote.add", fieldValues: ["draft": .string("retry")]),
+                widgetID: QuickNotePlugin.widgetID, size: .wide2x1, isCompartment: false
+            )
+            guard case .noteDeck(_, let deck) = snapshot?.nodes.first else { return XCTFail("Missing deck") }
+            XCTAssertEqual(deck.draft, "retry")
+            let actual = await plugin.currentItems()
+            XCTAssertEqual(actual, expected)
+        }
+        await plugin.deactivate()
+    }
+
     func testIsland3Step2QuickNotePluginLifecyclePersistenceDeskExportAndMistShield() async throws {
         final class TestMistBox: @unchecked Sendable {
             private let lock = NSLock()
@@ -205,6 +234,14 @@ extension IslandStageTests {
         )
         let mistEncoded = try String(data: JSONEncoder().encode(mistSnapshot), encoding: .utf8) ?? ""
         XCTAssertFalse(mistEncoded.contains("Ship Quick Note"))
+        for size in [IslandWidgetSize.small1x1, .wide2x1, .tall1x2, .canvas2x2] {
+            let snapshot = await plugin.renderIslandWidget(
+                widgetID: QuickNotePlugin.widgetID, size: size, mode: .preview, isCompartment: false, fieldValues: [:]
+            )
+            guard case .noteDeck(_, let deck) = snapshot.nodes.first else { return XCTFail("Missing deck") }
+            XCTAssertEqual(deck.status, .mistRedacted)
+            XCTAssertTrue(deck.items.isEmpty && deck.draft.isEmpty)
+        }
         let diag = await plugin.diagnosticMetrics()
         XCTAssertEqual(diag["totalNotes"], "1")
         XCTAssertFalse(diag.values.joined(separator: " ").contains("Ship Quick Note"))

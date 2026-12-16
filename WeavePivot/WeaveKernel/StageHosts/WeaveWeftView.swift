@@ -146,40 +146,18 @@ struct WeaveWeftView: View {
                     JadeKeycapBadge("⏎")
                 }
             }
-            .frame(width: max(1, min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80))), height: 38)
+            .frame(width: max(1, min(showBoardSwitcher ? 360 : 440, width - (showBoardSwitcher ? 190 : 80))), height: 35)
             .shadow(color: .black.opacity(0.46), radius: 12, y: 5)
 
             if showBoardSwitcher {
-                Button {
+                WeftBoardSwitcherPill(
+                    title: activeBoard?.name ?? host.text("clipboard.filter.all"),
+                    icon: JadeIconName.resolve(activeBoard?.iconName ?? "bookmark", fallback: .bookmark),
+                    isActive: activeBoard != nil,
+                    tooltip: host.text("clipboard.boards.section")
+                ) {
                     host.cycleSelectedBoard(forward: true)
-                } label: {
-                    HStack(spacing: 5) {
-                        JadeIcon(
-                            name: JadeIconName.resolve(activeBoard?.iconName ?? "bookmark", fallback: .bookmark),
-                            size: 13.5,
-                            style: .engraved,
-                            monochromeColor: activeBoard != nil ? ObsidianGoldPalette.shell : ObsidianGoldPalette.champagne
-                        )
-                        Text(activeBoard?.name ?? host.text("clipboard.filter.all"))
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(activeBoard != nil ? ObsidianGoldPalette.shell : ObsidianGoldPalette.primaryText)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 38)
-                    .background(
-                        activeBoard != nil
-                            ? AnyShapeStyle(LinearGradient(colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished], startPoint: .top, endPoint: .bottom))
-                            : AnyShapeStyle(ObsidianGoldPalette.tile),
-                        in: Capsule(style: .continuous)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.45), lineWidth: 0.9)
-                    )
                 }
-                .buttonStyle(JadePressableStyle(scale: 0.95))
-                .focusEffectDisabled()
             }
         }
         .background(
@@ -213,6 +191,93 @@ struct WeaveWeftView: View {
         .jadeSurface(.shell, radius: 21)
         .shadow(color: .black.opacity(0.50), radius: 14, y: 6)
         .position(x: width / 2, y: yOffset)
+    }
+}
+
+/// Companion 3D Obsidian Gold board switcher paired with `JadeSearchCapsule` (matched 35 pt height,
+/// sculpted cabochon nephrite/imperial-gold stone, champagne rim, and Song-dynasty filigree).
+private struct WeftBoardSwitcherPill: View {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    let title: String
+    let icon: JadeIconName
+    let isActive: Bool
+    let tooltip: String
+    let action: () -> Void
+
+    var body: some View {
+        let highContrast = contrast == .increased
+        let cornerRadius = min(20, max(6, 18 * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let labelColor: Color = isActive
+            ? JadeObsidianPalette.obsidianGlyph
+            : (isHovered ? JadeObsidianPalette.champagneBright : JadeObsidianPalette.primaryInk)
+        let cueColor: Color = isActive
+            ? JadeObsidianPalette.obsidianGlyph.opacity(0.68)
+            : JadeObsidianPalette.champagne.opacity(isHovered ? 0.96 : 0.60)
+        let rimColor: Color = (isHovered || highContrast)
+            ? JadeObsidianPalette.champagneBright
+            : JadeObsidianPalette.champagne.opacity(0.78)
+
+        Button(action: action) {
+            HStack(spacing: 5.5) {
+                JadeIcon(
+                    name: icon,
+                    size: 15,
+                    style: isActive ? .engraved : .duoJade,
+                    material: .obsidianGold,
+                    monochromeColor: isActive ? JadeObsidianPalette.obsidianGlyph : nil
+                )
+                Text(title)
+                    .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(labelColor)
+                    .lineLimit(1)
+                JadeIcon(
+                    name: .swapHorizontal,
+                    size: 10.5,
+                    style: .engraved,
+                    monochromeColor: cueColor
+                )
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 35)
+            .background {
+                JadeObsidianSculptedSurface(
+                    shape: shape,
+                    tone: isActive ? .prominent : .regular,
+                    hovered: isHovered,
+                    elevation: isActive ? 1.0 : 0.92
+                )
+            }
+            .overlay {
+                if !isActive {
+                    ZStack {
+                        shape.strokeBorder(rimColor, lineWidth: highContrast ? 2.0 : (isHovered ? 1.25 : 1.05))
+                        if appearance.showsFiligree {
+                            JadeFiligreeBorder(tier: .inset, radius: cornerRadius, isTitlePlaque: true, usesPolishedGold: true)
+                                .clipShape(shape)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .contentShape(shape)
+            .environment(\.jadeIconHovered, isHovered)
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.96))
+        .focusEffectDisabled()
+        .jadeCursor(.pointer)
+        .shadow(color: .black.opacity(0.46), radius: 12, y: 5)
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
+        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isActive)
+        .jadeTooltip(tooltip, shortcut: "⇥")
+        .accessibilityLabel(tooltip)
+        .accessibilityValue(title)
     }
 }
 

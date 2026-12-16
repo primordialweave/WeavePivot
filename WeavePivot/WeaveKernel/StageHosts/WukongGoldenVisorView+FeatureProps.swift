@@ -250,29 +250,31 @@ extension WukongGoldenVisorView {
 
     func drawSunBrightProp(in layer: inout GraphicsContext, phase: CGFloat, s: CGFloat) {
         let sx = 15.2 * s
-        let sy = -7.0 * s
-        let spin: CGFloat = reduceMotion ? 0 : phase * 0.85
-        let haloR: CGFloat = (reduceMotion ? 3.2 : 2.9 + 0.55 * abs(sin(phase * 2.0))) * s
+        let sy = -6.8 * s
+        let spin: CGFloat = reduceMotion ? 0 : phase * 0.65
+        let haloR: CGFloat = (reduceMotion ? 3.5 : 3.3 + 0.45 * abs(sin(phase * 1.8))) * s
         layer.fill(
             Path(ellipseIn: CGRect(x: sx - haloR, y: sy - haloR, width: haloR * 2, height: haloR * 2)),
             with: .radialGradient(
-                Gradient(colors: [Self.moltenAmber.opacity(0.42), .clear]),
+                Gradient(colors: [Self.champagneGold.opacity(0.36), .clear]),
                 center: CGPoint(x: sx, y: sy),
-                startRadius: 0.4 * s,
+                startRadius: 0.6 * s,
                 endRadius: haloR
             )
         )
+        // Classic 8 short uniform solar rays around a clear circular sun disc (distinct from starburst icons)
         var rays = Path()
-        for idx in 0..<6 {
-            let angle = spin + CGFloat(idx) * (.pi / 3.0)
-            let r0 = 2.0 * s
-            let r1 = (idx.isMultiple(of: 2) ? 3.4 : 2.9) * s
+        for idx in 0..<8 {
+            let angle = spin + CGFloat(idx) * (.pi / 4.0)
+            let r0 = 2.45 * s
+            let r1 = 3.35 * s
             rays.move(to: CGPoint(x: sx + cos(angle) * r0, y: sy + sin(angle) * r0))
             rays.addLine(to: CGPoint(x: sx + cos(angle) * r1, y: sy + sin(angle) * r1))
         }
-        layer.stroke(rays, with: .color(Self.champagneGold.opacity(0.94)), style: StrokeStyle(lineWidth: 1.0 * s, lineCap: .round))
-        let coreRect = CGRect(x: sx - 1.35 * s, y: sy - 1.35 * s, width: 2.7 * s, height: 2.7 * s)
-        layer.fill(Path(ellipseIn: coreRect), with: .color(Self.moltenAmber))
+        layer.stroke(rays, with: .color(Self.champagneGold.opacity(0.92)), style: StrokeStyle(lineWidth: 0.9 * s, lineCap: .round))
+        let coreRect = CGRect(x: sx - 1.75 * s, y: sy - 1.75 * s, width: 3.5 * s, height: 3.5 * s)
+        layer.fill(Path(ellipseIn: coreRect), with: .color(Self.champagneGold))
+        layer.stroke(Path(ellipseIn: coreRect), with: .color(Self.moltenAmber.opacity(0.92)), style: StrokeStyle(lineWidth: 0.75 * s))
     }
 
     func drawKeyGlowProp(in layer: inout GraphicsContext, phase: CGFloat, s: CGFloat) {

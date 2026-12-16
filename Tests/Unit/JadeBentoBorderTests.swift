@@ -54,12 +54,92 @@ final class JadeBentoBorderTests: XCTestCase {
     }
 
     @MainActor
-    private func render(filigree: Bool, opaque: Bool) throws -> NSBitmapImageRep {
+    func testWideObsidianBentoInsetRendersCenteredWeaveKnotAndTitlePlaqueAndShellHonorFiligree() throws {
+        // 1. Wide 2×1 Obsidian Gold Bento tile (`306 × 100`) renders centered Song-dynasty `盘长织结印`.
+        let widePlain = try render(width: 306, height: 100, filigree: false, opaque: false)
+        let wideDecorated = try render(width: 306, height: 100, filigree: true, opaque: false)
+        let knotX = wideDecorated.pixelsWide / 2
+        var knotDelta: CGFloat = 0
+        for py in 4...11 {
+            let base = try color(in: widePlain, x: knotX, y: py)
+            let decorated = try color(in: wideDecorated, x: knotX, y: py)
+            knotDelta = max(knotDelta, decorated.redComponent - base.redComponent)
+        }
+        XCTAssertGreaterThan(knotDelta, 0.14, "Expected wide Obsidian Bento tile to render centered top weave knot")
+
+        // 2. `JadeAssetTitlePlaque` under `.obsidianGold` responds to `showsFiligree` identically to Celadon.
+        func renderPlaque(filigree: Bool) throws -> NSBitmapImageRep {
+            var appearance = AppearancePreferences.defaults
+            appearance.showsFiligree = filigree
+            let view = JadeAssetTitlePlaque(title: "织枢铭牌", size: .standard)
+                .frame(width: 140, height: 34)
+                .background(Color.black)
+                .environment(\.jadeAppearance, appearance)
+                .environment(\.jadeSurfacePalette, .obsidianGold)
+                .environment(\.colorScheme, .dark)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        let plaquePlain = try renderPlaque(filigree: false)
+        let plaqueDecorated = try renderPlaque(filigree: true)
+        var plaqueDelta: CGFloat = 0
+        let plaqueMidX = plaqueDecorated.pixelsWide / 2
+        for py in 3...10 {
+            let base = try color(in: plaquePlain, x: plaqueMidX, y: py)
+            let decorated = try color(in: plaqueDecorated, x: plaqueMidX, y: py)
+            plaqueDelta = max(plaqueDelta, abs(decorated.redComponent - base.redComponent))
+        }
+        XCTAssertGreaterThan(plaqueDelta, 0.12, "Expected Obsidian JadeAssetTitlePlaque to honor showsFiligree with weave knot")
+
+        // 3. Expanded `IslandObsidianSurface` renders bottom-corner Song-dynasty filigree when `showsFiligree == true`.
+        func renderExpandedShell(filigree: Bool) throws -> NSBitmapImageRep {
+            let shape = NotchIslandShape(
+                midX: 240,
+                width: 440,
+                height: 240,
+                earRadius: 12,
+                bottomRadius: 24,
+                isNotchFused: true
+            )
+            let view = IslandObsidianSurface(
+                shape: shape,
+                safeAreaTop: 32,
+                canvasHeight: 260,
+                showSheen: true,
+                surfaceStyle: .obsidianGlass,
+                showsFiligree: filigree,
+                showDormantGoldRim: true,
+                reduceMotion: true,
+                reduceTransparency: false
+            )
+            .frame(width: 480, height: 260, alignment: .topLeading)
+            .background(Color.black)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            return NSBitmapImageRep(cgImage: try XCTUnwrap(renderer.cgImage))
+        }
+        let shellPlain = try renderExpandedShell(filigree: false)
+        let shellDecorated = try renderExpandedShell(filigree: true)
+        var shellCornerDelta: CGFloat = 0
+        // Bottom-left corner of bodyBox (x = 20..52 pt -> px = 40..104, y = 212..238 pt -> px = 424..476)
+        for py in 432..<470 {
+            for px in 48..<92 {
+                let base = try color(in: shellPlain, x: px, y: py)
+                let decorated = try color(in: shellDecorated, x: px, y: py)
+                shellCornerDelta = max(shellCornerDelta, decorated.redComponent - base.redComponent)
+            }
+        }
+        XCTAssertGreaterThan(shellCornerDelta, 0.10, "Expected expanded IslandObsidianSurface to render bottom-corner filigree")
+    }
+
+    @MainActor
+    private func render(width: CGFloat = 132, height: CGFloat = 84, filigree: Bool, opaque: Bool) throws -> NSBitmapImageRep {
         var appearance = AppearancePreferences.defaults
         appearance.showsFiligree = filigree
 
         let renderer = ImageRenderer(content: Color.clear
-            .frame(width: 132, height: 84)
+            .frame(width: width, height: height)
             .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
             .background(Color.black)
             .environment(\.jadeAppearance, appearance)
