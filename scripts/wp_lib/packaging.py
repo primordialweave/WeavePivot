@@ -220,7 +220,7 @@ def _make_thin_bundle(universal: Path, destination: Path, *, architecture: str, 
     """Copy and thin the app and embedded executable code from one universal build."""
     subprocess.run(["ditto", str(universal), str(destination)], check=True)
     macos_dir = destination / "Contents/MacOS"
-    for executable in sorted(macos_dir.iterdir()):
+    for executable in sorted(macos_dir.iterdir()) + sorted((destination / "Contents/Frameworks").glob("*.dylib")):
         if not executable.is_file():
             continue
         with tempfile.TemporaryDirectory(prefix=".slice-", dir=destination.parent) as tmp_dir:

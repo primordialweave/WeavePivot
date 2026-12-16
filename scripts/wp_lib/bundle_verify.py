@@ -160,7 +160,7 @@ def verify_macho_binaries(
 
     expected_architectures = ("arm64", "x86_64") if require_universal else required_architectures
     minos_map: dict[str, list[str]] = {}
-    for item in sorted(macos_dir.iterdir()):
+    for item in sorted(macos_dir.iterdir()) + sorted((app_path / "Contents/Frameworks").glob("*.dylib")):
         if not item.is_file():
             continue
         archs = read_macho_archs(item)
@@ -186,6 +186,20 @@ def verify_macho_binaries(
                 )
             minos_map[item.name] = found
     return minos_map
+
+
+def read_localized_info(path: Path) -> dict:
+    """Xcode can emit UTF-16 strings with a UTF-8 XML declaration. Normalize without changing the signed file."""
+    result = subprocess.run(
+        ["/usr/bin/plutil", "-convert", "xml1", "-o", "-", str(path)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    if result.returncode:
+        raise VerificationError(f"Invalid localized InfoPlist.strings in {path.parent.name}")
+    localized = plistlib.loads(result.stdout)
+    if not isinstance(localized, dict):
+        raise VerificationError(f"Expected a localized dictionary in {path.parent.name}")
+    return localized
 
 
 def verify_info_plist(
@@ -233,7 +247,11 @@ def verify_info_plist(
         strings_path = app_path / f"Contents/Resources/{locale}.lproj/InfoPlist.strings"
         if not strings_path.is_file():
             raise VerificationError(f"Missing localized InfoPlist.strings at {strings_path}")
-        localized = plistlib.loads(strings_path.read_bytes())
+        localized = read_localized_info(strings_path)
+        for key in ("NSLocationUsageDescription", "NSBluetoothAlwaysUsageDescription",
+                    "NSAppleEventsUsageDescription", "NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription"):
+            if key in info and (not isinstance(localized.get(key), str) or not localized[key].strip()):
+                raise VerificationError(f"Missing {locale} permission description for {key}")
         for key in ("CFBundleDisplayName", "CFBundleName"):
             actual = localized.get(key)
             if actual != expected_name:

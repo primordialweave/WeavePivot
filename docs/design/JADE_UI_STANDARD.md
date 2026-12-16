@@ -72,7 +72,8 @@ flowchart TB
 业务视图（`App/`、`Plugins/`）**严禁硬编码十六进制色值、原生 `Color.blue / .red / .green / .gray` 或随意字体大小**（纯装饰微缩示意图除外），一律调用以下单一真源：
 
 - **色彩令牌（[JadeTokens.swift](../../WeavePivot/DesignSystem/Jade/JadeTokens.swift)）**：
-  - 文字三级：`JadePalette.ink`（正文与表单项标签）、`JadePalette.secondaryInk`（说明与次级文字）、`JadePalette.muted`（时间戳、版本号、计数、弱元数据）。
+  - 文字三级：`JadePalette.ink`（正文与表单项标签）、`JadePalette.secondaryInk`（说明与次级文字）、`JadePalette.muted`（时间戳、版本号、计数、弱元数据）；跨青玉与黑金共用的组件一律通过 `JadePalette.ink(for: surfacePalette)` / `secondaryInk(for:)` / `muted(for:)` 解析。
+  - **鎏金墨玉双肤唯一真源（`JadeObsidianPalette` & `JadeObsidianSculptedSurface`）**：织岛 / 金纬 / 黑金微件（`jadeSurfacePalette == .obsidianGold`）严禁在各视图文件私自拷贝 `Color(red:...)` 定义香槟金与暖灰，必须统一读取 `JadeObsidianPalette.*`、嵌套凹槽调用 `.jadeObsidianWell(...)`，交互控件优先直接复用核心 `JadeButton(size: .compact/.micro)`、`JadePill`、`JadeSegmentedControl`、`JadeCircleButton`、`JadeIconButton`、`JadeSlider`、`JadeBadge`、`JadeTagPill`、`JadeStatusPill`、`JadeDropdown`（上述控件均已原生响应 `@Environment(\.jadeSurfacePalette)` 并以「精雕轻玉感」渲染）。
   - 强调与状态色优先通过 `JadeMaterial` 语义映射，彻底禁止使用历史废弃荧光绿 `#27E684`。
 - **九大玉石材质语义（[JadeMaterials.swift](../../WeavePivot/DesignSystem/Jade/JadeMaterials.swift)）**：
   - `.muttonFatWhite`（羊脂白玉）：默认卡片、按钮底、下拉触发器、开关圆珠。

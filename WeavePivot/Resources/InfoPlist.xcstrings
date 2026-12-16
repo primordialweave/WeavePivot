@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "NSBluetoothAlwaysUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot reads nearby AirPods, Beats, and Bluetooth headset model, per-earbud/case battery, and charging status on-device to display live headset cards on Weave Island. Bluetooth data never leaves your Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织枢在本机读取附近蓝牙耳机的型号、左右耳和充电盒的电量及充电状态，用于在织岛显示耳机卡片。蓝牙数据不会上传。"
+          }
+        }
+      }
+    },
+    "NSLocationUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot reads your approximate city location on-device only when you explicitly click Locate in a weather plugin. Location data is never collected in the background."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当你点击天气插件中的定位按钮时，织枢才会读取大致城市位置，不会在后台采集位置。"
+          }
+        }
+      }
+    },
     "CFBundleDisplayName": {
       "extractionState": "manual",
       "localizations": {

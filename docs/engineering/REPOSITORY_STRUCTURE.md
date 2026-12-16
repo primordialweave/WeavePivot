@@ -1,6 +1,6 @@
-# 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.5 正式定稿
+# 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.6 正式定稿
 
-> **文档版本**：V2.5 正式定稿（同步 16 模块 `Package.swift` + 4 个隔离 ObjC Helper 桥接、48 条工程门禁、10 分域 `.xcstrings`、242 枚动态青玉图标与 `wp.py size-audit` 体积治理） · **最后更新**：2026-12-15 · **维护责任**：工程组
+> **文档版本**：V2.6 正式定稿（同步 16 模块 `Package.swift` + 4 个隔离 ObjC Helper 桥接、49 条工程门禁含 `PRJ-03` 领域命名与仓库卫生、10 分域 `.xcstrings`、242 枚动态青玉图标与 `wp.py size-audit` 体积治理） · **最后更新**：2026-12-15 · **维护责任**：工程组
 > **关联架构**：详见 [ARCHITECTURE.md](ARCHITECTURE.md)、[PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md) 与 [docs/architecture/05-module-boundaries.md](../architecture/05-module-boundaries.md)。
 
 ---
@@ -10,19 +10,19 @@
 ```text
 WeavePivot/ (仓库根目录)
 ├── README.md                             # 项目总览、实测基线与全仓文档导航地图
-├── AGENTS.md                             # AI 协作研发强制行为契约（48 条机检红线）
+├── AGENTS.md                             # AI 协作研发强制行为契约（49 条机检红线）
 ├── HANDOFF.MD                            # 跨阶段工程交接、决策演进与踩坑台账
 ├── Package.swift                         # 本地 SwiftPM 16 模块单向 DAG（6 核心 + 10 隔离插件 + 3 ObjC Helper）与无头 WeaveCoreTests 清单（ADR-027）
 ├── WeavePivot.xctestplan                 # Xcode 默认测试计划（Default）
 ├── WeavePivot-Coverage.xctestplan        # Xcode 代码覆盖率测试计划（--test-plan coverage）
 ├── WeavePivot-TSan.xctestplan            # Xcode Thread Sanitizer 并发检测计划（--test-plan tsan）
 ├── .github/workflows/
-│   ├── ci.yml                            # GitHub Actions 持续集成门禁（48 条规范 + 16 模块 DAG + swift test + XCTest/Smoke + Release）
+│   ├── ci.yml                            # GitHub Actions 持续集成门禁（49 条规范 + 16 模块 DAG + swift test + XCTest/Smoke + Release）
 │   └── release.yml                       # Tag 驱动社区直发（三种架构的 DMG、通用 ZIP、SHA256SUMS、latest.json）
 ├── scripts/
 │   ├── wp.py                             # 统一 Python 3 标准库工程 CLI（check / verify / build-local / package / version / hooks / icons / plugin / size-audit / clean）
 │   ├── wp_lib/                           # 共享构建、签名、权限、LaunchServices、直发打包、版本、钩子、体积审计与缓存清理库
-│   ├── check-engineering-standards.py    # 48 条全栈工程标准静态门禁（JUI / BKD / MOT / TST / L10N / PRJ / SEC + 词条与 ObjC Helper 巡检）
+│   ├── check-engineering-standards.py    # 49 条全栈工程标准静态门禁（JUI / BKD / MOT / TST / L10N / PRJ / SEC + 词条、命名与 ObjC Helper 巡检）
 │   ├── check-jade-ui-standard.py         # 青玉 UI 组件与五层表面专项静态扫描器（单趟正则缓存词法分析）
 │   ├── verify-app.py                     # 原生应用门禁套件（ADR-007 基线、0 警告、隔离单测、Worker 沙盒签名与冒烟/负向对照）
 │   └── weave-plugin.py                   # 零依赖插件脚手架、Ed25519 密钥/目录签名、SHA-256 核验与打包 CLI
@@ -82,7 +82,7 @@ WeavePivot/ (仓库根目录)
 │       └── Assets.xcassets/              # Brand V3 AppIcon、菜单栏模板与 HEIC（q=90）不透明背景资产（总预算 ≤ 5 MiB）
 ├── Tests/
 │   ├── Core/                             # 16 份纯核心/设计系统/插件内核测试套件（137 项，供 swift test 无头秒跑）
-│   └── Unit/                             # 71 份模块/集成/UI/并发/安全/迁移/规范测试文件（927 项，单文件 ≤ 2,000 行）
+│   └── Unit/                             # 72 份模块/集成/UI/并发/安全/迁移/规范测试文件（927 项，单文件 ≤ 2,000 行）
 ├── poc/                                  # 独立技术可行性实验区（严禁生产工程直接 import，留存历史证据）
 ├── design/                               # Brand V3 统一设计资产库、manifest.csv 与模块化原型库
 ├── docs/                                 # 权威决策（ADR-001~033）、产品、设计、工程、架构治理与测试报告库
@@ -132,3 +132,6 @@ WeavePivot/ (仓库根目录)
 4. **`poc/` 与 `docs/testing/reports/` 留存与清理策略**：
    - `poc/` 源码（~2.6 MB）作为历史可行性证据长期留存 Git；其本地未追踪构建产物（`poc/*/.build`、`poc/*/output`）随时可能累积至 GB 级，统一使用 `python3 scripts/wp.py clean --poc-only` 定期安全回收；
    - `docs/testing/reports/` 保持轻量化文本日志与必要关键视觉证据（建议总量 ≤ 25 MiB），禁止将高分辨率录屏或重复全量截图提交入库；通过 `python3 scripts/wp.py size-audit --strict` 持续审计上述全部预算。
+5. **源码/测试领域命名与仓库卫生契约（`PRJ-03`）**：
+   - `WeavePivot/` 与 `Tests/` 下全部 Swift 文件名与 `XCTestCase` 类名必须采用稳定业务域命名，严禁出现 `Phase1..N` / `Stage1..N` 等里程碑编号；多文件拆分遵循 `<PrimaryType>+<Domain>.swift`；
+   - `.gitignore` 严禁忽略已受控的工程治理文件（`HANDOFF.MD`、`AGENTS.md`、`Package.swift`），确保跨轮交接台账与协作红线始终受版本控制。

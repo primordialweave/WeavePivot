@@ -2,7 +2,7 @@
 
 > **文档版本**：V2.5 正式定稿 · **最后更新**：2026-12-15 · **适用范围**：正式生产工程（`WeavePivot/`、`Package.swift` 与 `Tests/`）
 > **系统与编译基线**：**macOS 26.0+**（Tahoe 及以上） · **Swift 6 严格并发安全模式** · **SwiftUI + AppKit + Liquid Glass**
-> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 与本地编译期边界清单 `Package.swift` 已完成 M0–M8 全量工程、剪贴板/金纬 39/39（含 P0–P2）、织岛 3.0/4.5、织流 V2、双引擎安全外部扩展底座、敛星菜单栏治理（`WeaveMenuBarPlugin`）、知微系统态势（`WeaveZhiweiPlugin`）及全栈架构硬化（`ADR-001～033`）。日常 Swift 6 并发、16 模块单向依赖、存储非破坏性、TCC 零静默弹窗、日志脱敏与 **48 条**全栈机检红线见 [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) 与 [docs/architecture/00-architecture-overview.md](../architecture/00-architecture-overview.md)。
+> **工程现状说明**：根工程 `WeavePivot.xcodeproj` 与本地编译期边界清单 `Package.swift` 已完成 M0–M8 全量工程、剪贴板/金纬 39/39（含 P0–P2）、织岛 3.0/4.5、织流 V2、双引擎安全外部扩展底座、敛星菜单栏治理（`WeaveMenuBarPlugin`）、知微系统态势（`WeaveZhiweiPlugin`）及全栈架构硬化（`ADR-001～033`）。日常 Swift 6 并发、16 模块单向依赖、存储非破坏性、TCC 零静默弹窗、日志脱敏、领域命名（`PRJ-03`）与 **49 条**全栈机检红线见 [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) 与 [docs/architecture/00-architecture-overview.md](../architecture/00-architecture-overview.md)。
 
 ---
 

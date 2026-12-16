@@ -35,6 +35,7 @@ from wp_lib.bundle_verify import (
     assert_no_swift_warnings,
     extract_swift_version_flags,
     find_swift_warnings,
+    read_localized_info,
     run_streaming,
     sanitize_text,
 )
@@ -108,7 +109,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             else (("Debug", [], spm_scratch), ("Release", ["-c", "release"], spm_release_scratch))
         )
         label = "Clean Debug" if args.debug_only else "Clean Debug & Release"
-        print(f"==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) {label} (0 Warnings)...", flush=True)
+        print(f"==> [Stage 2] SwiftPM module DAG {label} (0 Warnings)...", flush=True)
         for cfg_label, extra, scratch_path in configs:
             if scratch_path.exists():
                 shutil.rmtree(scratch_path)
@@ -122,7 +123,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 raise VerificationError(f"SwiftPM {cfg_label} build failed (exit {code})")
             assert_no_swift_warnings(f"SwiftPM {cfg_label}", out, allow_warnings=args.allow_swift_warnings)
     else:
-        print("==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) Incremental Debug (0 Warnings)...", flush=True)
+        print("==> [Stage 2] SwiftPM module DAG Incremental Debug (0 Warnings)...", flush=True)
         log_path = log_dir / "spm-debug-incremental.log"
         code, out = run_streaming(
             ["swift", "build", "--scratch-path", str(spm_scratch)],
@@ -616,7 +617,25 @@ sys.exit(9)
     parsed_brew = parser.parse_args(["homebrew", "--manifest", "latest.json", "--validate"])
     assert parsed_brew.command == "homebrew" and parsed_brew.validate is True
 
-    print("wp.py --self-test PASSED (12 deterministic suites).", flush=True)
+    # On macOS exercise actual Xcode strings encodings with the same reader used by packaging.
+    if sys.platform == "darwin":
+        import plistlib
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "InfoPlist.strings"
+            sample_info = {"CFBundleDisplayName": "织枢"}
+            xml = plistlib.dumps(sample_info)
+            for raw in (xml, xml.decode().encode("utf-16"), plistlib.dumps(sample_info, fmt=plistlib.FMT_BINARY)):
+                target.write_bytes(raw)
+                assert read_localized_info(target) == sample_info
+                assert target.read_bytes() == raw
+            target.write_bytes(b"<broken")
+            try:
+                read_localized_info(target)
+            except VerificationError:
+                pass
+            else:
+                raise AssertionError("Broken InfoPlist.strings accepted")
+    print("wp.py --self-test PASSED.", flush=True)
     return 0
 
 
@@ -635,8 +654,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_verify = sub.add_parser("verify", help="Run tiered verification (--quick | --full | --release).")
     tier = p_verify.add_mutually_exclusive_group()
-    tier.add_argument("--quick", action="store_true", help="Static gates + incremental 14-module SwiftPM Debug build & swift test (default).")
-    tier.add_argument("--full", action="store_true", help="Clean 14-module SwiftPM Debug/Release + swift test + verify-app.py (XCTest + smoke).")
+    tier.add_argument("--quick", action="store_true", help="Static gates + incremental SwiftPM Debug build & swift test (default).")
+    tier.add_argument("--full", action="store_true", help="Clean SwiftPM Debug/Release + swift test + verify-app.py (XCTest + smoke).")
     tier.add_argument("--release", action="store_true", help="--full + Universal Release Hardened Runtime verification.")
     p_verify.add_argument("--clean", action="store_true", help="Force clean SwiftPM Debug & Release even in --quick mode.")
     p_verify.add_argument("--debug-only", action="store_true", help="Skip SwiftPM Release compilation during clean SwiftPM checks.")

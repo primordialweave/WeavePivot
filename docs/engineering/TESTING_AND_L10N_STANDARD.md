@@ -1,8 +1,8 @@
 # 织枢 WeavePivot — 测试编写与中英双语强制标准（Testing & L10n Standard）
 
-> **文档状态**：正式强制标准（V1.1） · **最后更新**：2026-12-15
+> **文档状态**：正式强制标准（V1.2） · **最后更新**：2026-12-15
 > **上位权威**：[AGENTS.md](../../AGENTS.md) · [TEST_PLAN.md](TEST_PLAN.md) · [TERMINOLOGY_STANDARD.md](../design/TERMINOLOGY_STANDARD.md) · [EASTERN_TERMINOLOGY.md](../design/EASTERN_TERMINOLOGY.md) · [HANDOFF.MD](../../HANDOFF.MD)
-> **自动化门禁**：[scripts/check-engineering-standards.py](../../scripts/check-engineering-standards.py)（`TST-01..02`、`L10N-01..04`）与 `EngineeringStandardsComplianceTests`
+> **自动化门禁**：[scripts/check-engineering-standards.py](../../scripts/check-engineering-standards.py)（`TST-01..02`、`L10N-01..04`、`PRJ-03`）与 `PluginContractsAndSettingsTests`
 
 ---
 
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. 单元测试与 AppKit 宿主测试六大铁律
+## 2. 单元测试与 AppKit 宿主测试七大铁律
 
 1. **严禁测试触碰用户真实 `NSPasteboard.general`（`TST-01`）**：
    - 所有剪贴板读写与监听测试必须构造独立命名粘贴板 `NSPasteboard(name: .init("com.willxue.pw.weavepivot.test.\(UUID().uuidString)"))`，绝不读取或污染开发机剪贴板。
@@ -32,6 +32,9 @@
    - 所有文件/SQLite/配置测试必须在 `FileManager.default.temporaryDirectory` 创建唯一 UUID 子目录并在 `defer` 中清理；测试文本与样例图片不得包含真实个人隐私数据。
 6. **测试宿主须显式初始化 `NSApplication.shared`**：
    - 离屏窗口/无障碍树遍历测试在构造 `NSHostingController` / `NSWindow` 前必须调用 `_ = NSApplication.shared`。
+7. **测试文件与 `XCTestCase` 按业务域命名并覆盖生命周期回归（`PRJ-03`）**：
+   - 所有测试文件名与 `XCTestCase` 类名必须按稳定业务域命名（如 `BlobStoreAndPluginQuotaSecurityTests.swift`、`ZhiweiPluginTests+HardwareAndSensors.swift`），**严禁使用 `Phase1..N` / `Stage1..N` 等里程碑编号**（`PRJ-03` 自动拦截）；单测文件保持 **≤ 2,000 行**，超限按 `<SuiteName>+<Domain>.swift` 拆分；
+   - 涉及 C 回调桥接、硬件观察器、子进程超时或沙盒 Worker 的改动，必须补充反复 `start/stop/deinit` 生命周期与超时边界单测。
 
 ---
 
@@ -77,4 +80,5 @@
 - `L10N-01`：全部 `WeavePivot/Resources/*.xcstrings` 词条均具备非空 `zh-Hans` 与 `en` 译文，且跨表零重复 key；
 - `L10N-02`：全仓生产代码中静态引用的本地化 key 100% 存在于资源 `.xcstrings` 目录，且 `JadeIconName.displayName` 与词条真源一致；
 - `L10N-03`：`WeavePivot/App/` 与 `WeavePivot/Plugins/` 中禁止硬编码面向用户的 `Text("...中文...")`（`"简体中文"` 等显式语言专名除外）；
-- `L10N-04`：依据 [TERMINOLOGY_STANDARD.md](../design/TERMINOLOGY_STANDARD.md) §6 机检规则真源，全量校验 `WeavePivot/Resources/*.xcstrings` 中英译文零术语漂移与禁用词回流。
+- `L10N-04`：依据 [TERMINOLOGY_STANDARD.md](../design/TERMINOLOGY_STANDARD.md) §6 机检规则真源，全量校验 `WeavePivot/Resources/*.xcstrings` 中英译文零术语漂移与禁用词回流；
+- `PRJ-03`：校验 `WeavePivot/` 与 `Tests/` 下全部 Swift 文件名及 `XCTestCase` 类名均按业务域命名（禁止 `Phase\d+`/`Stage\d+` 里程碑编号），且 `.gitignore` 不得忽略受控治理文件（`HANDOFF.MD` / `AGENTS.md` / `Package.swift`）。

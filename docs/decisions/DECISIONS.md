@@ -132,13 +132,14 @@
   1. **剪贴板历史（Weave Clipboard）默认策略**：
      - 默认开启**本地持久化保存**；
      - **保留时长**：默认 **30 天**（用户可选：24 小时 / 7 天 / 30 天 / 90 天）；
-     - **保留条数**：默认 **500 条**（用户可选：100 / 200 / 500 / 1000 条），已「固定（Pin）」条目免于自动滚动淘汰；
+     - **保留条数**：默认 **500 条**（用户可选：100 / 200 / 500 / 1000 条），已「固定（Pin）」条目免于自动滚动淘汰。2026-12-16 明确，未固定且不在看板的共享记录同样计入时长与条数，淘汰只移除剪贴板归属。共享载荷不计为剪贴板独占缓存；
      - **单条载荷上限**：默认 **≤ 10 MB**（超出上限的巨型二进制不复制入库，若为本地文件拷贝则仅记录文件引用 URL 与元信息；受管剪贴板二进制缓存默认软上限 **512 MB**，超限按 LRU 清理最旧未固定项）；
      - **「仅内存模式（会话级无痕）」**：设置内提供显式开关，开启后剪贴板历史仅驻留内存、零落盘，应用退出即清空。
   2. **织台暂存区（Weave Desk）默认策略**：
      - 用户主动拖入、收集或从截图/剪贴板送入织台的素材，**默认本地常驻保留，直至用户手动移出或删除**（设置中提供可选的「未固定暂存项满 30 天提醒清理」辅助开关）；
      - 外部拖入的本地文件默认采用**文件引用 + 轻量预览缩略图**方式登记，避免无谓占用双倍磁盘空间（支持在设置中切换为「导入时复制独立副本」）。
-  3. **清理原子性铁律**：删除单条或「一键清空」时，必须同步清除元数据记录、受管 UUID 二进制载荷与缩略图缓存，**严禁删除任何外部引用的用户原始文件**。
+  3. **归属隔离（2026-12-16）**。截图页移除仅解除截图归属，保留织台与剪贴板；历史按明确归属查询，不以指纹恢复已删除的归属。旧库仅属织台的截图仍可在织台访问。撤销仅恢复本次移除的归属。
+  4. **清理原子性铁律**：删除单条或「一键清空」时，必须同步清除元数据记录、受管 UUID 二进制载荷与缩略图缓存，**严禁删除任何外部引用的用户原始文件**。
 
 ---
 
@@ -715,7 +716,65 @@
   - `swift build && swift test` + `xcodebuild test ... ZhiweiPluginTests`（覆盖 Apple Continuity BLE 解析、SPBluetoothDataType 解析、双路融合、左右合并/分列规则与 ANC 切换单测）；
   - `python3 scripts/wp.py build-local --arch host`（0 警告 + Hardened Runtime 蓝牙权限白名单验签）。
 
+---
 
+### ADR-037 — 敛星（`builtin.menubar`）macOS 27+ 纯公开原生逐应用菜单栏开关引擎（`group.com.apple.controlcenter`）
+- **日期**：2026-12-15（维护者正式批准立项并接入敛星）
+- **状态**：已批准（Accepted · 演进 ADR-001 / ADR-033；100% 公开 API + 单目录安全作用域书签 + 有界 `/usr/bin/defaults` 读写，零私有 API、零完全磁盘访问、零屏幕录制）
+- **背景**：
+  1. `ADR-033` 确立的 `MenuBarClientCore` 评估模式（Assessment Mode）在 `macOS 27.2.1`（`Build 26B131`）存在两项由系统级评估断言带来的物理局限：
+     - 点击右上角时钟/控制中心/通知中心时，必须短暂撤销断言才能唤醒通知中心，导致其余隐藏图标在切换瞬间可见；
+     - 受系统 `/Applications` 安装锁与私密框架 ABI 漂移约束。
+  2. 独立 PoC（`poc/menubar-native-switches/`）于 `macOS 27.2.1`（`Build 26B131`，`arm64`）完成端到端读取、写入与 `MenuBarAgent` 实机生效闭环验证：
+     - macOS 27「系统设置 → 菜单栏 → 允许在菜单栏中显示」的底层状态持久化在用户目录 `~/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist` 的 `trackedApplications` 二进制 plist 键值中（Swift `PropertyListEncoder` 编码的交替 `[keyDict, valueDict]` 数组，其中 `keyDict["bundle"]["_0"]` 为 bundle ID，`valueDict["isAllowed"]` 为布尔开关）；
+     - 通过单次精确目录 `NSOpenPanel`（`directoryURL` 直指 `group.com.apple.controlcenter` 并通过 `NSOpenSavePanelDelegate` 校验精确路径）获取 `withSecurityScope` 持久化书签后，在 `startAccessingSecurityScopedResource()` 作用域内调用公开 CLI `/usr/bin/defaults export/import` 即可经 `cfprefsd` 自动同步，**零私有 API、零完全磁盘访问权限（FDA）、零屏幕录制权限、无需重启 `MenuBarAgent`/`ControlCenter`**；
+     - 实机系统日志（`MenuBarAgent` 进程）实测：`/usr/bin/defaults import` 写入耗时 **`107.7 ms`**，`MenuBarAgent` 在 **`+12 ms`** 内完成 `trackedApplications` 变更响应并撤下目标应用的 `FBWorkspaceScene`（`trailingItems.count` 精准减 1）；字节级恢复原始开关耗时 **`162.1 ms`**（`exactByteMatch=true`），`+23 ms` 重新激活 scene、`+41 ms` 恢复显示；全过程不持有任何评估模式断言，时钟与通知中心交互 100% 原生零闪烁。
+- **决策**：
+  1. **引擎分层与默认优先策略（向后兼容 `ADR-033`）**：
+     - `MenuBarActiveEngine` 新增 `.nativeSwitches`，`MenuBarEnginePreference` 新增 `.nativeSwitchesPreferred`；
+     - 在 macOS 27+ 且已持有有效控制中心目录安全作用域书签时，`.automatic` **默认优先选用 `.nativeSwitches`**（完全不启用 `Assessment Mode`、不挂接 `MenuBarClockClickBridge` 事件拦截、不受 `/Applications` 评估锁限制）；未授权时自动平滑回退至既有 `ADR-033` 路径（`.assessmentMode` / `.publicSpacer` / `.publicDrawerOnly`），零破坏性升级。
+  2. **四重安全与无损防护边界**：
+     - **单目录最小权限与隔离存储**：`NSOpenPanel` 严格校验选中路径等于 `~/Library/Group Containers/group.com.apple.controlcenter`（父目录不会穿透 TCC），安全作用域书签独立保存于插件私有数据目录 `controlcenter-container.bookmark`，**严禁随 `MenuBarConfigTransfer` JSON 导入导出**；
+     - **先读后改与原值保护（Read-Modify-Write）**：每次写入前必须通过有界超时（`4 s`，超时 `terminate()` 后 `150 ms` 升级 `SIGKILL`）的 `/usr/bin/defaults export` 读取最新在线 plist，仅修改本次托管的第三方 `bundleID` 的 `isAllowed`。2026-12-16 维护者裁决允许在缺项时最小追加匹配的 `menuItemLocations`，并在写入前持久化原始开关和自身增量，恢复仅移除自身追加且未被外部修改的条目。完整保留 `remoteLiveActivityApplications`、`adhocBinary`、`location`、`menuItemLocations` 及用户在系统设置中手动调整的其余应用开关；
+     - **受管基线持久化与一键无损恢复**：在首次隐藏某应用前将其原始 `isAllowed` 值持久化至 `MenuBarPersistedState.nativeSwitchOriginalAllowedByBundleID`；关闭隐藏、取消收集、切换引擎、停用插件、撤销授权或异常重启后，均仅按记录的基线值无损恢复受管应用，绝不误改用户原本在系统设置中手动关闭的应用；
+     - **绝对防锁死与防自伤**：永远拒绝将 `ownBundleID`（WeavePivot 自身）及任何 `com.apple.*` 系统进程写入 `isAllowed = false`；自动化测试/冒烟模式强制注入无害模拟控制器，绝不触碰宿主机真实系统 plist。
+  3. **架构边界与交互一致性**：
+     - 纯编解码与有界控制器封装在 `WeavePivot/Plugins/MenuBarPlugin/MenuBarNativeSwitchEngine.swift`（0 私有 API、0 `dlopen`/`dlsym`/`NSClassFromString`、`isolated deinit` 确定性释放安全作用域资源）；
+     - 宿主 `NSOpenPanel` 授权与撤销严格经 `ApplicationController+PluginEcosystem.swift` 纯值桥接暴露给 `PluginSettingsHostView.swift`（保持 `BKD-08` 组合根隔离）；
+     - 点击敛星织岛中已隐藏的图标时，沿用 `triggerItem` 临时放行与 `autoRehidePolicy` 自动重隐闭环。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（48 项全检 0 违规）；
+  - `swift build && swift test` + `xcodebuild test ... MenuBarPluginTests`（覆盖 `trackedApplications` 交替数组编解码、`adhocBinary` 与未知键保留、并发外部修改保护、基线无损恢复、自保护拦截、引擎优先级与降级回退、临时放行重隐单测）；
+  - `python3 scripts/wp.py build-local --arch host` 并部署 `/Applications/WeavePivot.app` 实机验证。
 
+---
 
-
+### ADR-038 — 知微（`WeaveZhiweiPlugin`）AI Coding Agent 完整双向交互架构（本地 `AF_UNIX` 审批 + 一键托管 Hook + 四重防乱弹）与环境光亮度误弹根治
+- **日期**：2026-12-15（维护者正式批准完整版立项：Phase 1 + Phase 2 一体落地）
+- **状态**：已批准（Accepted · 演进 ADR-034 / ADR-035；100% 原生 Swift 6 + 公开 API + 私有本地 `AF_UNIX` 域套接字，零开放网络端口、零第三方依赖、零空闲轮询）
+- **背景**：
+  1. 实机排查发现两项独立体验痛点：
+     - **环境光自动亮度/键盘背光闲置渐暗误弹**：`WeaveDisplayBrightnessBridge` 此前同时订阅 `KeyboardBacklightLevel`（硬件环境光/闲置渐暗通道）且 `handleBrightnessChange` 以 `0.8%` 阈值响应被动 `DisplayServices` 回调，导致用户静坐阅读时每当系统自动微调屏幕亮度或 30 秒渐暗键盘背光即弹出 `Wukong(太阳星芒) + 百分比` 浮条，且其星芒造型易被误认为 Claude 图标；
+     - **既有 AI Agent v1 文件投递模型简陋易误报**：`cat > claude-code.json` 截断覆写引发重复触发、`SubagentStop` 被误判为主任务完成、单文件多会话互相覆盖、缺少前台终端防打扰抑制、关闭 `agentHooksEnabled` 不撤回在屏脉冲，且仅支持单向只读通知而无法在织岛直接审批或跳回终端。
+- **决策**：
+  1. **环境光与闲置背光误弹根治**：
+     - `WeaveDisplayBrightnessBridge` 移除 `KeyboardBacklightLevel` 订阅，仅监听用户级 `KeyboardBacklightBrightness`；
+     - `handleBrightnessChange` 区分主动硬件键/滑块控制（`forceDisplayPulse` / `forceKeyboardPulse`）与被动系统回调：在硬件 HUD 接管启用时，被动回调仅在主鼠标键按下（拖动控制中心/系统设置滑块）才弹脉冲；纯观察模式下要求单步跃变 `>= 4.5%` 或拖动滑块，彻底过滤 `< 4.5%` 的 ALS 自动微调；同步重绘 `drawSunBrightProp` 为明确太阳圆盘造型。
+  2. **本地双通道事件与 `AF_UNIX` 双向审批通道（零网络端口、零空闲 CPU）**：
+     - 升级 `LiveAgentHookProvider` 为本地双通道：`DispatchSource` 驱动的私有 Unix Domain Socket（`AF_UNIX` + `SOCK_STREAM`，`chmod 0600` + `getpeereid` 同 UID 校验 + `SO_NOSIGPIPE` + 客户端 EOF 监听，路径过长自动回退 `/tmp/wp-agent-<uid>.sock`）叠加 `O_EVTONLY` 原子文件投递（忽略 `.tmp`）；
+     - Claude Code `PermissionRequest` 通过本地桥接脚本经 `AF_UNIX` 挂起等待审批回包，用户在织岛玄曜浮卡或知微舱室点击「批准 / 拒绝」后即时回写官方 `hookSpecificOutput.decision` JSON；若用户在终端直接响应、关闭开关或织枢退出，服务端立即侦测 EOF / 优雅断开，桥接脚本返回 `0` 令终端原生接管，永不卡死 Agent。
+  3. **四重「零乱弹」状态机（`ZhiweiAgentSessionEngine`）**：
+     - **开关即断、在屏即撤**：关闭 `agentHooksEnabled` 立即停监听、清空会话、递增代际令牌并定向撤回 `zhiwei.agent.*` 脉冲；
+     - **严格去噪与幂等去重**：丢弃 `SubagentStop` 与 `stop_hook_active == true`，按 `(session_id, event_id)` 幂等去重，`SessionEnd` 立即移出会话；
+     - **前台抑制与短回合静默**：经 `__CFBundleIdentifier` / `TERM_PROGRAM` 识别来源终端/IDE（含 Rex / Ghostty / iTerm2 / Terminal / Warp / Cursor / VS Code / Claude Desktop），开启「终端在前台时静默」后若用户已在该终端则吞掉冗余弹窗；已记录起始时间且 `< 5s` 无工具调用的普通回复不弹完成横幅；
+     - **回看即消与短时衰减**：监听 `NSWorkspace.didActivateApplicationNotification`，用户切回来源终端立刻清零该终端的已完成/报错徽标并撤回完成浮卡；已完成条目最长保留 `30s`。
+  4. **一键托管 Hook 安装器（`ZhiweiAgentHookInstaller`）**：
+     - 内置零依赖 `/usr/bin/perl`（`IO::Socket::UNIX` + `JSON::PP`）本地桥接脚本 `weavepivot-agent-bridge`，支持 `AF_UNIX` 双向审批与原子 `rename` 降级；
+     - 提供 Claude Code（`~/.claude/settings.json`）与 Codex CLI（`~/.codex/config.toml`，保留并链式透传原有 `notify` 命令）一键无损安装与干净卸载（自动 `.weavepivot.bak` 备份、仅增删带 `weavepivot-agent-bridge` 标记的条目，绝不破坏用户既有 `rtk`/`rex`/`SkyComputerUseClient`/`oh-my-codex` 配置）。
+  5. **织岛玄曜智能体浮卡（`IslandAgentPulseCardView`）与一键跳回终端**：
+     - 新增 `IslandTransientPulseAgentCard` 与 `IslandDormantTransientPulseMode.agentCard`，按工具风险分级着装（只读翡翠 / 编辑晴蓝 / 终端命令琥珀），完整联动「雾隐护盾」脱敏；
+     - 支持在线审批态（`批准 / 拒绝 / 跳回终端`，最长驻留 `120s` 与 Hook 超时对齐）与后台完成/报错态（`跳回终端 / 关闭`），经公开 `NSRunningApplication.activate(from:)` 协同激活来源终端。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（48 项全检 0 违规）；
+  - `swift build && swift test` + `xcodebuild test ... ZhiweiPluginTests`（覆盖自动亮度/ALS 抑制、四重防乱弹状态机、真实 `AF_UNIX` 双向批准/拒绝与 EOF 自动撤回、Claude/Codex 一键安装卸载无损保留、Agent 浮卡雾隐脱敏与几何契约）；
+  - `python3 scripts/wp.py build-local --arch host` 并部署 `/Applications/WeavePivot.app` 实机验证。

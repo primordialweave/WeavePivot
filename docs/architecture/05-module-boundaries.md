@@ -1,6 +1,6 @@
 # 05 · 模块职责与依赖边界契约（Module Boundaries）
 
-> **三重强制机制**：① 编译期由根目录 [Package.swift](../../Package.swift) **16 模块 DAG**（6 核心层 + 10 隔离内置插件，另含 3 个隔离 ObjC Helper Target）定义拦截；② `WeavePivot.xcodeproj` 通过 `XCLocalSwiftPackageReference` 直接链接全部 16 个本地 SwiftPM Library Product（`TD-06` 已解决），消除 Xcode 目标与 SwiftPM 模块的重复直编与越界漂移；③ 静态扫描与测试内联镜像由 `scripts/check-engineering-standards.py` + `PluginContractsAndSettingsTests`（**48 条全栈规则**，含 `BKD-01..12`、`MOT-01..12`、`JUI-13`、`L10N-01..04`、`PRJ-01`、`TST-01/02`）强制拦截。物理目录见 [REPOSITORY_STRUCTURE.md](../engineering/REPOSITORY_STRUCTURE.md)。
+> **三重强制机制**：① 编译期由根目录 [Package.swift](../../Package.swift) **16 模块 DAG**（6 核心层 + 10 隔离内置插件，另含 3 个隔离 ObjC Helper Target）定义拦截；② `WeavePivot.xcodeproj` 通过 `XCLocalSwiftPackageReference` 直接链接全部 16 个本地 SwiftPM Library Product（`TD-06` 已解决），消除 Xcode 目标与 SwiftPM 模块的重复直编与越界漂移；③ 静态扫描与测试内联镜像由 `scripts/check-engineering-standards.py` + `PluginContractsAndSettingsTests`（**49 条全栈规则**，含 `BKD-01..12`、`MOT-01..12`、`JUI-13`、`L10N-01..04`、`PRJ-01..03`、`TST-01/02`）强制拦截。物理目录见 [REPOSITORY_STRUCTURE.md](../engineering/REPOSITORY_STRUCTURE.md)。
 
 ## 1. 模块允许与禁止依赖矩阵
 
@@ -17,7 +17,7 @@
 | **`Helpers/*`**（4 个 ObjC 桥接） | 3 个 SwiftPM ObjC Target + 1 个 Xcode dylib 编译阶段（`4` `.m` files） | `Foundation`, `IOBluetooth`, `CoreDisplay` / `Assessment` / 按需 `WeaveMediaRemoteBridge` | 0 SwiftPM 依赖（仅 C/ObjC 隔离边界） | 严禁新增未纳入 `Package.swift` 或 `PBXShellScriptBuildPhase` 的孤儿 `.m` 文件（`PRJ-01` + `clang -Wall -Wextra -Werror -fsyntax-only` 硬拦截） |
 | **`WeaveJSCWorker`** | `WeaveJSCWorker` 独立沙盒进程（`2` files） | `Foundation`, `JavaScriptCore` | **0 SwiftPM 依赖**（仅进程边界轻量编解码协议） | `AppKit`, `SwiftUI`, `URLSession`, `Network`, 文件系统写入（OS `app-sandbox` 硬隔离，`PRJ-01` 禁链 SwiftPM Product） |
 | **`App/` & `App/Settings/`** | `WeavePivot` Xcode 目标（`57` files） | `SwiftUI`, `AppKit`, `AppIntents`, `EventKit` | 上述全部 16 个 SwiftPM Product（仅显式组合根可连线 `Plugins/*`） | 非组合根文件（独立编辑器、`App/Settings/*`、`ShellMenuController`、`WeaveAppIntents`、三大状态域 `ShellAppearanceState` / `PluginEcosystemState` / `ShellRuntimeState`）严禁直接依赖 `Plugins/*`（统一走 `WeaveMediaUI` 与 `BuiltInPluginID`）；仅 8 处显式组合根/宿主（`ApplicationController.swift`, `ApplicationController+PluginEcosystem.swift`, `ApplicationController+PluginWiring.swift`, `ApplicationController+FlowAndStageSync.swift`, `ApplicationController+SettingsAndPermissions.swift`, `PluginServiceBrokers.swift`, `ShellViews.swift`, `ShellSmokeHarness.swift`）允许接线具体插件；严禁直接读写 `UserDefaults.standard` 或绕过 `SettingsStore` / `PluginSettingsStore` / `SQLiteAssetRepository` / `LogRedactor` |
-| **`Tests/Unit/`** | `WeavePivotTests`（`71` files，`TEST_HOST = ""`） | `XCTest` 等测试框架 | 16 个 SwiftPM Product（Debug 启用 `ENABLE_TESTABILITY = YES` 支持 `@testable import`） + 同步目录非 `@main` Xcode 应用源码 | 禁触碰 `NSPasteboard.general`（`TST-01`）；裸 `NSWindow`/`NSPanel` `.close()` 须先设 `isReleasedWhenClosed = false`（`TST-02`）；禁止将 SwiftPM 自有源码重新加入 `PBXSourcesBuildPhase`（`PRJ-01`） |
+| **`Tests/Unit/`** | `WeavePivotTests`（`72` files，`TEST_HOST = ""`） | `XCTest` 等测试框架 | 16 个 SwiftPM Product（Debug 启用 `ENABLE_TESTABILITY = YES` 支持 `@testable import`） + 同步目录非 `@main` Xcode 应用源码 | 禁触碰 `NSPasteboard.general`（`TST-01`）；裸 `NSWindow`/`NSPanel` `.close()` 须先设 `isReleasedWhenClosed = false`（`TST-02`）；禁止将 SwiftPM 自有源码重新加入 `PBXSourcesBuildPhase`（`PRJ-01`）；源码与 `XCTestCase` 按业务域命名（`PRJ-03`） |
 
 ## 2. 单文件规模与职责守则
 

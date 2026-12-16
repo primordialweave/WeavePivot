@@ -2,7 +2,7 @@
 """
 WeavePivot Unified Engineering Standards Static Guard.
 
-Enforces the 48 active engineering, architecture, security & integrity rules:
+Enforces the 49 active engineering, architecture, security & integrity rules:
   - JUI-01..15  (docs/design/JADE_UI_STANDARD.md via check-jade-ui-standard.py)
   - BKD-01..07  (docs/engineering/SWIFT_BACKEND_STANDARD.md)
   - BKD-08      (Cross-layer module boundaries: WeaveMediaUI DAG, App 8-file composition root, Plugins x StageHosts)
@@ -15,6 +15,7 @@ Enforces the 48 active engineering, architecture, security & integrity rules:
   - L10N-01..04 (docs/engineering/TESTING_AND_L10N_STANDARD.md & docs/design/TERMINOLOGY_STANDARD.md SSOT)
   - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
   - PRJ-02      (Zero bundled third-party .ttf/.otf/.ttc/.woff/.woff2 font files)
+  - PRJ-03      (Domain-oriented Swift filenames & XCTestCase classes — zero Phase/Stage/Sprint milestone tokens; .gitignore must not ignore HANDOFF.MD / AGENTS.md / Package.swift)
   - SEC-01      (Zero real local /Users/<real-user> paths or embedded private keys/API tokens in Swift/JSON/YAML/scripts/pbxproj/xcstrings)
 
 Usage:
@@ -1402,7 +1403,7 @@ def parse_openstep_plist(text: str) -> dict[str, object]:
 
 
 def check_pbxproj_sync(root: pathlib.Path) -> list[Violation]:
-    """PRJ-01: Verify SwiftPM 14-module linkage (6 core + 8 isolated plugins), plugin DAG isolation, and exact Xcode source sync (supporting PBXFileSystemSynchronizedRootGroup & PBXSourcesBuildPhase)."""
+    """PRJ-01: Verify SwiftPM module linkage, plugin DAG isolation, and exact Xcode source sync (supporting PBXFileSystemSynchronizedRootGroup & PBXSourcesBuildPhase)."""
     pbx_path = root / "WeavePivot.xcodeproj/project.pbxproj"
     if not pbx_path.exists():
         return []
@@ -2027,6 +2028,71 @@ def check_jade_icon_catalog(root: pathlib.Path) -> list[Violation]:
     return violations
 
 
+MILESTONE_TOKEN_RE = re.compile(r"(?:Phase|Stage|Sprint)\d+", re.IGNORECASE)
+XCTESTCASE_CLASS_RE = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^\{]*\bXCTestCase\b")
+PROTECTED_GOVERNANCE_FILES = {"handoff.md", "agents.md", "package.swift"}
+
+
+def check_naming_and_repo_hygiene(root: pathlib.Path) -> list[Violation]:
+    """PRJ-03: Enforce domain-oriented Swift filenames / XCTestCase classes and .gitignore governance hygiene."""
+    violations: list[Violation] = []
+
+    for sub in ("WeavePivot", "Tests"):
+        base = root / sub
+        if not base.exists():
+            continue
+        for p in sorted(base.rglob("*.swift")):
+            rel = p.relative_to(root).as_posix()
+            if MILESTONE_TOKEN_RE.search(p.stem):
+                violations.append(
+                    Violation(
+                        "PRJ-03",
+                        rel,
+                        1,
+                        p.name,
+                        "Swift filenames must be domain-oriented — avoid milestone tokens like Phase2/Stage3 (see SWIFT_BACKEND_STANDARD.md §7.1).",
+                    )
+                )
+            if sub == "Tests":
+                raw = p.read_text(encoding="utf-8", errors="ignore")
+                raw_lines, _, blanked_lines = lex_swift_code(raw)
+                for idx, line in enumerate(blanked_lines, start=1):
+                    m = XCTESTCASE_CLASS_RE.search(line)
+                    if m and MILESTONE_TOKEN_RE.search(m.group(1)):
+                        violations.append(
+                            Violation(
+                                "PRJ-03",
+                                rel,
+                                idx,
+                                raw_lines[idx - 1].strip() if idx <= len(raw_lines) else m.group(0),
+                                f"XCTestCase class '{m.group(1)}' uses a milestone token — rename after the domain under test (TESTING_AND_L10N_STANDARD.md §2.7).",
+                            )
+                        )
+
+    gitignore = root / ".gitignore"
+    if gitignore.is_file():
+        for idx, raw_line in enumerate(gitignore.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#") or stripped.startswith("!"):
+                continue
+            normalized = stripped.lstrip("./").lstrip("/").rstrip("/").lower()
+            basename = normalized.split("/")[-1]
+            if normalized in PROTECTED_GOVERNANCE_FILES or (
+                stripped.startswith("**/") and basename in PROTECTED_GOVERNANCE_FILES
+            ):
+                violations.append(
+                    Violation(
+                        "PRJ-03",
+                        ".gitignore",
+                        idx,
+                        raw_line.strip(),
+                        "Tracked governance files (HANDOFF.MD, AGENTS.md, Package.swift) must never be ignored in .gitignore.",
+                    )
+                )
+
+    return violations
+
+
 def run_all_checks(root: pathlib.Path) -> tuple[int, list[Violation]]:
     ui_mod = get_ui_checker()
     _, ui_violations = ui_mod.run_repo_scan(root)
@@ -2055,6 +2121,7 @@ def run_all_checks(root: pathlib.Path) -> tuple[int, list[Violation]]:
     violations.extend(check_jade_icon_catalog(root))
     violations.extend(check_pbxproj_sync(root))
     violations.extend(check_bundled_fonts_and_privacy(root))
+    violations.extend(check_naming_and_repo_hygiene(root))
     return prod_files + test_files, violations
 
 
@@ -2456,9 +2523,21 @@ def run_self_test() -> int:
             print(f"SELF-TEST FAILED: L10N-04 terminology drift detection inaccurate: {l10n04_hits}", file=sys.stderr)
             return 1
 
-        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + l10n_hits + l10n04_hits + prj_hits + sec_hits
+        # PRJ-03 negative fixture: milestone filenames, milestone XCTestCase class, and ignored governance file
+        (tmp_root / "WeavePivot/App/Phase2DemoProvider.swift").write_text("struct Demo {}\n", encoding="utf-8")
+        (tmp_root / "Tests/Unit/Stage3DemoTests.swift").write_text(
+            "import XCTest\nfinal class Stage3DemoTests: XCTestCase {}\n",
+            encoding="utf-8",
+        )
+        (tmp_root / ".gitignore").write_text(".build/\nHANDOFF.MD\n", encoding="utf-8")
+        prj03_hits = check_naming_and_repo_hygiene(tmp_root)
+        if len(prj03_hits) != 4:
+            print(f"SELF-TEST FAILED: expected 4 PRJ-03 hits (2 filenames + 1 XCTestCase + 1 .gitignore), got {prj03_hits}", file=sys.stderr)
+            return 1
+
+        fixture_hits = bkd03_hits + bkd08_hits + bkd12_hits + l10n_hits + l10n04_hits + prj_hits + prj03_hits + sec_hits
         fixture_rules = {v.rule for v in fixture_hits}
-        missing_fixture = sorted({"BKD-03", "BKD-08", "BKD-12", "L10N-01", "L10N-02", "L10N-04", "PRJ-01", "PRJ-02", "SEC-01"} - fixture_rules)
+        missing_fixture = sorted({"BKD-03", "BKD-08", "BKD-12", "L10N-01", "L10N-02", "L10N-04", "PRJ-01", "PRJ-02", "PRJ-03", "SEC-01"} - fixture_rules)
         if missing_fixture:
             print(f"SELF-TEST FAILED: temp fixture missed rules {missing_fixture}: {fixture_hits}", file=sys.stderr)
             return 1
@@ -2530,6 +2609,11 @@ def run_self_test() -> int:
         clean_prj_hits = check_pbxproj_sync(clean_root)
         if clean_prj_hits:
             print(f"SELF-TEST FAILED: clean PRJ-01 fixture reported unexpected hits: {clean_prj_hits}", file=sys.stderr)
+            return 1
+        (clean_root / ".gitignore").write_text("# HANDOFF.MD\n!AGENTS.md\n.build/\n", encoding="utf-8")
+        clean_prj03_hits = check_naming_and_repo_hygiene(clean_root)
+        if clean_prj03_hits:
+            print(f"SELF-TEST FAILED: clean PRJ-03 fixture reported unexpected hits: {clean_prj03_hits}", file=sys.stderr)
             return 1
 
     # Verify comments, string literals, and positive cases do not false-positive in backend/motion checks
@@ -2737,7 +2821,7 @@ def run_self_test() -> int:
         return 1
     print(
         f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/test/l10n rules + "
-        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/L10N-04/PRJ-01/PRJ-02/SEC-01 verified (48 active rules)."
+        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/L10N-04/PRJ-01/PRJ-02/PRJ-03/SEC-01 verified (49 active rules)."
     )
     return 0
 
@@ -2767,7 +2851,7 @@ def main() -> int:
 
     print(
         f"Engineering Standards check PASSED (0 violations across {total_files} Swift files, "
-        f"project.pbxproj & *.xcstrings; 48 rules active: 15 UI + 12 BKD + 12 MOT + 2 TST + 4 L10N + 2 PRJ + 1 SEC)."
+        f"project.pbxproj & *.xcstrings; 49 rules active: 15 UI + 12 BKD + 12 MOT + 2 TST + 4 L10N + 3 PRJ + 1 SEC)."
     )
     return 0
 

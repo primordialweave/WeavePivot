@@ -434,8 +434,8 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         XCTAssertEqual(settingsAfter.map(\.pluginID), ["com.example.ext"])
     }
 
-    /// Enforces all 43 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..07`,
-    /// `TST-01..02`, `L10N-01..04`, `PRJ-01..02`, `SEC-01`) on every test run.
+    /// Enforces all 44 active engineering rules (`JUI-01..15` parity + `BKD-01..12`, `MOT-01..07`,
+    /// `TST-01..02`, `L10N-01..04`, `PRJ-01..03`, `SEC-01`) on every test run.
     func testRepositoryCompliesWithBackendMotionTestingAndL10nStandards() throws {
         let activeRuleIDs: Set<String> = [
             "JUI-01", "JUI-02", "JUI-03", "JUI-04", "JUI-05",
@@ -447,12 +447,12 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05", "MOT-06", "MOT-07",
             "TST-01", "TST-02",
             "L10N-01", "L10N-02", "L10N-03", "L10N-04",
-            "PRJ-01", "PRJ-02",
+            "PRJ-01", "PRJ-02", "PRJ-03",
             "SEC-01"
         ]
-        XCTAssertEqual(activeRuleIDs.count, 43)
+        XCTAssertEqual(activeRuleIDs.count, 44)
 
-        let repoRoot = URL(fileURLWithPath: #filePath)
+        let repoRoot = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -772,7 +772,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         func collectTopLevelTypes(in files: [URL]) -> [String: String] {
             var symbols: [String: String] = [:]
             for fileURL in files {
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 guard let source = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
                 let (_, _, callLines) = lexLines(source)
                 var depth = 0
@@ -968,7 +968,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         }
 
         for fileURL in prodFiles {
-            let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+            let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
             let source = try String(contentsOf: fileURL, encoding: .utf8)
             let (_, codeLines, callLines) = lexLines(source)
             let codeText = codeLines.joined(separator: "\n")
@@ -1364,7 +1364,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
             let dirName = dir.lastPathComponent
             let others = pluginTypes.filter { $0.key != dirName }
             for fileURL in swiftFiles(under: "WeavePivot/Plugins/\(dirName)") {
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 let (_, _, callLines) = lexLines(try String(contentsOf: fileURL, encoding: .utf8))
                 let joined = callLines.joined(separator: "\n")
                 let ns = joined as NSString
@@ -1411,7 +1411,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                 symRegex = try NSRegularExpression(pattern: pattern)
             }
             for fileURL in files {
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 if allowlist.contains(relPath) { continue }
                 let (_, _, callLines) = lexLines(try String(contentsOf: fileURL, encoding: .utf8))
                 for (idx, line) in callLines.enumerated() {
@@ -1462,7 +1462,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         }
 
         for fileURL in swiftFiles(under: "Tests") {
-            let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+            let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
             let (rawLines, _, callLines) = lexLines(try String(contentsOf: fileURL, encoding: .utf8))
             var scopes = [BraceScope(isDefer: false)]
 
@@ -1765,7 +1765,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
                         }
                     }
                     for fileURL in swiftFiles(under: syncRel) {
-                        let relSwift = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                        let relSwift = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                         if !excluded.contains(relSwift) {
                             paths.insert(relSwift)
                         }
@@ -1839,10 +1839,13 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         let forbiddenFontExts: Set<String> = ["ttf", "otf", "ttc", "woff", "woff2"]
         if let fontEnum = fm.enumerator(at: repoRoot.appendingPathComponent("WeavePivot", isDirectory: true), includingPropertiesForKeys: nil) {
             for case let fileURL as URL in fontEnum where forbiddenFontExts.contains(fileURL.pathExtension.lowercased()) {
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 violations.append("[PRJ-02] Forbidden bundled font file: \(relPath)")
             }
         }
+
+        // 7b. PRJ-03: Domain-oriented Swift filenames, XCTestCase names, and .gitignore hygiene
+        violations.append(contentsOf: try checkNamingAndGitignoreHygiene(repoRoot: repoRoot))
 
         // 8. SEC-01: Zero personal /Users/<name> paths or private keys/tokens
         let userPathRegex = try NSRegularExpression(pattern: "/" + "Users/([A-Za-z0-9._-]+)")
@@ -1876,7 +1879,7 @@ final class PluginContractsAndSettingsTests: XCTestCase {
         }
 
         for fileURL in secTargets.sorted(by: { $0.path < $1.path }) {
-            let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+            let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
             let isTest = relPath.hasPrefix("Tests/")
             guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
             if isTest {
