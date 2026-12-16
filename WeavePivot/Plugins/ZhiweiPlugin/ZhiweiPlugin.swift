@@ -41,6 +41,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         public static let inputSourceEnabled = "inputSourceEnabled"
         public static let externalVolumesEnabled = "externalVolumesEnabled"
         public static let agentHooksEnabled = "agentHooksEnabled"
+        public static let agentInlineApprovalEnabled = "agentInlineApprovalEnabled"
+        public static let agentSuppressWhenFrontmost = "agentSuppressWhenFrontmost"
         public static let autoMistOnScreenShareEnabled = "autoMistOnScreenShareEnabled"
         public static let focusQuietEnabled = "focusQuietEnabled"
         public static let completionChimeEnabled = "completionChimeEnabled"
@@ -63,6 +65,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         public static let volumeDown = "zhiwei.volume.down"
         public static let volumeUp = "zhiwei.volume.up"
         public static let volumeToggleMute = "zhiwei.volume.toggleMute"
+        public static let volumeSetPrefix = "zhiwei.volume.set:"
         public static let selectAudioOutputPrefix = "zhiwei.audio.select:"
         public static let downloadOpenPrefix = "zhiwei.download.open:"
         public static let downloadRevealPrefix = "zhiwei.download.reveal:"
@@ -72,6 +75,10 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         public static let volumeEjectPrefix = "zhiwei.disk.eject:"
         public static let copyAgentHook = "zhiwei.agent.copyHook"
         public static let agentClear = "zhiwei.agent.clear"
+        public static let agentApprovePrefix = "zhiwei.agent.approve:"
+        public static let agentDenyPrefix = "zhiwei.agent.deny:"
+        public static let agentFocusPrefix = "zhiwei.agent.focus:"
+        public static let agentDismiss = "zhiwei.agent.dismiss"
         public static let focusQuietToggle = "zhiwei.focusQuiet.toggle"
         public static let headsetListeningModePrefix = "zhiwei.headset.anc:"
     }
@@ -88,8 +95,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: true,
-            preferredCompartmentWidth: 492,
-            preferredCompartmentHeight: 236,
+            preferredCompartmentWidth: 564,
+            preferredCompartmentHeight: 248,
             order: 15
         )
     ]
@@ -303,6 +310,24 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                                 titleKey: "zhiwei.settings.agentHooks",
                                 control: .toggle(defaultValue: true)
                             ),
+                            PluginSettingField(
+                                id: SettingKey.agentInlineApprovalEnabled,
+                                titleKey: "zhiwei.settings.agentInlineApproval",
+                                control: .toggle(defaultValue: true),
+                                visibleWhen: PluginSettingVisibilityCondition(
+                                    fieldID: SettingKey.agentHooksEnabled,
+                                    matchingValues: ["true"]
+                                )
+                            ),
+                            PluginSettingField(
+                                id: SettingKey.agentSuppressWhenFrontmost,
+                                titleKey: "zhiwei.settings.agentSuppressFrontmost",
+                                control: .toggle(defaultValue: true),
+                                visibleWhen: PluginSettingVisibilityCondition(
+                                    fieldID: SettingKey.agentHooksEnabled,
+                                    matchingValues: ["true"]
+                                )
+                            ),
                         ]
                     ),
                     PluginSettingSection(
@@ -367,6 +392,9 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
     var settingsBroker: (any PluginSettingsBroker)?
     var activeObservers: Set<ObserverKind> = []
     var activeBluetoothEnhancedMode = false
+    var activeAgentApprovalMode = false
+    var agentObserverGeneration: UInt64 = 0
+    var agentEngine = ZhiweiAgentSessionEngine()
     var config: ZhiweiConfiguration = .defaults
     var powerState = ZhiweiPowerSnapshot()
     var audioState = ZhiweiAudioSnapshot()
@@ -383,14 +411,14 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
     var externalVolumes: [ZhiweiExternalVolumeEntry] = []
     var agentEntries: [ZhiweiAgentHookEntry] = []
     var screenShareState = ZhiweiScreenShareSnapshot()
-    var didAutoEnableMistForScreenShare = false
+    var ownsAutomaticMist = false
     var systemFocusFilter = ZhiweiSystemFocusFilterState()
-    var didAutoEnableMistForFocusFilter = false
     var recentDownloadURLsByID: [String: URL] = [:]
     var recentDownloadIDOrder: [String] = []
     var recentVolumeURLsByID: [String: URL] = [:]
     var revision: UInt64 = 1
     var lowBatteryAlertedForDrainCycle = false
+    var isScrubbingVolumeInDeck = false
 
     public init(
         powerProvider: any ZhiweiPowerProviding = LiveIOKitPowerProvider(),
@@ -493,6 +521,10 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             settingsBroker = nil
             activeObservers.removeAll()
             activeBluetoothEnhancedMode = false
+            activeAgentApprovalMode = false
+            agentObserverGeneration &+= 1
+            _ = agentEngine.clearAll()
+            agentEntries = []
             hasReceivedInitialNetworkSnapshot = false
             revision &+= 1
         }
@@ -511,15 +543,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         finderCopyProvider.stopObserving()
         brightnessProvider.stopObserving()
         volumeKeyInterceptor.stopIntercepting()
-        let shouldRestoreMist: Bool = lock.withLock {
-            let restore = didAutoEnableMistForScreenShare || didAutoEnableMistForFocusFilter
-            didAutoEnableMistForScreenShare = false
-            didAutoEnableMistForFocusFilter = false
-            return restore
-        }
-        if shouldRestoreMist {
-            hostActions.setAutoMistEnabled(false)
-        }
+        reconcileAutomaticMist()
         timerController.setObserver(nil)
         timerController.stop()
         hostActions.onDismissTransientPulses()
@@ -584,6 +608,10 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                 if case .bool(let flag) = value { next.externalVolumesEnabled = flag } else if value == nil { next.externalVolumesEnabled = defaults.externalVolumesEnabled }
             case SettingKey.agentHooksEnabled:
                 if case .bool(let flag) = value { next.agentHooksEnabled = flag } else if value == nil { next.agentHooksEnabled = defaults.agentHooksEnabled }
+            case SettingKey.agentInlineApprovalEnabled:
+                if case .bool(let flag) = value { next.agentInlineApprovalEnabled = flag } else if value == nil { next.agentInlineApprovalEnabled = defaults.agentInlineApprovalEnabled }
+            case SettingKey.agentSuppressWhenFrontmost:
+                if case .bool(let flag) = value { next.agentSuppressWhenFrontmost = flag } else if value == nil { next.agentSuppressWhenFrontmost = defaults.agentSuppressWhenFrontmost }
             case SettingKey.autoMistOnScreenShareEnabled:
                 if case .bool(let flag) = value { next.autoMistOnScreenShareEnabled = flag } else if value == nil { next.autoMistOnScreenShareEnabled = defaults.autoMistOnScreenShareEnabled }
             case SettingKey.focusQuietEnabled:
@@ -628,6 +656,17 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         reconcileObservers()
         if !updated.transientPulsesEnabled {
             hostActions.onDismissTransientPulses()
+        } else if !updated.agentHooksEnabled {
+            hostActions.onDismissAgentPulses()
+        }
+        if key == SettingKey.agentInlineApprovalEnabled && updated.agentHooksEnabled {
+            let status = agentHookProvider.hookInstallStatus()
+            if status.claudeCodeInstalled {
+                _ = try? agentHookProvider.installHook(
+                    target: .claudeCode,
+                    includeInlineApproval: updated.agentInlineApprovalEnabled
+                )
+            }
         }
         hostActions.onLiveStateChanged()
     }
@@ -784,14 +823,31 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             let guide = ZhiweiAgentHookSetupSnippets.setupGuide(hooksDirectoryPath: agentHookProvider.hooksDirectoryPath)
             hostActions.copyTextToClipboard(guide)
         case ActionID.agentClear:
-            let remaining = agentHookProvider.clearAllEntries()
-            lock.withLock {
-                agentEntries = remaining
+            _ = agentHookProvider.clearAllEntries()
+            let reaction = lock.withLock { () -> ZhiweiAgentSessionEngine.Reaction in
+                let r = agentEngine.clearAll()
+                agentEntries = r.entries
                 revision &+= 1
+                return r
+            }
+            if reaction.shouldDismissAgentPulses {
+                hostActions.onDismissAgentPulses()
             }
             hostActions.onLiveStateChanged()
+        case ActionID.agentDismiss:
+            hostActions.onDismissAgentPulses()
+            hostActions.onLiveStateChanged()
         default:
-            if actionID.hasPrefix(ActionID.volumeOpenPrefix) {
+            if actionID.hasPrefix(ActionID.agentApprovePrefix) {
+                let requestID = String(actionID.dropFirst(ActionID.agentApprovePrefix.count))
+                handleAgentApprovalAction(requestID: requestID, decision: .allow)
+            } else if actionID.hasPrefix(ActionID.agentDenyPrefix) {
+                let requestID = String(actionID.dropFirst(ActionID.agentDenyPrefix.count))
+                handleAgentApprovalAction(requestID: requestID, decision: .deny)
+            } else if actionID.hasPrefix(ActionID.agentFocusPrefix) {
+                let sessionID = String(actionID.dropFirst(ActionID.agentFocusPrefix.count))
+                handleAgentFocusAction(sessionID: sessionID)
+            } else if actionID.hasPrefix(ActionID.volumeOpenPrefix) {
                 let volID = String(actionID.dropFirst(ActionID.volumeOpenPrefix.count))
                 if let url = volumeURL(forID: volID) {
                     _ = hostActions.openFile(url)
@@ -812,6 +868,18 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                 if let minutes = Int(raw) {
                     _ = timerController.selectPreset(minutes: minutes)
                     bumpRevisionAndNotify()
+                }
+            } else if actionID.hasPrefix(ActionID.volumeSetPrefix) {
+                let raw = String(actionID.dropFirst(ActionID.volumeSetPrefix.count))
+                if let level = Double(raw), level.isFinite {
+                    let clamped = min(1.0, max(0.0, level))
+                    lock.withLock { isScrubbingVolumeInDeck = true }
+                    defer { lock.withLock { isScrubbingVolumeInDeck = false } }
+                    if clamped > 0.01 && lock.withLock({ audioState.isOutputMuted }) {
+                        _ = audioProvider.toggleOutputMute()
+                    }
+                    let next = audioProvider.setOutputVolume(clamped)
+                    handleAudioChange(next, allowPulse: false)
                 }
             } else if actionID.hasPrefix(ActionID.selectAudioOutputPrefix) {
                 let deviceID = String(actionID.dropFirst(ActionID.selectAudioOutputPrefix.count))
@@ -904,18 +972,19 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         let activeAgents = lock.withLock { agentEntries }
         if cfg.agentHooksEnabled, let agent = activeAgents.first(where: { $0.phase.isActiveWork }) {
             let isWaiting = agent.phase == .waitingApproval
+            let activeCount = activeAgents.filter(\.phase.isActiveWork).count
             let rightText: String = if isWaiting {
                 hostActions.localize("zhiwei.agent.waitingShort")
             } else {
-                agent.toolName ?? agent.agentName
+                agent.toolName ?? agent.projectName ?? agent.agentName
             }
             return IslandWidgetLiveWingSnapshot(
                 widgetID: Self.widgetID,
                 iconName: "agentBot",
-                leftLabel: agent.agentName,
+                leftLabel: agent.projectName ?? agent.agentName,
                 rightLabel: rightText,
                 progress: agent.progress,
-                badgeCount: activeAgents.filter(\.phase.isActiveWork).count > 1 ? activeAgents.filter(\.phase.isActiveWork).count : nil,
+                badgeCount: activeCount > 1 ? activeCount : nil,
                 priority: isWaiting ? 31 : 29
             )
         }
@@ -1011,6 +1080,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             "capsLockOn": phase2Extra.0.isCapsLockOn ? "true" : "false",
             "externalVolumes": String(phase2Extra.1.count),
             "activeAgents": String(phase2Extra.2.filter(\.phase.isActiveWork).count),
+            "agentSocketListening": agentHookProvider.isSocketListening ? "true" : "false",
             "screenSharingActive": phase2Extra.3.isActive ? "true" : "false",
             "systemFocusFilterActive": lock.withLock({ systemFocusFilter.isActive }) ? "true" : "false",
             "finderCopyProgressEnabled": state.1.finderCopyProgressEnabled ? "true" : "false",
@@ -1023,5 +1093,40 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             "timerRunning": timer.isRunning ? "true" : "false",
             "transientPulsesEnabled": state.1.transientPulsesEnabled ? "true" : "false",
         ]
+    }
+
+    // MARK: - Managed AI Agent Hook Integration Bridge (Host Settings, `ADR-038`)
+
+    public func agentHookIntegrationSnapshot() -> (
+        installStatus: ZhiweiAgentHookInstallStatus,
+        isSocketListening: Bool,
+        hooksEnabled: Bool,
+        inlineApprovalEnabled: Bool
+    ) {
+        let cfg = lock.withLock { config }
+        return (
+            installStatus: agentHookProvider.hookInstallStatus(),
+            isSocketListening: cfg.agentHooksEnabled && agentHookProvider.isSocketListening,
+            hooksEnabled: cfg.agentHooksEnabled,
+            inlineApprovalEnabled: cfg.agentInlineApprovalEnabled
+        )
+    }
+
+    @discardableResult
+    public func installManagedAgentHook(target: ZhiweiAgentHookTarget) throws -> ZhiweiAgentHookInstallStatus {
+        let inlineApproval = lock.withLock { config.agentInlineApprovalEnabled }
+        let updated = try agentHookProvider.installHook(
+            target: target,
+            includeInlineApproval: inlineApproval
+        )
+        hostActions.onSettingsChanged()
+        return updated
+    }
+
+    @discardableResult
+    public func uninstallManagedAgentHook(target: ZhiweiAgentHookTarget) throws -> ZhiweiAgentHookInstallStatus {
+        let updated = try agentHookProvider.uninstallHook(target: target)
+        hostActions.onSettingsChanged()
+        return updated
     }
 }

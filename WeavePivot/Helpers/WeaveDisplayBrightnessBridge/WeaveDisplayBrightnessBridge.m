@@ -433,7 +433,9 @@ static void WeaveDisplayBrightnessTrampoline(void *observer, CFDictionaryRef inf
         }
     };
 
-    NSArray<NSString *> *keys = @[@"KeyboardBacklightBrightness", @"KeyboardBacklightLevel"];
+    // Observe only user-level `KeyboardBacklightBrightness` (NOT hardware `KeyboardBacklightLevel`,
+    // which fires continuously during macOS 30s idle fade-out and ambient-light sensor adjustments).
+    NSArray<NSString *> *keys = @[@"KeyboardBacklightBrightness"];
     ((void (*)(id, SEL, id, uint64_t, id))objc_msgSend)(
         client,
         NSSelectorFromString(@"registerNotificationForKeys:keyboardID:block:"),

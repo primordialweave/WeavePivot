@@ -10,6 +10,7 @@ public struct ZhiweiPluginHostActions: Sendable {
     public var onSettingsChanged: @Sendable () -> Void
     public var onTransientPulse: @Sendable (IslandTransientPulse) -> Void
     public var onDismissTransientPulses: @Sendable () -> Void
+    public var onDismissAgentPulses: @Sendable () -> Void
     public var onOpenCompartment: @Sendable () -> Void
     public var openFile: @Sendable (URL) -> Bool
     public var revealInFinder: @Sendable (URL) -> Void
@@ -18,6 +19,10 @@ public struct ZhiweiPluginHostActions: Sendable {
     public var setAutoMistEnabled: @Sendable (Bool) -> Void
     public var copyTextToClipboard: @Sendable (String) -> Void
     public var playCompletionFeedback: @Sendable () -> Void
+    public var isPrimaryMouseButtonDown: @Sendable () -> Bool
+    public var frontmostAppBundleID: @Sendable () -> String?
+    public var activateApplication: @Sendable (_ bundleID: String?, _ appName: String?) -> Bool
+    public var showToast: @Sendable (_ message: String, _ isWarning: Bool) -> Void
 
     public init(
         isMistEnabled: @escaping @Sendable () -> Bool = { false },
@@ -26,6 +31,7 @@ public struct ZhiweiPluginHostActions: Sendable {
         onSettingsChanged: @escaping @Sendable () -> Void = {},
         onTransientPulse: @escaping @Sendable (IslandTransientPulse) -> Void = { _ in },
         onDismissTransientPulses: @escaping @Sendable () -> Void = {},
+        onDismissAgentPulses: @escaping @Sendable () -> Void = {},
         onOpenCompartment: @escaping @Sendable () -> Void = {},
         openFile: @escaping @Sendable (URL) -> Bool = { _ in false },
         revealInFinder: @escaping @Sendable (URL) -> Void = { _ in },
@@ -33,7 +39,11 @@ public struct ZhiweiPluginHostActions: Sendable {
         ejectVolume: @escaping @Sendable (URL) async -> Bool = { _ in false },
         setAutoMistEnabled: @escaping @Sendable (Bool) -> Void = { _ in },
         copyTextToClipboard: @escaping @Sendable (String) -> Void = { _ in },
-        playCompletionFeedback: @escaping @Sendable () -> Void = {}
+        playCompletionFeedback: @escaping @Sendable () -> Void = {},
+        isPrimaryMouseButtonDown: @escaping @Sendable () -> Bool = { false },
+        frontmostAppBundleID: @escaping @Sendable () -> String? = { nil },
+        activateApplication: @escaping @Sendable (_ bundleID: String?, _ appName: String?) -> Bool = { _, _ in false },
+        showToast: @escaping @Sendable (_ message: String, _ isWarning: Bool) -> Void = { _, _ in }
     ) {
         self.isMistEnabled = isMistEnabled
         self.localize = localize
@@ -41,6 +51,7 @@ public struct ZhiweiPluginHostActions: Sendable {
         self.onSettingsChanged = onSettingsChanged
         self.onTransientPulse = onTransientPulse
         self.onDismissTransientPulses = onDismissTransientPulses
+        self.onDismissAgentPulses = onDismissAgentPulses
         self.onOpenCompartment = onOpenCompartment
         self.openFile = openFile
         self.revealInFinder = revealInFinder
@@ -49,6 +60,10 @@ public struct ZhiweiPluginHostActions: Sendable {
         self.setAutoMistEnabled = setAutoMistEnabled
         self.copyTextToClipboard = copyTextToClipboard
         self.playCompletionFeedback = playCompletionFeedback
+        self.isPrimaryMouseButtonDown = isPrimaryMouseButtonDown
+        self.frontmostAppBundleID = frontmostAppBundleID
+        self.activateApplication = activateApplication
+        self.showToast = showToast
     }
 }
 
@@ -67,6 +82,8 @@ public struct ZhiweiConfiguration: Codable, Sendable, Equatable {
     public var inputSourceEnabled: Bool
     public var externalVolumesEnabled: Bool
     public var agentHooksEnabled: Bool
+    public var agentInlineApprovalEnabled: Bool
+    public var agentSuppressWhenFrontmost: Bool
     public var autoMistOnScreenShareEnabled: Bool
     public var focusQuietEnabled: Bool
     public var completionChimeEnabled: Bool
@@ -91,6 +108,8 @@ public struct ZhiweiConfiguration: Codable, Sendable, Equatable {
         inputSourceEnabled: Bool = true,
         externalVolumesEnabled: Bool = true,
         agentHooksEnabled: Bool = true,
+        agentInlineApprovalEnabled: Bool = true,
+        agentSuppressWhenFrontmost: Bool = true,
         autoMistOnScreenShareEnabled: Bool = true,
         focusQuietEnabled: Bool = false,
         completionChimeEnabled: Bool = true,
@@ -114,6 +133,8 @@ public struct ZhiweiConfiguration: Codable, Sendable, Equatable {
         self.inputSourceEnabled = inputSourceEnabled
         self.externalVolumesEnabled = externalVolumesEnabled
         self.agentHooksEnabled = agentHooksEnabled
+        self.agentInlineApprovalEnabled = agentInlineApprovalEnabled
+        self.agentSuppressWhenFrontmost = agentSuppressWhenFrontmost
         self.autoMistOnScreenShareEnabled = autoMistOnScreenShareEnabled
         self.focusQuietEnabled = focusQuietEnabled
         self.completionChimeEnabled = completionChimeEnabled
@@ -883,41 +904,77 @@ public enum ZhiweiExternalVolumeClassifier {
     }
 }
 
-/// One local AI Coding Agent hook state entry (Claude Code / Codex / custom local agent, `ADR-034` Phase 2).
+/// One local AI Coding Agent hook state entry (Claude Code / Codex / Gemini / OpenCode, `ADR-034`, `ADR-038`).
 public struct ZhiweiAgentHookEntry: Sendable, Equatable, Identifiable {
     public let id: String
     public let agentName: String
+    public let projectName: String?
     public let phase: JadeLivePulseAgentPhase
+    public let riskLevel: JadeAgentToolRiskLevel
     public let toolName: String?
     public let summary: String?
+    public let durationSeconds: TimeInterval?
+    public let terminalBundleID: String?
+    public let terminalName: String?
+    public let pendingApprovalRequestID: String?
+    public let eventID: String?
     public let progress: Double?
     public let updatedAt: Date
 
     public init(
         id: String,
         agentName: String,
+        projectName: String? = nil,
         phase: JadeLivePulseAgentPhase,
+        riskLevel: JadeAgentToolRiskLevel = .unknown,
         toolName: String? = nil,
         summary: String? = nil,
+        durationSeconds: TimeInterval? = nil,
+        terminalBundleID: String? = nil,
+        terminalName: String? = nil,
+        pendingApprovalRequestID: String? = nil,
+        eventID: String? = nil,
         progress: Double? = nil,
         updatedAt: Date = Date()
     ) {
         self.id = id
         self.agentName = agentName
+        self.projectName = projectName
         self.phase = phase
+        self.riskLevel = riskLevel
         self.toolName = toolName
         self.summary = summary
+        self.durationSeconds = durationSeconds
+        self.terminalBundleID = terminalBundleID
+        self.terminalName = terminalName
+        self.pendingApprovalRequestID = pendingApprovalRequestID
+        self.eventID = eventID
         self.progress = progress.map { min(1.0, max(0.0, $0)) }
         self.updatedAt = updatedAt
+    }
+
+    public var durationLabel: String? {
+        guard let seconds = durationSeconds, seconds >= 1 else { return nil }
+        let total = Int(seconds.rounded())
+        if total < 60 { return "\(total)s" }
+        let m = total / 60
+        let s = total % 60
+        return s == 0 ? "\(m)m" : "\(m)m \(s)s"
     }
 
     public var declarativeSession: JadeLivePulseAgentSession {
         JadeLivePulseAgentSession(
             id: id,
             agentName: agentName,
+            projectName: projectName,
             phase: phase,
+            riskLevel: riskLevel,
             toolName: toolName,
             summary: summary,
+            durationLabel: durationLabel,
+            terminalName: terminalName,
+            pendingApprovalRequestID: pendingApprovalRequestID,
+            canJumpToTerminal: terminalBundleID != nil || terminalName != nil,
             progress: progress
         )
     }
@@ -935,138 +992,55 @@ public enum ZhiweiAgentHookParser {
         staleThresholdSeconds: TimeInterval = defaultStaleThresholdSeconds
     ) -> ZhiweiAgentHookEntry? {
         guard now.timeIntervalSince(modifiedAt) <= staleThresholdSeconds else { return nil }
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let event = ZhiweiAgentHookEventParser.parse(
+            data: data,
+            fileName: fileName,
+            receivedAt: modifiedAt
+        ) else {
             return nil
         }
-
-        let stem = URL(fileURLWithPath: fileName).deletingPathExtension().lastPathComponent
-        let rawSessionID = (obj["session_id"] as? String)
-            ?? (obj["thread-id"] as? String)
-            ?? (obj["id"] as? String)
-            ?? stem
-        let id = rawSessionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? stem : rawSessionID
-
-        let rawAgent = (obj["agent"] as? String)
-            ?? (obj["agent_name"] as? String)
-            ?? inferAgentName(from: obj, fileNameStem: stem)
-        let agentName = sanitizeShort(rawAgent, maxLength: 20) ?? "Agent"
-
-        let toolName = sanitizeShort((obj["tool"] as? String) ?? (obj["tool_name"] as? String), maxLength: 24)
-        let phase = resolvePhase(from: obj, hasToolName: toolName != nil)
-        guard phase != .idle else { return nil }
-
-        let rawSummary = (obj["summary"] as? String)
-            ?? (obj["message"] as? String)
-            ?? (obj["last-assistant-message"] as? String)
-        let summary = sanitizeShort(rawSummary, maxLength: 64)
-
-        let progress: Double? = if let p = obj["progress"] as? Double {
-            min(1.0, max(0.0, p))
-        } else if let n = obj["progress"] as? NSNumber {
-            min(1.0, max(0.0, n.doubleValue))
-        } else {
-            nil
+        guard !event.shouldIgnoreAsNoise, event.phase != .idle else {
+            return nil
         }
-
         return ZhiweiAgentHookEntry(
-            id: id,
-            agentName: agentName,
-            phase: phase,
-            toolName: toolName,
-            summary: summary,
-            progress: progress,
-            updatedAt: modifiedAt
+            id: event.sessionID,
+            agentName: event.agentName,
+            projectName: event.projectName,
+            phase: event.phase,
+            riskLevel: event.riskLevel,
+            toolName: event.toolName,
+            summary: event.detailPreview,
+            durationSeconds: event.durationSeconds,
+            terminalBundleID: event.terminalBundleID,
+            terminalName: event.terminalName,
+            pendingApprovalRequestID: event.approvalRequestID,
+            eventID: event.eventID,
+            progress: event.progress,
+            updatedAt: event.timestamp
         )
-    }
-
-    private static func inferAgentName(from obj: [String: Any], fileNameStem: String) -> String {
-        if obj["hook_event_name"] != nil { return "Claude" }
-        if let type = obj["type"] as? String, type.lowercased().contains("agent-turn") { return "Codex" }
-        let lower = fileNameStem.lowercased()
-        if lower.contains("claude") { return "Claude" }
-        if lower.contains("codex") { return "Codex" }
-        if lower.contains("gemini") || lower.contains("antigravity") { return "Gemini" }
-        if lower.contains("opencode") { return "OpenCode" }
-        return fileNameStem.isEmpty ? "Agent" : fileNameStem
-    }
-
-    private static func resolvePhase(from obj: [String: Any], hasToolName: Bool) -> JadeLivePulseAgentPhase {
-        if let rawState = (obj["state"] as? String)?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
-            switch rawState {
-            case "thinking", "running", "working", "busy", "started":
-                return hasToolName ? .tool : .thinking
-            case "tool", "executing":
-                return .tool
-            case "waiting", "waiting_approval", "approval", "permission", "needs_input", "attention":
-                return .waitingApproval
-            case "done", "completed", "complete", "finished", "success":
-                return .done
-            case "error", "failed", "failure":
-                return .error
-            case "idle", "stopped", "clear":
-                return .idle
-            default:
-                break
-            }
-        }
-        // Raw Claude Code hook_event_name mapping
-        if let hookEvent = (obj["hook_event_name"] as? String)?.lowercased() {
-            switch hookEvent {
-            case "pretooluse":
-                return .tool
-            case "posttooluse", "userpromptsubmit":
-                return .thinking
-            case "notification", "permissionrequest":
-                return .waitingApproval
-            case "stop", "subagentstop":
-                return .done
-            default:
-                return .thinking
-            }
-        }
-        // Raw OpenAI Codex CLI notify payload (`type == "agent-turn-complete"`)
-        if let codexType = (obj["type"] as? String)?.lowercased() {
-            if codexType.contains("complete") || codexType.contains("done") {
-                return .done
-            }
-            if codexType.contains("approval") || codexType.contains("permission") {
-                return .waitingApproval
-            }
-            if codexType.contains("error") || codexType.contains("fail") {
-                return .error
-            }
-        }
-        return hasToolName ? .tool : .thinking
-    }
-
-    private static func sanitizeShort(_ raw: String?, maxLength: Int) -> String? {
-        guard let raw else { return nil }
-        let cleaned = raw
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
-        if cleaned.count <= maxLength { return cleaned }
-        return String(cleaned.prefix(maxLength - 1)) + "…"
     }
 }
 
-/// Ready-to-paste local hook setup guide for Claude Code & Codex CLI (100% local file drop, zero open network ports).
+/// Ready-to-paste local hook setup guide for Claude Code & Codex CLI (100% atomic local drop / AF_UNIX bridge, zero open network ports).
 public enum ZhiweiAgentHookSetupSnippets {
     public static func setupGuide(hooksDirectoryPath: String) -> String {
-        """
-        # WeavePivot 知微 — AI Coding Agent Local Hook Setup (100% Local File Drop, Zero Ports)
-        # Drop directory: \(hooksDirectoryPath)
+        let bridgePath = URL(fileURLWithPath: hooksDirectoryPath)
+            .appendingPathComponent("weavepivot-agent-bridge").path
+        return """
+        # WeavePivot 知微 — AI Coding Agent Local Bridge Setup (100% Local AF_UNIX / Atomic Drop, Zero Network Ports)
+        # Recommended: Use one-click Install/Uninstall in WeavePivot Settings -> 知微 -> AI 编程助手集成
+        # Bridge script: \(bridgePath)
 
         # 1. Claude Code (~/.claude/settings.json -> "hooks"):
-        #    Pipe hook stdin JSON straight into claude-code.json on PreToolUse / Notification / Stop:
-        #    "command": "mkdir -p '\(hooksDirectoryPath)' && cat > '\(hooksDirectoryPath)/claude-code.json'"
+        #    Pipe hook stdin JSON via WeavePivot bridge (atomic, multi-session, supports inline Approve/Deny):
+        #    "command": "'\(bridgePath)' --agent claude"
+        #    (PermissionRequest: "'\(bridgePath)' --agent claude --approve")
+        #    Legacy atomic file test (claude-code.json):
+        #    tmp='\(hooksDirectoryPath)/.claude-code.tmp' && printf '{"agent":"Claude","state":"thinking","tool":"SwiftBuild","summary":"Building target"}' > "$tmp" && mv "$tmp" '\(hooksDirectoryPath)/claude-code.json'
 
         # 2. Codex CLI (~/.codex/config.toml -> notify):
-        #    notify = ["/bin/sh", "-c", "mkdir -p '\(hooksDirectoryPath)' && printf '%s' \\"$1\\" > '\(hooksDirectoryPath)/codex.json'", "_"]
-
-        # 3. Any script / custom agent quick test:
-        mkdir -p "\(hooksDirectoryPath)" && printf '{"agent":"Claude","state":"thinking","tool":"SwiftBuild","summary":"Building target"}' > "\(hooksDirectoryPath)/claude-code.json"
+        #    notify = ["\(bridgePath)", "--agent", "codex"]
+        #    (Fallback atomic drop: codex.json)
         """
     }
 }

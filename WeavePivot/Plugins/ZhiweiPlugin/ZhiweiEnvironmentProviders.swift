@@ -22,10 +22,62 @@ public protocol ZhiweiExternalVolumeProviding: Sendable {
 
 public protocol ZhiweiAgentHookProviding: Sendable {
     var hooksDirectoryPath: String { get }
+    var isSocketListening: Bool { get }
     func currentEntries() -> [ZhiweiAgentHookEntry]
     func startObserving(onChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void)
+    func startObserving(
+        acceptsApprovals: Bool,
+        onSnapshotChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void,
+        onEvent: @escaping @Sendable (ZhiweiAgentHookEvent) -> Void,
+        onApprovalCancelled: @escaping @Sendable (String) -> Void,
+        onFrontmostAppActivated: @escaping @Sendable (String?) -> Void
+    )
     func stopObserving()
     func clearAllEntries() -> [ZhiweiAgentHookEntry]
+    @discardableResult
+    func respondToApproval(requestID: String, decision: ZhiweiAgentApprovalDecision) -> Bool
+    func hookInstallStatus() -> ZhiweiAgentHookInstallStatus
+    @discardableResult
+    func installHook(target: ZhiweiAgentHookTarget, includeInlineApproval: Bool) throws -> ZhiweiAgentHookInstallStatus
+    @discardableResult
+    func uninstallHook(target: ZhiweiAgentHookTarget) throws -> ZhiweiAgentHookInstallStatus
+}
+
+public extension ZhiweiAgentHookProviding {
+    var isSocketListening: Bool { false }
+
+    func startObserving(
+        acceptsApprovals: Bool,
+        onSnapshotChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void,
+        onEvent: @escaping @Sendable (ZhiweiAgentHookEvent) -> Void,
+        onApprovalCancelled: @escaping @Sendable (String) -> Void,
+        onFrontmostAppActivated: @escaping @Sendable (String?) -> Void
+    ) {
+        _ = (acceptsApprovals, onEvent, onApprovalCancelled, onFrontmostAppActivated)
+        startObserving(onChange: onSnapshotChange)
+    }
+
+    @discardableResult
+    func respondToApproval(requestID: String, decision: ZhiweiAgentApprovalDecision) -> Bool {
+        _ = (requestID, decision)
+        return false
+    }
+
+    func hookInstallStatus() -> ZhiweiAgentHookInstallStatus {
+        ZhiweiAgentHookInstallStatus(bridgeScriptPath: hooksDirectoryPath)
+    }
+
+    @discardableResult
+    func installHook(target: ZhiweiAgentHookTarget, includeInlineApproval: Bool) throws -> ZhiweiAgentHookInstallStatus {
+        _ = (target, includeInlineApproval)
+        return hookInstallStatus()
+    }
+
+    @discardableResult
+    func uninstallHook(target: ZhiweiAgentHookTarget) throws -> ZhiweiAgentHookInstallStatus {
+        _ = target
+        return hookInstallStatus()
+    }
 }
 
 public protocol ZhiweiScreenShareProviding: Sendable {
@@ -321,29 +373,53 @@ public final class LiveDiskArbitrationVolumeProvider: @unchecked Sendable, Zhiwe
     }
 }
 
-// MARK: - 10. Live Local AI Coding Agent Hook Provider (O_EVTONLY File Drop, Zero Network Ports, 0% Idle CPU)
+// MARK: - 10. Live Local AI Coding Agent Hook Provider (AF_UNIX Socket + O_EVTONLY Atomic Drop, Zero Network Ports, 0% Idle CPU)
 
 public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookProviding {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "com.willxue.pw.weavepivot.zhiwei.agenthooks", qos: .utility)
     private let directoryURL: URL
+    private let installer: ZhiweiAgentHookInstaller
+    private let socketServer: ZhiweiAgentUnixSocketServer
     private var fd: Int32 = -1
     private var source: DispatchSourceFileSystemObject?
     private var pendingDebounce: DispatchWorkItem?
+    private var appActivateObserver: NSObjectProtocol?
     private var onChange: (@Sendable ([ZhiweiAgentHookEntry]) -> Void)?
+    private var onEvent: (@Sendable (ZhiweiAgentHookEvent) -> Void)?
+    private var onApprovalCancelled: (@Sendable (String) -> Void)?
+    private var onFrontmostAppActivated: (@Sendable (String?) -> Void)?
 
     public var hooksDirectoryPath: String { directoryURL.path }
 
-    public init(directoryURL: URL? = nil) {
+    public var isSocketListening: Bool { socketServer.isListening }
+
+    public init(
+        directoryURL: URL? = nil,
+        claudeSettingsURL: URL? = nil,
+        codexConfigURL: URL? = nil,
+        socketPathOverride: String? = nil
+    ) {
+        let resolvedDir: URL
         if let directoryURL {
-            self.directoryURL = directoryURL
+            resolvedDir = directoryURL
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
                 ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-            self.directoryURL = appSupport
+            resolvedDir = appSupport
                 .appendingPathComponent("WeavePivot", isDirectory: true)
                 .appendingPathComponent("agent-hooks", isDirectory: true)
         }
+        self.directoryURL = resolvedDir
+        self.installer = ZhiweiAgentHookInstaller(
+            hooksDirectoryURL: resolvedDir,
+            claudeSettingsURL: claudeSettingsURL,
+            codexConfigURL: codexConfigURL
+        )
+        self.socketServer = ZhiweiAgentUnixSocketServer(
+            hooksDirectoryURL: resolvedDir,
+            socketPathOverride: socketPathOverride
+        )
     }
 
     deinit {
@@ -355,12 +431,61 @@ public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookPr
     }
 
     public func startObserving(onChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void) {
+        startObserving(
+            acceptsApprovals: true,
+            onSnapshotChange: onChange,
+            onEvent: { _ in },
+            onApprovalCancelled: { _ in },
+            onFrontmostAppActivated: { _ in }
+        )
+    }
+
+    public func startObserving(
+        acceptsApprovals: Bool,
+        onSnapshotChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void,
+        onEvent: @escaping @Sendable (ZhiweiAgentHookEvent) -> Void,
+        onApprovalCancelled: @escaping @Sendable (String) -> Void,
+        onFrontmostAppActivated: @escaping @Sendable (String?) -> Void
+    ) {
         stopObserving()
         try? FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
+        lock.withLock {
+            self.onChange = onSnapshotChange
+            self.onEvent = onEvent
+            self.onApprovalCancelled = onApprovalCancelled
+            self.onFrontmostAppActivated = onFrontmostAppActivated
+        }
+
+        // The local notification channel remains active when inline decisions are off.
+        _ = socketServer.start(
+            acceptsApprovals: acceptsApprovals,
+            onEvent: { [weak self] event in
+                let cb = self?.lock.withLock { self?.onEvent }
+                cb?(event)
+            },
+            onApprovalCancelled: { [weak self] reqID in
+                let cb = self?.lock.withLock { self?.onApprovalCancelled }
+                cb?(reqID)
+            }
+        )
+
+        let activateObs = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleID = app?.bundleIdentifier
+            let cb = self?.lock.withLock { self?.onFrontmostAppActivated }
+            cb?(bundleID)
+        }
+        lock.withLock {
+            self.appActivateObserver = activateObs
+        }
+
         let rawFD = open(directoryURL.path, O_EVTONLY)
         guard rawFD >= 0 else {
-            lock.withLock { self.onChange = onChange }
             return
         }
         let fsSource = DispatchSource.makeFileSystemObjectSource(
@@ -375,7 +500,6 @@ public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookPr
             close(rawFD)
         }
         lock.withLock {
-            self.onChange = onChange
             self.fd = rawFD
             self.source = fsSource
         }
@@ -383,14 +507,23 @@ public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookPr
     }
 
     public func stopObserving() {
-        let (existingSource, debounce): (DispatchSourceFileSystemObject?, DispatchWorkItem?) = lock.withLock {
+        socketServer.stop()
+        let (existingSource, debounce, activateObs): (DispatchSourceFileSystemObject?, DispatchWorkItem?, NSObjectProtocol?) = lock.withLock {
             let s = source
             let d = pendingDebounce
+            let obs = appActivateObserver
             source = nil
             pendingDebounce = nil
+            appActivateObserver = nil
             fd = -1
             onChange = nil
-            return (s, d)
+            onEvent = nil
+            onApprovalCancelled = nil
+            onFrontmostAppActivated = nil
+            return (s, d, obs)
+        }
+        if let activateObs {
+            NSWorkspace.shared.notificationCenter.removeObserver(activateObs)
         }
         debounce?.cancel()
         existingSource?.cancel()
@@ -398,13 +531,47 @@ public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookPr
 
     public func clearAllEntries() -> [ZhiweiAgentHookEntry] {
         if let files = try? FileManager.default.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
-            for file in files where file.pathExtension.lowercased() == "json" {
+            for file in files
+                where file.pathExtension.lowercased() == "json"
+                && file.lastPathComponent != ZhiweiAgentHookInstaller.codexPreviousNotifyFileName
+            {
                 try? FileManager.default.removeItem(at: file)
             }
         }
         let handler = lock.withLock { onChange }
         handler?([])
         return []
+    }
+
+    @discardableResult
+    public func respondToApproval(requestID: String, decision: ZhiweiAgentApprovalDecision) -> Bool {
+        socketServer.respondToApproval(requestID: requestID, decision: decision)
+    }
+
+    public func hookInstallStatus() -> ZhiweiAgentHookInstallStatus {
+        installer.currentStatus()
+    }
+
+    @discardableResult
+    public func installHook(target: ZhiweiAgentHookTarget, includeInlineApproval: Bool) throws -> ZhiweiAgentHookInstallStatus {
+        switch target {
+        case .claudeCode:
+            try installer.installClaudeCode(includeInlineApproval: includeInlineApproval)
+        case .codexCLI:
+            try installer.installCodexCLI()
+        }
+        return installer.currentStatus()
+    }
+
+    @discardableResult
+    public func uninstallHook(target: ZhiweiAgentHookTarget) throws -> ZhiweiAgentHookInstallStatus {
+        switch target {
+        case .claudeCode:
+            try installer.uninstallClaudeCode()
+        case .codexCLI:
+            try installer.uninstallCodexCLI()
+        }
+        return installer.currentStatus()
     }
 
     private func scheduleScan() {
@@ -432,7 +599,10 @@ public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookPr
         }
         let now = Date()
         var parsed: [ZhiweiAgentHookEntry] = []
-        for url in urls where url.pathExtension.lowercased() == "json" {
+        for url in urls
+            where url.pathExtension.lowercased() == "json"
+            && url.lastPathComponent != ZhiweiAgentHookInstaller.codexPreviousNotifyFileName
+        {
             guard let values = try? url.resourceValues(forKeys: Set(keys)),
                   values.isRegularFile == true,
                   let size = values.fileSize,
@@ -637,22 +807,67 @@ public final class MockZhiweiAgentHookProvider: @unchecked Sendable, ZhiweiAgent
     private let lock = NSLock()
     private var entriesValue: [ZhiweiAgentHookEntry]
     private var handler: (@Sendable ([ZhiweiAgentHookEntry]) -> Void)?
+    private var eventHandler: (@Sendable (ZhiweiAgentHookEvent) -> Void)?
+    private var approvalCancelledHandler: (@Sendable (String) -> Void)?
+    private var appActivatedHandler: (@Sendable (String?) -> Void)?
+    private var socketActive = false
+    private var installStatusValue: ZhiweiAgentHookInstallStatus
     public private(set) var isObserving = false
+    public private(set) var recordedDecisions: [(requestID: String, decision: ZhiweiAgentApprovalDecision)] = []
     public let hooksDirectoryPath: String
+
+    public var isSocketListening: Bool {
+        lock.withLock { socketActive }
+    }
 
     public init(entries: [ZhiweiAgentHookEntry] = [], hooksDirectoryPath: String = "/tmp/weavepivot-agent-hooks") {
         self.entriesValue = entries
         self.hooksDirectoryPath = hooksDirectoryPath
+        self.installStatusValue = ZhiweiAgentHookInstallStatus(
+            claudeCodeInstalled: false,
+            codexCLIInstalled: false,
+            claudeConfigExists: true,
+            codexConfigExists: true,
+            bridgeScriptPath: "\(hooksDirectoryPath)/weavepivot-agent-bridge"
+        )
     }
 
     public func currentEntries() -> [ZhiweiAgentHookEntry] { lock.withLock { entriesValue } }
 
     public func startObserving(onChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void) {
-        lock.withLock { handler = onChange; isObserving = true }
+        lock.withLock {
+            handler = onChange
+            isObserving = true
+            socketActive = true
+        }
+    }
+
+    public func startObserving(
+        acceptsApprovals: Bool,
+        onSnapshotChange: @escaping @Sendable ([ZhiweiAgentHookEntry]) -> Void,
+        onEvent: @escaping @Sendable (ZhiweiAgentHookEvent) -> Void,
+        onApprovalCancelled: @escaping @Sendable (String) -> Void,
+        onFrontmostAppActivated: @escaping @Sendable (String?) -> Void
+    ) {
+        lock.withLock {
+            handler = onSnapshotChange
+            eventHandler = onEvent
+            approvalCancelledHandler = onApprovalCancelled
+            appActivatedHandler = onFrontmostAppActivated
+            isObserving = true
+            socketActive = true
+        }
     }
 
     public func stopObserving() {
-        lock.withLock { handler = nil; isObserving = false }
+        lock.withLock {
+            handler = nil
+            eventHandler = nil
+            approvalCancelledHandler = nil
+            appActivatedHandler = nil
+            isObserving = false
+            socketActive = false
+        }
     }
 
     public func clearAllEntries() -> [ZhiweiAgentHookEntry] {
@@ -664,12 +879,70 @@ public final class MockZhiweiAgentHookProvider: @unchecked Sendable, ZhiweiAgent
         return []
     }
 
+    @discardableResult
+    public func respondToApproval(requestID: String, decision: ZhiweiAgentApprovalDecision) -> Bool {
+        lock.withLock {
+            recordedDecisions.append((requestID, decision))
+        }
+        return true
+    }
+
+    public func hookInstallStatus() -> ZhiweiAgentHookInstallStatus {
+        lock.withLock { installStatusValue }
+    }
+
+    @discardableResult
+    public func installHook(target: ZhiweiAgentHookTarget, includeInlineApproval: Bool) throws -> ZhiweiAgentHookInstallStatus {
+        _ = includeInlineApproval
+        return lock.withLock {
+            let cur = installStatusValue
+            installStatusValue = ZhiweiAgentHookInstallStatus(
+                claudeCodeInstalled: target == .claudeCode ? true : cur.claudeCodeInstalled,
+                codexCLIInstalled: target == .codexCLI ? true : cur.codexCLIInstalled,
+                claudeConfigExists: cur.claudeConfigExists,
+                codexConfigExists: cur.codexConfigExists,
+                bridgeScriptPath: cur.bridgeScriptPath
+            )
+            return installStatusValue
+        }
+    }
+
+    @discardableResult
+    public func uninstallHook(target: ZhiweiAgentHookTarget) throws -> ZhiweiAgentHookInstallStatus {
+        return lock.withLock {
+            let cur = installStatusValue
+            installStatusValue = ZhiweiAgentHookInstallStatus(
+                claudeCodeInstalled: target == .claudeCode ? false : cur.claudeCodeInstalled,
+                codexCLIInstalled: target == .codexCLI ? false : cur.codexCLIInstalled,
+                claudeConfigExists: cur.claudeConfigExists,
+                codexConfigExists: cur.codexConfigExists,
+                bridgeScriptPath: cur.bridgeScriptPath
+            )
+            return installStatusValue
+        }
+    }
+
     public func emit(_ next: [ZhiweiAgentHookEntry]) {
         let cb = lock.withLock { () -> (@Sendable ([ZhiweiAgentHookEntry]) -> Void)? in
             entriesValue = next
             return handler
         }
         cb?(next)
+    }
+
+    public func emitEvent(_ event: ZhiweiAgentHookEvent) {
+        let cb = lock.withLock { eventHandler }
+        cb?(event)
+    }
+
+    public func simulateApprovalCancelled(requestID: String) {
+        let cb = lock.withLock { approvalCancelledHandler }
+        cb?(requestID)
+    }
+
+    public func simulateAppActivated(bundleID: String?) {
+        let cb = lock.withLock { appActivatedHandler }
+        cb?(bundleID)
     }
 }
 

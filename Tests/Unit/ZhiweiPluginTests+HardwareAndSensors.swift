@@ -345,6 +345,27 @@ extension ZhiweiPluginTests {
         shareMock.emit(ZhiweiScreenShareSnapshot(isDisplayMirrored: false, isSharingAgentRunning: false))
         XCTAssertFalse(mistBox.value)
 
+        let focus = ZhiweiSystemFocusFilterState(isActive: true, enableMistShield: true)
+        let mirror = ZhiweiScreenShareSnapshot(isDisplayMirrored: true, isSharingAgentRunning: false)
+        plugin.applySystemFocusFilter(focus)
+        shareMock.emit(mirror)
+        plugin.applySystemFocusFilter(.init())
+        XCTAssertTrue(mistBox.value)
+        shareMock.emit(.init())
+        XCTAssertFalse(mistBox.value)
+        shareMock.emit(mirror)
+        plugin.applySystemFocusFilter(focus)
+        shareMock.emit(.init())
+        XCTAssertTrue(mistBox.value)
+        plugin.applySystemFocusFilter(.init())
+        XCTAssertFalse(mistBox.value)
+        await plugin.handleSettingChanged(key: WeaveZhiweiPlugin.SettingKey.autoMistOnScreenShareEnabled, value: .bool(false))
+        shareMock.emit(mirror)
+        await plugin.handleSettingChanged(key: WeaveZhiweiPlugin.SettingKey.autoMistOnScreenShareEnabled, value: .bool(true))
+        XCTAssertTrue(mistBox.value, "Initial mirrored snapshot must arm protection")
+        shareMock.emit(.init())
+        XCTAssertFalse(mistBox.value)
+
         // If user already had Mist Shield manually ON, ending screen share must NOT turn it off
         mistBox.mutate { $0 = true }
         shareMock.emit(ZhiweiScreenShareSnapshot(isDisplayMirrored: false, isSharingAgentRunning: true))
@@ -860,7 +881,7 @@ extension ZhiweiPluginTests {
         )
 
         // 1. Manifest declares optional Accessibility capability for HUD takeover,
-        //    and settingsDescriptor groups all 22 keys into 4 sections with visibleWhen dependencies.
+        //    and settingsDescriptor groups all 24 keys into 4 sections with visibleWhen dependencies.
         XCTAssertTrue(plugin.manifest.optionalCapabilities.contains(.accessibilityEventPost))
         let descriptor = try XCTUnwrap(plugin.settingsDescriptor)
         guard case .declarative(let schema) = descriptor.presentation else {
@@ -872,13 +893,15 @@ extension ZhiweiPluginTests {
             ["zhiwei.alerts", "zhiwei.devices", "zhiwei.productivity", "zhiwei.automation"]
         )
         let allFields = sections.flatMap(\.fields)
-        XCTAssertEqual(allFields.count, 22)
+        XCTAssertEqual(allFields.count, 24)
         let fieldsByID = Dictionary(uniqueKeysWithValues: allFields.map { ($0.id, $0) })
         XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.focusQuietEnabled]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.transientPulsesEnabled)
         XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.lowBatteryThreshold]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.powerEnabled)
         XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.bluetoothEnhancedBridgeEnabled]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.bluetoothEnabled)
         XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.pomodoroMinutes]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.timerEnabled)
         XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.shortBreakMinutes]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.timerEnabled)
+        XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.agentInlineApprovalEnabled]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.agentHooksEnabled)
+        XCTAssertEqual(fieldsByID[WeaveZhiweiPlugin.SettingKey.agentSuppressWhenFrontmost]?.visibleWhen?.fieldID, WeaveZhiweiPlugin.SettingKey.agentHooksEnabled)
 
         try await plugin.activate(
             context: PluginContext(

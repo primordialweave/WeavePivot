@@ -6,6 +6,23 @@ import WeavePluginKit
 extension WeaveZhiweiPlugin {
     // MARK: - Phase 3 System Focus Filter, Finder Copy & Hardware Volume Key HUD Takeover
 
+    /// Only release a shield we acquired and only after the last automatic source ends.
+    @discardableResult
+    func reconcileAutomaticMist() -> Bool {
+        let alreadyEnabled = hostActions.isMistEnabled()
+        let change: Bool? = lock.withLock {
+            let required = isActivated && (systemFocusFilter.enableMistShield ||
+                (config.autoMistOnScreenShareEnabled && screenShareState.isActive))
+            if required {
+                guard !ownsAutomaticMist && !alreadyEnabled else { return nil }
+            } else if !ownsAutomaticMist { return nil }
+            ownsAutomaticMist = required
+            return required
+        }
+        if let change { hostActions.setAutoMistEnabled(change) }
+        return change == true
+    }
+
     /// Applies macOS System Focus Mode filter state pushed via `AppIntents.SetFocusFilterIntent`.
     public func applySystemFocusFilter(_ filter: ZhiweiSystemFocusFilterState) {
         let prev: ZhiweiSystemFocusFilterState = lock.withLock {
@@ -15,21 +32,7 @@ extension WeaveZhiweiPlugin {
             return old
         }
 
-        if filter.enableMistShield && !prev.enableMistShield {
-            if !hostActions.isMistEnabled() {
-                lock.withLock { didAutoEnableMistForFocusFilter = true }
-                hostActions.setAutoMistEnabled(true)
-            }
-        } else if !filter.enableMistShield && prev.enableMistShield {
-            let shouldRestore: Bool = lock.withLock {
-                let r = didAutoEnableMistForFocusFilter && !didAutoEnableMistForScreenShare
-                didAutoEnableMistForFocusFilter = false
-                return r
-            }
-            if shouldRestore {
-                hostActions.setAutoMistEnabled(false)
-            }
-        }
+        reconcileAutomaticMist()
 
         if prev.quietPulses != filter.quietPulses {
             emitPulseIfEnabled(
@@ -126,11 +129,26 @@ extension WeaveZhiweiPlugin {
         }
         guard cfg.brightnessEnabled else { return }
         if allowPulse {
+            // Suppress macOS Ambient Light Sensor (ALS) auto-brightness drift and idle keyboard dimming (`ADR-038`):
+            // - Hardware keys & Zhiwei sliders always pass `forceDisplayPulse` / `forceKeyboardPulse = true`.
+            // - When hardware HUD takeover is active (`isTapActive`), passive DisplayServices / CoreBrightness
+            //   callbacks only pop the Island if the user is actively dragging a Control Center / Settings slider
+            //   (`isPrimaryMouseButtonDown()`).
+            // - In pure observation mode (`!isTapActive`), passive callbacks require either an explicit step
+            //   (`>= 4.5%`, covering macOS's 6.25% F1/F2 notch) or an active slider drag.
+            let isTapControlling = cfg.volumeKeyHudTakeoverEnabled && volumeKeyInterceptor.isTapActive
+            let isDraggingSlider = hostActions.isPrimaryMouseButtonDown()
+            let passiveThreshold: Double = isDraggingSlider ? 0.008 : 0.045
+
             let displayChanged: Bool = if let n = next.displayBrightness {
                 if forceDisplayPulse {
                     true
                 } else if let p = prev.displayBrightness {
-                    abs(p - n) >= 0.008
+                    if isTapControlling {
+                        isDraggingSlider && abs(p - n) >= 0.008
+                    } else {
+                        abs(p - n) >= passiveThreshold
+                    }
                 } else {
                     false
                 }
@@ -141,7 +159,11 @@ extension WeaveZhiweiPlugin {
                 if forceKeyboardPulse {
                     true
                 } else if let p = prev.keyboardBacklight {
-                    abs(p - n) >= 0.008
+                    if isTapControlling {
+                        isDraggingSlider && abs(p - n) >= 0.008
+                    } else {
+                        abs(p - n) >= passiveThreshold
+                    }
                 } else {
                     false
                 }
@@ -361,7 +383,8 @@ extension WeaveZhiweiPlugin {
         isSensitive: Bool,
         isUrgent: Bool = false,
         actions: [IslandTransientPulseAction] = [],
-        headsetCard: IslandTransientPulseHeadsetCard? = nil
+        headsetCard: IslandTransientPulseHeadsetCard? = nil,
+        agentCard: IslandTransientPulseAgentCard? = nil
     ) {
         let (allowed, focusQuiet, systemFocusQuiet): (Bool, Bool, Bool) = lock.withLock {
             (isActivated && config.transientPulsesEnabled, config.focusQuietEnabled, systemFocusFilter.quietPulses)
@@ -392,7 +415,8 @@ extension WeaveZhiweiPlugin {
                 priority: priority,
                 isSensitive: isSensitive,
                 actions: actions,
-                headsetCard: headsetCard
+                headsetCard: headsetCard,
+                agentCard: agentCard
             )
         )
     }
@@ -543,18 +567,24 @@ extension WeaveZhiweiPlugin {
         let safeAgents: [JadeLivePulseAgentSession] = if !cfg.agentHooksEnabled {
             []
         } else if isMist {
-            Array(extraState.2.prefix(2).map {
+            Array(extraState.2.prefix(4).map {
                 JadeLivePulseAgentSession(
                     id: $0.id,
                     agentName: hostActions.localize("zhiwei.mist.agent"),
+                    projectName: nil,
                     phase: $0.phase,
+                    riskLevel: $0.riskLevel,
                     toolName: nil,
                     summary: nil,
+                    durationLabel: $0.durationLabel,
+                    terminalName: nil,
+                    pendingApprovalRequestID: $0.pendingApprovalRequestID,
+                    canJumpToTerminal: false,
                     progress: $0.progress
                 )
             })
         } else {
-            Array(extraState.2.prefix(2).map(\.declarativeSession))
+            Array(extraState.2.prefix(4).map(\.declarativeSession))
         }
 
         let model = JadeLivePulseDeckModel(
@@ -588,7 +618,8 @@ extension WeaveZhiweiPlugin {
             autoMistOnScreenShareEnabled: cfg.autoMistOnScreenShareEnabled,
             focusQuietEnabled: cfg.focusQuietEnabled || lock.withLock({ systemFocusFilter.quietPulses }),
             isFocusQuietActive: (cfg.focusQuietEnabled && timer.isRunning && !timer.isBreakPhase)
-                || lock.withLock({ systemFocusFilter.quietPulses })
+                || lock.withLock({ systemFocusFilter.quietPulses }),
+            agentSocketActive: cfg.agentHooksEnabled && agentHookProvider.isSocketListening
         )
 
         return JadeDeclarativeViewSnapshot(
@@ -668,10 +699,22 @@ extension WeaveZhiweiPlugin {
                 JadeLivePulseExternalVolume(id: "preview.vol.1", name: "Studio SSD", canEject: true)
             ],
             agentSessions: [
-                JadeLivePulseAgentSession(id: "preview.agent.1", agentName: "Claude", phase: .tool, toolName: "SwiftTest", summary: "Running unit tests", progress: 0.72)
+                JadeLivePulseAgentSession(
+                    id: "preview.agent.1",
+                    agentName: "Claude",
+                    projectName: "WeavePivot",
+                    phase: .tool,
+                    riskLevel: .command,
+                    toolName: "SwiftTest",
+                    summary: "Running unit tests",
+                    terminalName: "Rex",
+                    canJumpToTerminal: true,
+                    progress: 0.72
+                )
             ],
             focusQuietEnabled: true,
-            isFocusQuietActive: true
+            isFocusQuietActive: true,
+            agentSocketActive: true
         )
         return JadeDeclarativeViewSnapshot(
             title: "zhiwei.widget.title",
@@ -699,6 +742,8 @@ extension WeaveZhiweiPlugin {
         if case .bool(let v) = await settings.value(forKey: SettingKey.inputSourceEnabled) { cfg.inputSourceEnabled = v }
         if case .bool(let v) = await settings.value(forKey: SettingKey.externalVolumesEnabled) { cfg.externalVolumesEnabled = v }
         if case .bool(let v) = await settings.value(forKey: SettingKey.agentHooksEnabled) { cfg.agentHooksEnabled = v }
+        if case .bool(let v) = await settings.value(forKey: SettingKey.agentInlineApprovalEnabled) { cfg.agentInlineApprovalEnabled = v }
+        if case .bool(let v) = await settings.value(forKey: SettingKey.agentSuppressWhenFrontmost) { cfg.agentSuppressWhenFrontmost = v }
         if case .bool(let v) = await settings.value(forKey: SettingKey.autoMistOnScreenShareEnabled) { cfg.autoMistOnScreenShareEnabled = v }
         if case .bool(let v) = await settings.value(forKey: SettingKey.focusQuietEnabled) { cfg.focusQuietEnabled = v }
         if case .bool(let v) = await settings.value(forKey: SettingKey.completionChimeEnabled) { cfg.completionChimeEnabled = v }

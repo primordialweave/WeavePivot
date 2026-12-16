@@ -181,22 +181,47 @@ extension WeaveZhiweiPlugin {
         }
 
         if cfg.agentHooksEnabled {
-            if !running.contains(.agentHooks) {
+            let needsStart = !running.contains(.agentHooks)
+            let needsSocketRestart = running.contains(.agentHooks) && lock.withLock({ activeAgentApprovalMode }) != cfg.agentInlineApprovalEnabled
+            if needsStart || needsSocketRestart {
                 let initial = agentHookProvider.currentEntries()
-                lock.withLock {
-                    agentEntries = initial
+                let generation: UInt64 = lock.withLock {
+                    agentObserverGeneration &+= 1
+                    if needsStart {
+                        agentEngine.seedBaseline(initial)
+                        agentEntries = agentEngine.currentEntries
+                    }
                     activeObservers.insert(.agentHooks)
+                    activeAgentApprovalMode = cfg.agentInlineApprovalEnabled
+                    return agentObserverGeneration
                 }
-                agentHookProvider.startObserving { [weak self] next in
-                    self?.handleAgentHooksChange(next)
-                }
+                agentHookProvider.startObserving(
+                    acceptsApprovals: cfg.agentInlineApprovalEnabled,
+                    onSnapshotChange: { [weak self] next in
+                        self?.handleAgentHooksChange(next, generation: generation)
+                    },
+                    onEvent: { [weak self] event in
+                        self?.handleAgentHookEvent(event, generation: generation)
+                    },
+                    onApprovalCancelled: { [weak self] requestID in
+                        self?.handleAgentApprovalCancelled(requestID: requestID, generation: generation)
+                    },
+                    onFrontmostAppActivated: { [weak self] bundleID in
+                        self?.handleAgentFrontmostAppActivated(bundleID: bundleID, generation: generation)
+                    }
+                )
             }
         } else if running.contains(.agentHooks) {
             agentHookProvider.stopObserving()
             lock.withLock {
+                agentObserverGeneration &+= 1
                 activeObservers.remove(.agentHooks)
+                activeAgentApprovalMode = false
+                _ = agentEngine.clearAll()
                 agentEntries = []
+                revision &+= 1
             }
+            hostActions.onDismissAgentPulses()
         }
 
         if cfg.autoMistOnScreenShareEnabled {
@@ -212,17 +237,12 @@ extension WeaveZhiweiPlugin {
             }
         } else if running.contains(.screenShare) {
             screenShareProvider.stopObserving()
-            let shouldRestoreMist: Bool = lock.withLock {
+            lock.withLock {
                 activeObservers.remove(.screenShare)
                 screenShareState = ZhiweiScreenShareSnapshot()
-                let restore = didAutoEnableMistForScreenShare
-                didAutoEnableMistForScreenShare = false
-                return restore
-            }
-            if shouldRestoreMist {
-                hostActions.setAutoMistEnabled(false)
             }
         }
+        reconcileAutomaticMist()
 
         if cfg.finderCopyProgressEnabled {
             if !running.contains(.finderCopy) {
@@ -375,6 +395,7 @@ extension WeaveZhiweiPlugin {
             brightnessState = bright
             revision &+= 1
         }
+        reconcileAutomaticMist()
         hostActions.onLiveStateChanged()
     }
 
@@ -429,12 +450,13 @@ extension WeaveZhiweiPlugin {
     }
 
     func handleAudioChange(_ next: ZhiweiAudioSnapshot, allowPulse: Bool) {
-        let (prev, cfg): (ZhiweiAudioSnapshot, ZhiweiConfiguration) = lock.withLock {
+        let (prev, cfg, scrubbing): (ZhiweiAudioSnapshot, ZhiweiConfiguration, Bool) = lock.withLock {
             let old = audioState
             audioState = next
             revision &+= 1
-            return (old, config)
+            return (old, config, isScrubbingVolumeInDeck)
         }
+        let effectiveAllowPulse = allowPulse && !scrubbing
         let prevWirelessIDs = Set(prev.outputDevices.filter(\.transport.isWirelessHeadsetOrAudio).map(\.id))
         let newlyConnectedWireless = next.outputDevices.first {
             $0.transport.isWirelessHeadsetOrAudio && !prevWirelessIDs.contains($0.id)
@@ -444,7 +466,7 @@ extension WeaveZhiweiPlugin {
             lock.withLock { peripheralBatteries = latestBatteries }
         }
 
-        if allowPulse {
+        if effectiveAllowPulse {
             let volumeChanged = abs(prev.outputVolume - next.outputVolume) >= 0.008 || prev.isOutputMuted != next.isOutputMuted
             let outputSwitched = !prev.defaultOutputDeviceID.isEmpty && prev.defaultOutputDeviceID != next.defaultOutputDeviceID
             let micUseChanged = prev.isMicrophoneInUse != next.isMicrophoneInUse
@@ -833,98 +855,313 @@ extension WeaveZhiweiPlugin {
         hostActions.onLiveStateChanged()
     }
 
-    func handleAgentHooksChange(_ next: [ZhiweiAgentHookEntry]) {
-        let (prev, cfg): ([ZhiweiAgentHookEntry], ZhiweiConfiguration) = lock.withLock {
-            let old = agentEntries
-            agentEntries = next
+    func handleAgentHooksChange(_ next: [ZhiweiAgentHookEntry], generation: UInt64? = nil) {
+        let frontmost = hostActions.frontmostAppBundleID()
+        let reaction: ZhiweiAgentSessionEngine.Reaction? = lock.withLock {
+            guard config.agentHooksEnabled else { return nil }
+            if let generation, generation != agentObserverGeneration { return nil }
+            let r = agentEngine.syncSnapshotEntries(
+                next,
+                frontmostBundleID: frontmost,
+                suppressWhenFrontmost: config.agentSuppressWhenFrontmost,
+                now: Date()
+            )
+            agentEntries = r.entries
             revision &+= 1
-            return (old, config)
+            return r
         }
-        guard cfg.agentHooksEnabled else { return }
-        let prevPhaseByID = Dictionary(uniqueKeysWithValues: prev.map { ($0.id, $0.phase) })
-        if let waiting = next.first(where: { $0.phase == .waitingApproval && prevPhaseByID[$0.id] != .waitingApproval }) {
-            emitPulseIfEnabled(
-                id: "zhiwei.agent.waiting",
-                iconName: "agentBot",
-                label: waiting.summary ?? waiting.agentName,
-                value: hostActions.localize("zhiwei.agent.waitingShort"),
-                progress: waiting.progress,
-                tone: .amber,
-                duration: 4.5,
-                priority: 31,
-                isSensitive: true,
-                isUrgent: true
+        guard let reaction else { return }
+        applyAgentEngineReaction(reaction)
+    }
+
+    func handleAgentHookEvent(_ event: ZhiweiAgentHookEvent, generation: UInt64? = nil) {
+        let frontmost = hostActions.frontmostAppBundleID()
+        let reaction: ZhiweiAgentSessionEngine.Reaction? = lock.withLock {
+            guard config.agentHooksEnabled else { return nil }
+            if let generation, generation != agentObserverGeneration { return nil }
+            let r = agentEngine.ingest(
+                event: event,
+                frontmostBundleID: frontmost,
+                suppressWhenFrontmost: config.agentSuppressWhenFrontmost,
+                now: Date()
             )
-            if cfg.completionChimeEnabled {
-                hostActions.playCompletionFeedback()
-            }
-        } else if let done = next.first(where: { $0.phase == .done && prevPhaseByID[$0.id] != .done }) {
-            emitPulseIfEnabled(
-                id: "zhiwei.agent.done",
-                iconName: "agentBot",
-                label: done.summary ?? done.agentName,
-                value: hostActions.localize("zhiwei.agent.doneShort"),
-                progress: 1.0,
-                tone: .emerald,
-                duration: 3.6,
-                priority: 30,
-                isSensitive: true,
-                isUrgent: true
-            )
-            if cfg.completionChimeEnabled {
-                hostActions.playCompletionFeedback()
-            }
-        } else if let failed = next.first(where: { $0.phase == .error && prevPhaseByID[$0.id] != .error }) {
-            emitPulseIfEnabled(
-                id: "zhiwei.agent.error",
-                iconName: "agentBot",
-                label: failed.summary ?? failed.agentName,
-                value: hostActions.localize("zhiwei.agent.errorShort"),
-                progress: nil,
-                tone: .destructive,
-                duration: 3.6,
-                priority: 30,
-                isSensitive: true,
-                isUrgent: true
-            )
+            agentEntries = r.entries
+            revision &+= 1
+            return r
+        }
+        guard let reaction else { return }
+        applyAgentEngineReaction(reaction)
+    }
+
+    func handleAgentApprovalCancelled(requestID: String, generation: UInt64? = nil) {
+        let reaction: ZhiweiAgentSessionEngine.Reaction? = lock.withLock {
+            guard config.agentHooksEnabled else { return nil }
+            if let generation, generation != agentObserverGeneration { return nil }
+            let r = agentEngine.resolveApproval(requestID: requestID, decision: nil, now: Date())
+            agentEntries = r.entries
+            revision &+= 1
+            return r
+        }
+        guard let reaction else { return }
+        applyAgentEngineReaction(reaction)
+    }
+
+    func handleAgentFrontmostAppActivated(bundleID: String?, generation: UInt64? = nil) {
+        let reaction: ZhiweiAgentSessionEngine.Reaction? = lock.withLock {
+            guard config.agentHooksEnabled else { return nil }
+            if let generation, generation != agentObserverGeneration { return nil }
+            let r = agentEngine.handleFrontmostAppActivated(bundleID: bundleID, now: Date())
+            agentEntries = r.entries
+            revision &+= 1
+            return r
+        }
+        guard let reaction else { return }
+        if reaction.shouldDismissAgentPulses {
+            hostActions.onDismissAgentPulses()
         }
         hostActions.onLiveStateChanged()
     }
 
-    func handleScreenShareChange(_ next: ZhiweiScreenShareSnapshot) {
-        let (prev, cfg): (ZhiweiScreenShareSnapshot, ZhiweiConfiguration) = lock.withLock {
-            let old = screenShareState
-            screenShareState = next
+    func handleAgentApprovalAction(requestID: String, decision: ZhiweiAgentApprovalDecision) {
+        _ = agentHookProvider.respondToApproval(requestID: requestID, decision: decision)
+        let reaction: ZhiweiAgentSessionEngine.Reaction = lock.withLock {
+            let r = agentEngine.resolveApproval(requestID: requestID, decision: decision, now: Date())
+            agentEntries = r.entries
             revision &+= 1
-            return (old, config)
+            return r
         }
-        guard cfg.autoMistOnScreenShareEnabled else { return }
-        if !prev.isActive && next.isActive {
-            if !hostActions.isMistEnabled() {
-                lock.withLock { didAutoEnableMistForScreenShare = true }
-                hostActions.setAutoMistEnabled(true)
-                emitPulseIfEnabled(
-                    id: "zhiwei.screenshare.mist",
-                    iconName: "mistVeil",
-                    label: hostActions.localize("zhiwei.pulse.screenShareAutoMist"),
-                    value: hostActions.localize("zhiwei.wing.mistOnShort"),
-                    progress: nil,
-                    tone: .amber,
-                    duration: 3.0,
-                    priority: 30,
-                    isSensitive: false,
-                    isUrgent: true
+        if reaction.shouldDismissAgentPulses {
+            hostActions.onDismissAgentPulses()
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    func handleAgentFocusAction(sessionID: String) {
+        let target: ZhiweiAgentHookEntry? = lock.withLock {
+            agentEngine.session(forID: sessionID) ?? agentEntries.first(where: { $0.id == sessionID })
+        }
+        guard let target else { return }
+        _ = hostActions.activateApplication(target.terminalBundleID, target.terminalName)
+        if target.phase == .done || target.phase == .error {
+            let reaction = lock.withLock { () -> ZhiweiAgentSessionEngine.Reaction in
+                let r = agentEngine.handleFrontmostAppActivated(bundleID: target.terminalBundleID, now: Date())
+                agentEntries = r.entries
+                revision &+= 1
+                return r
+            }
+            if reaction.shouldDismissAgentPulses {
+                hostActions.onDismissAgentPulses()
+            }
+            hostActions.onLiveStateChanged()
+        }
+    }
+
+    private func applyAgentEngineReaction(_ reaction: ZhiweiAgentSessionEngine.Reaction) {
+        let cfg = lock.withLock { config }
+        guard cfg.agentHooksEnabled else { return }
+
+        if let pulseEntry = reaction.pulseEntry {
+            let activeCount = max(1, reaction.entries.filter(\.phase.isActiveWork).count)
+            emitAgentCardPulse(for: pulseEntry, activeSessionCount: activeCount, chimeEnabled: cfg.completionChimeEnabled)
+        } else if reaction.shouldDismissAgentPulses {
+            hostActions.onDismissAgentPulses()
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    private func emitAgentCardPulse(
+        for entry: ZhiweiAgentHookEntry,
+        activeSessionCount: Int,
+        chimeEnabled: Bool
+    ) {
+        let projectLabel = entry.projectName ?? entry.agentName
+        let canJump = entry.terminalBundleID != nil || entry.terminalName != nil
+        let jumpTitle = entry.terminalName ?? hostActions.localize("zhiwei.agent.jumpTerminalShort")
+        let canApproveInline = entry.phase == .waitingApproval && entry.pendingApprovalRequestID != nil
+
+        let card = IslandTransientPulseAgentCard(
+            sessionID: entry.id,
+            requestID: entry.pendingApprovalRequestID,
+            agentName: entry.agentName,
+            projectName: projectLabel,
+            phase: entry.phase,
+            riskLevel: entry.riskLevel,
+            toolName: entry.toolName,
+            detailPreview: entry.summary,
+            durationLabel: entry.durationLabel,
+            canApproveInline: canApproveInline,
+            terminalName: entry.terminalName,
+            activeSessionCount: activeSessionCount
+        )
+
+        switch entry.phase {
+        case .waitingApproval:
+            var actions: [IslandTransientPulseAction] = []
+            if let reqID = entry.pendingApprovalRequestID {
+                actions.append(
+                    IslandTransientPulseAction(
+                        id: "approve",
+                        title: hostActions.localize("zhiwei.agent.approve"),
+                        iconName: "check",
+                        actionID: ActionID.agentApprovePrefix + reqID
+                    )
+                )
+                actions.append(
+                    IslandTransientPulseAction(
+                        id: "deny",
+                        title: hostActions.localize("zhiwei.agent.deny"),
+                        iconName: "xmark",
+                        actionID: ActionID.agentDenyPrefix + reqID
+                    )
+                )
+                if canJump {
+                    actions.append(
+                        IslandTransientPulseAction(
+                            id: "focus",
+                            title: jumpTitle,
+                            iconName: "terminalBridge",
+                            actionID: ActionID.agentFocusPrefix + entry.id
+                        )
+                    )
+                }
+            } else {
+                if canJump {
+                    actions.append(
+                        IslandTransientPulseAction(
+                            id: "focus",
+                            title: hostActions.localize("zhiwei.agent.jumpTerminal"),
+                            iconName: "terminalBridge",
+                            actionID: ActionID.agentFocusPrefix + entry.id
+                        )
+                    )
+                }
+                actions.append(
+                    IslandTransientPulseAction(
+                        id: "dismiss",
+                        title: hostActions.localize("zhiwei.agent.ignore"),
+                        iconName: "xmark",
+                        actionID: ActionID.agentDismiss
+                    )
                 )
             }
-        } else if prev.isActive && !next.isActive {
-            let shouldRestore: Bool = lock.withLock {
-                let restore = didAutoEnableMistForScreenShare
-                didAutoEnableMistForScreenShare = false
-                return restore
+            emitPulseIfEnabled(
+                id: "zhiwei.agent.waiting",
+                iconName: "agentBot",
+                label: entry.summary ?? projectLabel,
+                value: hostActions.localize("zhiwei.agent.waitingShort"),
+                progress: entry.progress,
+                tone: .amber,
+                duration: canApproveInline ? 118.0 : 6.0,
+                priority: 32,
+                isSensitive: true,
+                isUrgent: true,
+                actions: actions,
+                agentCard: card
+            )
+            if chimeEnabled {
+                hostActions.playCompletionFeedback()
             }
-            if shouldRestore {
-                hostActions.setAutoMistEnabled(false)
+        case .done:
+            var actions: [IslandTransientPulseAction] = []
+            if canJump {
+                actions.append(
+                    IslandTransientPulseAction(
+                        id: "focus",
+                        title: hostActions.localize("zhiwei.agent.jumpTerminal"),
+                        iconName: "terminalBridge",
+                        actionID: ActionID.agentFocusPrefix + entry.id
+                    )
+                )
             }
+            actions.append(
+                IslandTransientPulseAction(
+                    id: "dismiss",
+                    title: hostActions.localize("zhiwei.agent.close"),
+                    iconName: "xmark",
+                    actionID: ActionID.agentDismiss
+                )
+            )
+            emitPulseIfEnabled(
+                id: "zhiwei.agent.done",
+                iconName: "agentBot",
+                label: entry.summary ?? projectLabel,
+                value: entry.durationLabel ?? hostActions.localize("zhiwei.agent.doneShort"),
+                progress: 1.0,
+                tone: .emerald,
+                duration: 5.2,
+                priority: 30,
+                isSensitive: true,
+                isUrgent: true,
+                actions: actions,
+                agentCard: card
+            )
+            if chimeEnabled {
+                hostActions.playCompletionFeedback()
+            }
+        case .error:
+            var actions: [IslandTransientPulseAction] = []
+            if canJump {
+                actions.append(
+                    IslandTransientPulseAction(
+                        id: "focus",
+                        title: hostActions.localize("zhiwei.agent.jumpTerminal"),
+                        iconName: "terminalBridge",
+                        actionID: ActionID.agentFocusPrefix + entry.id
+                    )
+                )
+            }
+            actions.append(
+                IslandTransientPulseAction(
+                    id: "dismiss",
+                    title: hostActions.localize("zhiwei.agent.close"),
+                    iconName: "xmark",
+                    actionID: ActionID.agentDismiss
+                )
+            )
+            emitPulseIfEnabled(
+                id: "zhiwei.agent.error",
+                iconName: "agentBot",
+                label: entry.summary ?? projectLabel,
+                value: hostActions.localize("zhiwei.agent.errorShort"),
+                progress: nil,
+                tone: .destructive,
+                duration: 6.0,
+                priority: 31,
+                isSensitive: true,
+                isUrgent: true,
+                actions: actions,
+                agentCard: card
+            )
+            if chimeEnabled {
+                hostActions.playCompletionFeedback()
+            }
+        case .thinking, .tool, .idle:
+            break
+        }
+    }
+
+    func handleScreenShareChange(_ next: ZhiweiScreenShareSnapshot) {
+        let changed = lock.withLock {
+            guard isActivated, activeObservers.contains(.screenShare),
+                  config.autoMistOnScreenShareEnabled, screenShareState != next else { return false }
+            screenShareState = next
+            revision &+= 1
+            return true
+        }
+        guard changed else { return }
+        if reconcileAutomaticMist() {
+            emitPulseIfEnabled(
+                id: "zhiwei.screenshare.mist",
+                iconName: "mistVeil",
+                label: hostActions.localize("zhiwei.pulse.screenShareAutoMist"),
+                value: hostActions.localize("zhiwei.wing.mistOnShort"),
+                progress: nil,
+                tone: .amber,
+                duration: 3.0,
+                priority: 30,
+                isSensitive: false,
+                isUrgent: true
+            )
         }
         hostActions.onLiveStateChanged()
     }
