@@ -1,11 +1,15 @@
 import Foundation
 import WeavePluginKit
 
-/// Hiding engine preference persisted by 敛星 (`WeaveMenuBarPlugin`, ADR-033).
+/// Hiding engine preference persisted by 敛星 (`WeaveMenuBarPlugin`, ADR-033 / ADR-037).
 public enum MenuBarEnginePreference: String, Codable, Sendable, CaseIterable, Equatable {
-    /// Automatically uses macOS 27+ Assessment Mode when eligible (`/Applications` + ABI verified),
-    /// otherwise gracefully falls back to the public `NSStatusItem` spacer or drawer-only mode.
+    /// Automatically prefers macOS 27+ pure-public Native Switches when authorized (`ADR-037`),
+    /// otherwise falls back to Assessment Mode when eligible (`/Applications` + ABI verified),
+    /// or to the public `NSStatusItem` spacer / drawer-only mode.
     case automatic
+    /// Explicitly requests macOS 27+ pure-public Control Center per-app native switches (`ADR-037`),
+    /// failing open to the public drawer if the single-folder bookmark has not been granted.
+    case nativeSwitchesPreferred
     /// Forces 100% public API (`AXUIElement` drawer + `NSStatusItem` spacer folding).
     case publicSpacerOnly
     /// Explicitly requests macOS 27+ isolated `MenuBarClientCore` hiding when eligible,
@@ -19,6 +23,8 @@ public enum MenuBarActiveEngine: String, Codable, Sendable, Equatable {
     case publicDrawerOnly
     /// Public `NSStatusItem` spacer folding is active (macOS 26 standard / macOS 27 calibrated cap).
     case publicSpacer
+    /// Pure-public macOS 27+ Control Center per-app native switches are active (`ADR-037`).
+    case nativeSwitches
     /// Isolated macOS 27+ `MenuBarClientCore` assessment-mode assertion is active (`ADR-033`).
     case assessmentMode
     /// Assessment mode is temporarily suspended (e.g., user clicked Clock / Notification Center).
@@ -266,6 +272,9 @@ public struct MenuBarPersistedState: Codable, Sendable, Equatable {
     public var menuBarScrollRevealEnabled: Bool
     /// Opt-in read-only Control Center system indicator occupancy guide in Settings (`MB-P4-02`, default OFF).
     public var showSystemIndicatorsGuide: Bool
+    /// Pre-WeavePivot `isAllowed` baseline for bundle IDs currently suppressed by Native Switches (`ADR-037`).
+    /// Never exported into portable JSON configs (`MenuBarConfigTransfer`).
+    public var nativeSwitchOriginalAllowedByBundleID: [String: Bool]
 
     public init(
         hiddenBundleIDs: Set<String> = [],
@@ -291,7 +300,8 @@ public struct MenuBarPersistedState: Codable, Sendable, Equatable {
         deckDisplayMode: MenuBarDeckDisplayMode = .detailedList,
         hoverRevealPopoverEnabled: Bool = false,
         menuBarScrollRevealEnabled: Bool = false,
-        showSystemIndicatorsGuide: Bool = false
+        showSystemIndicatorsGuide: Bool = false,
+        nativeSwitchOriginalAllowedByBundleID: [String: Bool] = [:]
     ) {
         self.hiddenBundleIDs = hiddenBundleIDs
         self.alwaysHiddenBundleIDs = alwaysHiddenBundleIDs.subtracting(hiddenBundleIDs)
@@ -320,6 +330,7 @@ public struct MenuBarPersistedState: Codable, Sendable, Equatable {
         self.hoverRevealPopoverEnabled = hoverRevealPopoverEnabled
         self.menuBarScrollRevealEnabled = menuBarScrollRevealEnabled
         self.showSystemIndicatorsGuide = showSystemIndicatorsGuide
+        self.nativeSwitchOriginalAllowedByBundleID = nativeSwitchOriginalAllowedByBundleID
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -347,6 +358,7 @@ public struct MenuBarPersistedState: Codable, Sendable, Equatable {
         case hoverRevealPopoverEnabled
         case menuBarScrollRevealEnabled
         case showSystemIndicatorsGuide
+        case nativeSwitchOriginalAllowedByBundleID
     }
 
     public init(from decoder: Decoder) throws {
@@ -376,6 +388,7 @@ public struct MenuBarPersistedState: Codable, Sendable, Equatable {
         let decodedHoverReveal = try container.decodeIfPresent(Bool.self, forKey: .hoverRevealPopoverEnabled) ?? false
         let decodedScrollReveal = try container.decodeIfPresent(Bool.self, forKey: .menuBarScrollRevealEnabled) ?? false
         let decodedSystemGuide = try container.decodeIfPresent(Bool.self, forKey: .showSystemIndicatorsGuide) ?? false
+        let decodedNativeBaseline = try container.decodeIfPresent([String: Bool].self, forKey: .nativeSwitchOriginalAllowedByBundleID) ?? [:]
 
         // Enforce tier mutual exclusion on decode (alwaysHidden > collected > pinnedVisible).
         self.alwaysHiddenBundleIDs = decodedAlwaysHidden
@@ -404,6 +417,7 @@ public struct MenuBarPersistedState: Codable, Sendable, Equatable {
         self.hoverRevealPopoverEnabled = decodedHoverReveal
         self.menuBarScrollRevealEnabled = decodedScrollReveal
         self.showSystemIndicatorsGuide = decodedSystemGuide
+        self.nativeSwitchOriginalAllowedByBundleID = decodedNativeBaseline
     }
 
     /// Union of `.collected` and `.alwaysHidden` bundle identifiers.
@@ -483,6 +497,7 @@ public struct MenuBarEngineSnapshot: Sendable, Equatable {
     public let installEligibility: MenuBarInstallEligibility
     public let assessmentFrameworkAvailable: Bool
     public let assessmentDetail: String
+    public let nativeSwitchesAuthorized: Bool
     public let isTemporarilyRevealed: Bool
     public let activeHiddenCount: Int
     public let lastFailureReason: String?
@@ -494,6 +509,7 @@ public struct MenuBarEngineSnapshot: Sendable, Equatable {
         installEligibility: MenuBarInstallEligibility = .outsideApplications,
         assessmentFrameworkAvailable: Bool = false,
         assessmentDetail: String = "",
+        nativeSwitchesAuthorized: Bool = false,
         isTemporarilyRevealed: Bool = false,
         activeHiddenCount: Int = 0,
         lastFailureReason: String? = nil,
@@ -504,6 +520,7 @@ public struct MenuBarEngineSnapshot: Sendable, Equatable {
         self.installEligibility = installEligibility
         self.assessmentFrameworkAvailable = assessmentFrameworkAvailable
         self.assessmentDetail = assessmentDetail
+        self.nativeSwitchesAuthorized = nativeSwitchesAuthorized
         self.isTemporarilyRevealed = isTemporarilyRevealed
         self.activeHiddenCount = activeHiddenCount
         self.lastFailureReason = lastFailureReason

@@ -77,18 +77,22 @@ extension WeaveMenuBarPlugin {
         let searchQuery = fieldValues["search"]?.stringValue ?? ""
 
         let engineStatusKey: String = switch snapshot.activeEngine {
+        case .nativeSwitches: "plugin.menubar.status.nativeSwitchesActive"
         case .assessmentMode: "plugin.menubar.status.assessmentActive"
         case .assessmentSuspended: "plugin.menubar.status.assessmentSuspended"
         case .publicSpacer: "plugin.menubar.status.spacerActive"
         case .publicDrawerOnly: "plugin.menubar.status.drawerOnly"
         }
         let engineTone: JadeMenuBarDeckEngineTone = switch snapshot.activeEngine {
-        case .assessmentMode, .publicSpacer: .jade
+        case .nativeSwitches, .assessmentMode, .publicSpacer: .jade
         case .assessmentSuspended: .amber
         case .publicDrawerOnly: .muted
         }
         let installWarningKey: String? = (state.systemBarHidingEnabled
             && !snapshot.installEligibility.isEligible
+            && !snapshot.nativeSwitchesAuthorized
+            && state.enginePreference != .nativeSwitchesPreferred
+            && state.enginePreference != .publicSpacerOnly
             && macOSMajorVersionProvider() >= 27)
             ? snapshot.installEligibility.localizationKey
             : nil
@@ -264,6 +268,8 @@ extension WeaveMenuBarPlugin {
                 "activeEngine": self.engineSnapshot.activeEngine.rawValue,
                 "installEligibility": self.engineSnapshot.installEligibility.localizationKey,
                 "assessmentAvailable": self.engineSnapshot.assessmentFrameworkAvailable ? "true" : "false",
+                "nativeSwitchesAuthorized": self.nativeSwitchController.isAuthorized ? "true" : "false",
+                "nativeSwitchManagedCount": "\(self.nativeSwitchController.managedBaseline.count)",
                 "systemBarHidingEnabled": self.persistedState.systemBarHidingEnabled ? "true" : "false",
                 "autoHideNewApps": self.persistedState.autoHideNewApps ? "true" : "false",
                 "autoHidePolicy": self.persistedState.autoHidePolicy.rawValue,
@@ -352,6 +358,33 @@ extension WeaveMenuBarPlugin {
         return hostActions.localize(
             "plugin.menubar.error.generic",
             "Couldn't enable menu bar hiding; switched to Drawer mode"
+        )
+    }
+
+    @MainActor
+    func localizedNativeSwitchFailureMessage(for error: Error) -> String {
+        if let nativeError = error as? MenuBarNativeSwitchError {
+            switch nativeError {
+            case .authorizationRequired, .invalidBookmark:
+                return hostActions.localize(
+                    "plugin.menubar.error.nativeSwitchAuthRequired",
+                    "Control Center folder access needs re-authorization; switched to Drawer mode"
+                )
+            case .commandTimedOut:
+                return hostActions.localize(
+                    "plugin.menubar.error.nativeSwitchTimedOut",
+                    "Native menu bar switch update timed out; switched to Drawer mode"
+                )
+            case .preferencesUnreadable, .trackedApplicationsMissing, .malformedTrackedApplicationsPayload, .commandFailed:
+                return hostActions.localize(
+                    "plugin.menubar.error.nativeSwitchFailed",
+                    "Couldn't update native menu bar switches; switched to Drawer mode"
+                )
+            }
+        }
+        return hostActions.localize(
+            "plugin.menubar.error.nativeSwitchFailed",
+            "Couldn't update native menu bar switches; switched to Drawer mode"
         )
     }
 
@@ -622,10 +655,33 @@ extension WeaveMenuBarPlugin {
         }
         let pruned = await MainActor.run { () -> Bool in
             self.persistedState = decoded
+            self.persistedState.nativeSwitchOriginalAllowedByBundleID = self.persistedState.nativeSwitchOriginalAllowedByBundleID.filter {
+                self.isManageableBundleID($0.key)
+            }
+            self.nativeSwitchController.seedBaseline(self.persistedState.nativeSwitchOriginalAllowedByBundleID)
             return self.pruneNonManageablePersistedEntries()
         }
         if pruned {
             await savePersistedState()
+        }
+    }
+
+    func loadNativeSwitchBookmark() async {
+        guard let dir = await MainActor.run(body: { self.dataDirectory }),
+              let bookmarkData = try? await dir.readFile(relativePath: Self.nativeSwitchBookmarkFilename),
+              !bookmarkData.isEmpty else {
+            return
+        }
+        let result = await MainActor.run {
+            self.nativeSwitchController.installBookmark(bookmarkData)
+        }
+        switch result {
+        case .success(let refreshedBookmark):
+            if let refreshedBookmark {
+                try? await dir.writeFile(refreshedBookmark, relativePath: Self.nativeSwitchBookmarkFilename)
+            }
+        case .failure(let error):
+            Self.logger.warning("Stored Control Center bookmark could not be restored: \(LogRedactor.redact(error.localizedDescription), privacy: .public)")
         }
     }
 

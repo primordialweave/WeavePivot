@@ -31,6 +31,7 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         string: "x-apple.systempreferences:com.apple.ControlCenter-Settings.extension"
     )!
     static let storageFilename = "menubar-state-v1.json"
+    static let nativeSwitchBookmarkFilename = "controlcenter-container.bookmark"
     static let logger = Logger(subsystem: "com.primordialweave.weavepivot", category: "MenuBarPlugin")
     static let syntheticItemIDPrefix = "bundle:"
 
@@ -209,6 +210,10 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                                             titleKey: "plugin.menubar.engine.automatic"
                                         ),
                                         PluginSettingOption(
+                                            id: MenuBarEnginePreference.nativeSwitchesPreferred.rawValue,
+                                            titleKey: "plugin.menubar.engine.nativeSwitches"
+                                        ),
+                                        PluginSettingOption(
                                             id: MenuBarEnginePreference.publicSpacerOnly.rawValue,
                                             titleKey: "plugin.menubar.engine.publicSpacer"
                                         ),
@@ -300,6 +305,7 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
 
     let hostActions: MenuBarPluginHostActions
     let scanner: any MenuBarScanning
+    let nativeSwitchController: any MenuBarNativeSwitchControlling
     let assessmentController: any MenuBarAssessmentControlling
     let spacerController: any MenuBarSpacerControlling
     let eligibilityProvider: @Sendable () -> MenuBarInstallEligibility
@@ -405,6 +411,7 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
     public init(
         hostActions: MenuBarPluginHostActions = MenuBarPluginHostActions(),
         scanner: any MenuBarScanning = LiveAXMenuBarScanner(),
+        nativeSwitchController: (any MenuBarNativeSwitchControlling)? = nil,
         assessmentController: (any MenuBarAssessmentControlling)? = nil,
         spacerController: (any MenuBarSpacerControlling)? = nil,
         eligibilityProvider: @escaping @Sendable () -> MenuBarInstallEligibility = {
@@ -425,6 +432,9 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
     ) {
         self.hostActions = hostActions
         self.scanner = scanner
+        self.nativeSwitchController = nativeSwitchController ?? MainActor.assumeIsolated {
+            LiveMenuBarNativeSwitchController()
+        }
         self.assessmentController = assessmentController ?? MainActor.assumeIsolated {
             LiveMenuBarAssessmentController()
         }
@@ -482,6 +492,7 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                 clockBridge?.disarm()
                 assessmentController.clear()
                 spacerController.clear()
+                nativeSwitchController.clearAuthorization()
             }
         }
     }
@@ -508,6 +519,8 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             }
         }
         await loadPersistedState()
+        try await nativeSwitchController.loadRecovery(from: context.services?.dataDirectory)
+        await loadNativeSwitchBookmark()
         await syncSettingsFromStore(context: context)
         await MainActor.run {
             self.installClockBridgeIfNeeded()
@@ -528,6 +541,38 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
     }
 
     public func deactivate() async {
+        var nativeRestoreSucceeded = true
+        let shouldRestoreNative = await MainActor.run {
+            self.nativeSwitchController.isAuthorized && self.nativeSwitchController.isActive
+        }
+        if shouldRestoreNative {
+            let restoreResult = await nativeSwitchController.restoreAllManagedApps(ownBundleID: ownBundleID)
+            if case .success(let report) = restoreResult {
+                await MainActor.run {
+                    self.persistedState.nativeSwitchOriginalAllowedByBundleID = report.updatedBaseline
+                }
+                await savePersistedState()
+            } else if case .failure(let error) = restoreResult {
+                nativeRestoreSucceeded = false
+                let detail = LogRedactor.redact(error.localizedDescription)
+                Self.logger.error("Native switch restore during deactivation failed: \(detail, privacy: .public)")
+                await MainActor.run {
+                    self.hostActions.showToast(self.localizedNativeSwitchFailureMessage(for: error), true)
+                    self.engineSnapshot = MenuBarEngineSnapshot(
+                        activeEngine: .nativeSwitches,
+                        installEligibility: self.engineSnapshot.installEligibility,
+                        assessmentFrameworkAvailable: self.engineSnapshot.assessmentFrameworkAvailable,
+                        assessmentDetail: self.engineSnapshot.assessmentDetail,
+                        nativeSwitchesAuthorized: self.nativeSwitchController.isAuthorized,
+                        isTemporarilyRevealed: false,
+                        activeHiddenCount: self.nativeSwitchController.managedBaseline.count,
+                        lastFailureReason: detail,
+                        displayEnvironment: self.displayEnvironment,
+                        powerState: self.powerState
+                    )
+                }
+            }
+        }
         await MainActor.run {
             self.hostActions.onGestureRevealConfigChanged(false, false)
             self.accessibilityRefreshTask?.cancel()
@@ -541,20 +586,26 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             self.clockBridge?.disarm()
             self.assessmentController.clear()
             self.spacerController.clear()
+            if nativeRestoreSucceeded {
+                self.nativeSwitchController.clearAuthorization()
+            }
             self.isTemporarilyRevealed = false
             self.readOnlySystemIndicators = []
             self.hasCompletedTrustedScan = false
             self.lastKnownTrustedState = false
             self.activeContext = nil
-            self.dataDirectory = nil
-            self.engineSnapshot = MenuBarEngineSnapshot(
-                activeEngine: .publicDrawerOnly,
-                installEligibility: self.eligibilityProvider(),
-                assessmentFrameworkAvailable: false,
-                assessmentDetail: "inactive",
-                displayEnvironment: self.displayEnvironment,
-                powerState: self.powerState
-            )
+            if nativeRestoreSucceeded {
+                self.dataDirectory = nil
+                self.engineSnapshot = MenuBarEngineSnapshot(
+                    activeEngine: .publicDrawerOnly,
+                    installEligibility: self.eligibilityProvider(),
+                    assessmentFrameworkAvailable: false,
+                    assessmentDetail: "inactive",
+                    nativeSwitchesAuthorized: false,
+                    displayEnvironment: self.displayEnvironment,
+                    powerState: self.powerState
+                )
+            }
         }
     }
 
@@ -788,10 +839,27 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             if self.pruneNonManageablePersistedEntries() {
                 stateChanged = true
             }
+            let hasOverflowedItems = items.contains(where: \.isOverflowed)
             var groupedDiscovered: [String: [MenuBarItemEntry]] = [:]
             for item in items {
                 groupedDiscovered[item.bundleID, default: []].append(item)
+                let shouldAutoHide = MenuBarProfileEngine.shouldAutoHideNewApp(
+                    bundleID: item.bundleID,
+                    policy: self.persistedState.autoHidePolicy,
+                    knownBundleIDs: self.persistedState.knownBundleIDs,
+                    ownBundleID: self.ownBundleID,
+                    pinnedVisibleBundleIDs: self.persistedState.pinnedVisibleBundleIDs,
+                    displayEnvironment: self.displayEnvironment,
+                    hasOverflowedItems: hasOverflowedItems
+                )
                 if self.persistedState.knownBundleIDs.insert(item.bundleID).inserted {
+                    stateChanged = true
+                }
+                if shouldAutoHide,
+                   !self.persistedState.hiddenBundleIDs.contains(item.bundleID),
+                   !self.persistedState.alwaysHiddenBundleIDs.contains(item.bundleID)
+                {
+                    self.persistedState.setTier(.collected, for: item.bundleID)
                     stateChanged = true
                 }
                 if self.persistedState.knownAppNames[item.bundleID] != item.appName {
@@ -997,26 +1065,30 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         guard let resolved else { return false }
         var target = resolved.entry
 
-        // If Assessment Mode is currently hiding this app (whether via base tiers, display profile,
-        // WorkspaceProfile scenario, or Mist Shield overlay), temporarily allow ONLY this single bundle ID
-        // so macOS exposes its status item/menu cleanly, then apply the configured auto-rehide policy.
-        let (needsTemporaryAllow, newlyAllowed) = await MainActor.run { () -> (Bool, Bool) in
+        // If Native Switches or Assessment Mode is currently hiding this app (whether via base tiers,
+        // display profile, WorkspaceProfile scenario, or Mist Shield overlay), temporarily allow ONLY
+        // this single bundle ID so macOS exposes its status item/menu cleanly, then apply auto-rehide.
+        let (needsTemporaryAllow, newlyAllowed, usesNativeSwitchSettle) = await MainActor.run { () -> (Bool, Bool, Bool) in
             let resolution = self.currentEffectiveResolution()
             let hiddenRightNow = resolution.effectiveHiddenBundleIDs.contains(target.bundleID)
                 && !resolution.effectiveTemporarilyRevealedBundleIDs.contains(target.bundleID)
-            let assessmentManaged = self.persistedState.systemBarHidingEnabled
+            let nativeActive = self.nativeSwitchController.isActive
+            let engineManaged = self.persistedState.systemBarHidingEnabled
                 && (hiddenRightNow || self.temporarilyAllowedBundleIDs.contains(target.bundleID))
-                && (self.assessmentController.isActive || self.temporarilyAllowedBundleIDs.contains(target.bundleID))
-            guard assessmentManaged else { return (false, false) }
+                && (self.assessmentController.isActive || nativeActive || self.temporarilyAllowedBundleIDs.contains(target.bundleID))
+            guard engineManaged else { return (false, false, false) }
             self.temporaryAllowRehideTasks.removeValue(forKey: target.bundleID)?.cancel()
             let inserted = self.temporarilyAllowedBundleIDs.insert(target.bundleID).inserted
-            return (true, inserted)
+            return (true, inserted, nativeActive)
         }
 
         if newlyAllowed {
             await reconcileHidingEngine()
             if triggerSettleDelayNanoseconds > 0 {
-                try? await Task.sleep(nanoseconds: triggerSettleDelayNanoseconds)
+                let effectiveDelay = usesNativeSwitchSettle
+                    ? max(triggerSettleDelayNanoseconds, 220_000_000)
+                    : triggerSettleDelayNanoseconds
+                try? await Task.sleep(nanoseconds: effectiveDelay)
             }
         }
 
@@ -1094,15 +1166,127 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
         await reconcileHidingEngine()
     }
 
-    /// Reconciles the dual hiding engine (Assessment Mode / Public Spacer / Public Drawer Only)
+    /// Returns current Native Switches authorization & runtime summary for Settings UI (`ADR-037`).
+    @MainActor
+    public func nativeSwitchesStatus() -> (
+        isSupportedMacOS: Bool,
+        isAuthorized: Bool,
+        isActiveEngine: Bool,
+        managedCount: Int
+    ) {
+        (
+            isSupportedMacOS: macOSMajorVersionProvider() >= 27,
+            isAuthorized: nativeSwitchController.isAuthorized,
+            isActiveEngine: engineSnapshot.activeEngine == .nativeSwitches,
+            managedCount: nativeSwitchController.managedBaseline.count
+        )
+    }
+
+    /// Persists a validated `group.com.apple.controlcenter` security-scoped bookmark and reconciles hiding (`ADR-037`).
+    @discardableResult
+    public func installNativeSwitchBookmark(_ bookmarkData: Data) async -> Result<Void, Error> {
+        let installResult = await MainActor.run {
+            self.nativeSwitchController.installBookmark(bookmarkData)
+        }
+        switch installResult {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let refreshedBookmark):
+            let dataToPersist = refreshedBookmark ?? bookmarkData
+            if let dir = await MainActor.run(body: { self.dataDirectory }) {
+                do {
+                    try await dir.writeFile(dataToPersist, relativePath: Self.nativeSwitchBookmarkFilename)
+                } catch {
+                    await nativeSwitchController.clearAuthorization()
+                    return .failure(error)
+                }
+            }
+            await reconcileHidingEngine()
+            await MainActor.run {
+                self.hostActions.onSettingsChanged()
+                self.hostActions.refreshIslandWidgets()
+            }
+            return .success(())
+        }
+    }
+
+    /// Restores every app suppressed via Native Switches back to its original pre-WeavePivot `isAllowed` value (`ADR-037`).
+    /// Also pauses `systemBarHidingEnabled` so subsequent reconciles don't immediately re-hide them.
+    @discardableResult
+    public func restoreNativeSwitchesToBaseline() async -> Result<Int, Error> {
+        let restoreResult = await nativeSwitchController.restoreAllManagedApps(ownBundleID: ownBundleID)
+        switch restoreResult {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let report):
+            let settings = await MainActor.run { () -> (any PluginSettingsBroker)? in
+                self.persistedState.systemBarHidingEnabled = false
+                self.persistedState.nativeSwitchOriginalAllowedByBundleID = report.updatedBaseline
+                self.isTemporarilyRevealed = false
+                self.cancelAllTemporaryAllows()
+                self.revision += 1
+                return self.activeContext?.services?.settings
+            }
+            if let settings {
+                try? await settings.setValue(.bool(false), forKey: SettingKey.systemBarHidingEnabled)
+            }
+            await savePersistedState()
+            await reconcileHidingEngine()
+            await MainActor.run {
+                self.hostActions.onSettingsChanged()
+                self.hostActions.refreshIslandWidgets()
+            }
+            return .success(report.changedBundleIDs.count)
+        }
+    }
+
+    /// Cleanly restores all Native-Switch-managed apps, removes the stored bookmark, and releases security scope (`ADR-037`).
+    @discardableResult
+    public func revokeNativeSwitchAuthorization() async -> Result<Void, Error> {
+        var failure: Error?
+        if await MainActor.run(body: { self.nativeSwitchController.isAuthorized }) {
+            let result = await nativeSwitchController.restoreAllManagedApps(ownBundleID: ownBundleID)
+            switch result {
+            case .success(let report):
+                await MainActor.run { self.persistedState.nativeSwitchOriginalAllowedByBundleID = report.updatedBaseline }
+                await savePersistedState()
+            case .failure(let error):
+                failure = error
+            }
+        }
+
+        let dir = await MainActor.run { () -> (any PluginDataDirectoryBroker)? in
+            self.nativeSwitchController.clearAuthorization()
+            self.revision += 1
+            return self.dataDirectory
+        }
+        if let dir {
+            do {
+                try await dir.deleteFile(relativePath: Self.nativeSwitchBookmarkFilename)
+            } catch {
+                // Invalidate any retained bookmark even if removing the file failed.
+                try? await dir.writeFile(Data(), relativePath: Self.nativeSwitchBookmarkFilename)
+                failure = error
+            }
+        }
+        await reconcileHidingEngine()
+        await MainActor.run {
+            self.hostActions.onSettingsChanged()
+            self.hostActions.refreshIslandWidgets()
+        }
+        if let failure { return .failure(failure) }
+        return .success(())
+    }
+
+    /// Reconciles the hiding engine (Native Switches / Assessment Mode / Public Spacer / Public Drawer Only)
     /// against persisted config, display/scenario/Mist/power overlays, running apps, `/Applications`
-    /// eligibility, and fail-open rules.
+    /// eligibility, native-switch authorization, and fail-open rules (`ADR-033` / `ADR-037`).
     public func reconcileHidingEngine() async {
         let running = scanner.runningApplicationBundleIDs()
         let majorVersion = macOSMajorVersionProvider()
         let eligibility = eligibilityProvider()
 
-        let (state, revealed, tempAllowed, displayEnv, profileID, mistActive, currentPower, probe) = await MainActor.run {
+        let (state, revealed, tempAllowed, displayEnv, profileID, mistActive, currentPower, probe, nativeAuthorized) = await MainActor.run {
             let p = self.assessmentController.probeAvailability()
             return (
                 self.persistedState,
@@ -1112,7 +1296,8 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                 self.activeWorkspaceProfileID,
                 self.isMistShieldEnabled,
                 self.powerState,
-                p
+                p,
+                self.nativeSwitchController.isAuthorized
             )
         }
 
@@ -1150,8 +1335,52 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             hasActiveHiddenRunningApps: hasActiveHidden,
             isTemporarilyRevealed: revealed,
             isAssessmentSuspended: await MainActor.run { self.assessmentController.isSuspended },
-            hasAlwaysHiddenRunningApps: hasStrictHiddenRunning
+            hasAlwaysHiddenRunningApps: hasStrictHiddenRunning,
+            nativeSwitchesAuthorized: nativeAuthorized
         )
+
+        var restoreFailure: Error?
+        // Whenever leaving `.nativeSwitches` (e.g. hiding turned off, Temporary Reveal, or engine switched),
+        // restore all managed native switches back to their pre-WeavePivot baseline so nothing is orphaned.
+        if targetEngine != .nativeSwitches {
+            let shouldRestoreNative = await MainActor.run {
+                self.nativeSwitchController.isAuthorized && self.nativeSwitchController.isActive
+            }
+            if shouldRestoreNative {
+                let restoreResult = await nativeSwitchController.restoreAllManagedApps(ownBundleID: ownBundleID)
+                if case .success(let report) = restoreResult {
+                    let baselineChanged = await MainActor.run { () -> Bool in
+                        guard self.persistedState.nativeSwitchOriginalAllowedByBundleID != report.updatedBaseline else {
+                            return false
+                        }
+                        self.persistedState.nativeSwitchOriginalAllowedByBundleID = report.updatedBaseline
+                        return true
+                    }
+                    if baselineChanged {
+                        await savePersistedState()
+                    }
+                } else if case .failure(let error) = restoreResult {
+                    if error is CancellationError { return }
+                    restoreFailure = error
+                    Self.logger.error(
+                        "Native switch restore before engine switch failed: \(LogRedactor.redact(error.localizedDescription), privacy: .public)"
+                    )
+                }
+            }
+        }
+
+        if let restoreFailure {
+            let message = await MainActor.run { () -> String in
+                let detail = LogRedactor.redact(restoreFailure.localizedDescription)
+                self.lastFailureReason = detail
+                self.revision += 1
+                let localized = self.localizedNativeSwitchFailureMessage(for: restoreFailure)
+                self.hostActions.showToast(localized, true)
+                return localized
+            }
+            _ = message
+            return
+        }
 
         var resolvedEngine = targetEngine
         var failureNote: String? = nil
@@ -1168,6 +1397,44 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                 self.clockBridge?.setArmed(false)
                 self.assessmentController.clear()
                 self.spacerController.setCollapsed(true, macOSMajorVersion: majorVersion)
+            }
+        case .nativeSwitches:
+            await MainActor.run {
+                self.clockBridge?.setArmed(false)
+                self.assessmentController.clear()
+                self.spacerController.clear()
+            }
+            let effectiveHiddenNow = resolution.effectiveHiddenBundleIDs
+                .subtracting(resolution.effectiveTemporarilyRevealedBundleIDs)
+                .subtracting([ownBundleID])
+            let result = await nativeSwitchController.applyHiddenBundleIDs(
+                effectiveHiddenNow,
+                ownBundleID: ownBundleID
+            )
+            switch result {
+            case .success(let report):
+                let baselineChanged = await MainActor.run { () -> Bool in
+                    guard self.persistedState.nativeSwitchOriginalAllowedByBundleID != report.updatedBaseline else {
+                        return false
+                    }
+                    self.persistedState.nativeSwitchOriginalAllowedByBundleID = report.updatedBaseline
+                    return true
+                }
+                if baselineChanged {
+                    await savePersistedState()
+                }
+            case .failure(let error):
+                if error is CancellationError {
+                    return
+                }
+                resolvedEngine = .publicDrawerOnly
+                Self.logger.error("MenuBar Native Switches failed: \(LogRedactor.redact(error.localizedDescription), privacy: .public)")
+                let localizedFailure = await MainActor.run { () -> String in
+                    let message = self.localizedNativeSwitchFailureMessage(for: error)
+                    self.hostActions.showToast(message, true)
+                    return message
+                }
+                failureNote = localizedFailure
             }
         case .assessmentSuspended:
             await MainActor.run {
@@ -1217,6 +1484,7 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
                 installEligibility: eligibility,
                 assessmentFrameworkAvailable: probe.compatible,
                 assessmentDetail: probe.detail,
+                nativeSwitchesAuthorized: self.nativeSwitchController.isAuthorized,
                 isTemporarilyRevealed: revealed,
                 activeHiddenCount: resolution.activeHiddenRunningCount,
                 lastFailureReason: failureNote,

@@ -1029,6 +1029,14 @@ extension ApplicationController {
                     self?.islandHost.dismissTransientPulses(forPluginID: WeaveZhiweiPlugin.pluginID)
                 }
             },
+            onDismissAgentPulses: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.islandHost.dismissTransientPulses(
+                        forPluginID: WeaveZhiweiPlugin.pluginID,
+                        idPrefix: "zhiwei.agent."
+                    )
+                }
+            },
             onOpenCompartment: { [weak self] in
                 guard let self, !isAutomated else { return }
                 Task { @MainActor [weak self] in
@@ -1166,6 +1174,48 @@ extension ApplicationController {
                 Task { @MainActor in
                     NSSound(named: NSSound.Name("Glass"))?.play()
                     NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                }
+            },
+            isPrimaryMouseButtonDown: {
+                (NSEvent.pressedMouseButtons & 1) != 0
+            },
+            frontmostAppBundleID: {
+                NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            },
+            activateApplication: { bundleID, appName in
+                guard !isAutomated else { return false }
+                let normalizedBundle = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let normalizedName = appName?.trimmingCharacters(in: .whitespacesAndNewlines)
+                Task { @MainActor in
+                    var running: NSRunningApplication?
+                    if let bid = normalizedBundle, !bid.isEmpty {
+                        running = NSRunningApplication.runningApplications(withBundleIdentifier: bid).first
+                    }
+                    if running == nil, let name = normalizedName, !name.isEmpty {
+                        running = NSWorkspace.shared.runningApplications.first { app in
+                            app.activationPolicy == .regular
+                                && (app.localizedName?.localizedCaseInsensitiveCompare(name) == .orderedSame)
+                        }
+                    }
+                    if let target = running {
+                        if NSApp?.isActive == true {
+                            NSApp?.yieldActivation(to: target)
+                        }
+                        _ = target.activate(from: NSRunningApplication.current, options: [])
+                    } else if let bid = normalizedBundle,
+                              let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bid) {
+                        let cfg = NSWorkspace.OpenConfiguration()
+                        cfg.activates = true
+                        cfg.hidesOthers = false
+                        NSWorkspace.shared.openApplication(at: appURL, configuration: cfg) { _, _ in }
+                    }
+                }
+                return true
+            },
+            showToast: { message, isWarning in
+                guard !isAutomated, !message.isEmpty else { return }
+                Task { @MainActor in
+                    JadeToastPresenter.shared.show(message, tone: isWarning ? .warning : .success)
                 }
             }
         )

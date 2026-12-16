@@ -1,6 +1,38 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "capture.remove.confirmScope": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Items in Desk and Clipboard will stay there. Other copies managed only by Captures will be deleted."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织台和剪贴板中的条目会保留。仅由截图记录保管的副本将被删除。"
+          }
+        }
+      }
+    },
+    "capture.remove.confirmTitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from Recent Captures?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从截图记录移除？"
+          }
+        }
+      }
+    },
     "capture.action.annotate": {
       "localizations": {
         "en": {
@@ -8462,6 +8494,23 @@
         }
       }
     },
+    "plugin.menubar.engine.nativeSwitches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Per-App Switches (Recommended)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统原生逐应用开关（推荐）"
+          }
+        }
+      }
+    },
     "plugin.menubar.engine.publicSpacer": {
       "extractionState": "manual",
       "localizations": {
@@ -8523,6 +8572,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "菜单栏隐匿未能启用，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.nativeSwitchAuthRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control Center folder access needs re-authorization; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制中心目录授权失效，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.nativeSwitchFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update native menu bar switches; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生菜单栏开关更新失败，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.nativeSwitchTimedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native menu bar switch update timed out; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生菜单栏开关同步超时，已自动切回抽屉模式"
           }
         }
       }
@@ -8706,6 +8806,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "保持不变"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.authorized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.managedCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Managed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已纳管 %lld 项"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.panelMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click Authorize Folder to let Lianxing Menu Bar sync native switches in this Control Center container."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请直接点击「授权此目录」，仅授权敛星同步此控制中心目录中的原生菜单栏开关。"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.panelPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorize Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权此目录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.unauthorized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未授权"
           }
         }
       }
@@ -8960,6 +9145,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "菜单栏中"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.authorizeNativeSwitch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorize Control Center Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权控制中心目录"
           }
         }
       }
@@ -9234,6 +9436,23 @@
         }
       }
     },
+    "plugin.menubar.settings.nativeSwitchSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Switch Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生开关目录授权"
+          }
+        }
+      }
+    },
     "plugin.menubar.settings.openControlCenter": {
       "extractionState": "manual",
       "localizations": {
@@ -9264,6 +9483,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "刷新"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.restoreNativeSwitches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Switches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复原生开关"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.revokeNativeSwitch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销授权"
           }
         }
       }
@@ -9455,6 +9708,23 @@
         }
       }
     },
+    "plugin.menubar.status.nativeSwitchesActive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Switches Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生开关已启用"
+          }
+        }
+      }
+    },
     "plugin.menubar.status.spacerActive": {
       "extractionState": "manual",
       "localizations": {
@@ -9569,6 +9839,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "已清理 %lld 项已卸载应用记录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.nativeSwitchAuthorized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native menu bar switch access authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权原生菜单栏开关目录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.nativeSwitchRestored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored all managed native menu bar switches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已按原值恢复所有原生菜单栏开关"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.nativeSwitchRevoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored native switches and revoked folder access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢复原生开关并撤销目录授权"
           }
         }
       }

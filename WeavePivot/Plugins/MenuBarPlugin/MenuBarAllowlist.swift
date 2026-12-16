@@ -61,9 +61,9 @@ public enum MenuBarAllowlist {
     }
 
     /// Evaluates the effective engine for the given OS version, user preference, install eligibility,
-    /// and private framework availability.
+    /// native-switch authorization (`ADR-037`), and private framework availability (`ADR-033`).
     /// When `isTemporarilyRevealed` is `true`, `.collected` apps are released while `.alwaysHidden` apps
-    /// (`hasAlwaysHiddenRunningApps == true`) remain hidden under macOS 27+ Assessment Mode.
+    /// (`hasAlwaysHiddenRunningApps == true`) remain hidden under macOS 27+ Native Switches or Assessment Mode.
     public static func resolveEngine(
         macOSMajorVersion: Int,
         systemBarHidingEnabled: Bool,
@@ -73,7 +73,8 @@ public enum MenuBarAllowlist {
         hasActiveHiddenRunningApps: Bool,
         isTemporarilyRevealed: Bool,
         isAssessmentSuspended: Bool,
-        hasAlwaysHiddenRunningApps: Bool = false
+        hasAlwaysHiddenRunningApps: Bool = false,
+        nativeSwitchesAuthorized: Bool = false
     ) -> MenuBarActiveEngine {
         guard systemBarHidingEnabled, hasActiveHiddenRunningApps else {
             return .publicDrawerOnly
@@ -82,11 +83,14 @@ public enum MenuBarAllowlist {
             return .publicDrawerOnly
         }
 
+        let canUseNativeSwitches = macOSMajorVersion >= 27 && nativeSwitchesAuthorized
         let canUseAssessment = macOSMajorVersion >= 27
             && installEligibility.isEligible
             && assessmentAvailable
 
         switch preference {
+        case .nativeSwitchesPreferred:
+            return canUseNativeSwitches ? .nativeSwitches : .publicDrawerOnly
         case .publicSpacerOnly:
             return isTemporarilyRevealed ? .publicDrawerOnly : .publicSpacer
         case .assessmentPreferred:
@@ -95,6 +99,9 @@ public enum MenuBarAllowlist {
             }
             return .publicDrawerOnly
         case .automatic:
+            if canUseNativeSwitches {
+                return .nativeSwitches
+            }
             if canUseAssessment {
                 return isAssessmentSuspended ? .assessmentSuspended : .assessmentMode
             }

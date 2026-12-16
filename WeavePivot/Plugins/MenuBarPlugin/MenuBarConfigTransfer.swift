@@ -419,7 +419,8 @@ public enum MenuBarConfigTransfer {
             deckDisplayMode: snapshot.deckDisplayMode,
             hoverRevealPopoverEnabled: existing.hoverRevealPopoverEnabled,
             menuBarScrollRevealEnabled: existing.menuBarScrollRevealEnabled,
-            showSystemIndicatorsGuide: existing.showSystemIndicatorsGuide
+            showSystemIndicatorsGuide: existing.showSystemIndicatorsGuide,
+            nativeSwitchOriginalAllowedByBundleID: existing.nativeSwitchOriginalAllowedByBundleID
         )
 
         let report = MenuBarConfigImportReport(

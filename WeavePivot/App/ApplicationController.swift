@@ -753,12 +753,16 @@ final class ApplicationController: NSObject {
             LiveStatusItemSpacerController()
         }
         let isAutomated = automated
+        let nativeSwitches: any MenuBarNativeSwitchControlling = isAutomated
+            ? MockMenuBarNativeSwitchController(isAuthorized: false)
+            : LiveMenuBarNativeSwitchController()
         let eligibilityProvider: @Sendable () -> MenuBarInstallEligibility = {
             isAutomated ? .outsideApplications : MenuBarInstallLocation.currentProcessEligibility()
         }
         return WeaveMenuBarPlugin(
             hostActions: makeMenuBarHostActions(),
             scanner: scanner,
+            nativeSwitchController: nativeSwitches,
             assessmentController: assessment,
             spacerController: spacer,
             eligibilityProvider: eligibilityProvider,

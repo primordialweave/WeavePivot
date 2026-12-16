@@ -56,6 +56,10 @@ struct PluginSettingsHostView: View {
                             MenuBarSettingsExtrasSection(controller: controller)
                                 .id("menubar.extras.\(pluginID)")
                         }
+                        if pluginID == BuiltInPluginID.zhiwei {
+                            ZhiweiAgentIntegrationSettingsSection(controller: controller)
+                                .id("zhiwei.agentExtras.\(pluginID)")
+                        }
                         if let manifest {
                             PluginMenuBarPinRow(
                                 controller: controller,
@@ -458,10 +462,125 @@ struct JadeSchemaSettingsRenderer: View {
     }
 }
 
-/// Phase 4 settings extras for 敛星 (`MB-P4-01` JSON transfer & `MB-P4-02` read-only Control Center guide).
+/// Managed one-click AI Coding Agent Hook integration controls for 知微 (`ADR-038`, `BKD-08`).
+/// Communicates exclusively through `ApplicationController` bridge methods.
+private struct ZhiweiAgentIntegrationSettingsSection: View {
+    let controller: ApplicationController
+    @State private var busyTargetID: String?
+
+    private func pText(_ key: String) -> String {
+        controller.localizedPluginText(key, pluginID: BuiltInPluginID.zhiwei)
+    }
+
+    var body: some View {
+        let status = controller.zhiweiAgentHookStatus
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(pText("zhiwei.agent.settings.sectionTitle"), showsRule: true)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    JadeTagPill(
+                        title: pText(
+                            status.isSocketListening
+                                ? "zhiwei.agent.settings.socketReady"
+                                : "zhiwei.agent.settings.socketIdle"
+                        ),
+                        material: status.isSocketListening ? .celadonJade : .obsidianGold,
+                        emphasis: .soft
+                    )
+                    if status.hooksEnabled && status.inlineApprovalEnabled {
+                        JadeTagPill(
+                            title: pText("zhiwei.agent.settings.inlineApprovalBadge"),
+                            material: .amberHoney,
+                            emphasis: .soft
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                JadeDivider()
+
+                hookTargetRow(
+                    targetID: "claudeCode",
+                    title: "Claude Code",
+                    installed: status.claudeCodeInstalled
+                )
+
+                hookTargetRow(
+                    targetID: "codexCLI",
+                    title: "Codex CLI",
+                    installed: status.codexCLIInstalled
+                )
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private func hookTargetRow(targetID: String, title: String, installed: Bool) -> some View {
+        HStack(spacing: 10) {
+            JadeIcon(
+                name: .terminalBridge,
+                size: 16,
+                style: .duoJade,
+                material: installed ? .imperialEmerald : .celadonJade,
+                active: installed
+            )
+            Text(title)
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.ink)
+            JadeTagPill(
+                title: pText(installed ? "zhiwei.agent.settings.installed" : "zhiwei.agent.settings.notInstalled"),
+                material: installed ? .celadonJade : .blueWater,
+                emphasis: .soft
+            )
+            Spacer(minLength: 8)
+            if installed {
+                JadePill(
+                    pText("zhiwei.agent.settings.uninstall"),
+                    icon: .trash,
+                    emphasis: .soft,
+                    height: 28,
+                    horizontalPadding: 11
+                ) {
+                    runHookAction(targetID: targetID, install: false)
+                }
+                .disabled(busyTargetID != nil)
+            } else {
+                JadePill(
+                    pText("zhiwei.agent.settings.install"),
+                    icon: .agentBot,
+                    emphasis: .prominent,
+                    height: 28,
+                    horizontalPadding: 11
+                ) {
+                    runHookAction(targetID: targetID, install: true)
+                }
+                .disabled(busyTargetID != nil)
+            }
+        }
+    }
+
+    private func runHookAction(targetID: String, install: Bool) {
+        guard busyTargetID == nil else { return }
+        busyTargetID = targetID
+        Task { @MainActor in
+            defer { busyTargetID = nil }
+            if install {
+                await controller.installZhiweiAgentHook(targetID: targetID)
+            } else {
+                await controller.uninstallZhiweiAgentHook(targetID: targetID)
+            }
+        }
+    }
+}
+
+/// Settings extras for 敛星 (`ADR-037` native switches, `MB-P4-01` JSON transfer & `MB-P4-02` Control Center guide).
 /// Communicates exclusively through `ApplicationController` bridge methods (`BKD-08`).
 private struct MenuBarSettingsExtrasSection: View {
     let controller: ApplicationController
+    @State private var isUpdatingNativeSwitch = false
     @State private var isTransferring = false
     @State private var isScanningIndicators = false
     @State private var systemIndicators: [MenuBarSystemIndicatorViewItem] = []
@@ -471,7 +590,11 @@ private struct MenuBarSettingsExtrasSection: View {
     }
 
     var body: some View {
+        let nativeStatus = controller.menuBarNativeSwitchStatus
         VStack(alignment: .leading, spacing: 16) {
+            if nativeStatus.isSupportedMacOS {
+                nativeSwitchesCard(status: nativeStatus)
+            }
             transferCard
             if controller.menuBarShowSystemIndicatorsGuideEnabled {
                 systemIndicatorsCard
@@ -479,6 +602,104 @@ private struct MenuBarSettingsExtrasSection: View {
                         await reloadSystemIndicators()
                     }
             }
+        }
+    }
+
+    private func nativeSwitchesCard(status: MenuBarNativeSwitchStatusViewItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(pText("plugin.menubar.settings.nativeSwitchSection"), showsRule: true)
+
+            HStack(spacing: 10) {
+                JadeTagPill(
+                    title: pText(
+                        status.isAuthorized
+                            ? "plugin.menubar.nativeSwitch.authorized"
+                            : "plugin.menubar.nativeSwitch.unauthorized"
+                    ),
+                    material: status.isAuthorized ? .celadonJade : .amberHoney,
+                    emphasis: .soft
+                )
+
+                if status.managedCount > 0 {
+                    JadeTagPill(
+                        title: String(
+                            format: pText("plugin.menubar.nativeSwitch.managedCount"),
+                            Int64(status.managedCount)
+                        ),
+                        material: .blueWater,
+                        emphasis: .soft
+                    )
+                }
+
+                Spacer(minLength: 8)
+
+                if !status.isAuthorized {
+                    JadePill(
+                        pText("plugin.menubar.settings.authorizeNativeSwitch"),
+                        icon: .folderOpen,
+                        emphasis: .prominent,
+                        height: 30,
+                        horizontalPadding: 12
+                    ) {
+                        authorizeNativeSwitches()
+                    }
+                    .disabled(isUpdatingNativeSwitch)
+                } else {
+                    if status.managedCount > 0 {
+                        JadePill(
+                            pText("plugin.menubar.settings.restoreNativeSwitches"),
+                            icon: .undo,
+                            emphasis: .soft,
+                            height: 30,
+                            horizontalPadding: 12
+                        ) {
+                            restoreNativeSwitches()
+                        }
+                        .disabled(isUpdatingNativeSwitch)
+                    }
+
+                    JadePill(
+                        pText("plugin.menubar.settings.revokeNativeSwitch"),
+                        icon: .trash,
+                        emphasis: .soft,
+                        height: 30,
+                        horizontalPadding: 12
+                    ) {
+                        revokeNativeSwitches()
+                    }
+                    .disabled(isUpdatingNativeSwitch)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private func authorizeNativeSwitches() {
+        guard !isUpdatingNativeSwitch else { return }
+        isUpdatingNativeSwitch = true
+        Task { @MainActor in
+            defer { isUpdatingNativeSwitch = false }
+            _ = await controller.authorizeMenuBarNativeSwitches()
+        }
+    }
+
+    private func restoreNativeSwitches() {
+        guard !isUpdatingNativeSwitch else { return }
+        isUpdatingNativeSwitch = true
+        Task { @MainActor in
+            defer { isUpdatingNativeSwitch = false }
+            await controller.restoreMenuBarNativeSwitches()
+        }
+    }
+
+    private func revokeNativeSwitches() {
+        guard !isUpdatingNativeSwitch else { return }
+        isUpdatingNativeSwitch = true
+        Task { @MainActor in
+            defer { isUpdatingNativeSwitch = false }
+            await controller.revokeMenuBarNativeSwitchAuthorization()
         }
     }
 

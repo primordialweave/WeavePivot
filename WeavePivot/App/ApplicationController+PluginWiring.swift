@@ -384,7 +384,7 @@ extension ApplicationController {
         }
         weftHost.onOpenInHub = { [weak self] asset in
             guard let self else { return }
-            if asset.contentFingerprint.hasPrefix("capture-png:"),
+            if asset.scopes.contains(.captureHistory),
                self.isPluginEnabled(CapturePlugin.pluginID) {
                 self.openCaptureForLiveEditing(asset.id)
                 return

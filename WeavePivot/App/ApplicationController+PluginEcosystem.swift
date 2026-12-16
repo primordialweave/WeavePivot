@@ -1236,6 +1236,189 @@ extension ApplicationController {
     func openControlCenterSystemSettings() {
         NSWorkspace.shared.open(WeaveMenuBarPlugin.controlCenterSettingsURL)
     }
+
+    // MARK: - 敛星 Native Switches Single-Folder Authorization (`ADR-037`, preserves `BKD-08`)
+
+    var menuBarNativeSwitchStatus: MenuBarNativeSwitchStatusViewItem {
+        _ = pluginSettingsRevision
+        let status = menuBarPlugin.nativeSwitchesStatus()
+        return MenuBarNativeSwitchStatusViewItem(
+            isSupportedMacOS: status.isSupportedMacOS,
+            isAuthorized: status.isAuthorized,
+            isActiveEngine: status.isActiveEngine,
+            managedCount: status.managedCount
+        )
+    }
+
+    /// Presents a strict single-folder `NSOpenPanel` pre-pointed at
+    /// `~/Library/Group Containers/group.com.apple.controlcenter` and persists its security-scoped bookmark (`ADR-037`).
+    @discardableResult
+    func authorizeMenuBarNativeSwitches() async -> Bool {
+        guard !automated else { return false }
+
+        let targetURL = MenuBarTrackedApplicationsCodec.defaultContainerURL()
+        let delegate = MenuBarControlCenterPanelDelegate(expectedURL: targetURL)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.canCreateDirectories = false
+        panel.directoryURL = targetURL
+        panel.delegate = delegate
+        panel.prompt = localizedPluginText("plugin.menubar.nativeSwitch.panelPrompt", pluginID: BuiltInPluginID.menuBar)
+        panel.message = localizedPluginText("plugin.menubar.nativeSwitch.panelMessage", pluginID: BuiltInPluginID.menuBar)
+
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        guard response == .OK,
+              let chosenURL = panel.url?.standardizedFileURL,
+              chosenURL == targetURL else {
+            return false
+        }
+
+        do {
+            let bookmarkData = try chosenURL.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            let installResult = await menuBarPlugin.installNativeSwitchBookmark(bookmarkData)
+            pluginSettingsRevision &+= 1
+            switch installResult {
+            case .success:
+                JadeToastPresenter.shared.show(
+                    localizedPluginText("plugin.menubar.toast.nativeSwitchAuthorized", pluginID: BuiltInPluginID.menuBar),
+                    tone: .success
+                )
+                return true
+            case .failure:
+                JadeToastPresenter.shared.show(
+                    localizedPluginText("plugin.menubar.error.nativeSwitchAuthRequired", pluginID: BuiltInPluginID.menuBar),
+                    tone: .warning
+                )
+                return false
+            }
+        } catch {
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.error.nativeSwitchAuthRequired", pluginID: BuiltInPluginID.menuBar),
+                tone: .warning
+            )
+            return false
+        }
+    }
+
+    func restoreMenuBarNativeSwitches() async {
+        let result = await menuBarPlugin.restoreNativeSwitchesToBaseline()
+        pluginSettingsRevision &+= 1
+        switch result {
+        case .success:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.toast.nativeSwitchRestored", pluginID: BuiltInPluginID.menuBar),
+                tone: .success
+            )
+        case .failure:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.error.nativeSwitchFailed", pluginID: BuiltInPluginID.menuBar),
+                tone: .warning
+            )
+        }
+    }
+
+    func revokeMenuBarNativeSwitchAuthorization() async {
+        let result = await menuBarPlugin.revokeNativeSwitchAuthorization()
+        pluginSettingsRevision &+= 1
+        switch result {
+        case .success:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.toast.nativeSwitchRevoked", pluginID: BuiltInPluginID.menuBar),
+                tone: .success
+            )
+        case .failure:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.error.nativeSwitchFailed", pluginID: BuiltInPluginID.menuBar),
+                tone: .warning
+            )
+        }
+    }
+
+    // MARK: - 知微 AI Coding Agent Managed Hook Bridge (`ADR-038`, `BKD-08`)
+
+    var zhiweiAgentHookStatus: ZhiweiAgentHookStatusViewItem {
+        _ = pluginSettingsRevision
+        let snap = zhiweiPlugin.agentHookIntegrationSnapshot()
+        return ZhiweiAgentHookStatusViewItem(
+            hooksEnabled: snap.hooksEnabled,
+            isSocketListening: snap.isSocketListening,
+            inlineApprovalEnabled: snap.inlineApprovalEnabled,
+            claudeCodeInstalled: snap.installStatus.claudeCodeInstalled,
+            codexCLIInstalled: snap.installStatus.codexCLIInstalled
+        )
+    }
+
+    func installZhiweiAgentHook(targetID: String) async {
+        guard let target = ZhiweiAgentHookTarget(rawValue: targetID) else { return }
+        do {
+            _ = try zhiweiPlugin.installManagedAgentHook(target: target)
+            if !zhiweiPlugin.agentHookIntegrationSnapshot().hooksEnabled {
+                setDeclarativeSettingValue(
+                    .bool(true),
+                    for: PluginSettingField(
+                        id: WeaveZhiweiPlugin.SettingKey.agentHooksEnabled,
+                        titleKey: "zhiwei.settings.agentHooks",
+                        control: .toggle(defaultValue: true)
+                    ),
+                    pluginID: WeaveZhiweiPlugin.pluginID
+                )
+            }
+            pluginSettingsRevision &+= 1
+            let key = target == .claudeCode ? "zhiwei.agent.toast.claudeInstalled" : "zhiwei.agent.toast.codexInstalled"
+            JadeToastPresenter.shared.show(
+                localizedPluginText(key, pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .success
+            )
+        } catch {
+            JadeToastPresenter.shared.show(
+                localizedPluginText("zhiwei.agent.toast.installFailed", pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .warning
+            )
+        }
+    }
+
+    func uninstallZhiweiAgentHook(targetID: String) async {
+        guard let target = ZhiweiAgentHookTarget(rawValue: targetID) else { return }
+        do {
+            _ = try zhiweiPlugin.uninstallManagedAgentHook(target: target)
+            pluginSettingsRevision &+= 1
+            let key = target == .claudeCode ? "zhiwei.agent.toast.claudeUninstalled" : "zhiwei.agent.toast.codexUninstalled"
+            JadeToastPresenter.shared.show(
+                localizedPluginText(key, pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .success
+            )
+        } catch {
+            JadeToastPresenter.shared.show(
+                localizedPluginText("zhiwei.agent.toast.uninstallFailed", pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .warning
+            )
+        }
+    }
+}
+
+/// Pure view-model value bridging 知微's AI Coding Agent Hook & local `AF_UNIX` socket status into Settings UI (`ADR-038`, `BKD-08`).
+struct ZhiweiAgentHookStatusViewItem: Equatable {
+    let hooksEnabled: Bool
+    let isSocketListening: Bool
+    let inlineApprovalEnabled: Bool
+    let claudeCodeInstalled: Bool
+    let codexCLIInstalled: Bool
+}
+
+/// Pure view-model value bridging 敛星's macOS 27+ Native Switches status into Settings UI (`ADR-037`, `BKD-08`).
+struct MenuBarNativeSwitchStatusViewItem: Equatable {
+    let isSupportedMacOS: Bool
+    let isAuthorized: Bool
+    let isActiveEngine: Bool
+    let managedCount: Int
 }
 
 /// Pure view-model value bridging 敛星's read-only Apple system indicators into Settings UI (`BKD-08`).
