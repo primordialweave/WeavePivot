@@ -834,74 +834,56 @@ private struct ShellWorkspaceTopBarActions: View {
     let colorScheme: ColorScheme
 
     @State private var showingProfileMenu = false
-    @State private var showingThemeMenu = false
+
+    private var isResolvedDark: Bool {
+        controller.appearanceState.resolvedColorScheme == .dark
+    }
+
+    private var activeThemeLabel: String {
+        switch controller.appearanceState.appearancePreferences.themeMode {
+        case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
+        case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
+        case .system: controller.text("settings.appearance.theme.system")
+        }
+    }
 
     var body: some View {
-        JadeIconGroup {
-            JadeIconButton(
-                icon: .mistVeil,
-                title: controller.text("island.action.mist"),
-                selected: controller.clipboardStore.mistEnabled,
-                size: 32,
-                standAlone: false,
-                tooltipPlacement: .bottom
-            ) {
-                if showingProfileMenu { showingProfileMenu = false }
-                if showingThemeMenu { showingThemeMenu = false }
-                controller.setMistEnabled(!controller.clipboardStore.mistEnabled)
-            }
+        HStack(spacing: 8) {
+            JadeIconGroup {
+                JadeIconButton(
+                    icon: .mistVeil,
+                    title: controller.text("island.action.mist"),
+                    selected: controller.clipboardStore.mistEnabled,
+                    size: 32,
+                    standAlone: false,
+                    tooltipPlacement: .bottom
+                ) {
+                    if showingProfileMenu { showingProfileMenu = false }
+                    controller.setMistEnabled(!controller.clipboardStore.mistEnabled)
+                }
 
-            JadeIconButton(
-                icon: .workspaceProfiles,
-                title: controller.text("settings.plugins.profilesSection"),
-                selected: showingProfileMenu,
-                size: 32,
-                standAlone: false,
-                tooltipPlacement: .bottom
-            ) {
-                if showingThemeMenu { showingThemeMenu = false }
-                showingProfileMenu.toggle()
-            }
-            .jadePopover(isPresented: $showingProfileMenu, edge: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(controller.text("settings.plugins.profilesSection"))
-                        .font(JadeTypography.captionMedium)
-                        .foregroundStyle(JadePalette.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 4)
+                JadeIconButton(
+                    icon: .workspaceProfiles,
+                    title: controller.text("settings.plugins.profilesSection"),
+                    selected: showingProfileMenu,
+                    size: 32,
+                    standAlone: false,
+                    tooltipPlacement: .bottom
+                ) {
+                    showingProfileMenu.toggle()
+                }
+                .jadePopover(isPresented: $showingProfileMenu, edge: .bottom) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(controller.text("settings.plugins.profilesSection"))
+                            .font(JadeTypography.captionMedium)
+                            .foregroundStyle(JadePalette.muted)
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
 
-                    ForEach(WorkspaceProfile.allCases) { profile in
-                        let selected = controller.pluginState.activeWorkspaceProfile == profile && controller.pluginState.activeCustomProfileID == nil
-                        JadeSelectableRow(
-                            controller.text(profile.localizationKey),
-                            selected: selected,
-                            height: 30,
-                            radius: 9,
-                            fontSize: 14,
-                            horizontalPadding: 8,
-                            spacing: 8
-                        ) {
-                            showingProfileMenu = false
-                            Task { @MainActor in await controller.applyWorkspaceProfile(profile) }
-                        } leading: {
-                            JadeIcon(
-                                name: .check,
-                                size: 13,
-                                style: .engraved,
-                                monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
-                            )
-                            .opacity(selected ? 1 : 0)
-                            .frame(width: 15)
-                        }
-                    }
-
-                    if !controller.pluginState.customWorkspaceProfiles.isEmpty {
-                        JadeDivider(opacity: 0.22)
-                            .padding(.vertical, 3)
-                        ForEach(controller.pluginState.customWorkspaceProfiles) { custom in
-                            let selected = controller.pluginState.activeCustomProfileID == custom.id
+                        ForEach(WorkspaceProfile.allCases) { profile in
+                            let selected = controller.pluginState.activeWorkspaceProfile == profile && controller.pluginState.activeCustomProfileID == nil
                             JadeSelectableRow(
-                                custom.name,
+                                controller.text(profile.localizationKey),
                                 selected: selected,
                                 height: 30,
                                 radius: 9,
@@ -910,7 +892,7 @@ private struct ShellWorkspaceTopBarActions: View {
                                 spacing: 8
                             ) {
                                 showingProfileMenu = false
-                                Task { @MainActor in await controller.applyCustomWorkspaceProfile(custom) }
+                                Task { @MainActor in await controller.applyWorkspaceProfile(profile) }
                             } leading: {
                                 JadeIcon(
                                     name: .check,
@@ -922,83 +904,66 @@ private struct ShellWorkspaceTopBarActions: View {
                                 .frame(width: 15)
                             }
                         }
-                    }
-                }
-                .padding(8)
-                .frame(minWidth: 184)
-            }
 
-            JadeIconButton(
-                icon: .palette,
-                title: controller.text("nav.appearance.themeMode"),
-                selected: showingThemeMenu,
-                size: 32,
-                standAlone: false,
-                tooltipPlacement: .bottom
-            ) {
-                if showingProfileMenu { showingProfileMenu = false }
-                showingThemeMenu.toggle()
-            }
-            .jadePopover(isPresented: $showingThemeMenu, edge: .bottom) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(controller.text("nav.appearance.themeMode"))
-                        .font(JadeTypography.captionMedium)
-                        .foregroundStyle(JadePalette.muted)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 4)
-
-                    ForEach(AppearanceThemeMode.allCases) { mode in
-                        let selected = controller.appearanceState.appearancePreferences.themeMode == mode
-                        let title: String = switch mode {
-                        case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
-                        case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
-                        case .system: controller.text("settings.appearance.theme.system")
-                        }
-                        JadeSelectableRow(
-                            title,
-                            selected: selected,
-                            height: 30,
-                            radius: 9,
-                            fontSize: 14,
-                            horizontalPadding: 8,
-                            spacing: 8
-                        ) {
-                            showingThemeMenu = false
-                            controller.updateAppearance { $0.themeMode = mode }
-                        } leading: {
-                            JadeIcon(
-                                name: .check,
-                                size: 13,
-                                style: .engraved,
-                                monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
-                            )
-                            .opacity(selected ? 1 : 0)
-                            .frame(width: 15)
-                        } trailing: {
-                            Group {
-                                switch mode {
-                                case .celadonLight:
-                                    Circle().fill(Color(red: 0.78, green: 0.94, blue: 0.87))
-                                case .obsidianDark:
-                                    Circle().fill(Color(red: 0.08, green: 0.16, blue: 0.14))
-                                case .system:
-                                    HStack(spacing: 0) {
-                                        Rectangle().fill(Color(red: 0.78, green: 0.94, blue: 0.87))
-                                        Rectangle().fill(Color(red: 0.08, green: 0.16, blue: 0.14))
-                                    }
-                                    .clipShape(Circle())
+                        if !controller.pluginState.customWorkspaceProfiles.isEmpty {
+                            JadeDivider(opacity: 0.22)
+                                .padding(.vertical, 3)
+                            ForEach(controller.pluginState.customWorkspaceProfiles) { custom in
+                                let selected = controller.pluginState.activeCustomProfileID == custom.id
+                                JadeSelectableRow(
+                                    custom.name,
+                                    selected: selected,
+                                    height: 30,
+                                    radius: 9,
+                                    fontSize: 14,
+                                    horizontalPadding: 8,
+                                    spacing: 8
+                                ) {
+                                    showingProfileMenu = false
+                                    Task { @MainActor in await controller.applyCustomWorkspaceProfile(custom) }
+                                } leading: {
+                                    JadeIcon(
+                                        name: .check,
+                                        size: 13,
+                                        style: .engraved,
+                                        monochromeColor: accent.resolvedSoftSelectionSpec(for: colorScheme).foreground
+                                    )
+                                    .opacity(selected ? 1 : 0)
+                                    .frame(width: 15)
                                 }
                             }
-                            .overlay {
-                                Circle()
-                                    .strokeBorder(JadePalette.deep.opacity(0.32), lineWidth: 0.8)
-                            }
-                            .frame(width: 12, height: 12)
                         }
                     }
+                    .padding(8)
+                    .frame(minWidth: 184)
                 }
-                .padding(8)
-                .frame(minWidth: 184)
+            }
+
+            JadeEclipseThemeToggle(
+                isDark: isResolvedDark,
+                size: .compact,
+                title: controller.text("nav.appearance.themeMode"),
+                stateValue: activeThemeLabel,
+                tooltipPlacement: .bottom
+            ) { nextDark, origin in
+                if showingProfileMenu { showingProfileMenu = false }
+                controller.updateAppearance(transitionOriginInScreen: origin) {
+                    $0.themeMode = nextDark ? .obsidianDark : .celadonLight
+                }
+            }
+            .contextMenu {
+                ForEach(AppearanceThemeMode.allCases) { mode in
+                    let title: String = switch mode {
+                    case .celadonLight: controller.text("settings.appearance.theme.celadonLight")
+                    case .obsidianDark: controller.text("settings.appearance.theme.obsidianDark")
+                    case .system: controller.text("settings.appearance.theme.system")
+                    }
+                    Button {
+                        controller.updateAppearance { $0.themeMode = mode }
+                    } label: {
+                        Text(title)
+                    }
+                }
             }
         }
     }

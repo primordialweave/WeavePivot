@@ -150,7 +150,7 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertLessThanOrEqual(farAway.y, 50)
     }
 
-    func testThemeTransitionCoordinatorInterruptionReduceMotionAndMistCancel() {
+    func testThemeTransitionCoordinatorInterruptionReduceMotionAndMistCancel() throws {
         let coordinator = JadeWindowThemeTransitionCoordinator()
         let primaryWindow = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 480, height: 320),
@@ -195,21 +195,39 @@ final class FluidMotionStageTests: XCTestCase {
         )
         XCTAssertEqual(coordinator.activeTransitionCount, 0)
 
-        // First transition mounts exactly 1 click-through overlay per window.
+        // First transition mounts exactly 1 click-through overlay per window, anchored to top-right
+        // in canonical top-left coordinates (regression guard against inverted-Y `isFlipped: true` bug).
+        let topRightClick = CGPoint(
+            x: primaryWindow.frame.maxX - 36,
+            y: primaryWindow.frame.maxY - 36
+        )
         let token1 = coordinator.prepareTransition(
             windows: [primaryWindow, secondaryWindow],
             primaryWindow: primaryWindow,
-            screenOrigin: CGPoint(x: 120, y: 260),
+            screenOrigin: topRightClick,
             accentMaterial: .imperialEmerald,
             rhythm: .spring,
-            reduceMotion: false
+            reduceMotion: false,
+            previousIsDark: false
         )
         XCTAssertNotNil(token1)
         XCTAssertEqual(coordinator.activeTransitionCount, 2)
         let gen1 = coordinator.activeGeneration(for: primaryWindow)
         XCTAssertNotNil(gen1)
+        let resolvedOrigin = try XCTUnwrap(coordinator.activeOrigin(for: primaryWindow))
+        XCTAssertGreaterThan(resolvedOrigin.x, 400, "Top-right toggle click must anchor near the right edge")
+        XCTAssertLessThan(resolvedOrigin.y, 80, "Top-right toggle click must anchor near top (y near 0), never inverted to bottom")
+        XCTAssertNil(coordinator.activeOrigin(for: secondaryWindow), "Secondary window uses crossfade without circular origin")
         XCTAssertEqual(primaryWindow.contentView?.subviews.count, 0)
         XCTAssertEqual(primaryWindow.contentView?.layer?.sublayers?.count, 1)
+
+        // Verify vector CAShapeLayer even-odd mask + 3 concentric corona rings compose cleanly on commit.
+        coordinator.commitTransition(token1)
+        let containerLayer = try XCTUnwrap(primaryWindow.contentView?.layer?.sublayers?.first)
+        XCTAssertFalse(containerLayer.isGeometryFlipped, "Native non-flipped layer space keeps CGImage backdrops upright and mask/corona sub-pixel locked")
+        XCTAssertEqual(containerLayer.sublayers?.count, 4, "Expected veilLayer + 3 concentric vector corona ring layers")
+        XCTAssertTrue(containerLayer.sublayers?.first?.mask is CAShapeLayer)
+        XCTAssertNotNil(containerLayer.sublayers?.first?.mask?.animation(forKey: "weave.theme.maskPath"))
 
         // Redirectable Interruption: rapid second trigger bumps generation without stacking veil layers.
         let token2 = coordinator.prepareTransition(
@@ -218,7 +236,8 @@ final class FluidMotionStageTests: XCTestCase {
             screenOrigin: CGPoint(x: 300, y: 120),
             accentMaterial: .celadonJade,
             rhythm: .snappy,
-            reduceMotion: false
+            reduceMotion: false,
+            previousIsDark: true
         )
         XCTAssertNotNil(token2)
         let gen2 = coordinator.activeGeneration(for: primaryWindow)
@@ -231,6 +250,137 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertEqual(coordinator.activeTransitionCount, 0)
         XCTAssertEqual(primaryWindow.contentView?.layer?.sublayers?.count ?? 0, 0)
         XCTAssertEqual(secondaryWindow.contentView?.layer?.sublayers?.count ?? 0, 0)
+    }
+
+    nonisolated private static func isNonisolatedAnimatable(_ value: Any) -> Bool {
+        value is any Animatable
+    }
+
+    func testEclipseThemeTogglePhaseChoreographyAndSnapshotRendering() {
+        // Nonisolated `Animatable` conformance regression guard (Swift 6.2 SE-0470):
+        // `@MainActor Animatable` isolated conformances fail nonisolated dynamic casts inside SwiftUI's AttributeGraph
+        // and silently suppress all per-frame interpolation. Verify `JadeEclipseAnimatableScalar` passes nonisolated cast.
+        var scalar = JadeEclipseAnimatableScalar(value: 0.25) { _ in EmptyView() }
+        XCTAssertTrue(Self.isNonisolatedAnimatable(scalar))
+        scalar.animatableData = 0.65
+        XCTAssertEqual(scalar.value, 0.65, accuracy: 0.0001)
+
+        // Exact top-bar height parity with JadeIconGroup (32 pt JadeIconButton + 2.5 pt * 2 inset padding = 37 pt).
+        XCTAssertEqual(JadeEclipseToggleSize.compact.dimensions.height, 37, accuracy: 0.01)
+
+        // Endpoint 0.0: settled Celadon Light (left circular jade orb, Sun active, right ghost Moon visible).
+        let light = JadeEclipseTogglePhaseState.evaluate(progress: 0.0)
+        XCTAssertEqual(light.thumbPosition, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(light.thumbStretchX, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(light.thumbSquashY, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(light.sunStrength, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(light.sunRayExtension, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(light.moonStrength, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(light.moonStarStrength, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(light.eclipseIntensity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(light.ghostMoonOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(light.ghostSunOpacity, 0.0, accuracy: 0.0001)
+
+        // Peak transit (0.25 & 0.75): subtle volume-conserving liquid-jade stretch while gliding.
+        let transitOut = JadeEclipseTogglePhaseState.evaluate(progress: 0.25)
+        XCTAssertGreaterThan(transitOut.thumbStretchX, 1.03)
+        XCTAssertLessThan(transitOut.thumbSquashY, 0.99)
+        XCTAssertGreaterThan(transitOut.sunRayTwist, 0.0)
+
+        // Midpoint 0.5: centered total solar eclipse (exact circle breathing at center, peak corona + diamond flare).
+        let totality = JadeEclipseTogglePhaseState.evaluate(progress: 0.5)
+        XCTAssertEqual(totality.thumbPosition, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(totality.thumbStretchX, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(totality.thumbSquashY, 1.0, accuracy: 0.0001)
+        XCTAssertGreaterThan(totality.thumbScale, 1.03)
+        XCTAssertGreaterThan(totality.eclipseIntensity, 0.95)
+        XCTAssertGreaterThan(totality.diamondFlareIntensity, 0.95)
+        XCTAssertEqual(totality.moonStarStrength, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(totality.ghostSunOpacity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(totality.ghostMoonOpacity, 0.0, accuracy: 0.0001)
+
+        // Endpoint 1.0: settled Obsidian Dark (right circular dark-jade orb, Moon + star active, left ghost Sun visible).
+        let dark = JadeEclipseTogglePhaseState.evaluate(progress: 1.0)
+        XCTAssertEqual(dark.thumbPosition, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.thumbStretchX, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.thumbSquashY, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.moonStrength, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.moonCrescentCarve, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.moonStarStrength, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.sunStrength, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.eclipseIntensity, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.ghostSunOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(dark.ghostMoonOpacity, 0.0, accuracy: 0.0001)
+
+        // Strict monotonic thumb travel across [0, 1], bounded spring magnetic cushion, and extreme clamping.
+        var previousThumb: CGFloat = -1
+        for step in 0...40 {
+            let p = CGFloat(step) / 40.0
+            let sample = JadeEclipseTogglePhaseState.evaluate(progress: p)
+            XCTAssertGreaterThanOrEqual(sample.thumbPosition, previousThumb)
+            previousThumb = sample.thumbPosition
+        }
+        let gentleOvershoot = JadeEclipseTogglePhaseState.evaluate(progress: 1.04)
+        XCTAssertGreaterThan(gentleOvershoot.thumbPosition, 1.0)
+        XCTAssertLessThanOrEqual(gentleOvershoot.thumbPosition, 1.016)
+        XCTAssertEqual(JadeEclipseTogglePhaseState.evaluate(progress: -0.4), light)
+        XCTAssertEqual(JadeEclipseTogglePhaseState.evaluate(progress: 1.6), dark)
+
+        // Offscreen snapshot render verification across Light, Transit, Totality, and Dark keyframes,
+        // covering Celadon, Obsidian Gold, multi-accent stones, and flat (Reduce Transparency / Increase Contrast).
+        for progress: CGFloat in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let snapshotView = JadeEclipseToggleSnapshotView(progress: progress, size: .hero)
+                .padding(8)
+            let renderer = ImageRenderer(content: snapshotView)
+            renderer.scale = 2.0
+            let cgImage = renderer.cgImage
+            XCTAssertNotNil(cgImage, "Expected non-nil snapshot for progress \(progress)")
+            XCTAssertGreaterThan(cgImage?.width ?? 0, 0)
+            XCTAssertGreaterThan(cgImage?.height ?? 0, 0)
+        }
+
+        let systemVariants: [(CGFloat, JadeMaterial, JadeSurfacePalette, Bool, Bool)] = [
+            (0.0, .celadonJade, .celadon, false, false),
+            (0.0, .blueWater, .celadon, false, false),
+            (0.0, .amberHoney, .celadon, true, false),
+            (0.5, .obsidianGold, .obsidianGold, false, false),
+            (1.0, .obsidianGold, .obsidianGold, false, false),
+            (1.0, .roseHibiscus, .celadon, false, true),
+            (1.0, .obsidianGold, .obsidianGold, true, true),
+        ]
+        for (progress, accent, palette, reduceTransparency, increasedContrast) in systemVariants {
+            let snapshotView = JadeEclipseToggleSnapshotView(
+                progress: progress,
+                size: .compact,
+                accent: accent,
+                surfacePalette: palette,
+                reduceTransparency: reduceTransparency,
+                increasedContrast: increasedContrast
+            )
+            let renderer = ImageRenderer(content: snapshotView)
+            renderer.scale = 2.0
+            let cgImage = renderer.cgImage
+            XCTAssertNotNil(cgImage, "Expected non-nil snapshot for variant (\(progress), \(accent), \(palette))")
+            XCTAssertGreaterThan(cgImage?.width ?? 0, 0)
+            XCTAssertGreaterThan(cgImage?.height ?? 0, 0)
+        }
+
+        for (isDark, preset) in [(false, JadeEclipseToggleSize.compact), (true, .compact), (false, .regular), (true, .hero)] {
+            let view = JadeEclipseThemeToggle(
+                isDark: isDark,
+                size: preset,
+                title: "Theme",
+                stateValue: isDark ? "Dark" : "Light",
+                tooltipPlacement: nil
+            ) { _, _ in }
+                .padding(4)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2.0
+            let cgImage = renderer.cgImage
+            XCTAssertNotNil(cgImage, "Expected non-nil ImageRenderer output for JadeEclipseThemeToggle(\(isDark), \(preset))")
+            XCTAssertGreaterThan(cgImage?.width ?? 0, 0)
+            XCTAssertGreaterThan(cgImage?.height ?? 0, 0)
+        }
     }
 
     func testWindowPortalGeometryValidationFallbackAndDistortionCorrection() {

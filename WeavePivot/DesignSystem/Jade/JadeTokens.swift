@@ -594,11 +594,14 @@ public enum JadeMotion {
         public static let portalOpen = Animation.spring(portalOpenSpring)
         public static let portalClose = Animation.spring(portalCloseSpring)
 
-        /// Origin-anchored circular theme reveal (`380 ms`, critically damped smooth radial glide).
-        public static let themeRevealSpring = Spring(duration: 0.38, bounce: 0.0)
-        /// Lightweight secondary-window theme crossfade (`220 ms`, critically damped).
-        public static let themeCrossfadeSpring = Spring(duration: 0.22, bounce: 0.0)
+        /// Origin-anchored circular eclipse theme reveal (`680 ms`, synchronized with `eclipseToggleSpring`).
+        public static let themeRevealSpring = Spring(duration: 0.68, bounce: 0.0)
+        /// Solar Eclipse circular celadon-jade switch choreography (`780 ms`, silky glide with center totality spotlight & micro dock cushion).
+        public static let eclipseToggleSpring = Spring(duration: 0.78, bounce: 0.03)
+        /// Lightweight secondary-window theme crossfade (`380 ms`, critically damped).
+        public static let themeCrossfadeSpring = Spring(duration: 0.38, bounce: 0.0)
         public static let themeReveal = Animation.spring(themeRevealSpring)
+        public static let eclipseToggle = Animation.spring(eclipseToggleSpring)
         public static let themeCrossfade = Animation.spring(themeCrossfadeSpring)
 
         /// Grid-to-List layout morph item flight (`response: 0.62, dampingFraction: 0.74` ≡ `duration: 0.62, bounce: 0.26`).
@@ -1121,7 +1124,7 @@ public enum JadeAppIconRenderer {
     public static func scheduleApplicationIconUpdateIfChanged(
         style: AppIconStyle,
         isDark: Bool,
-        delayMilliseconds: Int = 420
+        delayMilliseconds: Int = 760
     ) {
         let effectiveStyle: AppIconStyle = style == .followTheme
             ? (isDark ? .obsidian : .celadon)

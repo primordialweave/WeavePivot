@@ -34,7 +34,20 @@ struct AppearanceSettingsView: View {
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
             // MARK: 1. Theme & Colors
-            JadeSectionHeader(controller.text("settings.appearance.themeSection"), showsRule: true)
+            HStack(alignment: .center, spacing: 12) {
+                JadeSectionHeader(controller.text("settings.appearance.themeSection"), showsRule: true)
+                JadeEclipseThemeToggle(
+                    isDark: appearanceState.resolvedColorScheme == .dark,
+                    size: .regular,
+                    title: controller.text("nav.appearance.themeMode"),
+                    stateValue: themeModeLabel(appearance.themeMode),
+                    tooltipPlacement: .top
+                ) { nextDark, origin in
+                    controller.updateAppearance(transitionOriginInScreen: origin) {
+                        $0.themeMode = nextDark ? .obsidianDark : .celadonLight
+                    }
+                }
+            }
             VStack(alignment: .leading, spacing: density.rowSpacing + 2) {
                 HStack(spacing: 10) {
                     ForEach(AppearanceThemeMode.allCases) { mode in

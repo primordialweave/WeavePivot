@@ -75,6 +75,7 @@ private struct GalleryFoundationActions: View {
     @State private var count = 0
     @State private var mist = false
     @State private var paused = false
+    @State private var eclipseDark = false
     @State private var scope = Set([0])
     @State private var importMode = "reference"
     @State private var format: String? = "png"
@@ -150,6 +151,21 @@ private struct GalleryFoundationActions: View {
             }
         case .switches:
             VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text(text("nav.appearance.themeMode"))
+                        .font(JadeTypography.controlCompact)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
+                    Spacer(minLength: 8)
+                    JadeEclipseThemeToggle(
+                        isDark: eclipseDark,
+                        size: .regular,
+                        title: text("nav.appearance.themeMode"),
+                        stateValue: t(eclipseDark ? "dark" : "light"),
+                        tooltipPlacement: nil
+                    ) { nextDark, _ in
+                        eclipseDark = nextDark
+                    }
+                }
                 HStack {
                     Text(t("pause"))
                         .font(JadeTypography.controlCompact)
