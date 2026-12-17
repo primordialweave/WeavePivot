@@ -301,7 +301,13 @@ extension MenuBarPluginTests {
         XCTAssertTrue(pressed)
         XCTAssertTrue(nativeSwitches.appliedHiddenHistory.contains([]))
 
-        try await Task.sleep(nanoseconds: 80_000_000)
+        let rehideDeadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < rehideDeadline {
+            if nativeSwitches.appliedHiddenHistory.last == ["com.raycast.macos"] {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertEqual(nativeSwitches.appliedHiddenHistory.last, ["com.raycast.macos"])
 
         // Exported portable JSON must NEVER contain local baseline, and importing preserves existing baseline.

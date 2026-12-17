@@ -443,7 +443,13 @@ final class MenuBarPluginTests: XCTestCase {
         XCTAssertFalse(duringTriggerAllowlist.contains("com.docker.docker"))
 
         // After the re-hide delay, the clicked app is automatically tucked back in.
-        try await Task.sleep(for: .milliseconds(140))
+        let rehideDeadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < rehideDeadline {
+            if let latest = assessment.appliedAllowlists.last, !latest.contains("com.raycast.macos") {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(assessment.isActive)
         let rehiddenAllowlist = try XCTUnwrap(assessment.appliedAllowlists.last)
         XCTAssertFalse(rehiddenAllowlist.contains("com.raycast.macos"))

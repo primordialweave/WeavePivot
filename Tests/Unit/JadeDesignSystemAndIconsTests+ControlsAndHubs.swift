@@ -1050,9 +1050,18 @@ extension JadeDesignSystemAndIconsTests {
         }
         func selectSection(_ name: String) async throws {
             let segment = try sectionButton(name)
-            renderedKeys.removeAll()
+            // Keep `renderedKeys` cumulative across sections: `JadeWarmTabDeck` may prewarm `.icons`
+            // (populating `DesignSystemIconsView`'s `AtlasSnapshotCache` via `text(...)`) before
+            // `selectSection("icons")` is pressed, and each section checks disjoint key namespaces.
             XCTAssertEqual(segment.accessibilityPerformPress?(), true)
-            try await Task.sleep(for: .milliseconds(40))
+            let selectDeadline = ContinuousClock.now + .seconds(1)
+            while ContinuousClock.now < selectDeadline {
+                host.layoutSubtreeIfNeeded()
+                if (try sectionButton(name).isAccessibilitySelected?()) == true {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
             host.layoutSubtreeIfNeeded()
             XCTAssertEqual(try sectionButton(name).isAccessibilitySelected?(), true)
         }
@@ -1060,12 +1069,21 @@ extension JadeDesignSystemAndIconsTests {
         // Visit every viewport so SwiftUI instantiates the actual lazy cells and requests
         // their display text. This works in unhosted XCTest without desktop AX permission.
         func assertRendered(_ expected: Set<String>) async throws {
-            let scroller = try XCTUnwrap(
-                sequence(first: [host], next: { views in
-                    let children = views.flatMap(\.subviews)
-                    return children.isEmpty ? nil : children
-                }).joined().compactMap { $0 as? NSScrollView }.first
-            )
+            let scrollViews = sequence(first: [host], next: { views in
+                let children = views.flatMap(\.subviews)
+                return children.isEmpty ? nil : children
+            }).joined().compactMap { $0 as? NSScrollView }
+            func isVisiblyMounted(_ view: NSView) -> Bool {
+                var current: NSView? = view
+                while let node = current {
+                    if node.isHidden || node.alphaValue < 0.5 || (node.layer?.opacity ?? 1) < 0.5 {
+                        return false
+                    }
+                    current = node.superview
+                }
+                return true
+            }
+            let scroller = try XCTUnwrap(scrollViews.first(where: isVisiblyMounted) ?? scrollViews.first)
             let document = try XCTUnwrap(scroller.documentView)
             let viewport = scroller.contentView.bounds.height
             XCTAssertGreaterThan(viewport, 0)
@@ -1098,7 +1116,6 @@ extension JadeDesignSystemAndIconsTests {
             let control = try XCTUnwrap(elements(in: host).first {
                 $0.accessibilityIdentifier?() == "gallery.library.category." + category
             })
-            renderedKeys.removeAll()
             XCTAssertEqual(control.accessibilityPerformPress?(), true)
             try await Task.sleep(for: .milliseconds(50))
             host.layoutSubtreeIfNeeded()

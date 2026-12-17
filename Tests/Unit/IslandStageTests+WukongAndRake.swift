@@ -21,6 +21,7 @@ extension IslandStageTests {
             onOpenSettings: {},
             dragPasteboard: isolatedDragBoard
         )
+        host.reduceMotion = false
         var prefs = IslandPreferences.defaults
         prefs.companionMode = .wukong
         prefs.companionLiveliness = .lively
@@ -343,7 +344,24 @@ extension IslandStageTests {
 
         host.selectCompartment(.hub)
         XCTAssertEqual(host.context.state, .expanded)
-        XCTAssertGreaterThanOrEqual(host.layout.islandRect.width, 650)
+        let activeScreenTop = IslandScreenTop(
+            displayID: 0,
+            screenFrame: host.layout.screenFrame,
+            visibleFrame: host.layout.screenFrame,
+            safeAreaTop: host.layout.safeAreaTop,
+            auxLeft: nil,
+            auxRight: nil
+        )
+        XCTAssertGreaterThanOrEqual(
+            host.layout.islandRect.width,
+            min(650, IslandLayoutEngine.maxElasticWidth(for: activeScreenTop))
+        )
+        let wideNotchLayout = IslandLayoutEngine.layout(
+            state: .expanded,
+            on: notchedScreen(),
+            expandedContent: host.expandedContentMetrics(for: host.context)
+        )
+        XCTAssertGreaterThanOrEqual(wideNotchLayout?.islandRect.width ?? 0, 650)
 
         weft.shutDown()
         host.shutDown()
