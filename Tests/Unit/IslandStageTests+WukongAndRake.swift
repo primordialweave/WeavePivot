@@ -356,10 +356,15 @@ extension IslandStageTests {
             host.layout.islandRect.width,
             min(650, IslandLayoutEngine.maxElasticWidth(for: activeScreenTop))
         )
+        let wideDeck = IslandBentoDeckReducer.solve(
+            slots: host.effectiveBentoSlots,
+            availableWidgetIDs: nil,
+            maxCanvasWidth: Double(IslandLayoutEngine.maxElasticBodyWidth)
+        )
         let wideNotchLayout = IslandLayoutEngine.layout(
             state: .expanded,
             on: notchedScreen(),
-            expandedContent: host.expandedContentMetrics(for: host.context)
+            expandedContent: .modularBento(solution: wideDeck.gridSolution, hasWidgetDrawer: false)
         )
         XCTAssertGreaterThanOrEqual(wideNotchLayout?.islandRect.width ?? 0, 650)
 

@@ -119,8 +119,8 @@ enum ShellSmokeHarness {
         check("status-entry-created",
               controller.menus.statusItem != nil && controller.menus.statusItem?.menu == nil
                   && !controller.menus.jadeStatusEntries().isEmpty)
-        // Wait briefly for WindowServer to order the NSStatusBarWindow onscreen before programmatic click.
-        _ = await waitUntil { controller.menus.statusItemButtonScreenRect() != nil }
+        // Wait briefly for WindowServer to position the NSStatusBarWindow onto a live screen before programmatic click.
+        _ = await waitUntil(timeoutSeconds: 3.0) { controller.menus.statusItemButtonScreenRect() != nil }
         controller.menus.statusItem?.button?.performClick(nil)
         check("status-entry-click-presents-jade-menu", JadeMenuPresenter.shared.isVisible)
         JadeMenuPresenter.shared.dismiss()

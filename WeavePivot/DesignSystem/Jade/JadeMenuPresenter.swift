@@ -98,7 +98,10 @@ public final class JadeMenuPresenter {
                 ? NSEvent.mouseLocation
                 : nil
             screen = pointer.flatMap { point in NSScreen.screens.first { $0.frame.contains(point) } }
-                ?? window?.screen ?? NSScreen.main
+                ?? buttonFrame.flatMap { rect in NSScreen.screens.first { $0.frame.intersects(rect) } }
+                ?? window?.screen
+                ?? NSScreen.main
+                ?? NSScreen.screens.first
             guard let screen,
                   let bounds = JadeMenuPlacement.menuBarAnchor(
                       buttonFrame: buttonFrame, pointer: pointer, screenFrame: screen.frame,
