@@ -26,6 +26,11 @@ public protocol GlobalShortcutRegistrar: AnyObject {
     ) -> GlobalShortcutRegistrationResult
     func unregister(token: GlobalShortcutRegistrationToken)
     func unregisterAll()
+    func setSuspended(_ suspended: Bool)
+}
+
+public extension GlobalShortcutRegistrar {
+    func setSuspended(_ suspended: Bool) {}
 }
 
 /// Coordinates global shortcut registration, conflict detection, rebinding, dynamic plugin registration,
@@ -78,17 +83,26 @@ public final class GlobalShortcutManager {
         applyDefaults()
     }
 
+    public func setRecordingSuspended(_ suspended: Bool) {
+        registrar.setSuspended(suspended)
+    }
+
     /// Registers plugin-contributed shortcuts (`ADR-022`). Built-in shortcuts mapped to `GlobalShortcutAction`
     /// bind through the core table; extension shortcuts bind dynamically with optional default protection.
     public func registerPluginShortcuts(
         _ descriptors: [PluginShortcutDescriptor],
         persistedBindings: [String: KeyCombination] = [:],
+        clearedActionIDs: Set<String> = [],
         allowDefaults: Bool = true,
         handler: (@MainActor (String) -> Void)? = nil
     ) {
         for descriptor in descriptors where descriptor.scope == .global {
             disabledOwnerIDs.remove(descriptor.ownerPluginID)
             if let builtIn = GlobalShortcutAction(namespacedID: descriptor.id) {
+                if clearedActionIDs.contains(descriptor.id) || clearedActionIDs.contains(builtIn.namespacedID) {
+                    _ = bind(nil, to: builtIn)
+                    continue
+                }
                 let targetCombo = persistedBindings[descriptor.id]
                     ?? persistedBindings[builtIn.rawValue]
                     ?? (allowDefaults ? (descriptor.defaultCombination ?? builtIn.defaultCombination) : nil)
@@ -104,7 +118,9 @@ public final class GlobalShortcutManager {
                 let actionID = descriptor.id
                 dynamicHandlers[actionID] = { handler(actionID) }
             }
-            if let persisted = persistedBindings[descriptor.id] {
+            if clearedActionIDs.contains(descriptor.id) {
+                _ = bindDynamic(nil, to: descriptor.id)
+            } else if let persisted = persistedBindings[descriptor.id] {
                 _ = bindDynamic(persisted, to: descriptor.id)
             } else if allowDefaults, let fallback = descriptor.defaultCombination {
                 // Third-party default combinations never silently hijack existing active bindings.

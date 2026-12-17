@@ -20,8 +20,6 @@ struct IslandStageView: View {
     @Environment(\.accessibilityReduceTransparency) private var envReduceTransparency
 
     @Bindable var host: IslandStageHost
-    @Namespace private var compartmentNamespace
-    @State private var copiedShelfItemID: String?
     @State private var copiedResultFeedback = false
 
     private var effectiveReduceMotion: Bool {
@@ -33,37 +31,66 @@ struct IslandStageView: View {
     }
 
     private var optics: IslandAccentOptics {
-        IslandAccentOptics.resolve(for: host.accentMaterial)
+        host.effectiveIslandOptics
     }
 
     var body: some View {
         let _ = host.localizationGeneration
         let layout = host.layout
         let state = host.context.state
-        let showLiveDormantWings = state == .dormant && host.hasLiveDormantWings && !host.isWeftVisible
+        let hasDormantWingsGeometry = layout.mode != .notchFused || layout.leftWingRect != nil
+        let showLiveDormantWings = state == .dormant && host.hasLiveDormantWings && !host.isWeftVisible && hasDormantWingsGeometry
+        let showTransientActionStrip = state == .dormant && host.showsTransientPulseActionStrip && hasDormantWingsGeometry
+        let belowNotchProgress = hasDormantWingsGeometry ? IslandWingStatusView.belowNotchProgressIndicator(for: host) : nil
+        let showDormantCollar = state == .dormant
+            && (host.hasLiveDormantWings || host.isHoveringDormantIsland || host.isWeftVisible || showTransientActionStrip)
+            && hasDormantWingsGeometry
 
         IslandAnimatedShellContainer(
             host: host,
             motion: host.motion,
             layout: layout,
             state: state,
-            showLiveDormantWings: showLiveDormantWings,
+            showLiveDormantWings: showDormantCollar,
             optics: optics,
             reduceMotion: effectiveReduceMotion,
             reduceTransparency: effectiveReduceTransparency
         ) {
-            if state != .dormant || showLiveDormantWings {
-                islandContent(layout: layout, state: state, showLiveDormantWings: showLiveDormantWings)
-                    .frame(width: layout.islandRect.width, height: layout.islandRect.height, alignment: .top)
-                    .allowsHitTesting(!showLiveDormantWings && (state != .awake || host.context.isDragMagnetActive))
+            ZStack(alignment: .top) {
+                if state != .dormant || showDormantCollar {
+                    islandContent(
+                        layout: layout,
+                        state: state,
+                        showLiveDormantWings: showLiveDormantWings,
+                        showTransientActionStrip: showTransientActionStrip,
+                        belowNotchProgress: belowNotchProgress
+                    )
+                    .allowsHitTesting(showTransientActionStrip || (!showDormantCollar && (state != .awake || host.context.isDragMagnetActive)))
                     .transition(IslandMotion.contentRevealTransition(reduceMotion: effectiveReduceMotion))
+                }
             }
+            .animation(
+                IslandMotion.expand(
+                    isFullExpand: state == .expanded,
+                    reduceMotion: effectiveReduceMotion,
+                    style: host.islandPreferences.motionStyle
+                ),
+                value: state != .dormant || showDormantCollar
+            )
         }
-        .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+        // AppKit assigns the canvas size immediately while the SwiftUI silhouette animates.
+        // Fit the root to that live viewport so an intermediate height cannot center the collar.
+        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
+        .environment(\.jadeAppearance, host.appearance)
         .fontDesign(host.appearance.fontStyle.swiftUIDesign)
         .environment(\.jadeTooltipActiveAlways, true)
-        .environment(\.jadeAccentMaterial, host.accentMaterial)
+        .environment(\.jadeTooltipVisualStyle, .obsidianGold)
+        .environment(\.jadeSurfacePalette, .obsidianGold)
+        .environment(
+            \.jadeAccentMaterial,
+            host.islandPreferences.rimPalette == .goldenWeft ? .obsidianGold : host.accentMaterial
+        )
         .environment(\.jadeLanguage, host.language)
         .preferredColorScheme(.dark)
     }
@@ -74,7 +101,9 @@ struct IslandStageView: View {
     private func islandContent(
         layout: IslandLayout,
         state: IslandDisplayState,
-        showLiveDormantWings: Bool
+        showLiveDormantWings: Bool,
+        showTransientActionStrip: Bool,
+        belowNotchProgress: IslandWingStatusView.Indicator?
     ) -> some View {
         VStack(spacing: 0) {
             if layout.mode == .notchFused {
@@ -84,39 +113,92 @@ struct IslandStageView: View {
                     state: state,
                     showLiveDormantWings: showLiveDormantWings,
                     optics: optics,
-                    reduceMotion: effectiveReduceMotion,
-                    compartmentNamespace: compartmentNamespace
+                    reduceMotion: effectiveReduceMotion
                 )
-            } else if showLiveDormantWings {
-                detachedDormantLiveBar
+                .allowsHitTesting(!showTransientActionStrip)
+                if state == .expanded {
+                    JadeDivider()
+                        .frame(height: IslandExpandedContentMetrics.notchDividerHeight)
+                        .padding(.horizontal, 16)
+                        .opacity(0.68)
+                }
+            } else if state != .result {
+                detachedCollar(layout: layout, state: state)
+                    .allowsHitTesting(!showTransientActionStrip)
             }
 
-            if state == .compact || state == .expanded {
-                // Single persistent search capsule mounted outside the compact/expanded switch
-                // so the underlying AppKit NSTextField preserves CJK IME markedText across state transitions.
+            if host.showsSearchField {
+                // Keep the same responder field across compact search and the three built-in compartments.
                 IslandCompactSearchBarView(host: host, state: state, optics: optics)
                     .padding(.horizontal, 14)
-                    .padding(.top, layout.mode == .notchFused ? 6 : 8)
-                    .padding(.bottom, state == .compact ? 6 : 8)
+                    .padding(.top, IslandExpandedContentMetrics.searchSpacingBefore)
+                    .padding(.bottom, state == .compact ? 8 : IslandExpandedContentMetrics.searchSpacingAfter)
+                    .transition(
+                        effectiveReduceMotion
+                            ? .opacity
+                            : .opacity.combined(with: .move(edge: .top))
+                    )
             }
 
             Group {
                 switch state {
                 case .dormant:
-                    EmptyView()
+                    if showTransientActionStrip, let pulse = host.activeTransientPulse {
+                        if let headsetCard = pulse.headsetCard {
+                            IslandHeadsetPulseCardView(
+                                host: host,
+                                pulse: pulse,
+                                card: headsetCard,
+                                optics: optics,
+                                reduceMotion: effectiveReduceMotion
+                            )
+                        } else if let agentCard = pulse.agentCard {
+                            IslandAgentPulseCardView(
+                                host: host,
+                                pulse: pulse,
+                                card: agentCard,
+                                optics: optics,
+                                reduceMotion: effectiveReduceMotion
+                            )
+                        } else {
+                            IslandTransientPulseActionStripView(
+                                host: host,
+                                pulse: pulse,
+                                optics: optics,
+                                reduceMotion: effectiveReduceMotion
+                            )
+                        }
+                    } else if !host.islandPreferences.companionMode.usesRuyiStaffProps,
+                              let indicator = belowNotchProgress,
+                              let progress = indicator.progress {
+                        IslandBelowNotchProgressStripView(
+                            progress: progress,
+                            tone: indicator.tone,
+                            optics: optics,
+                            reduceMotion: effectiveReduceMotion
+                        )
+                    } else {
+                        EmptyView()
+                    }
                 case .awake:
                     awakeBody(layout: layout)
                 case .compact:
                     EmptyView()
                 case .result:
-                    IslandResultBodyView(
-                        host: host,
-                        layout: layout,
-                        optics: optics,
-                        copiedResultFeedback: $copiedResultFeedback
-                    )
+                    if layout.mode == .detachedCapsule {
+                        HStack(spacing: 0) {
+                            WukongCollarSlotSpacer()
+                            resultBody(layout: layout)
+                            IslandWingStatusView(host: host, optics: optics, compact: true)
+                        }
+                        .padding(.horizontal, IslandLayout.detachedCollarInset)
+                    } else {
+                        resultBody(layout: layout)
+                    }
                 case .expanded:
                     expandedCompartmentBody
+                        .padding(.top, IslandExpandedContentMetrics.bodyPaddingBefore)
+                        .padding(.bottom, IslandExpandedContentMetrics.bodyPaddingAfter)
                 case .error:
                     IslandErrorBodyView(host: host, optics: optics)
                 }
@@ -125,61 +207,72 @@ struct IslandStageView: View {
         }
     }
 
-    private var detachedDormantLiveBar: some View {
-        HStack(spacing: 8) {
-            if !host.mistEnabled,
-               host.context.activeTasks == 0,
-               !host.pasteQueueActive,
-               let wing = host.activeWidgetLiveWing {
-                let wingAccent = wing.priority >= 20 ? JadeMaterial.amberHoney.spec.crown : optics.crown
-                JadeIcon(
-                    name: JadeIconName.resolve(wing.iconName, fallback: .plugins),
-                    size: 12,
-                    style: .engraved,
-                    monochromeColor: wingAccent
+    private func resultBody(layout: IslandLayout) -> some View {
+        IslandResultBodyView(
+            host: host,
+            layout: layout,
+            optics: optics,
+            copiedResultFeedback: $copiedResultFeedback
+        )
+    }
+
+    private func detachedCollar(layout: IslandLayout, state: IslandDisplayState) -> some View {
+        // The Ruyi warning staff occupies the rightmost 18 pt of the error collar.
+        let warningStaffInset: CGFloat = state == .error && host.islandPreferences.companionMode.usesRuyiStaffProps ? 18 : 0
+        let hasStatus = !IslandWingStatusView.indicators(for: host).isEmpty
+        return HStack(spacing: 6) {
+            WukongCollarSlotSpacer()
+            Spacer(minLength: 4)
+            IslandWingStatusView(
+                host: host,
+                optics: optics,
+                compact: true,
+                availableWidth: state == .dormant ? max(38, layout.islandRect.width - 68) : nil
+            )
+            if state == .dormant && !hasStatus && (host.isHoveringDormantIsland || host.isWeftVisible) {
+                let showsWeft = host.isWeftVisible || host.islandPreferences.hoverAction == .revealWeft
+                let icon: JadeIconName = showsWeft ? .goldenWeft : .expand
+                ZStack {
+                    JadeIcon(
+                        name: icon,
+                        size: 17,
+                        style: .duoJade,
+                        material: .obsidianGold,
+                        active: host.isWeftVisible || host.context.pointerInside
+                    )
+                }
+                .frame(width: 24, height: 24)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(host.text(showsWeft ? "menu.island.openWeft" : "menu.island.expandIsland"))
+                .accessibilityIdentifier("island.collar.weft")
+            } else if state == .expanded {
+                let isHubActive = host.context.activePluginCompartmentID == nil && host.context.activeCompartment == .hub
+                let utilityReservedWidth = IslandTopCollarUtilityCluster.requiredWidth(isHubActive: isHubActive) + 6
+                let statusReservedWidth: CGFloat = hasStatus ? 40 : 0
+                let leadingReserved = IslandLayout.detachedCollarInset * 2
+                    + IslandLayout.wukongCollarPillSize.width
+                    + 16
+                let switcherBudget = max(0, layout.islandRect.width - leadingReserved - utilityReservedWidth - statusReservedWidth)
+                IslandCompartmentSwitcher(
+                    host: host,
+                    optics: optics,
+                    reduceMotion: effectiveReduceMotion,
+                    availableWidth: switcherBudget
                 )
-                if let leftLabel = wing.leftLabel, !leftLabel.isEmpty {
-                    Text(leftLabel)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.92))
-                        .lineLimit(1)
-                }
-                if let rightLabel = wing.rightLabel, !rightLabel.isEmpty {
-                    Text(rightLabel)
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(wingAccent)
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
-                }
-            } else {
-                JadeIcon(
-                    name: host.mistEnabled ? .mistVeil : .brand,
-                    size: 12,
-                    style: .engraved,
-                    monochromeColor: optics.crown
-                )
-                if host.context.activeTasks > 0 {
-                    HStack(spacing: 4) {
-                        Circle().fill(optics.crown).frame(width: 5, height: 5)
-                        Text("\(host.context.activeTasks)")
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .contentTransition(.numericText())
-                    }
-                }
-                if host.pasteQueueActive {
-                    HStack(spacing: 3) {
-                        JadeIcon(name: .queue, size: 11, style: .engraved, monochromeColor: JadeMaterial.amberHoney.spec.crown)
-                        Text("\(host.pasteQueueCount)")
-                            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.92))
-                            .contentTransition(.numericText())
-                    }
-                }
+                .fixedSize()
+            }
+            if state == .expanded || state == .compact {
+                IslandTopCollarUtilityCluster(host: host, state: state, optics: optics)
+                    .fixedSize()
+                    .layoutPriority(1)
+            } else if state == .awake && !host.context.isDragMagnetActive {
+                JadeIcon(name: .expand, size: 14, style: .engraved, monochromeColor: optics.crown)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.trailing, warningStaffInset)
+        .padding(.horizontal, IslandLayout.detachedCollarInset)
+        .frame(maxWidth: .infinity)
+        .frame(height: layout.detachedCollarHeight)
     }
 
     @ViewBuilder
@@ -191,91 +284,142 @@ struct IslandStageView: View {
                 optics: optics,
                 reduceMotion: effectiveReduceMotion
             )
-        } else if layout.mode == .detachedCapsule {
-            HStack(spacing: 6) {
-                JadeIcon(name: .brand, size: 13, style: .engraved, monochromeColor: optics.crown)
-                Text(host.text("app.name"))
-                    .font(JadeTypography.islandCompact)
-                    .foregroundStyle(Color.white.opacity(0.92))
-            }
-            .frame(maxHeight: .infinity)
-        } else {
-            EmptyView()
         }
+    }
+
+    private var expandedCompartmentBody: some View {
+        let hasQuery = host.showsSearchField
+            && !host.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let activeKey: IslandCompartmentDeckKey = host.context.activePluginCompartmentID.map { .plugin($0) }
+            ?? .builtIn(host.context.activeCompartment)
+        return ZStack(alignment: .top) {
+            IslandWarmCompartmentDeckContainer(
+                host: host,
+                motion: host.motion,
+                activeKey: activeKey,
+                transitionDirection: host.context.compartmentTransitionDirection,
+                optics: optics,
+                reduceMotion: effectiveReduceMotion
+            )
+            .opacity(hasQuery ? 0 : 1)
+            .allowsHitTesting(!hasQuery)
+            .accessibilityHidden(hasQuery)
+
+            if hasQuery {
+                IslandSearchResultsView(host: host, optics: optics)
+                    .padding(.horizontal, 14)
+                    .transition(.opacity)
+            }
+        }
+        .animation(
+            effectiveReduceMotion ? nil : .easeOut(duration: 0.14),
+            value: hasQuery
+        )
+    }
+}
+
+private enum IslandCompartmentDeckKey: Hashable, Sendable {
+    case builtIn(IslandCompartment)
+    case plugin(String)
+}
+
+/// Strictly appearance/locale token — never contains per-compartment layout metrics like `needsVerticalScroll`,
+/// so warm compartment slots NEVER rebuild `NSHostingView.rootView` during compartment switches.
+struct IslandCompartmentDeckToken: Equatable {
+    let appearance: AppearancePreferences
+    let surfaceStyle: IslandSurfaceStyle
+    let rimPalette: IslandRimPaletteMode
+    let accentMaterial: JadeMaterial
+    let language: ShellLanguage
+    let localizationGeneration: UInt64
+    let reduceMotion: Bool
+}
+
+/// Isolated container rendering the active expanded Weave Island compartment directly in SwiftUI
+/// with directional slide transitions and 120 Hz two-finger horizontal scrubbing.
+/// Avoids nesting `NSHostingView` inside `IslandPanel`'s live-morphing `NSHostingView`, which
+/// triggers `AttributeGraph` re-entrant layout cycles on macOS 26/27 and stalls compartment switches.
+private struct IslandWarmCompartmentDeckContainer: View {
+    @Bindable var host: IslandStageHost
+    @Bindable var motion: IslandMotionTransientState
+    let activeKey: IslandCompartmentDeckKey
+    let transitionDirection: Int
+    let optics: IslandAccentOptics
+    let reduceMotion: Bool
+
+    var body: some View {
+        compartmentSlot(for: activeKey)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .id(activeKey)
+            .transition(
+                IslandMotion.compartmentSlideTransition(
+                    direction: transitionDirection,
+                    reduceMotion: reduceMotion
+                )
+            )
+            .offset(x: reduceMotion ? 0 : motion.swipeScrubOffset)
+            .animation(
+                IslandMotion.compartmentSwitch(
+                    reduceMotion: reduceMotion,
+                    style: host.islandPreferences.motionStyle
+                ),
+                value: activeKey
+            )
     }
 
     @ViewBuilder
-    private var expandedCompartmentBody: some View {
-        if !host.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            IslandSearchResultsView(host: host, optics: optics)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
-        } else {
-            VStack(spacing: 8) {
-                if host.layout.mode == .detachedCapsule {
-                    HStack {
-                        IslandCompartmentSwitcher(
-                            host: host,
-                            optics: optics,
-                            reduceMotion: effectiveReduceMotion,
-                            namespace: compartmentNamespace
-                        )
-                        Spacer()
-                        Button {
-                            host.openSettingsFromIsland()
-                        } label: {
-                            JadeIcon(name: .settings, size: 12, style: .engraved, monochromeColor: Color.white.opacity(0.74))
-                                .frame(width: 22, height: 22)
-                                .background(Color.white.opacity(0.08), in: Circle())
-                        }
-                        .buttonStyle(JadePressableStyle(scale: 0.94))
-                        .jadeTooltip(host.text("settings.title"), icon: .settings, shortcut: "⌘,")
-                        .accessibilityLabel(host.text("settings.title"))
-                    }
-                    .padding(.horizontal, 14)
-                }
-
-                Group {
-                    if let activePluginID = host.context.activePluginCompartmentID {
-                        IslandPluginCompartmentView(
-                            host: host,
-                            widgetID: activePluginID,
-                            optics: optics
-                        )
-                    } else {
-                        switch host.context.activeCompartment {
-                        case .hub:
-                            IslandHubCompartmentView(
-                                host: host,
-                                optics: optics
-                            )
-                        case .shelf:
-                            IslandShelfCompartmentView(
-                                host: host,
-                                optics: optics,
-                                copiedShelfItemID: $copiedShelfItemID,
-                                onCopyShelfItem: triggerShelfItemCopy,
-                                contextMenuBuilder: shelfContextMenu(for:)
-                            )
-                        case .activity:
-                            IslandActivityCompartmentView(host: host, optics: optics)
-                        }
-                    }
-                }
-                .id(host.context.activePluginCompartmentID ?? host.context.activeCompartment.rawValue)
-                .transition(
-                    IslandMotion.compartmentSlideTransition(
-                        direction: host.context.compartmentTransitionDirection,
-                        reduceMotion: effectiveReduceMotion
-                    )
+    private func compartmentSlot(for key: IslandCompartmentDeckKey) -> some View {
+        switch key {
+        case .plugin(let widgetID):
+            IslandPluginCompartmentView(host: host, widgetID: widgetID, optics: optics)
+        case .builtIn(.hub):
+            IslandCompartmentScrollSlot(host: host, compartment: .hub) {
+                IslandBlackGoldBentoDeckView(
+                    host: host,
+                    optics: optics,
+                    reduceMotion: reduceMotion
                 )
-                .modifier(IslandSwipeScrubModifier(motion: host.motion, reduceMotion: effectiveReduceMotion))
             }
-            .padding(.bottom, 10)
+        case .builtIn(.shelf):
+            IslandCompartmentScrollSlot(host: host, compartment: .shelf) {
+                IslandWarmShelfCompartmentSlot(host: host, optics: optics)
+            }
+        case .builtIn(.activity):
+            IslandActivityCompartmentView(host: host, optics: optics)
         }
     }
+}
 
-    // MARK: - Shelf Actions & Context Menu
+/// Wraps a warm compartment slot in `JadeScrollViewport` without reading `host.context` or
+/// `host.layout` inside the isolated `NSHostingView`, preventing `AttributeGraph` cycles and
+/// cross-slot re-evaluation during compartment switches.
+private struct IslandCompartmentScrollSlot<Content: View>: View {
+    let host: IslandStageHost
+    let compartment: IslandCompartment
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        JadeScrollViewport {
+            content().fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Self-contained Shelf slot holding local copy-feedback state so Shelf item actions stay isolated inside the warm slot.
+private struct IslandWarmShelfCompartmentSlot: View {
+    let host: IslandStageHost
+    let optics: IslandAccentOptics
+    @State private var copiedShelfItemID: String?
+
+    var body: some View {
+        IslandShelfCompartmentView(
+            host: host,
+            optics: optics,
+            copiedShelfItemID: $copiedShelfItemID,
+            onCopyShelfItem: triggerShelfItemCopy,
+            contextMenuBuilder: shelfContextMenu(for:)
+        )
+    }
 
     private func triggerShelfItemCopy(_ item: IslandShelfItem) {
         host.selectShelfItem(item)
@@ -326,18 +470,6 @@ struct IslandStageView: View {
     }
 }
 
-/// Isolated `ViewModifier` reading `motion.swipeScrubOffset` so 120 Hz horizontal two-finger
-/// scrubbing translates the active compartment cleanly without re-evaluating its inner subtree (`MOTION_STANDARD V2.0`).
-private struct IslandSwipeScrubModifier: ViewModifier {
-    let motion: IslandMotionTransientState
-    let reduceMotion: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: reduceMotion ? 0 : motion.swipeScrubOffset)
-    }
-}
-
 /// Dedicated shell view isolating high-frequency `@Observable` motion transients (`pullDeltaY`,
 /// `swallowHeightDelta`, `rippleToken`) from the inner content hierarchy.
 /// Stores pre-evaluated `content: Content` (never a `@ViewBuilder` closure) and delegates
@@ -377,7 +509,7 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
     }
 
     var body: some View {
-        let stretchWidth = reduceMotion ? 0 : motion.pullWidthDelta
+        let stretchWidth = reduceMotion ? 0 : (motion.pullWidthDelta + motion.swallowWidthDelta)
         let stretchHeight = reduceMotion ? 0 : (motion.pullDeltaY + motion.swallowHeightDelta)
         let isAutoHideThread = state == .dormant
             && !showLiveDormantWings
@@ -412,8 +544,9 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
             isNotchFused: layout.isTopDocked
         )
         let rippleOrigin = CGPoint(x: liveMidX, y: max(layout.safeAreaTop + 6, liveHeight - 6))
-        let showExpandedSheen = state != .dormant || stretchHeight > 2
+        let showExpandedSheen = state != .dormant || host.isHoveringDormantIsland || stretchHeight > 2
         let showJadeBeam = host.showsJadeBorderBeam
+        let showMediaGoldBeam = !showJadeBeam && showExpandedSheen && host.showsMediaGoldRimBeam
         let liveIslandRect = CGRect(
             x: liveMidX - liveWidth * 0.5,
             y: layout.islandRect.minY,
@@ -432,10 +565,11 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 translucency: host.appearance.surfaceTranslucency,
                 showsFiligree: host.appearance.showsFiligree,
                 cursorSpecularX: nil,
-                showDormantGoldRim: !showExpandedSheen && !showJadeBeam && (isAutoHideThread || (host.goldRimStyle != .hidden && !host.isWeftVisible)),
+                showDormantGoldRim: !showJadeBeam && !showMediaGoldBeam && (isAutoHideThread || (host.goldRimStyle != .hidden && (state != .dormant || !host.isWeftVisible))),
                 rimPalette: host.islandPreferences.rimPalette,
                 useGPUAmbientGoldRim: host.usesGPUGoldRim,
                 goldRimAmbientActive: host.goldRimAmbientActive,
+                goldRimAmbientCycleDuration: host.goldRimAmbientCycleDuration,
                 goldRimPulseToken: host.goldRimPulseToken,
                 reduceMotion: reduceMotion,
                 reduceTransparency: reduceTransparency,
@@ -455,10 +589,9 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
             )
             .contentShape(liveShape)
             .onTapGesture {
-                host.handleIslandTap()
-            }
-            .jadeContextMenu {
-                host.islandShellContextMenuEntries()
+                if !host.showsTransientPulseActionStrip {
+                    host.handleIslandTap()
+                }
             }
 
             if showExpandedSheen && !reduceMotion && !reduceTransparency {
@@ -471,47 +604,138 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 .allowsHitTesting(false)
             }
 
-            // Inner content stays anchored at its target layout width and clips cleanly inside `liveShape`
-            // so opening/closing/pulling never squeezes buttons or triggers text wrapping jitter.
-            content
-                .offset(x: layout.islandRect.minX, y: layout.islandRect.minY)
-                .clipShape(liveShape)
+            // Inner content snaps ONCE to its target layout width/height (`.transaction { $0.animation = nil }`
+            // prevents 35× per-frame `NSHostingView` resize storms inside `JadeWarmTabDeck` during height morphs)
+            // while CoreAnimation's native `CALayer.cornerRadius` clips the outer silhouette smoothly at 120 Hz.
+            let clipTopExtend: CGFloat = layout.isTopDocked ? liveBottomRadius : 0
+            Color.clear
+                .frame(width: liveWidth, height: liveHeight + clipTopExtend)
+                .overlay(alignment: .top) {
+                    content
+                        .frame(width: layout.islandRect.width, height: layout.islandRect.height, alignment: .top)
+                        .animation(nil, value: layout.islandRect.size)
+                        .offset(y: clipTopExtend)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: liveBottomRadius, style: .continuous))
+                .offset(y: liveIslandRect.minY - clipTopExtend)
+                .modifier(IslandMidXPinEffect(midX: liveMidX))
 
-            // GPU-composited CoreAnimation「游龙玉丝」contour beam tracing the curved island perimeter
-            // whenever background tasks or Settings preview beam are active (`ADR-024` Phase 3, 0% idle CPU).
-            if showJadeBeam {
+            // Four-layer Diegetic Wukong Companion, Somersault Cloud, Hair Clones & Conserved Ruyi Staff (`ADR-029`).
+            // Rendered outside `clipShape(liveShape)` inside the full transparent `IslandPanel` canvas so Wukong's
+            // ears, golden fillet, tail, cloud base, and mini clones break the frame naturally without extra windows.
+            IslandWukongStageOverlay(
+                host: host,
+                motion: motion,
+                layout: layout,
+                liveIslandRect: liveIslandRect,
+                state: state,
+                optics: optics,
+                reduceMotion: reduceMotion,
+                reduceTransparency: reduceTransparency
+            )
+            .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+
+            // Unclipped standalone left-of-notch Wukong companion & 120 Hz 360° backflip wing-vault overlay (`ADR-030` V4.4).
+            IslandFloatingWukongCollarOverlay(
+                host: host,
+                motion: motion,
+                layout: layout,
+                liveIslandRect: liveIslandRect,
+                state: state,
+                showDormantCollar: showLiveDormantWings,
+                reduceMotion: reduceMotion
+            )
+            .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+
+            // GPU-composited CoreAnimation「游龙玉丝 / 加速金线」contour beam tracing the curved island perimeter
+            // whenever background tasks, Settings preview beam, or active audio playback flow are active (0% idle CPU).
+            if showJadeBeam || showMediaGoldBeam {
+                let useGoldRimPalette = showMediaGoldBeam && host.islandPreferences.rimPalette == .goldenWeft
+                let beamBodyColor = useGoldRimPalette
+                    ? DormantGoldRimPalette.swiftUIColor(DormantGoldRimPalette.burnishedGoldRGB)
+                    : optics.body
+                let beamHighlightColor = useGoldRimPalette
+                    ? DormantGoldRimPalette.swiftUIColor(DormantGoldRimPalette.luminousGoldRGB)
+                    : optics.crown
                 IslandJadeBorderBeamLayerView(
                     shape: liveShape,
                     isActive: true,
+                    cycleDuration: host.borderBeamCycleDuration,
                     reduceMotion: reduceMotion,
                     flat: reduceTransparency,
-                    accentColor: optics.body,
-                    accentHighlightColor: optics.crown
+                    accentColor: beamBodyColor,
+                    accentHighlightColor: beamHighlightColor
                 )
                 .frame(width: layout.panelFrame.width, height: layout.panelFrame.height)
                 .allowsHitTesting(false)
             }
 
             // macOS 26 Liquid Glass satellite pearl (`GlassEffectContainer` + `glassEffectID`, `ADR-024` Phase 3).
+            // Always derive `satelliteRect` from the exact same `layout` + `liveIslandRect` snapshot so the orb
+            // and its golden hair-silk tether can never detach from the rendered island edge during cold launch.
+            let satelliteBadge = host.activeSatelliteBadge
+            let liveSatelliteRect = layout.satelliteOrbRect(
+                hasBadge: satelliteBadge != nil,
+                isDragMagnetActive: host.context.isDragMagnetActive,
+                overrideIslandRect: liveIslandRect
+            )
             IslandLiquidSatelliteOverlay(
                 islandRect: liveIslandRect,
-                satelliteRect: host.activeSatelliteCanvasRect,
-                badge: host.activeSatelliteBadge,
+                satelliteRect: liveSatelliteRect,
+                badge: satelliteBadge,
                 surfaceStyle: host.surfaceStyle,
                 accentColor: optics.body,
                 accentHighlightColor: optics.crown,
                 reduceMotion: reduceMotion,
                 reduceTransparency: reduceTransparency,
+                accessibilityLabel: satelliteBadge.map { host.satelliteAccessibilityLabel(for: $0) },
                 onTap: {
                     host.handleSatelliteTap()
                 }
             )
             .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+
+            // Detached below-Island two-tier plugin widget gallery card (`L2 .shell`, rendered outside `clipShape`).
+            if state == .expanded,
+               host.isBentoEditing,
+               let accessoryRect = layout.belowAccessoryRect {
+                IslandBelowWidgetGalleryCard(
+                    host: host,
+                    optics: optics,
+                    reduceMotion: reduceMotion
+                )
+                .frame(width: accessoryRect.width, height: accessoryRect.height)
+                .offset(
+                    x: accessoryRect.minX,
+                    y: liveIslandRect.maxY + IslandExpandedContentMetrics.widgetDrawerGap
+                )
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .top)).combined(with: .scale(scale: 0.97, anchor: .top)),
+                            removal: .opacity
+                        )
+                )
+            }
+
+            // Unclipped floating 1:1 widget ghost lifted from the below-Island gallery across the gap onto the Bento deck.
+            IslandGalleryDragOverlay(
+                host: host,
+                motion: motion,
+                optics: optics,
+                reduceMotion: reduceMotion
+            )
+            .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+            .allowsHitTesting(false)
+            .zIndex(200)
         }
+        .coordinateSpace(name: IslandCanvasCoordinateSpace.name)
     }
 }
 
 /// Tiny leaf isolating 120 Hz `motion.cursorSpecularX` pointer updates from the entire Island view tree.
+/// Renders as a pure-GPU `CAGradientLayer` specular sweep along the bottom rim (zero `PaintShapeLayer`/`.mask`).
 private struct IslandCursorSpecularLeaf: View {
     let motion: IslandMotionTransientState
     let shape: NotchIslandShape
@@ -520,28 +744,21 @@ private struct IslandCursorSpecularLeaf: View {
 
     var body: some View {
         let bodyBox = shape.bodyRect
-        if let rawX = motion.cursorSpecularX, bodyBox.width > 20 {
-            let focus = min(0.95, max(0.05, Double(rawX)))
-            let startLoc = max(0, focus - 0.20)
-            let endLoc = min(1, focus + 0.20)
-            shape
-                .stroke(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .clear, location: startLoc),
-                            .init(color: accentHighlightColor.opacity(0.85), location: focus),
-                            .init(color: .clear, location: endLoc),
-                            .init(color: .clear, location: 1)
-                        ],
-                        startPoint: UnitPoint(x: bodyBox.minX / max(bodyBox.maxX, 1), y: 1),
-                        endPoint: UnitPoint(x: 1, y: 1)
-                    ),
-                    lineWidth: 1.4
-                )
-                .mask(alignment: .top) {
-                    Rectangle().padding(.top, shape.isNotchFused ? safeAreaTop + 2 : 0)
-                }
+        if let rawX = motion.cursorSpecularX, bodyBox.width > 40 {
+            let inset = min(shape.bottomRadius * 0.72, bodyBox.width * 0.22)
+            let trackWidth = max(12, bodyBox.width - inset * 2)
+            let glowWidth = min(trackWidth, max(56, trackWidth * 0.42))
+            let focus = min(0.95, max(0.05, CGFloat(rawX)))
+            let centerX = bodyBox.minX + inset + trackWidth * focus
+            let clampedX = min(bodyBox.maxX - inset - glowWidth * 0.5, max(bodyBox.minX + inset + glowWidth * 0.5, centerX))
+
+            LinearGradient(
+                colors: [.clear, accentHighlightColor.opacity(0.82), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: glowWidth, height: 1.4)
+            .offset(x: clampedX - glowWidth * 0.5, y: max(0, bodyBox.maxY - 1.4))
         }
     }
 }

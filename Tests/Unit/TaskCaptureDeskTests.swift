@@ -538,7 +538,7 @@ final class TaskCaptureDeskTests: XCTestCase {
         let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine())
         let capture = WeaveAsset(
             kind: .image,
-            scopes: [.deskResident],
+            scopes: [.deskResident, .captureHistory],
             payloadLocation: .inlineText("Screenshot"),
             contentFingerprint: "capture-png:test"
         )
@@ -571,6 +571,8 @@ final class TaskCaptureDeskTests: XCTestCase {
         XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
 
         await deskStore.removeAssets(ids: [capture.id])
+        XCTAssertEqual(deskStore.captureItems.map(\.id), [capture.id])
+        await deskStore.removeCaptures(ids: [capture.id])
         XCTAssertTrue(deskStore.captureItems.isEmpty)
         XCTAssertEqual(deskStore.items.map(\.id), [otherImage.id])
     }
@@ -703,8 +705,15 @@ final class TaskCaptureDeskTests: XCTestCase {
             onCommit: { _ in },
             onCancel: { cancelCount += 1 }
         )
-        window.close()
-        window.close()
+        defer { window.orderOut(nil) }
+        XCTAssertFalse(window.styleMask.contains(.titled))
+        XCTAssertTrue(window.styleMask.contains(.resizable))
+        XCTAssertNil(window.standardWindowButton(.closeButton))
+        XCTAssertTrue(window.canBecomeKey)
+        XCTAssertFalse(window.isOpaque)
+
+        window.performClose(nil)
+        window.performClose(nil)
         XCTAssertEqual(cancelCount, 1)
 
         // Programmatic dismissal suppresses cancel callback so cancelOrDismiss does not re-present preview.
@@ -715,8 +724,9 @@ final class TaskCaptureDeskTests: XCTestCase {
             onCommit: { _ in },
             onCancel: { suppressedCancelCount += 1 }
         )
+        defer { suppressedWindow.orderOut(nil) }
         suppressedWindow.suppressCancelOnClose()
-        suppressedWindow.close()
+        suppressedWindow.performClose(nil)
         XCTAssertEqual(suppressedCancelCount, 0)
     }
 
@@ -1182,6 +1192,26 @@ final class TaskCaptureDeskTests: XCTestCase {
             extension: "heic"
         )
         XCTAssertEqual(formatted, "Shot_Foo-Bar-App_1920x1080.heic")
+
+        // AX hover inspector must refuse zero or own PID even off the main thread (prevents in-process
+        // HIServices short-circuit into @MainActor CaptureSelectionOverlayCanvasView.hitTest).
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        XCTAssertNil(
+            CaptureAXElementInspector.elementFrameGlobalPoints(
+                at: CGPoint(x: 400, y: 400),
+                primaryDisplayHeight: 1080,
+                targetPID: 0,
+                excludingPID: ownPID
+            )
+        )
+        XCTAssertNil(
+            CaptureAXElementInspector.elementFrameGlobalPoints(
+                at: CGPoint(x: 400, y: 400),
+                primaryDisplayHeight: 1080,
+                targetPID: ownPID,
+                excludingPID: ownPID
+            )
+        )
     }
 
     func testPro12ToolsVectorDocumentHitTestCurvedArrowCloneStepCounterAndRender() throws {

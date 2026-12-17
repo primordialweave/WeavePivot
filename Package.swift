@@ -1,8 +1,9 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
-/// Local SwiftPM architectural boundary manifest for WeavePivot (`ADR-016`, Phase 3).
-/// Enforces unidirectional compile-time module DAG across 14 modules (6 core layers + 8 isolated built-in plugins):
+/// Local SwiftPM architectural boundary manifest for WeavePivot (`ADR-016`, `ADR-027`).
+/// Enforces unidirectional compile-time module DAG across 16 SwiftPM library modules
+/// (6 core layers + 10 isolated built-in plugins, plus 3 isolated Objective-C helper targets):
 ///
 ///   Layer 0:  WeavePluginKit     (Foundation-only contracts & shared primitives; zero UI)
 ///   Layer 1:  WeaveKernelCore    (Storage, Security, Network, Shortcuts, Registry, Utilities -> WeavePluginKit; zero UI)
@@ -10,13 +11,15 @@ import PackageDescription
 ///   Layer 2b: WeaveDesignSystem  (Liquid Celadon Glass & Jade UI -> WeavePluginKit ONLY)
 ///   Layer 3a: WeaveFlowEngine    (Flow orchestration & TaskEngine -> WeavePluginKit, WeaveKernelCore, WeaveServices)
 ///   Layer 3b: WeaveMediaUI       (Shared Rich Preview & Vector Annotation UI -> WeavePluginKit, WeaveKernelCore, WeaveServices, WeaveDesignSystem)
-///   Layer 4:  8 Built-In Plugins (WeaveArchiveConvertPlugin, WeaveCalendarPlugin, WeaveCapturePlugin,
-///                                 WeaveClipboardPlugin, WeaveDeskPlugin, WeaveFlowPlugin,
-///                                 WeaveMediaControlPlugin, WeaveQuickNotePlugin)
-///                                -> Core layers ONLY; ZERO cross-plugin dependencies enforced by the Swift 6 compiler.
+///   Layer 4:  10 Built-In Plugins (WeaveArchiveConvertPlugin, WeaveCalendarPlugin, WeaveCapturePlugin,
+///                                  WeaveClipboardPlugin, WeaveDeskPlugin, WeaveFlowPlugin,
+///                                  WeaveMediaControlPlugin, WeaveMenuBarPlugin, WeaveQuickNotePlugin,
+///                                  WeaveZhiweiPlugin)
+///                                 -> Core layers (+ isolated ObjC helper targets) ONLY;
+///                                    ZERO cross-plugin dependencies enforced by the Swift 6 compiler.
 ///
 /// `swift build` verifies zero reverse dependencies, zero cross-plugin coupling, and zero Swift 6 strict-concurrency
-/// warnings across all 14 modules; `swift test` runs headless `WeaveCoreTests` without requiring Xcode.
+/// warnings across all 16 modules; `swift test` runs headless `WeaveCoreTests` without requiring Xcode.
 let package = Package(
     name: "WeavePivotCore",
     platforms: [
@@ -38,7 +41,9 @@ let package = Package(
         .library(name: "WeaveDeskPlugin", targets: ["WeaveDeskPlugin"]),
         .library(name: "WeaveFlowPlugin", targets: ["WeaveFlowPlugin"]),
         .library(name: "WeaveMediaControlPlugin", targets: ["WeaveMediaControlPlugin"]),
+        .library(name: "WeaveMenuBarPlugin", targets: ["WeaveMenuBarPlugin"]),
         .library(name: "WeaveQuickNotePlugin", targets: ["WeaveQuickNotePlugin"]),
+        .library(name: "WeaveZhiweiPlugin", targets: ["WeaveZhiweiPlugin"]),
     ],
     targets: [
         // MARK: - Core Layers
@@ -183,6 +188,20 @@ let package = Package(
             path: "WeavePivot/Plugins/MediaControlPlugin"
         ),
         .target(
+            name: "WeaveMenuBarAssessmentBridge",
+            path: "WeavePivot/Helpers/WeaveMenuBarAssessmentBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "WeaveMenuBarPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveMenuBarAssessmentBridge",
+            ],
+            path: "WeavePivot/Plugins/MenuBarPlugin"
+        ),
+        .target(
             name: "WeaveQuickNotePlugin",
             dependencies: [
                 "WeavePluginKit",
@@ -192,6 +211,26 @@ let package = Package(
                 "WeaveMediaUI",
             ],
             path: "WeavePivot/Plugins/QuickNotePlugin"
+        ),
+        .target(
+            name: "WeaveDisplayBrightnessBridge",
+            path: "WeavePivot/Helpers/WeaveDisplayBrightnessBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "WeaveBluetoothHeadsetBridge",
+            path: "WeavePivot/Helpers/WeaveBluetoothHeadsetBridge",
+            publicHeadersPath: "include"
+        ),
+        .target(
+            name: "WeaveZhiweiPlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveDisplayBrightnessBridge",
+                "WeaveBluetoothHeadsetBridge",
+            ],
+            path: "WeavePivot/Plugins/ZhiweiPlugin"
         ),
 
         // MARK: - Headless SwiftPM Core Tests (`swift test`)

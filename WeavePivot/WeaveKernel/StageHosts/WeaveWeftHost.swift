@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import QuartzCore
 import QuickLookUI
 import SwiftUI
 import WeavePluginKit
@@ -29,13 +30,22 @@ public final class WeaveWeftHost {
     public private(set) var appearancePreferences: AppearancePreferences = .defaults
     public private(set) var resolvedColorScheme: ColorScheme = .light
     public private(set) var mistEnabled = false
-    public private(set) var reduceMotion = false
+    public private(set) var reduceMotion = false {
+        didSet {
+            if reduceMotion && !oldValue {
+                pendingWheelFrame?.clearImpulse()
+                pendulumPhysics.resetMotion()
+            }
+        }
+    }
     public private(set) var reduceTransparency = false
     public private(set) var hoverZoomEnabled = false
     public private(set) var hoverEnabled = true
+    public private(set) var companionMode: IslandCompanionMode = .wukong
+    public private(set) var companionLiveliness: IslandCompanionLiveliness = .lively
     var prefersPlainText = false
     var plainTextBundleIDs: Set<String> = []
-    private(set) var accentMaterial: JadeMaterial = .imperialEmerald
+    private(set) var accentMaterial: JadeMaterial = .amberHoney
     public private(set) var pinboards: [ClipboardPinboard] = []
     public var selectedBoardID: UUID? = nil {
         didSet {
@@ -47,9 +57,17 @@ public final class WeaveWeftHost {
 
     public internal(set) var allAssets: [WeaveAsset] = []
     public internal(set) var displayedItems: [WeaveAsset] = []
+    public internal(set) var fallingCards: [WeftFreeFallCardSnapshot] = []
     public internal(set) var itemsOrderGeneration: UInt64 = 0
     public internal(set) var pinnedCount: Int = 0
-    public internal(set) var scrollOffset: CGFloat = 0
+    public internal(set) var scrollOffset: CGFloat {
+        get { scrollPosition.offset }
+        set {
+            pendingWheelFrame = nil
+            pendulumPhysics.cancelScrollFrame()
+            scrollPosition.set(newValue, spacing: WeaveWeftLayout.spacing(size: weftSize))
+        }
+    }
     public internal(set) var selectedIDs: Set<UUID> = []
     public internal(set) var copiedIDs: Set<UUID> = []
     public internal(set) var copiedFeedbackByID: [UUID: String] = [:]
@@ -69,11 +87,19 @@ public final class WeaveWeftHost {
 
     @ObservationIgnored var liveMonitoring = false
     @ObservationIgnored var panel: WeaveWeftPanel?
+    @ObservationIgnored var freeFallPanel: WeaveWeftFreeFallPanel?
+    @ObservationIgnored var freeFallHostingView: NSHostingView<WeftFreeFallStageView>?
+    @ObservationIgnored let stageActivity = JadeWarmTabSlotActivity(isActive: false)
     @ObservationIgnored var dropHostView: WeaveWeftDropHostView?
+    @ObservationIgnored var hasPerformedInitialPanelLayout = false
+    @ObservationIgnored var pendingAppearanceUpdate: (AppearancePreferences, ColorScheme)?
     @ObservationIgnored var zoomPanel: WeaveWeftZoomPanel?
     @ObservationIgnored var activeScreenFrame: CGRect = .zero
     @ObservationIgnored var panelWidth: CGFloat = 1440
     @ObservationIgnored var cardHitRectsInWindow: [UUID: CGRect] = [:]
+    @ObservationIgnored let scrollPosition = WeftScrollPosition()
+    @ObservationIgnored var pendingWheelFrame: WeftWheelFrame?
+    @ObservationIgnored var arrivingCardIDs: Set<UUID> = []
     @ObservationIgnored var cachedBaseFormsByID: [UUID: WeftArtifactForm] = [:]
     @ObservationIgnored var searchHitRectInWindow: CGRect = .zero
     @ObservationIgnored var hoverLeaveTimer: Timer?
@@ -94,6 +120,9 @@ public final class WeaveWeftHost {
     @ObservationIgnored var activeCopyCount = 0
     @ObservationIgnored var draftSourceCheck: Task<Void, Never>?
     @ObservationIgnored var copiedFlashTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var lastBrushPointerX: CGFloat?
+    @ObservationIgnored var lastBrushPointerUptime: TimeInterval = 0
+    @ObservationIgnored var lastCardBrushUptime: [UUID: TimeInterval] = [:]
     @ObservationIgnored var onSearchRetainedAssets: (@MainActor (String, Bool) async -> [WeaveAsset])?
     @ObservationIgnored var retainedSearchTask: Task<Void, Never>?
     @ObservationIgnored var retainedSearchResults: [WeaveAsset] = []
@@ -146,6 +175,12 @@ public final class WeaveWeftHost {
         self.localize = localize
         self.haptics = haptics
         refreshAccessibilityFlags()
+        self.pendulumPhysics.onFreeFallCompleted = { [weak self] completedIDs in
+            guard let self else { return }
+            let completed = Set(completedIDs)
+            self.fallingCards.removeAll { completed.contains($0.id) }
+            self.syncFreeFallOverlayPanel()
+        }
     }
 
     public func text(_ key: String) -> String {
@@ -185,9 +220,20 @@ public final class WeaveWeftHost {
         hostView.onOutboundDragChanged = { [weak self] dragging in
             self?.setDragging(dragging)
         }
-        let created = WeaveWeftPanel(contentView: hostView)
+        let stageView = WeaveWeftStageView(frame: .zero)
+        hostView.wantsLayer = true
+        hostView.autoresizingMask = [.width, .height]
+        hostView.frame = stageView.bounds
+        hostView.layer?.opacity = 0
+        stageView.addSubview(hostView)
+
+        let created = WeaveWeftPanel(contentView: stageView)
+        created.dropHostView = hostView
+        created.alphaValue = 0
         created.onScroll = { [weak self] event in
-            self?.handleScrollWheel(event)
+            guard let self, self.isRevealed, !self.isInlineEditorVisible else { return false }
+            self.handleScrollWheel(event)
+            return true
         }
         created.onKeyEvent = { [weak self] event in
             self?.handleKeyEvent(event) ?? false
@@ -213,6 +259,9 @@ public final class WeaveWeftHost {
 
         self.dropHostView = hostView
         self.panel = created
+        repositionPanel(on: screenUnderPointer())
+        created.contentView?.layoutSubtreeIfNeeded()
+        self.hasPerformedInitialPanelLayout = true
 
         if appHideObserver == nil {
             appHideObserver = NotificationCenter.default.addObserver(
@@ -221,7 +270,10 @@ public final class WeaveWeftHost {
                 queue: .main
             ) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.clearFreeFalls()
+                    self?.stageActivity.setActive(false)
                     self?.dismiss()
+                    self?.panel?.orderOut(nil)
                 }
             }
         }
@@ -236,6 +288,9 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         isDraggingCard = false
         cancelTimers()
+        pendingWheelFrame = nil
+        arrivingCardIDs.removeAll()
+        clearFreeFalls()
         pendulumPhysics.reset()
         removeMonitors()
         if let appHideObserver {
@@ -244,6 +299,7 @@ public final class WeaveWeftHost {
         }
         dismissZoomPreview(immediate: true)
         JadeTooltipPresenter.shared.hideImmediate()
+        stageActivity.setActive(false)
         isRevealed = false
         isSearchActive = false
         searchQuery = ""
@@ -258,16 +314,24 @@ public final class WeaveWeftHost {
         editingDraftText = ""
         hoveredAssetID = nil
         selectedIDs.removeAll()
+        clearWindBrushState()
         panel?.releaseKeyboard()
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
+        freeFallHostingView = nil
+        freeFallPanel?.orderOut(nil)
+        freeFallPanel?.contentView = nil
+        freeFallPanel = nil
         dropHostView = nil
+        hasPerformedInitialPanelLayout = false
     }
 
     public func applySettings(_ settings: UserSettings) {
         hoverEnabled = settings.weftHoverEnabled
         hoverZoomEnabled = settings.weftHoverZoomEnabled
+        companionMode = settings.island.companionMode
+        companionLiveliness = settings.island.companionLiveliness
         prefersPlainText = settings.clipboardPrefersPlainText
         plainTextBundleIDs = settings.clipboardPlainTextBundleIDs
         pinboards = settings.clipboardPinboards.sorted { lhs, rhs in
@@ -293,12 +357,38 @@ public final class WeaveWeftHost {
     }
 
     func setAppearance(_ preferences: AppearancePreferences, colorScheme: ColorScheme) {
-        appearancePreferences = preferences
-        layoutStyle = preferences.weftLayoutStyle
-        cardStyle = preferences.weftCardStyle
-        resolvedColorScheme = colorScheme
-        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if liveMonitoring && panel != nil && !isRevealed {
+            pendingAppearanceUpdate = (preferences, colorScheme)
+            return
+        }
+        pendingAppearanceUpdate = nil
+        applyAppearanceNow(preferences, colorScheme: colorScheme)
+    }
+
+    private func flushPendingAppearanceIfNeeded() {
+        guard let (preferences, colorScheme) = pendingAppearanceUpdate else { return }
+        pendingAppearanceUpdate = nil
+        applyAppearanceNow(preferences, colorScheme: colorScheme)
+    }
+
+    private func applyAppearanceNow(_ preferences: AppearancePreferences, colorScheme: ColorScheme) {
+        if appearancePreferences != preferences {
+            appearancePreferences = preferences
+        }
+        if layoutStyle != preferences.weftLayoutStyle {
+            layoutStyle = preferences.weftLayoutStyle
+        }
+        if cardStyle != preferences.weftCardStyle {
+            cardStyle = preferences.weftCardStyle
+        }
+        if resolvedColorScheme != colorScheme {
+            resolvedColorScheme = colorScheme
+        }
+        let nextReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             || preferences.motionRhythm == .reduced
+        if reduceMotion != nextReduceMotion {
+            reduceMotion = nextReduceMotion
+        }
     }
 
     public func setMistEnabled(_ enabled: Bool) {
@@ -381,8 +471,7 @@ public final class WeaveWeftHost {
         guard isRevealed, !reduceMotion else { return }
         gustToken &+= 1
         pendulumPhysics.applyBreeze(
-            cardIDs: displayedItems.map(\.id),
-            reduceMotion: reduceMotion,
+            cardIDs: nearbyCards(),
             window: panel
         )
     }
@@ -395,6 +484,7 @@ public final class WeaveWeftHost {
         ignoreFullScreenCheck: Bool = false
     ) {
         refreshAccessibilityFlags()
+        flushPendingAppearanceIfNeeded()
         let targetScreen = screen ?? screenUnderPointer()
         if !ignoreFullScreenCheck && !openSearch && WeaveWeftFullScreenDetector.isFrontmostAppFullScreen(on: targetScreen) {
             return
@@ -409,7 +499,7 @@ public final class WeaveWeftHost {
         // keep current cards, mouse acceptance, and keyboard state intact instead of resetting the panel.
         if wasRevealed && !openSearch {
             let panelReady = !liveMonitoring || (
-                panel?.isVisible == true && (targetScreen == nil || targetScreen?.frame == activeScreenFrame)
+                panel?.isVisible == true && (panel?.alphaValue ?? 0) > 0.5 && (targetScreen == nil || targetScreen?.frame == activeScreenFrame)
             )
             if panelReady {
                 return
@@ -429,20 +519,26 @@ public final class WeaveWeftHost {
             if panel == nil { install(liveMonitoring: true) }
             repositionPanel(on: targetScreen)
             if let panel {
-                // Force a layout pass at the collapsed `isRevealed == false` state BEFORE ordering the
-                // panel on screen and flipping `isRevealed = true`, so SwiftUI animates smoothly from
-                // off-top (`y = -(geo.size.height + 16)`) to `0` once instead of jumping on first frame.
-                if !wasRevealed {
+                let wasHiddenOnScreen = !panel.isVisible || panel.alphaValue < 0.01
+                if !hasPerformedInitialPanelLayout {
                     panel.contentView?.layoutSubtreeIfNeeded()
+                    hasPerformedInitialPanelLayout = true
                 }
                 if openSearch {
                     panel.ignoresMouseEvents = false
                     panel.holdsKey = true
+                    panel.alphaValue = 1
                     panel.makeKeyAndOrderFront(nil)
                 } else {
                     panel.ignoresMouseEvents = true
                     panel.holdsKey = false
-                    panel.orderFrontRegardless()
+                    panel.alphaValue = 1
+                    if !panel.isVisible {
+                        panel.orderFrontRegardless()
+                    }
+                }
+                if !wasRevealed {
+                    animateStagePresentation(revealed: true, wasHiddenOnScreen: wasHiddenOnScreen, panel: panel)
                 }
             }
             installMonitorsIfNeeded()
@@ -452,24 +548,15 @@ public final class WeaveWeftHost {
             searchFocusToken &+= 1
         }
         if !wasRevealed {
-            let revealAnimation = JadeMotion.resolve(
-                JadeMotion.weftReveal,
-                reduceMotion: reduceMotion,
-                rhythm: appearancePreferences.motionRhythm
-            )
-            if let revealAnimation {
-                withAnimation(revealAnimation) {
-                    isRevealed = true
-                }
-            } else {
-                isRevealed = true
-            }
+            isRevealed = true
+            stageActivity.setActive(true)
             // Do not fire `gustToken &+= 1` on initial passive reveal: the container slide-down
             // already carries the cards smoothly into place in ONE motion, and adding a delayed
             // `breeze()` swing right after reveal reads visually as a double jump.
             onVisibilityChanged?(true)
         } else {
             isRevealed = true
+            stageActivity.setActive(true)
         }
         if isInlineEditorVisible {
             panel?.ignoresMouseEvents = false
@@ -483,12 +570,15 @@ public final class WeaveWeftHost {
         dropHostView?.cancelDragPreparation()
         guard !isDraggingCard else { return }
         cancelTimers()
-        pendulumPhysics.reset()
+        removeMonitors()
+        pendingWheelFrame = nil
+        arrivingCardIDs.removeAll()
+        pendulumPhysics.cancelScrollFrame()
+        pendulumPhysics.resetMotion()
         copiedIDs.removeAll()
         copiedFeedbackByID.removeAll()
         dismissZoomPreview()
         JadeTooltipPresenter.shared.hideImmediate()
-        removeMonitors()
         isSearchActive = false
         isExternalDropHovered = false
         retainsKeyForPendingUndo = false
@@ -507,37 +597,113 @@ public final class WeaveWeftHost {
         searchHitRectInWindow = .zero
         dismissGeneration &+= 1
         let expectedGeneration = dismissGeneration
+        isRevealed = false
+        stageActivity.setActive(false)
 
         if let panel {
             panel.releaseKeyboard()
             panel.ignoresMouseEvents = true
-            let panelRef = panel
-            if let dismissAnimation = JadeMotion.resolve(
-                JadeMotion.weftDismiss,
-                reduceMotion: reduceMotion,
-                rhythm: appearancePreferences.motionRhythm
-            ) {
-                withAnimation(dismissAnimation, completionCriteria: .logicallyComplete) {
-                    isRevealed = false
-                } completion: { [weak self] in
-                    MainActor.assumeIsolated {
-                        guard let self,
-                              !self.isRevealed,
-                              self.dismissGeneration == expectedGeneration else { return }
-                        self.scrollOffset = 0
-                        panelRef.orderOut(nil)
-                    }
+            animateStagePresentation(
+                revealed: false,
+                wasHiddenOnScreen: false,
+                panel: panel
+            ) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          !self.isRevealed,
+                          self.dismissGeneration == expectedGeneration else { return }
+                    self.scrollOffset = 0
+                    // Keep the panel warm at `alphaValue = 0` (`ignoresMouseEvents = true`) instead of
+                    // `orderOut(nil)` so its Metal backing store and `.drawingGroup()` card textures stay
+                    // resident across hover reveals (zero 8.5 MB re-rasterization stall on re-entry).
+                    panel.alphaValue = 0
                 }
-            } else {
-                isRevealed = false
-                scrollOffset = 0
-                panelRef.orderOut(nil)
             }
         } else {
-            isRevealed = false
             scrollOffset = 0
         }
         onVisibilityChanged?(false)
+    }
+
+    /// Pure CoreAnimation GPU slide + fade on `dropHostView.layer` with C¹ `presentation()` retargeting.
+    /// Zero SwiftUI body evaluations and zero Canvas redraws during reveal/dismiss.
+    private func animateStagePresentation(
+        revealed: Bool,
+        wasHiddenOnScreen: Bool,
+        panel: WeaveWeftPanel,
+        completion: (@Sendable () -> Void)? = nil
+    ) {
+        guard let layer = dropHostView?.layer else {
+            completion?()
+            return
+        }
+        let hiddenY: CGFloat = -(max(220, panel.frame.height) + 16)
+        let rhythm = appearancePreferences.motionRhythm
+        let durationScale = rhythm.durationScale
+        let isAnimated = !reduceMotion && durationScale > 0
+        let targetY: CGFloat = (revealed || reduceMotion) ? 0 : hiddenY
+        let targetOpacity: Float = revealed ? 1 : 0
+
+        let fromY: CGFloat
+        let fromOpacity: Float
+        if revealed && wasHiddenOnScreen {
+            fromY = reduceMotion ? 0 : hiddenY
+            fromOpacity = 0
+        } else {
+            fromY = (layer.presentation()?.value(forKeyPath: "transform.translation.y") as? CGFloat)
+                ?? (layer.value(forKeyPath: "transform.translation.y") as? CGFloat)
+                ?? (revealed ? hiddenY : 0)
+            fromOpacity = layer.presentation()?.opacity ?? layer.opacity
+        }
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeAnimation(forKey: "weft.stage.translateY")
+        layer.removeAnimation(forKey: "weft.stage.opacity")
+        layer.setValue(targetY, forKeyPath: "transform.translation.y")
+        layer.opacity = targetOpacity
+        CATransaction.commit()
+
+        guard isAnimated || reduceMotion else {
+            completion?()
+            return
+        }
+
+        CATransaction.begin()
+        if let completion {
+            CATransaction.setCompletionBlock {
+                completion()
+            }
+        }
+
+        if isAnimated {
+            let slide = CASpringAnimation(
+                perceptualDuration: (revealed ? 0.34 : 0.24) * durationScale,
+                bounce: revealed ? 0.08 : 0.0
+            )
+            slide.keyPath = "transform.translation.y"
+            slide.fromValue = fromY
+            slide.toValue = targetY
+            slide.duration = slide.settlingDuration
+            layer.add(slide, forKey: "weft.stage.translateY")
+
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = fromOpacity
+            fade.toValue = targetOpacity
+            fade.duration = (revealed ? 0.14 : 0.18) * durationScale
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(fade, forKey: "weft.stage.opacity")
+        } else {
+            // Reduce Motion: opacity-only linear dissolve, zero vertical motion.
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = fromOpacity
+            fade.toValue = targetOpacity
+            fade.duration = revealed ? 0.12 : 0.10
+            fade.timingFunction = CAMediaTimingFunction(name: .linear)
+            layer.add(fade, forKey: "weft.stage.opacity")
+        }
+
+        CATransaction.commit()
     }
 
     public func toggleSearchMode() {
@@ -582,6 +748,75 @@ public final class WeaveWeftHost {
             return
         }
         dismiss()
+    }
+
+    /// Computes the full-height click-through overlay frame spanning from the Golden Weft panel's
+    /// top edge down to the bottom edge of the active display so detached cards fall cleanly all the
+    /// way to the bottom of the screen.
+    func resolveFreeFallStageFrame() -> CGRect {
+        let screenFrame: CGRect
+        if !activeScreenFrame.isEmpty {
+            screenFrame = activeScreenFrame
+        } else if let panel, let screen = panel.screen ?? screenUnderPointer() {
+            screenFrame = screen.frame
+        } else {
+            screenFrame = CGRect(x: 0, y: 0, width: max(1, panelWidth), height: 900)
+        }
+        if let panel, !panel.frame.isEmpty {
+            let topY = panel.frame.maxY
+            let height = max(panel.frame.height, topY - screenFrame.minY)
+            return CGRect(x: panel.frame.minX, y: topY - height, width: panel.frame.width, height: height)
+        }
+        return screenFrame
+    }
+
+    @discardableResult
+    func ensureFreeFallPanel(frame: CGRect? = nil) -> WeaveWeftFreeFallPanel? {
+        guard liveMonitoring, panel != nil else { return nil }
+        let targetFrame = frame ?? resolveFreeFallStageFrame()
+        let overlay: WeaveWeftFreeFallPanel
+        if let existing = freeFallPanel {
+            overlay = existing
+        } else {
+            let created = WeaveWeftFreeFallPanel()
+            freeFallPanel = created
+            overlay = created
+        }
+        if overlay.frame != targetFrame {
+            overlay.setFrame(targetFrame, display: false)
+        }
+        if freeFallHostingView == nil {
+            let hosting = NSHostingView(rootView: WeftFreeFallStageView(host: self))
+            hosting.autoresizingMask = [.width, .height]
+            hosting.frame = NSRect(origin: .zero, size: targetFrame.size)
+            overlay.contentView = hosting
+            freeFallHostingView = hosting
+        }
+        return overlay
+    }
+
+    func syncFreeFallOverlayPanel() {
+        if fallingCards.isEmpty {
+            freeFallHostingView = nil
+            if let overlay = freeFallPanel {
+                overlay.orderOut(nil)
+                overlay.contentView = NSView(frame: .zero)
+            }
+            return
+        }
+        guard let overlay = ensureFreeFallPanel() else { return }
+        overlay.contentView?.layoutSubtreeIfNeeded()
+        overlay.orderFrontRegardless()
+        overlay.displayIfNeeded()
+    }
+
+    func clearFreeFalls() {
+        let ids = Set(fallingCards.map(\.id))
+        fallingCards.removeAll()
+        if !ids.isEmpty {
+            pendulumPhysics.cancelFreeFalls(ids: ids)
+        }
+        syncFreeFallOverlayPanel()
     }
 
 }

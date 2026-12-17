@@ -16,11 +16,13 @@ struct PluginsAndMarketplaceSettingsView: View {
 
     @State private var selectedSegment: Int = 0
     @State private var localValidatorExpanded = false
+    @State private var customProfileEditorExpanded = false
+    @State private var trustedKeysExpanded = false
+    @State private var pendingUninstallPluginID: String?
     @State private var installReview: ExternalPluginInstallReview?
     @State private var installFeedbackMessage: String?
     @State private var catalogFeedbackMessage: String?
     @State private var trustedKeyIDDraft: String = ""
-    @State private var trustedKeyLabelDraft: String = ""
     @State private var trustedKeyBase64Draft: String = ""
     @State private var newCustomProfileName: String = ""
     @State private var newCustomProfileIslandScenario: IslandScenarioPreset? = nil
@@ -85,21 +87,62 @@ struct PluginsAndMarketplaceSettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                SettingsDropdownRow(
-                    title: appearanceState.text("settings.plugins.profilesSection"),
-                    selection: Binding(
-                        get: { profileTitle },
-                        set: { title in
-                            if let match = WorkspaceProfile.allCases.first(where: { appearanceState.text($0.localizationKey) == title }) {
-                                Task { await controller.applyWorkspaceProfile(match) }
-                            } else if let custom = pluginState.customWorkspaceProfiles.first(where: { $0.name == title }) {
-                                Task { await controller.applyCustomWorkspaceProfile(custom) }
+                HStack(spacing: 8) {
+                    Text(controller.text("settings.plugins.profilesSection"))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.ink)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 8)
+
+                    JadeDropdown(
+                        label: controller.text("settings.plugins.profilesSection"),
+                        value: Binding(
+                            get: { profileTitle },
+                            set: { title in
+                                if let match = WorkspaceProfile.allCases.first(where: { controller.text($0.localizationKey) == title }) {
+                                    Task { await controller.applyWorkspaceProfile(match) }
+                                } else if let custom = pluginState.customWorkspaceProfiles.first(where: { $0.name == title }) {
+                                    Task { await controller.applyCustomWorkspaceProfile(custom) }
+                                }
                             }
+                        ),
+                        options: profileOptions,
+                        height: 32,
+                        fontSize: 13,
+                        maxWidth: 196
+                    )
+
+                    JadePill(
+                        controller.text(
+                            customProfileEditorExpanded
+                                ? "component.action.cancel"
+                                : "settings.plugins.customProfile.save"
+                        ),
+                        icon: customProfileEditorExpanded ? .xmark : .plus,
+                        emphasis: .soft,
+                        height: 32,
+                        horizontalPadding: 11
+                    ) {
+                        customProfileEditorExpanded.toggle()
+                        if !customProfileEditorExpanded {
+                            newCustomProfileName = ""
+                            newCustomProfileIslandScenario = nil
                         }
-                    ),
-                    options: profileOptions,
-                    controlMaxWidth: 210
-                )
+                    }
+                    .accessibilityIdentifier("settings.plugins.customProfile.toggle")
+
+                    if let activeCustomID = pluginState.activeCustomProfileID {
+                        JadeIconButton(
+                            icon: .trash,
+                            title: controller.text("settings.plugins.customProfile.delete"),
+                            size: .small
+                        ) {
+                            controller.deleteCustomWorkspaceProfile(id: activeCustomID)
+                        }
+                        .controlSize(.small)
+                    }
+                }
 
                 let activeLinkedScenario: IslandScenarioPreset? = {
                     if let customID = pluginState.activeCustomProfileID,
@@ -120,7 +163,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                     HStack(spacing: 6) {
                         if let scenario = activeLinkedScenario {
                             JadeTagPill(
-                                title: "\(appearanceState.text("settings.tab.island")) · \(islandScenarioLabel(scenario))",
+                                title: "\(controller.text("settings.tab.island")) · \(islandScenarioLabel(scenario))",
                                 icon: .weaveIsland,
                                 material: appearanceState.accentMaterial,
                                 emphasis: .soft
@@ -128,7 +171,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                         }
                         if activeHidesCapture {
                             JadeTagPill(
-                                title: appearanceState.text("settings.plugins.profile.captureStealthBadge"),
+                                title: controller.text("settings.plugins.profile.captureStealthBadge"),
                                 icon: .mistVeil,
                                 material: .amberHoney,
                                 emphasis: .soft
@@ -138,63 +181,60 @@ struct PluginsAndMarketplaceSettingsView: View {
                     }
                 }
 
-                HStack(spacing: 8) {
-                    JadeTextField(
-                        placeholder: appearanceState.text("settings.plugins.customProfile.placeholder"),
-                        text: $newCustomProfileName,
-                        height: 32
-                    )
-                    .frame(maxWidth: 190)
+                if customProfileEditorExpanded {
+                    let trimmedName = newCustomProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let collidesWithBuiltIn = WorkspaceProfile.allCases.contains {
+                        controller.text($0.localizationKey).caseInsensitiveCompare(trimmedName) == .orderedSame
+                    }
+                    JadeDivider(opacity: 0.18)
+                    HStack(spacing: 8) {
+                        JadeTextField(
+                            placeholder: controller.text("settings.plugins.customProfile.placeholder"),
+                            text: $newCustomProfileName,
+                            height: 32
+                        )
+                        .frame(maxWidth: 190)
 
-                    JadeDropdown(
-                        label: appearanceState.text("settings.tab.island"),
-                        value: Binding(
-                            get: { islandScenarioOptionLabel(newCustomProfileIslandScenario) },
-                            set: { selected in
-                                newCustomProfileIslandScenario = IslandScenarioPreset.allCases.first {
-                                    islandScenarioOptionLabel($0) == selected
+                        JadeDropdown(
+                            label: controller.text("settings.tab.island"),
+                            value: Binding(
+                                get: { islandScenarioOptionLabel(newCustomProfileIslandScenario) },
+                                set: { selected in
+                                    newCustomProfileIslandScenario = IslandScenarioPreset.allCases.first {
+                                        islandScenarioOptionLabel($0) == selected
+                                    }
                                 }
-                            }
-                        ),
-                        options: [islandScenarioOptionLabel(nil)]
-                            + IslandScenarioPreset.allCases.map { islandScenarioOptionLabel($0) },
-                        height: 32,
-                        fontSize: 13,
-                        maxWidth: 164
-                    )
+                            ),
+                            options: [islandScenarioOptionLabel(nil)]
+                                + IslandScenarioPreset.allCases.map { islandScenarioOptionLabel($0) },
+                            height: 32,
+                            fontSize: 13,
+                            maxWidth: 164
+                        )
 
-                    JadePill(
-                        appearanceState.text("settings.plugins.customProfile.save"),
-                        icon: .save,
-                        emphasis: .soft,
-                        height: 32,
-                        horizontalPadding: 11
-                    ) {
-                        let stealthOverride: Bool? = newCustomProfileIslandScenario == .minimalFocus
-                            ? appearanceState.islandPreferences.hideInScreenCaptureAndSharing
-                            : nil
-                        if controller.saveCurrentAsCustomWorkspaceProfile(
-                            name: newCustomProfileName,
-                            islandScenario: newCustomProfileIslandScenario,
-                            hidesIslandInScreenCapture: stealthOverride
-                        ) != nil {
-                            newCustomProfileName = ""
-                            newCustomProfileIslandScenario = nil
-                        }
-                    }
-                    .disabled(newCustomProfileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                    if let activeCustomID = pluginState.activeCustomProfileID {
-                        JadeIconButton(
-                            icon: .trash,
-                            title: appearanceState.text("settings.plugins.customProfile.delete"),
-                            size: .small
+                        JadePill(
+                            controller.text("settings.plugins.customProfile.save"),
+                            icon: .save,
+                            emphasis: .prominent,
+                            height: 32,
+                            horizontalPadding: 11
                         ) {
-                            controller.deleteCustomWorkspaceProfile(id: activeCustomID)
+                            let stealthOverride: Bool? = newCustomProfileIslandScenario == .minimalFocus
+                                ? appearanceState.islandPreferences.hideInScreenCaptureAndSharing
+                                : nil
+                            if controller.saveCurrentAsCustomWorkspaceProfile(
+                                name: newCustomProfileName,
+                                islandScenario: newCustomProfileIslandScenario,
+                                hidesIslandInScreenCapture: stealthOverride
+                            ) != nil {
+                                newCustomProfileName = ""
+                                newCustomProfileIslandScenario = nil
+                                customProfileEditorExpanded = false
+                            }
                         }
-                        .controlSize(.small)
+                        .disabled(trimmedName.isEmpty || collidesWithBuiltIn)
+                        Spacer(minLength: 0)
                     }
-                    Spacer(minLength: 0)
                 }
             }
             .padding(14)
@@ -222,6 +262,7 @@ struct PluginsAndMarketplaceSettingsView: View {
         let isEnabled = pluginState.isPluginEnabled(manifest.id) && !snapshot.state.isQuarantined
         let hasSettings = pluginState.pluginSettingsDescriptor(for: snapshot) != nil
         let isExternalInstalled = pluginState.isExternalPluginInstalled(manifest.id)
+        let isBuiltIn = manifest.trustLevel == .builtInCore
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -232,14 +273,16 @@ struct PluginsAndMarketplaceSettingsView: View {
                     HStack(spacing: 6) {
                         Text(controller.localizedPluginText(manifest.displayNameKey, pluginID: manifest.id))
                             .font(JadeTypography.label)
-                        Text("v\(manifest.version)")
-                            .font(JadeTypography.micro)
-                            .foregroundStyle(JadePalette.muted)
-                        JadeTagPill(
-                            title: controller.text(manifest.trustLevel.localizationKey),
-                            material: manifest.trustLevel == .builtInCore ? .celadonJade : .blueWater,
-                            emphasis: .soft
-                        )
+                        if !isBuiltIn {
+                            Text("v\(manifest.version)")
+                                .font(JadeTypography.micro)
+                                .foregroundStyle(JadePalette.muted)
+                            JadeTagPill(
+                                title: controller.text(manifest.trustLevel.localizationKey),
+                                material: manifest.trustLevel == .notarizedExtension ? .blueWater : .amberHoney,
+                                emphasis: .soft
+                            )
+                        }
                     }
                     if let summaryKey = manifest.summaryKey {
                         Text(controller.localizedPluginText(summaryKey, pluginID: manifest.id))
@@ -252,14 +295,44 @@ struct PluginsAndMarketplaceSettingsView: View {
                 Spacer(minLength: 8)
 
                 if isExternalInstalled {
-                    JadeIconButton(
-                        icon: .trash,
-                        title: controller.text("settings.plugins.uninstall"),
-                        size: .small
-                    ) {
-                        Task { try? await controller.uninstallExternalPlugin(pluginID: manifest.id) }
+                    if pendingUninstallPluginID == manifest.id {
+                        HStack(spacing: 6) {
+                            JadePill(
+                                controller.text("settings.plugins.confirmUninstall"),
+                                icon: .trash,
+                                emphasis: .destructive,
+                                height: 28,
+                                horizontalPadding: 10
+                            ) {
+                                pendingUninstallPluginID = nil
+                                Task {
+                                    do {
+                                        try await controller.uninstallExternalPlugin(pluginID: manifest.id)
+                                    } catch {
+                                        let safeMessage = LogRedactor.redact(error.localizedDescription)
+                                        JadeToastPresenter.shared.show(safeMessage, tone: .error)
+                                    }
+                                }
+                            }
+                            JadeIconButton(
+                                icon: .xmark,
+                                title: controller.text("component.action.cancel"),
+                                size: .small
+                            ) {
+                                pendingUninstallPluginID = nil
+                            }
+                            .controlSize(.small)
+                        }
+                    } else {
+                        JadeIconButton(
+                            icon: .trash,
+                            title: controller.text("settings.plugins.uninstall"),
+                            size: .small
+                        ) {
+                            pendingUninstallPluginID = manifest.id
+                        }
+                        .controlSize(.small)
                     }
-                    .controlSize(.small)
                 }
 
                 if hasSettings {
@@ -313,21 +386,20 @@ struct PluginsAndMarketplaceSettingsView: View {
                     material: .cinnabarRed,
                     emphasis: .soft
                 )
-            } else if !manifest.allDeclaredCapabilities.isEmpty {
+            } else if !isBuiltIn && !manifest.allDeclaredCapabilities.isEmpty {
                 let sortedCaps = manifest.allDeclaredCapabilities.sorted { $0.rawValue < $1.rawValue }
                 HStack(spacing: 6) {
                     ForEach(sortedCaps.prefix(4)) { cap in
                         JadeTagPill(
                             title: controller.text(cap.localizationKey),
-                            material: manifest.optionalCapabilities.contains(cap) ? .blueWater : .celadonJade,
+                            material: JadePluginTagPalette.material(for: cap),
                             emphasis: .soft
                         )
                     }
                     if sortedCaps.count > 4 {
                         JadeTagPill(
                             title: "+\(sortedCaps.count - 4)",
-                            material: .celadonJade,
-                            emphasis: .soft
+                            emphasis: .neutral
                         )
                         .jadeTooltip(sortedCaps.dropFirst(4).map { controller.text($0.localizationKey) }.joined(separator: " · "))
                     }
@@ -407,10 +479,14 @@ struct PluginsAndMarketplaceSettingsView: View {
                     Text("v\(manifest.version)")
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.secondaryInk)
-                    JadeTagPill(title: manifest.tier.rawValue, material: .blueWater, emphasis: .soft)
+                    JadeTagPill(
+                        title: controller.text(manifest.trustLevel.localizationKey),
+                        material: manifest.trustLevel == .notarizedExtension ? .blueWater : .amberHoney,
+                        emphasis: .soft
+                    )
                     if manifest.declaresNetworkCapability {
                         JadeTagPill(
-                            title: controller.text("settings.plugin.network.status.offline"),
+                            title: controller.text("plugin.capability.networkOutbound"),
                             icon: .globe,
                             material: .amberHoney,
                             emphasis: .soft
@@ -475,15 +551,15 @@ struct PluginsAndMarketplaceSettingsView: View {
                             Text(controller.text("settings.plugins.capabilityDiff.added"))
                                 .font(JadeTypography.micro)
                                 .foregroundStyle(JadePalette.muted)
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)],
-                                alignment: .leading,
-                                spacing: 6
+                            JadeUniformGridLayout(
+                                .adaptive(minWidth: 120),
+                                columnSpacing: 6,
+                                rowSpacing: 6
                             ) {
                                 ForEach(added) { cap in
                                     JadeTagPill(
                                         title: controller.text(cap.localizationKey),
-                                        material: .amberHoney,
+                                        material: JadePluginTagPalette.material(for: cap),
                                         emphasis: .soft
                                     )
                                 }
@@ -496,10 +572,10 @@ struct PluginsAndMarketplaceSettingsView: View {
                             Text(controller.text("settings.plugins.capabilityDiff.addedDomains"))
                                 .font(JadeTypography.micro)
                                 .foregroundStyle(JadePalette.muted)
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 140), alignment: .leading)],
-                                alignment: .leading,
-                                spacing: 6
+                            JadeUniformGridLayout(
+                                .adaptive(minWidth: 140),
+                                columnSpacing: 6,
+                                rowSpacing: 6
                             ) {
                                 ForEach(addedDomains, id: \.self) { host in
                                     JadeTagPill(
@@ -532,7 +608,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                         JadePill(
                             controller.text("settings.plugins.capabilityDiff.approveAndInstall"),
                             icon: .checkCircle,
-                            selected: true,
+                            emphasis: .prominent,
                             height: 30,
                             horizontalPadding: 12
                         ) {
@@ -603,8 +679,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                     JadePill(
                         controller.text("settings.plugins.catalog.importSigned"),
                         icon: .importFile,
-                        selected: true,
-                        emphasis: .soft,
+                        emphasis: .prominent,
                         height: 34,
                         horizontalPadding: 13
                     ) {
@@ -633,9 +708,14 @@ struct PluginsAndMarketplaceSettingsView: View {
             .padding(14)
             .jadeSurface(.card, radius: 16)
 
-            // Trusted Ed25519 Catalog Signing Keys (Offline)
-            VStack(alignment: .leading, spacing: 10) {
-                JadeSectionHeader(appearanceState.text("settings.plugins.catalog.trustedKeysSection"), showsRule: true)
+            // Trusted Ed25519 Catalog Signing Keys (Collapsed by default for everyday clarity)
+            JadeFoundationDisclosure(
+                title: controller.text("settings.plugins.catalog.trustedKeysSection"),
+                icon: .permissionKey,
+                expanded: $trustedKeysExpanded,
+                expandedLabel: controller.text("gallery.base.expanded"),
+                collapsedLabel: controller.text("gallery.base.collapsed")
+            ) {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(pluginState.trustedCatalogKeys) { key in
                         HStack(spacing: 8) {
@@ -652,7 +732,13 @@ struct PluginsAndMarketplaceSettingsView: View {
                                 title: controller.text("settings.plugins.catalog.removeKey"),
                                 size: .small
                             ) {
-                                Task { try? await controller.removeTrustedCatalogKey(id: key.id) }
+                                Task {
+                                    do {
+                                        try await controller.removeTrustedCatalogKey(id: key.id)
+                                    } catch {
+                                        catalogFeedbackMessage = LogRedactor.redact(error.localizedDescription)
+                                    }
+                                }
                             }
                         }
                         .padding(.horizontal, 10)
@@ -683,19 +769,17 @@ struct PluginsAndMarketplaceSettingsView: View {
                         ) {
                             let id = trustedKeyIDDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                             let b64 = trustedKeyBase64Draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                            let label = trustedKeyLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !id.isEmpty, !b64.isEmpty else { return }
                             Task { @MainActor in
                                 do {
                                     try await controller.addTrustedCatalogKey(
-                                        PluginCatalogTrustedKey(id: id, label: label.isEmpty ? id : label, publicKeyBase64: b64)
+                                        PluginCatalogTrustedKey(id: id, label: id, publicKeyBase64: b64)
                                     )
                                     trustedKeyIDDraft = ""
-                                    trustedKeyLabelDraft = ""
                                     trustedKeyBase64Draft = ""
                                     catalogFeedbackMessage = controller.text("settings.plugins.catalog.keyAdded")
                                 } catch {
-                                    catalogFeedbackMessage = error.localizedDescription
+                                    catalogFeedbackMessage = LogRedactor.redact(error.localizedDescription)
                                 }
                             }
                         }
@@ -706,8 +790,6 @@ struct PluginsAndMarketplaceSettingsView: View {
                         Spacer(minLength: 0)
                     }
                 }
-                .padding(14)
-                .jadeSurface(.card, radius: 16)
             }
 
             // Verified Offline Signed Catalogs
@@ -732,7 +814,13 @@ struct PluginsAndMarketplaceSettingsView: View {
                                     title: controller.text("settings.plugins.catalog.removeCatalog"),
                                     size: .small
                                 ) {
-                                    Task { try? await controller.removeVerifiedPluginCatalog(id: catalog.id) }
+                                    Task {
+                                        do {
+                                            try await controller.removeVerifiedPluginCatalog(id: catalog.id)
+                                        } catch {
+                                            catalogFeedbackMessage = LogRedactor.redact(error.localizedDescription)
+                                        }
+                                    }
                                 }
                             }
                             ForEach(catalog.entries) { entry in
@@ -780,18 +868,13 @@ struct PluginsAndMarketplaceSettingsView: View {
 
     private func chooseSignedCatalogFile() {
         guard !controller.automated else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = false
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { @MainActor in
+            guard let url = await JadeFileDialog.open(types: [.json]).first else { return }
             do {
                 let verified = try await controller.importSignedPluginCatalog(from: url)
                 catalogFeedbackMessage = "\(controller.text("settings.plugins.catalog.importSuccess")): \(verified.title)"
             } catch {
-                catalogFeedbackMessage = "\(controller.text("settings.plugins.catalog.importFailed")): \(error.localizedDescription)"
+                catalogFeedbackMessage = "\(controller.text("settings.plugins.catalog.importFailed")): \(LogRedactor.redact(error.localizedDescription))"
             }
         }
     }
@@ -809,14 +892,12 @@ struct PluginsAndMarketplaceSettingsView: View {
 
     private func chooseLocalBundleForValidation() {
         guard !controller.automated else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.treatsFilePackagesAsDirectories = true
-        panel.message = controller.text("settings.plugins.localValidator.panelPrompt")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { @MainActor in
+            guard let url = await JadeFileDialog.open(
+                selection: .folders,
+                treatsPackagesAsFolders: true,
+                message: controller.text("settings.plugins.localValidator.panelPrompt")
+            ).first else { return }
             installFeedbackMessage = nil
             installReview = await controller.reviewExternalPluginBundle(at: url)
         }

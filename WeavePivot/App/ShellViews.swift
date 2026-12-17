@@ -34,17 +34,17 @@ enum ShellHubSidebarTab: String, CaseIterable, Hashable, Identifiable {
 
 struct ShellHubView: View {
     let controller: ApplicationController
+    weak var chromeWindow: NSWindow?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @Namespace private var sidebarSelectionNamespace
     @State private var searchFocusRequest = 0
     @State private var searchResignFocusRequest = 0
     @State private var flowSearchQuery = ""
     @State private var captureSearchQuery = ""
     @State private var toolboxSearchQuery = ""
     @State private var settingsSearchQuery = ""
-    @State private var dynamicPluginSearchQuery = ""
+    @State private var dynamicPluginSearchQueries: [String: String] = [:]
     @State private var showingPluginSearchPopover = false
     /// Non-observable direction carrier (`+1` downward, `-1` upward) read synchronously by
     /// `JadeWarmTabDeck` without triggering extra `ShellHubView.body` invalidation passes.
@@ -84,7 +84,7 @@ struct ShellHubView: View {
     private func searchQuery(for deckKey: ShellHubDeckKey) -> String {
         switch deckKey {
         case .builtIn(let tab): searchQuery(for: tab)
-        case .dynamicPlugin: dynamicPluginSearchQuery
+        case .dynamicPlugin(let pluginID): dynamicPluginSearchQueries[pluginID] ?? ""
         }
     }
 
@@ -132,11 +132,11 @@ struct ShellHubView: View {
     }
 
     private var activeSearchBinding: Binding<String> {
-        if controller.appearanceState.selectedDynamicPluginTabID != nil {
+        if let dynamicID = controller.appearanceState.selectedDynamicPluginTabID {
             return Binding(
-                get: { dynamicPluginSearchQuery },
+                get: { dynamicPluginSearchQueries[dynamicID] ?? "" },
                 set: { newValue in
-                    dynamicPluginSearchQuery = newValue
+                    dynamicPluginSearchQueries[dynamicID] = newValue
                     controller.updateWorkspacePluginSearch(query: newValue)
                 }
             )
@@ -203,8 +203,7 @@ struct ShellHubView: View {
             JadeWallpaper()
                 .ignoresSafeArea()
 
-            // Full-height Liquid-Glass celadon sidebar rail spanning from top window edge
-            // behind the macOS traffic lights (`close / minimize / zoom`) down to bottom inset.
+            // Full-height celadon rail containing the Jade window controls and sidebar navigation.
             ZStack(alignment: .leading) {
                 sidebarSurface
                     .frame(width: sidebarWidth)
@@ -223,6 +222,13 @@ struct ShellHubView: View {
                 sidebar(compact: isCompactSidebar)
                     .frame(width: sidebarWidth)
                     .padding(.top, 42)
+                    .overlay(alignment: .topLeading) {
+                        if let chromeWindow {
+                            JadeWindowControls(window: chromeWindow, compact: isCompactSidebar, localize: controller.text)
+                                .frame(width: sidebarWidth, height: 36, alignment: isCompactSidebar ? .center : .leading)
+                                .padding(.leading, isCompactSidebar ? 0 : 9)
+                        }
+                    }
                     .animation(
                         JadeMotion.resolve(JadeMotion.page, reduceMotion: disableMotion, rhythm: appearance.motionRhythm),
                         value: isCompactSidebar
@@ -243,6 +249,10 @@ struct ShellHubView: View {
                         )
                     }
                     let deckKey = activeDeckKey
+                    let prewarmDeckKeys: [ShellHubDeckKey] = [.desk, .clipboard, .captures]
+                        .filter { primaryTabs.contains($0) }
+                        .map { .builtIn($0) }
+                        .filter { $0 != deckKey }
                     let deckToken = ShellHubDeckInvalidationToken(
                         languageCode: appearanceState.language.rawValue,
                         accent: accent,
@@ -261,7 +271,9 @@ struct ShellHubView: View {
                         evictionSignature: currentThemeSignature,
                         invalidationToken: deckToken,
                         rhythm: appearance.motionRhythm,
-                        disableMotion: disableMotion
+                        disableMotion: disableMotion,
+                        maxCachedSlots: 6,
+                        prewarmKeys: prewarmDeckKeys
                     ) { key in
                         Group {
                             switch key {
@@ -277,7 +289,7 @@ struct ShellHubView: View {
                                 DynamicPluginHubPane(
                                     controller: controller,
                                     pluginID: dynamicPluginID,
-                                    searchQuery: dynamicPluginSearchQuery
+                                    searchQuery: dynamicPluginSearchQueries[dynamicPluginID] ?? ""
                                 )
                             }
                         }
@@ -337,6 +349,8 @@ struct ShellHubView: View {
                 to: sidebarOrderIndex(forBuiltIn: newTab)
             )
             navigationDirectionBox.direction = dir
+            showingPluginSearchPopover = false
+            controller.invalidateWorkspacePluginSearch()
             if NSApp?.keyWindow?.firstResponder is NSTextView {
                 searchResignFocusRequest += 1
             }
@@ -348,18 +362,37 @@ struct ShellHubView: View {
                 ?? sidebarOrderIndex(forBuiltIn: activeTab)
             let dir = JadeSharedAxisSpec.direction(from: fromIndex, to: toIndex)
             navigationDirectionBox.direction = dir
+            showingPluginSearchPopover = false
+            controller.invalidateWorkspacePluginSearch()
             if NSApp?.keyWindow?.firstResponder is NSTextView {
                 searchResignFocusRequest += 1
             }
         }
+        .task(id: "\(resolvedScheme == .dark ? "d" : "l")|\(accent.rawValue)") {
+            guard !controller.automated else { return }
+            try? await Task.sleep(for: .milliseconds(700), tolerance: .milliseconds(80))
+            guard !Task.isCancelled else { return }
+            let coreWorkspaceIcons: [JadeIconName] = [
+                .pin, .pinFilled, .copy, .trash, .search, .list, .grid, .sortOrder,
+                .plus, .clipboard, .capture, .scrollCapture, .screenRecord, .pinOnScreen,
+                .export, .saveToDesk, .document, .image, .text, .link, .files, .video
+            ]
+            JadeIconPrewarmer.prewarm(
+                icons: coreWorkspaceIcons,
+                size: 22,
+                style: .duoJade,
+                accentMaterial: accent,
+                useSemanticMaterial: false,
+                colorScheme: resolvedScheme
+            )
+        }
         .disabled(controller.automated)
     }
 
-    /// Custom Liquid Celadon Jade top bar replacing macOS native `.toolbar` chrome.
-    /// The empty leading `Spacer` stays non-hit-testing so the transparent titlebar drags the window natively.
+    /// The leading region moves the window without covering the workspace actions.
     private func workspaceTopBar(accent: JadeMaterial, colorScheme: ColorScheme) -> some View {
         HStack(spacing: 10) {
-            Spacer(minLength: 0)
+            JadeWindowDragRegion()
 
             ShellWorkspaceTopBarActions(
                 controller: controller,
@@ -449,7 +482,7 @@ struct ShellHubView: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(controller.text("app.name")) WeavePivot")
+            .accessibilityLabel(controller.text("app.name"))
             .padding(.top, compact ? 6 : 2)
             .padding(.bottom, compact ? 10 : 12)
 
@@ -488,8 +521,7 @@ struct ShellHubView: View {
             icon: icon,
             count: nil,
             selected: selected,
-            compact: compact,
-            selectionNamespace: sidebarSelectionNamespace
+            compact: compact
         ) {
             if let targetIndex = sidebarOrderIndex(forDynamicPluginID: pluginID) {
                 recordNavigationDirection(to: targetIndex)
@@ -508,8 +540,7 @@ struct ShellHubView: View {
             icon: tab.jadeIcon,
             count: nil,
             selected: selected,
-            compact: compact,
-            selectionNamespace: sidebarSelectionNamespace
+            compact: compact
         ) {
             recordNavigationDirection(to: sidebarOrderIndex(forBuiltIn: tab))
             controller.appearanceState.selectedDynamicPluginTabID = nil
@@ -569,14 +600,14 @@ private struct ShellWarmTabSlot: View, Equatable {
             DeskHubView(
                 store: controller.deskStore,
                 localize: { key in controller.localizedPluginText(key) },
-                onSendToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
-                    ? { @MainActor ids in controller.sendSelectionToFlow(ids, from: .deskResident) }
-                    : nil,
                 matchingFlowsForAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
                     ? { @MainActor assets in controller.matchingFlows(for: assets) }
                     : nil,
-                onRunFlowForAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
-                    ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: .deskResident) }
+                onSendOrderedAssetsToFlow: controller.isPluginEnabled(FlowPlugin.pluginID)
+                    ? { @MainActor ids in controller.sendOrderedSelectionToFlow(ids, from: .deskResident) }
+                    : nil,
+                onRunFlowForOrderedAssets: controller.isPluginEnabled(FlowPlugin.pluginID)
+                    ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, orderedAssetIDs: ids, scope: .deskResident) }
                     : nil,
                 onRunRuleSuggestion: { @MainActor suggestion in
                     controller.acceptFlowRuleSuggestion(suggestion)
@@ -588,6 +619,9 @@ private struct ShellWarmTabSlot: View, Equatable {
                     ? { @MainActor in controller.captureRegion(nil) }
                     : nil,
                 onOpenAssetWindow: { controller.openDeskAssetWindow($0) },
+                openAssetWindowIDs: {
+                    controller.assetWindows.portalAssetIDs(in: .deskResident, repository: controller.deskStore.repository)
+                },
                 pluginContextActions: { @MainActor asset in
                     controller.deskContextActions(for: asset)
                 },
@@ -599,6 +633,7 @@ private struct ShellWarmTabSlot: View, Equatable {
                     controller.executePluginContextSuggestion(suggestion)
                 }
             )
+            .environment(\.deskRunResultsPresentation, controller.deskRunResults)
         case .flow:
             FlowHubView(
                 runner: controller.flowRunner,
@@ -609,6 +644,10 @@ private struct ShellWarmTabSlot: View, Equatable {
                     controller.setFlowWorkspaceMode(mode)
                 },
                 activePluginIDs: Set(controller.pluginState.pluginSnapshots.filter(\.state.isActive).map(\.id)),
+                disabledPluginIDs: Set(controller.pluginState.pluginSnapshots.filter { !$0.state.isActive }.map(\.id)),
+                pluginCapabilitiesByID: Dictionary(
+                    uniqueKeysWithValues: controller.pluginState.pluginSnapshots.map { ($0.id, Array($0.manifest.allDeclaredCapabilities)) }
+                ),
                 localize: { key in controller.localizedPluginText(key) },
                 onCopyText: { text in
                     controller.writeSuppressedTextToPasteboard(text)
@@ -625,12 +664,25 @@ private struct ShellWarmTabSlot: View, Equatable {
                 onOpenShortcutSettings: {
                     controller.openShortcutSettings()
                 },
+                onOpenPluginSettings: {
+                    controller.openPluginsSettings(nil)
+                },
                 shortcutDisplayForWorkflow: { workflowID in
                     controller.shortcutDisplayString(forWorkflowID: workflowID)
                 },
                 onShowToast: { message, isError in
                     controller.showFlowToast(message, isError: isError)
-                }
+                },
+                onOpenDeskRun: controller.isPluginEnabled(DeskPlugin.pluginID)
+                    ? { @MainActor in controller.openDeskRunResult($0) }
+                    : nil,
+                workspaceProfileOptions:
+                    WorkspaceProfile.allCases
+                        .filter { $0 != .allRound }
+                        .map { FlowWorkspaceProfileOption(id: $0.rawValue, title: controller.text($0.localizationKey)) }
+                    + controller.pluginState.customWorkspaceProfiles.map {
+                        FlowWorkspaceProfileOption(id: $0.id.uuidString, title: $0.name)
+                    }
             )
         case .clipboard:
             ClipboardHubView(
@@ -645,7 +697,13 @@ private struct ShellWarmTabSlot: View, Equatable {
                     ? { @MainActor workflowID, ids in controller.runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: .clipboardHistory) }
                     : nil,
                 onExcludeSource: { bundleID in controller.excludeClipboardSource(bundleID) },
-                onOpenAssetWindow: { controller.openClipboardAssetWindow($0) }
+                onOpenAssetWindow: { controller.openClipboardAssetWindow($0) },
+                openAssetWindowIDs: {
+                    controller.assetWindows.portalAssetIDs(
+                        in: .clipboardHistory,
+                        repository: controller.clipboardStore.repository
+                    )
+                }
             ) { key in
                 controller.text(key)
             }
@@ -661,6 +719,7 @@ private struct ShellWarmTabSlot: View, Equatable {
                     guard !controller.automated, controller.isPluginEnabled(CapturePlugin.pluginID) else { return }
                     _ = controller.captureCoordinator.beginQuickRecording(options: options)
                 },
+                quickRecordingShortcut: controller.captureCoordinator.quickRecordingShortcut(),
                 onReopenLastPin: { _ = controller.captureCoordinator.reopenLastClosedPin() },
                 onOpenPermissionSettings: { controller.captureCoordinator.openPermissionSettings() },
                 onPinAsset: { asset in
@@ -677,6 +736,12 @@ private struct ShellWarmTabSlot: View, Equatable {
                 lastRecordingResult: controller.captureCoordinator.lastRecordingResult,
                 onTrimLastRecording: { range in
                     await controller.captureCoordinator.trimLastRecording(range: range)
+                },
+                onLoadRecordingVideo: { assetID in
+                    await controller.captureCoordinator.recordingVideoURL(for: assetID)
+                },
+                onTrimRecordingVideo: { assetID, range in
+                    await controller.captureCoordinator.trimRecordingVideo(assetID: assetID, range: range)
                 },
                 requestedSelectionID: controller.appearanceState.requestedCaptureSelectionID,
                 onClearRequestedSelection: { controller.appearanceState.requestedCaptureSelectionID = nil },
@@ -708,7 +773,7 @@ private struct ShellWarmTabSlot: View, Equatable {
                     await controller.captureCoordinator.revertAssetToOriginal(asset)
                 },
                 onExportProject: { _, originalImage, document in
-                    controller.captureCoordinator.exportRenderedCapture(
+                    await controller.captureCoordinator.exportRenderedCapture(
                         originalImage: originalImage,
                         document: document,
                         options: controller.captureCoordinator.outputOptions
@@ -865,7 +930,7 @@ private struct ShellWorkspaceTopBarActions: View {
 
             JadeIconButton(
                 icon: .palette,
-                title: controller.text("settings.appearance.themeSection"),
+                title: controller.text("nav.appearance.themeMode"),
                 selected: showingThemeMenu,
                 size: 32,
                 standAlone: false,
@@ -876,7 +941,7 @@ private struct ShellWorkspaceTopBarActions: View {
             }
             .jadePopover(isPresented: $showingThemeMenu, edge: .bottom) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(controller.text("settings.appearance.themeSection"))
+                    Text(controller.text("nav.appearance.themeMode"))
                         .font(JadeTypography.captionMedium)
                         .foregroundStyle(JadePalette.muted)
                         .padding(.horizontal, 8)
@@ -950,7 +1015,6 @@ private struct ShellSidebarNavItem: View {
     let count: Int?
     let selected: Bool
     var compact: Bool = false
-    let selectionNamespace: Namespace.ID
     let action: () -> Void
 
     var body: some View {
@@ -962,8 +1026,7 @@ private struct ShellSidebarNavItem: View {
                     JadeIcon(
                         name: icon,
                         size: 25,
-                        style: selected || isHovered ? .relief : .duoJade,
-                        active: isHovered
+                        style: selected ? .relief : .duoJade
                     )
                     .frame(width: 48, height: 44)
                 } else {
@@ -971,8 +1034,7 @@ private struct ShellSidebarNavItem: View {
                         JadeIcon(
                             name: icon,
                             size: 27,
-                            style: selected || isHovered ? .relief : .duoJade,
-                            active: isHovered
+                            style: selected ? .relief : .duoJade
                         )
                         .frame(width: 29)
 
@@ -992,6 +1054,8 @@ private struct ShellSidebarNavItem: View {
                     .frame(height: 47)
                 }
             }
+            .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
             .foregroundStyle(selected ? selectedInk : JadePalette.ink)
             .background {
                 if selected {
@@ -1008,7 +1072,7 @@ private struct ShellSidebarNavItem: View {
             .contentShape(RoundedRectangle(cornerRadius: compact ? 14 : 15, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -1029,6 +1093,16 @@ private struct DynamicPluginHubPane: View {
 
     @State private var snapshot: JadeDeclarativeViewSnapshot?
 
+    private var title: String {
+        if let title = snapshot?.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return controller.localizedPluginText(title, pluginID: pluginID)
+        }
+        if let manifest = controller.pluginSettingsManifest(for: pluginID) {
+            return controller.localizedPluginText(manifest.displayNameKey, pluginID: pluginID)
+        }
+        return controller.text("settings.tab.plugins")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -1037,7 +1111,7 @@ private struct DynamicPluginHubPane: View {
                     size: 38
                 )
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(controller.localizedPluginText(snapshot?.title ?? pluginID, pluginID: pluginID))
+                    Text(title)
                         .font(JadeTypography.panelTitle)
                         .accessibilityAddTraits(.isHeader)
                     if let subtitle = snapshot?.subtitle {
@@ -1047,7 +1121,67 @@ private struct DynamicPluginHubPane: View {
                     }
                 }
                 Spacer(minLength: 8)
-                JadeTagPill(title: pluginID, material: .blueWater, emphasis: .soft)
+                if let autoRefresh = controller.pluginAutoRefreshSettingFields(for: pluginID) {
+                    let autoEnabled = controller.isPluginAutoRefreshEnabled(for: pluginID)
+                    HStack(spacing: 10) {
+                        HStack(spacing: 6) {
+                            Text(controller.localizedPluginText(autoRefresh.toggle.titleKey, pluginID: pluginID))
+                                .font(JadeTypography.captionMedium)
+                                .foregroundStyle(JadePalette.secondaryInk)
+                                .lineLimit(1)
+                            Toggle(
+                                controller.localizedPluginText(autoRefresh.toggle.titleKey, pluginID: pluginID),
+                                isOn: Binding(
+                                    get: { controller.isPluginAutoRefreshEnabled(for: pluginID) },
+                                    set: { next in
+                                        controller.setPluginAutoRefresh(enabled: next, pluginID: pluginID)
+                                    }
+                                )
+                            )
+                            .toggleStyle(.jadeSwitch)
+                            .labelsHidden()
+                        }
+
+                        if autoEnabled, let intervalField = autoRefresh.interval,
+                           let options = intervalDropdownOptions(for: intervalField) {
+                            let currentMinutes = "\(controller.pluginAutoRefreshIntervalMinutes(for: pluginID))"
+                            let optionTitles = options.map { controller.localizedPluginText($0.titleKey, pluginID: pluginID) }
+                            let currentIndex = options.firstIndex(where: { $0.id == currentMinutes }) ?? 0
+                            let currentTitle = optionTitles.indices.contains(currentIndex) ? optionTitles[currentIndex] : (optionTitles.first ?? "")
+                            JadeDropdown(
+                                label: controller.localizedPluginText(intervalField.titleKey, pluginID: pluginID),
+                                value: Binding(
+                                    get: { currentTitle },
+                                    set: { picked in
+                                        if let idx = optionTitles.firstIndex(of: picked),
+                                           options.indices.contains(idx),
+                                           let minutes = Int(options[idx].id) {
+                                            controller.setPluginAutoRefresh(
+                                                enabled: true,
+                                                intervalMinutes: minutes,
+                                                pluginID: pluginID
+                                            )
+                                        }
+                                    }
+                                ),
+                                options: optionTitles,
+                                height: 28,
+                                radius: 14,
+                                fontSize: 12.5,
+                                maxWidth: 108
+                            )
+                        }
+                    }
+                }
+                if controller.pluginSettingsDescriptor(for: pluginID) != nil {
+                    JadeIconButton(
+                        icon: .settings,
+                        title: controller.text("nav.plugin.openSettings"),
+                        size: 30
+                    ) {
+                        controller.openPluginSettings(pluginID: pluginID)
+                    }
+                }
             }
             .padding(.horizontal, 18)
             .padding(.top, 14)
@@ -1082,8 +1216,17 @@ private struct DynamicPluginHubPane: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .jadeSurface(.shell, radius: 21)
-        .task(id: "\(pluginID)::\(searchQuery)") {
+        .task(id: "\(pluginID)::\(searchQuery)::\(controller.pluginSettingsRevision)::\(controller.pluginNetworkRevision)::\(controller.pluginAutoRefreshRevision)") {
             snapshot = await controller.renderDeclarativeHubView(pluginID: pluginID, searchQuery: searchQuery)
+        }
+    }
+
+    private func intervalDropdownOptions(for field: PluginSettingField) -> [PluginSettingOption]? {
+        switch field.control {
+        case .dropdown(let options, _), .segmented(let options, _):
+            return options.isEmpty ? nil : options
+        default:
+            return nil
         }
     }
 }

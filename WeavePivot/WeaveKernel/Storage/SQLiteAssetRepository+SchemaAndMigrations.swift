@@ -55,7 +55,8 @@ extension SQLiteAssetRepository {
                 qr_payloads_json TEXT,
                 smart_group_mask INTEGER NOT NULL DEFAULT 0,
                 pinyin_search TEXT,
-                board_ids_json TEXT
+                board_ids_json TEXT,
+                pinned_scopes_mask INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_assets_order ON assets(is_pinned DESC, updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_assets_kind_order ON assets(kind, is_pinned DESC, updated_at DESC);
@@ -66,6 +67,7 @@ extension SQLiteAssetRepository {
                 search_text,
                 tokenize = 'unicode61'
             );
+            \(deskWorksetSchema)
             """
         var errMsg: UnsafeMutablePointer<CChar>?
         let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)
@@ -76,19 +78,25 @@ extension SQLiteAssetRepository {
         }
     }
 
+    static func checkedSchemaVersion(on db: OpaquePointer) throws -> Int32 {
+        var stmt: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else { throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db)) }
+        defer { sqlite3_finalize(stmt) }
+        let step = sqlite3_step(stmt)
+        guard step == SQLITE_ROW else { throw SQLiteRepositoryError.executionFailed(step, lastErrorMessage(db)) }
+        let version = sqlite3_column_int(stmt, 0)
+        guard version >= 0, version <= currentSchemaVersion else {
+            throw SQLiteRepositoryError.openFailed(SQLITE_SCHEMA, "Unsupported database version")
+        }
+        return version
+    }
+
     static func migrateSchemaIfNeeded(
         on db: OpaquePointer,
         beforeCommit: (@Sendable () throws -> Void)? = nil
     ) throws {
-        let version: Int32 = try {
-            var s: OpaquePointer?
-            let rc = sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &s, nil)
-            guard rc == SQLITE_OK, let s else {
-                throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
-            }
-            defer { sqlite3_finalize(s) }
-            return sqlite3_step(s) == SQLITE_ROW ? Int32(sqlite3_column_int(s, 0)) : 0
-        }()
+        let version = try checkedSchemaVersion(on: db)
         try Task.checkCancellation()
         guard version < currentSchemaVersion else { return }
 
@@ -148,6 +156,23 @@ extension SQLiteAssetRepository {
             }
             if (4..<7).contains(version) {
                 try backfillCodeGroup(on: db, includeHTMLText: version < 6)
+            }
+            if version < 8 {
+                // Smooth v7 -> v8 migration (`P2-5`): align `assets_fts.rowid` with `assets.rowid`
+                // so FTS updates/deletes use O(log N) rowid B-tree lookup instead of O(N) unindexed scans.
+                try realignFTSRowidsStatic(on: db, insideTransaction: true)
+            }
+            if version < 9 {
+                // Smooth v8 -> v9 migration: decouple pin state per retention scope (`pinned_scopes_mask`),
+                // backfilling existing pinned rows across their current scopes so no pins are lost on upgrade.
+                let existingColumns = try tableColumnNames("assets", on: db)
+                if !existingColumns.contains("pinned_scopes_mask") {
+                    try execStatic("ALTER TABLE assets ADD COLUMN pinned_scopes_mask INTEGER NOT NULL DEFAULT 0;", on: db)
+                }
+                try execStatic(
+                    "UPDATE assets SET pinned_scopes_mask = scopes_mask WHERE is_pinned != 0 AND pinned_scopes_mask = 0;",
+                    on: db
+                )
             }
             try beforeCommit?()
             try execStatic("PRAGMA user_version = \(currentSchemaVersion);", on: db)
@@ -247,7 +272,7 @@ extension SQLiteAssetRepository {
             try Task.checkCancellation()
             let step = sqlite3_step(selectStmt)
             if step == SQLITE_ROW {
-                let asset = try decodeAsset(from: selectStmt)
+                let asset = try decodeAsset(from: selectStmt, pinnedScopesColumnIndex: nil)
                 let title = columnText(at: 21, in: selectStmt) ?? asset.preferredDisplayTitle
                 let searchText = columnText(at: 22, in: selectStmt) ?? asset.defaultSearchableText
                 let mask = AssetSmartGroupMask.compute(for: asset)
@@ -281,14 +306,20 @@ extension SQLiteAssetRepository {
         defer { sqlite3_finalize(updateStmt) }
 
         var delFTS: OpaquePointer?
-        let dRC = sqlite3_prepare_v2(db, "DELETE FROM assets_fts WHERE asset_id = ?;", -1, &delFTS, nil)
+        let dRC = sqlite3_prepare_v2(db, "DELETE FROM assets_fts WHERE rowid = (SELECT rowid FROM assets WHERE id = ?);", -1, &delFTS, nil)
         guard dRC == SQLITE_OK, let delFTS else {
             throw SQLiteRepositoryError.prepareFailed(dRC, lastErrorMessage(db))
         }
         defer { sqlite3_finalize(delFTS) }
 
         var insFTS: OpaquePointer?
-        let iRC = sqlite3_prepare_v2(db, "INSERT INTO assets_fts (asset_id, title, search_text) VALUES (?, ?, ?);", -1, &insFTS, nil)
+        let iRC = sqlite3_prepare_v2(
+            db,
+            "INSERT INTO assets_fts (rowid, asset_id, title, search_text) SELECT rowid, ?, ?, ? FROM assets WHERE id = ?;",
+            -1,
+            &insFTS,
+            nil
+        )
         guard iRC == SQLITE_OK, let insFTS else {
             throw SQLiteRepositoryError.prepareFailed(iRC, lastErrorMessage(db))
         }
@@ -335,11 +366,71 @@ extension SQLiteAssetRepository {
                 _ = combinedSearch.withCString { ptr in
                     sqlite3_bind_text64(insFTS, 3, ptr, UInt64(combinedSearch.utf8.count), Self.sqliteTransientDestructor, UInt8(SQLITE_UTF8))
                 }
+                _ = row.id.withCString { ptr in
+                    sqlite3_bind_text64(insFTS, 4, ptr, UInt64(row.id.utf8.count), Self.sqliteTransientDestructor, UInt8(SQLITE_UTF8))
+                }
                 guard sqlite3_step(insFTS) == SQLITE_DONE else {
                     throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), lastErrorMessage(db))
                 }
             }
         }
+    }
+
+    /// Rebuilds `assets_fts` with explicit `rowid = assets.rowid` whenever counts or rowid alignment drift
+    /// (for example on v7 -> v8 migration or immediately after `VACUUM`, which renumbers implicit rowids).
+    @discardableResult
+    nonisolated static func realignFTSRowidsStatic(
+        on db: OpaquePointer,
+        insideTransaction: Bool
+    ) throws -> Bool {
+        let assetCount = try scalarCountStatic("SELECT COUNT(*) FROM assets;", on: db)
+        let ftsCount = try scalarCountStatic("SELECT COUNT(*) FROM assets_fts;", on: db)
+        let alignedCount = try scalarCountStatic(
+            "SELECT COUNT(*) FROM assets a INNER JOIN assets_fts f ON a.rowid = f.rowid AND a.id = f.asset_id;",
+            on: db
+        )
+        if assetCount == ftsCount && assetCount == alignedCount {
+            return false
+        }
+        if !insideTransaction {
+            try execStatic("BEGIN IMMEDIATE;", on: db)
+        }
+        do {
+            try execStatic("DELETE FROM assets_fts;", on: db)
+            try execStatic(
+                """
+                INSERT INTO assets_fts(rowid, asset_id, title, search_text)
+                SELECT rowid, id, title,
+                       CASE WHEN pinyin_search IS NOT NULL AND pinyin_search != ''
+                            THEN search_text || char(10) || pinyin_search
+                            ELSE search_text END
+                FROM assets;
+                """,
+                on: db
+            )
+            if !insideTransaction {
+                try execStatic("COMMIT;", on: db)
+            }
+            return true
+        } catch {
+            if !insideTransaction {
+                rollbackStaticTransaction(on: db, operation: "realignFTSRowids.rollback")
+            }
+            throw error
+        }
+    }
+
+    private nonisolated static func scalarCountStatic(_ sql: String, on db: OpaquePointer) throws -> Int64 {
+        var stmt: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw SQLiteRepositoryError.prepareFailed(rc, lastErrorMessage(db))
+        }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else {
+            throw SQLiteRepositoryError.executionFailed(sqlite3_errcode(db), lastErrorMessage(db))
+        }
+        return sqlite3_column_int64(stmt, 0)
     }
 
     private static func rollbackStaticTransaction(on db: OpaquePointer, operation: String) {

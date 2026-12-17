@@ -18,11 +18,11 @@ import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 213-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 218-Icon Geometry, Centering, Keyframes & Atlas Verification
 
     func testJadeIconSystemCoversAllCatalogIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 213)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 213)
+        XCTAssertEqual(JadeIconName.allCases.count, 242)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 242)
 
         let realTimeKeyframes: [CGFloat] = [0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
@@ -255,6 +255,26 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
         let trashHoverBounds = JadeIconScene.forIcon(.trash, progress: 1.0).contentBounds
         XCTAssertGreaterThanOrEqual(trashHoverBounds.minY, -2.0, "Trash lid clips top canvas edge at t=1: \(trashHoverBounds)")
+
+        // 8. Verify unified smooth live curve prevents front-loaded 4.55x snapping on direct-progress icons
+        XCTAssertEqual(JadeIconGeo.unifiedSmoothProgress(0), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.unifiedSmoothProgress(1), 1, accuracy: 1e-6)
+        var prevUnified: CGFloat = -1
+        var maxUnifiedSlope: CGFloat = 0
+        let sampleSteps = 50
+        for step in 0...sampleSteps {
+            let u = CGFloat(step) / CGFloat(sampleSteps)
+            let y = JadeIconGeo.unifiedSmoothProgress(u)
+            XCTAssertGreaterThanOrEqual(y, prevUnified, "unifiedSmoothProgress must be monotonic at u=\(u)")
+            if step > 0 {
+                maxUnifiedSlope = max(maxUnifiedSlope, (y - prevUnified) * CGFloat(sampleSteps))
+            }
+            prevUnified = y
+        }
+        XCTAssertLessThan(maxUnifiedSlope, 1.50, "unifiedSmoothProgress slope must stay calm (got \(maxUnifiedSlope))")
+        XCTAssertEqual(JadeIcon.sceneProgress(for: .saveToDesk, linearTime: 0.25), JadeIconGeo.unifiedSmoothProgress(0.25), accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.sceneProgress(for: .bell, linearTime: 0.25), JadeIconGeo.rease(0.25), accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.sceneProgress(for: .flow, linearTime: 0.25), JadeIconGeo.rease(0.25), accuracy: 1e-6)
     }
 
     func testJadeIconInspectorFilterSnippetAndRenderingProofs() throws {
@@ -280,7 +300,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertTrue(motionFilter.isActive)
         XCTAssertTrue(motionFilter.hasStructuredFilter)
         let oscillating = JadeIconName.allCases.filter { motionFilter.matches($0, localizedTitle: catalogText("designSystem.icon.\($0.rawValue)")) }
-        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github]))
+        XCTAssertEqual(Set(oscillating), Set([.bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github, .headphones]))
         XCTAssertFalse(motionFilter.matchesAuxiliary(key: "designSystem.brand.AppIcon", identifier: "AppIcon", localizedTitle: "应用图标"))
 
         let populatedEmerald = JadeIconFilter.populatedStones(accentMaterial: .imperialEmerald)
@@ -1098,7 +1118,7 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
     // MARK: - 2. Jade Materials, Layout Contract, Motion & Settings Persistence
 
     func testJadeMaterialSpectrumAndAccentPersistenceRoundTrip() throws {
-        XCTAssertEqual(JadeMaterial.allCases.count, 9)
+        XCTAssertEqual(JadeMaterial.allCases.count, 10)
         XCTAssertEqual(
             JadeMaterial.accentChoices,
             [
@@ -1110,7 +1130,8 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 .lavenderViolet,
                 .cinnabarRed,
                 .muttonFatWhite,
-                .obsidianInk
+                .obsidianInk,
+                .obsidianGold
             ]
         )
         XCTAssertEqual(Set(JadeMaterial.accentChoices), Set(JadeMaterial.allCases))
@@ -1120,6 +1141,14 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
             XCTAssertGreaterThan(material.spec.luster, 0.3)
             XCTAssertTrue(material.softSelectionSpec.isLight)
         }
+
+        // Verify 10th stone variety (`鎏金墨玉 / Obsidian Gold Jade`) renders dark cabochon stone in Light
+        // and luminous champagne-gold `.duoJade` back-jade jewel in Dark mode (`ADR-030` V4.5).
+        XCTAssertEqual(JadeMaterial.obsidianGold.displayName, "鎏金墨玉")
+        XCTAssertFalse(JadeMaterial.obsidianGold.spec.isLight)
+        let darkBackJade = JadeMaterial.obsidianGold.resolvedIconBackSpec(for: .dark)
+        XCTAssertTrue(darkBackJade.isLight)
+        XCTAssertEqual(JadeSurfacePalette.obsidianGold.rawValue, "obsidianGold")
 
         let store = SettingsStore(mode: .ephemeral)
         let updated = try store.update { prefs in
@@ -1251,5 +1280,239 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         XCTAssertEqual(captionBtn.isAccessibilitySelected?(), true)
         XCTAssertEqual(captionBtn.accessibilityPerformPress?(), true)
         XCTAssertTrue(captionTapped)
+
+        var circularTapped = false
+        let dockWindow = makeHostWindow(
+            content: JadeInspectorActionDock {
+                JadeCaptionAction(
+                    icon: .pinFilled,
+                    title: "固定",
+                    height: 36,
+                    selected: true,
+                    showsTitle: false,
+                    circular: true
+                ) {
+                    circularTapped = true
+                }
+            }.padding(12),
+            size: NSSize(width: 240, height: 80)
+        )
+        defer { dockWindow.orderOut(nil) }
+        let circularBtn = try XCTUnwrap(
+            elements(in: try XCTUnwrap(dockWindow.contentView)).first { $0.accessibilityRole?() == .button }
+        )
+        XCTAssertEqual(circularBtn.isAccessibilitySelected?(), true)
+        XCTAssertEqual(circularBtn.accessibilityPerformPress?(), true)
+        XCTAssertTrue(circularTapped)
+    }
+
+    func testJadeFileDialogTriggeredFromSwiftUIButtonStaysClickableAndCleansUp() async throws {
+        func pumpMainRunLoop(seconds: TimeInterval) {
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        }
+
+        func clickCenter(of element: AnyObject, in window: NSWindow) throws {
+            let screenFrame = try XCTUnwrap(element.accessibilityFrame?())
+            XCTAssertGreaterThan(screenFrame.width, 1)
+            XCTAssertGreaterThan(screenFrame.height, 1)
+            let screenCenter = NSPoint(x: screenFrame.midX, y: screenFrame.midY)
+            let windowPoint = window.convertPoint(fromScreen: screenCenter)
+            let now = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseDown,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 1,
+                    clickCount: 1,
+                    pressure: 1
+                )
+            )
+            let up = try XCTUnwrap(
+                NSEvent.mouseEvent(
+                    with: .leftMouseUp,
+                    location: windowPoint,
+                    modifierFlags: [],
+                    timestamp: now + 0.01,
+                    windowNumber: window.windowNumber,
+                    context: nil,
+                    eventNumber: 2,
+                    clickCount: 1,
+                    pressure: 0
+                )
+            )
+            window.sendEvent(down)
+            window.sendEvent(up)
+        }
+
+        // 1. Triggering JadeFileDialog synchronously from a real SwiftUI Button mouseUp must NOT freeze
+        //    AppKit event processing or starve @MainActor tasks, and must present a native NSOpenPanel.
+        @MainActor
+        final class DialogTestState {
+            weak var hostWindow: NSWindow?
+            var activeDialog: JadeFileDialog?
+            var syncCompletionURLs: [URL]?
+        }
+        let state = DialogTestState()
+        let triggerHost = makeHostWindow(
+            content: JadeButton("选择插件包", variant: .primary) {
+                state.activeDialog = JadeFileDialog.beginOpen(
+                    selection: .folders,
+                    treatsPackagesAsFolders: true,
+                    prompt: "选择",
+                    message: "请选择插件目录",
+                    relativeTo: state.hostWindow
+                ) { urls in
+                    state.syncCompletionURLs = urls
+                }
+            }
+            .accessibilityIdentifier("test.openDialog.trigger")
+            .padding(24),
+            size: NSSize(width: 420, height: 180)
+        )
+        state.hostWindow = triggerHost
+        defer {
+            state.activeDialog?.cancel()
+            triggerHost.orderOut(nil)
+            pumpMainRunLoop(seconds: 0.05)
+        }
+        triggerHost.makeKeyAndOrderFront(nil)
+        pumpMainRunLoop(seconds: 0.05)
+
+        let triggerButton = try XCTUnwrap(
+            elements(in: try XCTUnwrap(triggerHost.contentView)).first {
+                $0.accessibilityIdentifier?() == "test.openDialog.trigger"
+            }
+        )
+        try clickCenter(of: triggerButton, in: triggerHost)
+        pumpMainRunLoop(seconds: 0.12)
+
+        let presented = try XCTUnwrap(state.activeDialog, "Clicking SwiftUI button should present JadeFileDialog")
+        XCTAssertTrue(presented.isPresentedAsSheet, "Visible normal host window should host native NSOpenPanel as a sheet")
+        let openPanel = try XCTUnwrap(presented.testingPanel as? NSOpenPanel)
+        XCTAssertTrue(openPanel.canChooseDirectories)
+        XCTAssertFalse(openPanel.canChooseFiles)
+        XCTAssertTrue(openPanel.treatsFilePackagesAsDirectories)
+        XCTAssertEqual(openPanel.prompt, "选择")
+        XCTAssertEqual(openPanel.message, "请选择插件目录")
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 1)
+
+        // Verify MainActor async work is NOT starved while the native panel sheet is active.
+        var asyncTickedWhileOpen = false
+        let tickTask = Task { @MainActor in
+            asyncTickedWhileOpen = true
+        }
+        await tickTask.value
+        XCTAssertTrue(asyncTickedWhileOpen)
+
+        presented.cancel()
+        pumpMainRunLoop(seconds: 0.05)
+        XCTAssertEqual(state.syncCompletionURLs, [], "Cancelling native JadeFileDialog must deliver [] and clean up")
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 0)
+        state.activeDialog = nil
+
+        // 2. Verify native NSSavePanel factory configuration.
+        let savePanel = JadeFileDialog.makeNativePanel(
+            for: .save(suggestedName: "Export.png", types: [.png])
+        )
+        XCTAssertFalse(savePanel is NSOpenPanel)
+        XCTAssertEqual(savePanel.nameFieldStringValue, "Export.png")
+        XCTAssertEqual(savePanel.allowedContentTypes, [.png])
+        XCTAssertTrue(savePanel.canCreateDirectories)
+
+        // 3. Cancelling the awaiting Task dismisses the native panel and cleans up activeDialogs cleanly.
+        let cancelableTask = Task { @MainActor in
+            await JadeFileDialog.open(
+                selection: .folders,
+                treatsPackagesAsFolders: true,
+                relativeTo: triggerHost
+            )
+        }
+        defer { cancelableTask.cancel() }
+        for _ in 0..<80 where JadeFileDialog.testingActiveDialogCount == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 1)
+        cancelableTask.cancel()
+        let cancelledURLs = await cancelableTask.value
+        pumpMainRunLoop(seconds: 0.05)
+        XCTAssertEqual(cancelledURLs, [])
+        XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 0)
+    }
+
+    @MainActor
+    func testJadeTextInputFocusCoordinatorOutsideClickDecisionAndButtonEmphases() throws {
+        // 1. Outside-click resignation rules for text inputs
+        let inputRect = CGRect(x: 40, y: 120, width: 220, height: 34)
+        XCTAssertFalse(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 100, y: 135),
+                activeContainerRect: inputRect,
+                hitViewIsTextInput: false
+            ),
+            "Clicking inside the active input container (including padding/clear button) must not resign focus"
+        )
+        XCTAssertTrue(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 320, y: 135),
+                activeContainerRect: inputRect,
+                hitViewIsTextInput: false
+            ),
+            "Clicking outside onto a non-input view must resign focus"
+        )
+        XCTAssertFalse(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 320, y: 135),
+                activeContainerRect: inputRect,
+                hitViewIsTextInput: true
+            ),
+            "Clicking directly onto another editable text input lets AppKit transfer focus without double-resign"
+        )
+        XCTAssertTrue(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 10, y: 10),
+                activeContainerRect: .zero,
+                hitViewIsTextInput: false
+            ),
+            "Empty fallback rect must still resign when clicking non-input area"
+        )
+
+        // 2. Five-tier JadePill.Emphasis (prominent / regular / soft / destructiveSoft / destructive) renders cleanly
+        let emphases: [JadePill.Emphasis] = [.prominent, .regular, .soft, .destructiveSoft, .destructive]
+        for emphasis in emphases {
+            for (scheme, palette) in [
+                (ColorScheme.light, JadeSurfacePalette.celadon),
+                (ColorScheme.dark, JadeSurfacePalette.celadon),
+                (ColorScheme.dark, JadeSurfacePalette.obsidianGold)
+            ] {
+                let pill = JadePill("Action", icon: .trash, emphasis: emphasis) {}
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.jadeSurfacePalette, palette)
+                    .padding(6)
+                let renderer = ImageRenderer(content: pill)
+                renderer.scale = 1
+                let cg = try XCTUnwrap(renderer.cgImage, "Failed to render JadePill emphasis=\(emphasis)")
+                XCTAssertGreaterThan(cg.width, 20)
+                XCTAssertGreaterThan(cg.height, 20)
+            }
+        }
+
+        // 3. Settings icon renders consistently across relief/duoJade and hover progress without structural identity swap
+        for style in [JadeIconStyle.duoJade, .relief] {
+            for progress in [0.0, 0.5, 1.0] {
+                let icon = JadeIcon(name: .settings, size: 22, style: style)
+                    .environment(\.jadeIconHovered, progress > 0)
+                    .environment(\.jadeIconSuppressLocalHover, true)
+                    .environment(\.jadeIconPreviewProgress, progress)
+                let renderer = ImageRenderer(content: icon)
+                renderer.scale = 2
+                let cg = try XCTUnwrap(renderer.cgImage, "Failed to render .settings style=\(style) p=\(progress)")
+                XCTAssertGreaterThan(cg.width, 30)
+                XCTAssertGreaterThan(cg.height, 30)
+            }
+        }
     }
 }

@@ -58,7 +58,7 @@ extension ArchiveConvertStore {
         lastErrorMessage = nil
         lastStatusMessage = nil
         guard let url = inspectedArchiveURL, let report = inspectedReport, report.isSafe else {
-            lastErrorMessage = "Archive failed security preflight"
+            lastErrorMessage = "toolbox.error.archivePreflightFailed"
             return []
         }
         let targets = report.entries.filter { !$0.isDirectory && selectedEntryIDs.contains($0.id) }
@@ -125,7 +125,7 @@ extension ArchiveConvertStore {
         lastErrorMessage = nil
         lastStatusMessage = nil
         guard let url = inspectedArchiveURL, let report = inspectedReport, report.isSafe else {
-            lastErrorMessage = "Archive failed security preflight"
+            lastErrorMessage = "toolbox.error.archivePreflightFailed"
             return []
         }
         let chosenIDs = selectedEntryIDs
@@ -166,6 +166,7 @@ extension ArchiveConvertStore {
     @discardableResult
     public func packSelectedURLsToDesk() async -> WeaveAsset? {
         lastErrorMessage = nil
+        lastPackResult = nil
         let inputs = packSourceURLs
         guard !inputs.isEmpty else { return nil }
         let baseName = packArchiveBaseName
@@ -190,7 +191,7 @@ extension ArchiveConvertStore {
             lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Archive packing failed")
             return nil
         }
-        guard let packed = resultBox else { return nil }
+        guard !Task.isCancelled, await taskEngine.record(id: taskID)?.state == .succeeded, let packed = resultBox else { return nil }
         lastPackResult = packed
         return await publishBinaryAssetToDesk(
             data: packed.data,
@@ -205,6 +206,7 @@ extension ArchiveConvertStore {
     @discardableResult
     public func packSelectedURLsToFolder(destinationRoot: URL) async -> URL? {
         lastErrorMessage = nil
+        lastPackResult = nil
         let inputs = packSourceURLs
         guard !inputs.isEmpty else { return nil }
         let baseName = packArchiveBaseName
@@ -221,6 +223,7 @@ extension ArchiveConvertStore {
                 archiveBaseName: baseName,
                 excludeMacJunk: stripJunk
             )
+            try Task.checkCancellation()
             let stem = URL(fileURLWithPath: packed.suggestedFilename).deletingPathExtension().lastPathComponent
             let exported = try NonOverwritingExport.publish(
                 in: destinationRoot, stem: stem, fileExtension: "zip", suffixSeparator: "-"
@@ -239,6 +242,7 @@ extension ArchiveConvertStore {
             lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Archive export failed")
             return nil
         }
+        guard await taskEngine.record(id: taskID)?.state == .succeeded else { return nil }
         if let resultBox { lastPackResult = resultBox }
         return writtenURL
     }
@@ -281,10 +285,15 @@ extension ArchiveConvertStore {
     public func setPDFSplitSource(_ url: URL) {
         lastErrorMessage = nil
         guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url) else { return }
-        if let pages = try? ToolboxPDFService.inspectPages(from: safeURL, thumbnailMaxDimension: 48) {
-            pdfSplitSourceURL = safeURL
-            pdfSplitPageCount = pages.count
-            pdfSplitRangeSpec = pages.count > 1 ? "1-\(min(2, pages.count))" : "1"
+        pdfSplitLoadTask?.cancel()
+        pdfSplitLoadTask = Task { @MainActor [weak self] in
+            let count = await Task.detached(priority: .userInitiated) {
+                ToolboxPDFService.pageCount(of: safeURL)
+            }.value
+            guard !Task.isCancelled, let self, let count else { return }
+            self.pdfSplitSourceURL = safeURL
+            self.pdfSplitPageCount = count
+            self.pdfSplitRangeSpec = count > 1 ? "1-\(min(2, count))" : "1"
         }
     }
 
@@ -355,12 +364,13 @@ extension ArchiveConvertStore {
     @discardableResult
     public func splitPDF(everyPage: Bool, toFolder directory: URL? = nil) async -> [WeaveAsset] {
         lastErrorMessage = nil
+        lastFolderExportURLs = []
         guard let url = pdfSplitSourceURL, pdfSplitPageCount > 0 else { return [] }
         let ranges: [ClosedRange<Int>] = everyPage
             ? (1...pdfSplitPageCount).map { $0...$0 }
             : ToolboxPDFService.parsePageRanges(pdfSplitRangeSpec, pageCount: pdfSplitPageCount)
         guard !ranges.isEmpty else {
-            lastErrorMessage = "Invalid page range"
+            lastErrorMessage = "toolbox.error.invalidPageRange"
             return []
         }
 
@@ -381,14 +391,22 @@ extension ArchiveConvertStore {
         }
 
         if let directory {
-            for part in parts {
-                let stem = URL(fileURLWithPath: part.suggestedFilename).deletingPathExtension().lastPathComponent
-                _ = try? NonOverwritingExport.publish(
-                    in: directory, stem: stem, fileExtension: "pdf", suffixSeparator: "-"
-                ) { staged in
-                    try part.data.write(to: staged, options: .atomic)
+            lastFolderExportURLs = []
+            var exported: [URL] = []
+            do {
+                for part in parts {
+                    let stem = URL(fileURLWithPath: part.suggestedFilename).deletingPathExtension().lastPathComponent
+                    let published = try NonOverwritingExport.publish(
+                        in: directory, stem: stem, fileExtension: "pdf", suffixSeparator: "-"
+                    ) { staged in
+                        try part.data.write(to: staged, options: .atomic)
+                    }
+                    exported.append(published)
                 }
+            } catch {
+                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
+            lastFolderExportURLs = exported
             return []
         }
 
@@ -411,34 +429,50 @@ extension ArchiveConvertStore {
     @discardableResult
     public func exportPDFImagesToPDF(toFolder directory: URL? = nil) async -> WeaveAsset? {
         lastErrorMessage = nil
+        lastFolderExportURLs = []
         let entries = pdfImageEntries
         guard !entries.isEmpty else { return nil }
-        let images = entries.compactMap { ToolboxImageStudioService.decodeCGImage(from: $0.data) }
-        guard let pdfData = ToolboxPDFService.imagesToPDF(images: images, title: "WeavePivot-Images") else {
-            lastErrorMessage = "Failed to generate PDF from images"
+        let buildResult: (data: Data, count: Int)? = await Task.detached(priority: .userInitiated) {
+            let images = entries.compactMap { ToolboxImageStudioService.decodeCGImage(from: $0.data) }
+            guard let pdfData = ToolboxPDFService.imagesToPDF(images: images, title: "WeavePivot-Images") else {
+                return nil
+            }
+            return (pdfData, images.count)
+        }.value
+        guard let buildResult else {
+            lastErrorMessage = "toolbox.error.pdfFromImagesFailed"
             return nil
         }
         if let directory {
-            _ = try? NonOverwritingExport.publish(
-                in: directory, stem: "WeavePivot-Images", fileExtension: "pdf", suffixSeparator: "-"
-            ) { staged in
-                try pdfData.write(to: staged, options: .atomic)
+            lastFolderExportURLs = []
+            do {
+                let published = try await Task.detached(priority: .userInitiated) {
+                    try NonOverwritingExport.publish(
+                        in: directory, stem: "WeavePivot-Images", fileExtension: "pdf", suffixSeparator: "-"
+                    ) { staged in
+                        try buildResult.data.write(to: staged, options: .atomic)
+                    }
+                }.value
+                lastFolderExportURLs = [published]
+            } catch {
+                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
             return nil
         }
         return await publishBinaryAssetToDesk(
-            data: pdfData,
+            data: buildResult.data,
             filename: "WeavePivot-Images.pdf",
             fileExtension: "pdf",
             kind: .file,
             fingerprintPrefix: "toolbox-img2pdf",
-            searchHint: "\(images.count) images"
+            searchHint: "\(buildResult.count) images"
         )
     }
 
     @discardableResult
     public func renderPDFToImages(toFolder directory: URL? = nil) async -> [WeaveAsset] {
         lastErrorMessage = nil
+        lastFolderExportURLs = []
         guard let url = pdfSplitSourceURL else { return [] }
         let format = pdfRenderFormat
         let dpi = CGFloat(pdfRenderDPI)
@@ -460,14 +494,22 @@ extension ArchiveConvertStore {
         }
 
         if let directory {
-            for page in rendered {
-                let stem = URL(fileURLWithPath: page.suggestedFilename).deletingPathExtension().lastPathComponent
-                _ = try? NonOverwritingExport.publish(
-                    in: directory, stem: stem, fileExtension: page.format.fileExtension, suffixSeparator: "-"
-                ) { staged in
-                    try page.data.write(to: staged, options: .atomic)
+            lastFolderExportURLs = []
+            var exported: [URL] = []
+            do {
+                for page in rendered {
+                    let stem = URL(fileURLWithPath: page.suggestedFilename).deletingPathExtension().lastPathComponent
+                    let published = try NonOverwritingExport.publish(
+                        in: directory, stem: stem, fileExtension: page.format.fileExtension, suffixSeparator: "-"
+                    ) { staged in
+                        try page.data.write(to: staged, options: .atomic)
+                    }
+                    exported.append(published)
                 }
+            } catch {
+                lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             }
+            lastFolderExportURLs = exported
             return []
         }
 
@@ -579,6 +621,7 @@ extension ArchiveConvertStore {
     public func convertAllSelectedImages(exportFolder: URL?) async -> [WeaveAsset] {
         lastErrorMessage = nil
         lastStatusMessage = nil
+        lastFolderExportURLs = []
         let fileInputs = selectedImageURLs
         let deskInputs = selectedImageDeskEntries
         guard !fileInputs.isEmpty || !deskInputs.isEmpty else { return [] }
@@ -589,6 +632,7 @@ extension ArchiveConvertStore {
         let targetBytes = imageTargetMaxKB.map { $0 * 1024 }
         var produced: [WeaveAsset] = []
         var summaries: [ToolboxImageConvertSummary] = []
+        var exportedURLs: [URL] = []
 
         let taskID = await taskEngine.run(
             TaskSubmission(kind: "archive.convertImages", inputAssetIDs: [], isCancellable: true)
@@ -605,6 +649,7 @@ extension ArchiveConvertStore {
 
             var created: [WeaveAsset] = []
             var builtSummaries: [ToolboxImageConvertSummary] = []
+            var writtenFiles: [URL] = []
             let total = Double(max(1, payloads.count))
 
             for (index, item) in payloads.enumerated() {
@@ -630,7 +675,7 @@ extension ArchiveConvertStore {
 
                 if let exportFolder {
                     let stem = URL(fileURLWithPath: output.suggestedFilename).deletingPathExtension().lastPathComponent
-                    _ = try NonOverwritingExport.publish(
+                    let published = try NonOverwritingExport.publish(
                         in: exportFolder,
                         stem: stem,
                         fileExtension: output.format.fileExtension,
@@ -638,6 +683,7 @@ extension ArchiveConvertStore {
                     ) { staged in
                         try output.data.write(to: staged, options: .atomic)
                     }
+                    writtenFiles.append(published)
                 } else {
                     let blobID = UUID()
                     let ext = output.format.fileExtension
@@ -670,9 +716,11 @@ extension ArchiveConvertStore {
             }
             let finalCreated = created
             let finalSummaries = builtSummaries
+            let finalWrittenFiles = writtenFiles
             await MainActor.run {
                 produced = finalCreated
                 summaries = finalSummaries
+                exportedURLs = finalWrittenFiles
             }
             return created.map(\.id)
         }
@@ -682,6 +730,7 @@ extension ArchiveConvertStore {
             lastErrorMessage = LogRedactor.redact(record.errorSummary ?? "Conversion failed")
         }
         lastImageSummaries = summaries
+        lastFolderExportURLs = exportedURLs
         if !produced.isEmpty {
             onAssetsProduced(produced)
         }

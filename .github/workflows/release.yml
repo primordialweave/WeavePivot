@@ -40,10 +40,10 @@ jobs:
       skip_tests: ${{ steps.resolve.outputs.skip_tests }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -63,6 +63,8 @@ jobs:
           tag = os.environ["INPUT_TAG"].strip() if event == "workflow_dispatch" else os.environ["REF_NAME"].strip()
           draft = (os.environ.get("INPUT_DRAFT", "false").lower() == "true") if event == "workflow_dispatch" else False
           skip_tests = (os.environ.get("INPUT_SKIP_TESTS", "false").lower() == "true") if event == "workflow_dispatch" else False
+          if skip_tests and not draft:
+              raise SystemExit("ERROR: skip_tests=true is only permitted when draft=true (manual rehearsal only).")
 
           out = subprocess.check_output(
               [sys.executable, "scripts/wp.py", "version", "--check-tag", tag, "--json"],
@@ -78,7 +80,7 @@ jobs:
           print(f"Release preflight OK: tag={info['tag']} version={info['baseVersion']} prerelease={info['prerelease']} draft={draft}")
           PY
 
-      - name: Run 40-Rule Engineering Standards Gate, Size Audit & CLI Self-Tests
+      - name: Run 49-Rule Engineering Standards Gate, Size Audit & CLI Self-Tests
         run: |
           python3 scripts/wp.py check --self-test
           python3 scripts/wp.py size-audit --strict
@@ -86,12 +88,12 @@ jobs:
           python3 scripts/wp.py plugin --self-test
 
   verify-swiftpm:
-    name: Clean SwiftPM 14-Module DAG & Core Tests
+    name: Clean SwiftPM 16-Module DAG & Core Tests
     runs-on: macos-26
     needs: preflight
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |
@@ -99,7 +101,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Verify SwiftPM 14-Module DAG & Headless Core Tests (Clean Debug & Release, 0 Warnings)
+      - name: Verify SwiftPM 16-Module DAG & Headless Core Tests (Clean Debug & Release, 0 Warnings)
         run: python3 scripts/wp.py verify --quick --clean --skip-stage1
 
   verify-xcode:
@@ -108,7 +110,7 @@ jobs:
     needs: preflight
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |
@@ -134,19 +136,19 @@ jobs:
 
       - name: Upload Sanitized Verification Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: weavepivot-release-verify-evidence
           path: .build/ci/verify-app-evidence
           if-no-files-found: ignore
 
   package-release:
-    name: Build Universal macOS 26+ Release Artifacts
+    name: Build Universal, Apple Silicon, and Intel DMGs
     runs-on: macos-26
     needs: preflight
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |
@@ -154,7 +156,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Build Universal Release & Package DMG / ZIP / SHA256SUMS / latest.json
+      - name: Build Once and Verify Three DMGs and the Universal ZIP
         env:
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           EXPECTED_VERSION: ${{ needs.preflight.outputs.version }}
@@ -172,7 +174,7 @@ jobs:
             --output-dir "$PWD/.build/release"
 
       - name: Upload Release Artifacts Backup
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: weavepivot-release-${{ needs.preflight.outputs.tag }}
           path: .build/release
@@ -187,7 +189,7 @@ jobs:
       contents: write
     steps:
       - name: Download Verified Release Artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: weavepivot-release-${{ needs.preflight.outputs.tag }}
           path: .build/release
@@ -195,6 +197,7 @@ jobs:
       - name: Compose Release Notes & Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
           IS_PRERELEASE: ${{ needs.preflight.outputs.prerelease }}
@@ -212,6 +215,43 @@ jobs:
           target_sha = os.environ["TARGET_SHA"]
           rel_dir = pathlib.Path(".build/release")
 
+          manifest = json.loads((rel_dir / "latest.json").read_text(encoding="utf-8"))
+          expected_dmgs = {
+              f"WeavePivot-{arch}.dmg": ("dmg", arch)
+              for arch in ("universal", "arm64", "x86_64")
+          }
+          versioned_zip = f"WeavePivot-{tag}-universal.zip"
+          stable_zip = "WeavePivot-universal.zip"
+          expected_manifest = {**expected_dmgs, versioned_zip: ("zip", "universal")}
+          manifest_assets = manifest["artifacts"]
+          manifest_archives = {
+              item["name"]: (item["kind"], item["architecture"])
+              for item in manifest_assets
+          }
+          release_download = f"https://github.com/{repo}/releases/download/{tag}/"
+          if (
+              manifest["tag"] != tag
+              or manifest["version"] != version
+              or len(manifest_assets) != len(expected_manifest)
+              or manifest_archives != expected_manifest
+              or any(item["downloadUrl"] != release_download + item["name"] for item in manifest_assets)
+          ):
+              raise SystemExit("Release manifest does not match the tag and required archives")
+          expected_archives = {*expected_manifest, stable_zip}
+          expected_files = {
+              *expected_archives, *(name + ".sha256" for name in expected_archives),
+              "SHA256SUMS.txt", "latest.json",
+          }
+          if any(not (rel_dir / name).is_file() for name in expected_files):
+              raise SystemExit("A required release asset is missing")
+          checksum_rows = (rel_dir / "SHA256SUMS.txt").read_text(encoding="utf-8").splitlines()
+          checksum_index = {name: digest for digest, name in (line.split("  ", 1) for line in checksum_rows)}
+          if set(checksum_index) != expected_archives or any(
+              checksum_index.get(item["name"]) != item["sha256"] for item in manifest_assets
+          ):
+              raise SystemExit("The release manifest and checksum index disagree")
+          subprocess.run(["sha256sum", "-c", "SHA256SUMS.txt"], cwd=rel_dir, check=True)
+
           # Generate categorized changelog from .github/release.yml via GitHub API
           gen = subprocess.run(
               [
@@ -228,23 +268,35 @@ jobs:
               changelog_body = json.loads(gen.stdout).get("body", "").strip()
 
           appendix = (rel_dir / "RELEASE_NOTES_APPENDIX.md").read_text(encoding="utf-8").strip()
-          full_notes = (appendix + "\n\n---\n\n" + changelog_body) if changelog_body else appendix
+          full_notes = (changelog_body + "\n\n---\n\n" + appendix) if changelog_body else appendix
           notes_file = rel_dir / "RELEASE_NOTES.md"
           notes_file.write_text(full_notes + "\n", encoding="utf-8")
 
-          assets = sorted(
-              str(p)
-              for p in rel_dir.iterdir()
-              if p.is_file() and p.name not in {"RELEASE_NOTES.md", "RELEASE_NOTES_APPENDIX.md"}
-          )
-          if not assets:
-              raise SystemExit("No release assets found in .build/release")
+          assets = [str(rel_dir / name) for name in sorted(expected_files)]
 
           title = f"WeavePivot {tag}"
-          exists = subprocess.run(["gh", "release", "view", tag], capture_output=True, text=True).returncode == 0
+          view_proc = subprocess.run(
+              ["gh", "release", "view", tag, "--repo", repo, "--json", "isDraft", "--jq", ".isDraft"],
+              capture_output=True,
+              text=True,
+          )
+          exists = view_proc.returncode == 0
           if exists:
-              subprocess.run(["gh", "release", "upload", tag, "--clobber", *assets], check=True)
-              edit_cmd = ["gh", "release", "edit", tag, "--title", title, "--notes-file", str(notes_file)]
+              existing_is_draft = view_proc.stdout.strip().lower() == "true"
+              if not existing_is_draft:
+                  raise SystemExit(
+                      f"ERROR: Refusing to clobber already-published non-draft release {tag}."
+                  )
+              subprocess.run(
+                  ["gh", "release", "upload", tag, "--repo", repo, "--clobber", *assets],
+                  check=True,
+              )
+              edit_cmd = [
+                  "gh", "release", "edit", tag,
+                  "--repo", repo,
+                  "--title", title,
+                  "--notes-file", str(notes_file),
+              ]
               edit_cmd.append("--prerelease" if is_pre else "--prerelease=false")
               edit_cmd.append("--draft" if is_draft else "--draft=false")
               subprocess.run(edit_cmd, check=True)
@@ -252,6 +304,7 @@ jobs:
               create_cmd = [
                   "gh", "release", "create", tag,
                   *assets,
+                  "--repo", repo,
                   "--title", title,
                   "--target", target_sha,
                   "--notes-file", str(notes_file),
@@ -263,3 +316,71 @@ jobs:
               subprocess.run(create_cmd, check=True)
           print(f"Published GitHub Release {tag} (version={version}, prerelease={is_pre}, draft={is_draft}, assets={len(assets)}).")
           PY
+
+  update-homebrew-tap:
+    name: Update Homebrew Tap Cask
+    runs-on: ubuntu-latest
+    needs: [preflight, publish-release]
+    if: needs.preflight.outputs.draft == 'false' && needs.preflight.outputs.prerelease == 'false'
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout WeavePivot
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: Download Verified Release Artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: weavepivot-release-${{ needs.preflight.outputs.tag }}
+          path: .build/release
+
+      - name: Render & Validate Homebrew Cask
+        run: |
+          python3 scripts/wp.py homebrew \
+            --manifest .build/release/latest.json \
+            --output .build/release/weavepivot.rb \
+            --validate
+
+      - name: Check HOMEBREW_TAP_TOKEN Configuration
+        id: tap_auth
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::HOMEBREW_TAP_TOKEN secret is not configured; skipping automatic push to primordialweave/homebrew-tap. Add a fine-grained PAT with Contents: Read & Write on primordialweave/homebrew-tap to enable auto-sync."
+          fi
+
+      - name: Checkout primordialweave/homebrew-tap
+        if: steps.tap_auth.outputs.configured == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: primordialweave/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: .build/homebrew-tap
+
+      - name: Commit & Push Updated Cask to Homebrew Tap
+        if: steps.tap_auth.outputs.configured == 'true'
+        env:
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          mkdir -p .build/homebrew-tap/Casks
+          cp .build/release/weavepivot.rb .build/homebrew-tap/Casks/weavepivot.rb
+          cd .build/homebrew-tap
+          if git diff --quiet -- Casks/weavepivot.rb && [ -z "$(git ls-files --others --exclude-standard Casks/weavepivot.rb)" ]; then
+            echo "Homebrew Cask is already up to date for ${RELEASE_VERSION}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/weavepivot.rb
+          git commit -m "chore(cask): update weavepivot to ${RELEASE_VERSION}"
+          git push origin HEAD:main
+

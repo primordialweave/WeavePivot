@@ -30,12 +30,12 @@ jobs:
       run_universal: ${{ steps.changes.outputs.run_universal }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
 
@@ -121,13 +121,13 @@ jobs:
         run: python3 scripts/wp.py plugin --self-test
 
   swiftpm-dag-and-core-tests:
-    name: macOS 26+ SwiftPM 14-Module DAG & Core Tests
+    name: macOS 26+ SwiftPM 16-Module DAG & Core Tests
     runs-on: macos-26
     needs: standards-and-tooling
     if: needs.standards-and-tooling.outputs.run_macos == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Resolve Toolchain Cache Key
         id: toolchain
@@ -139,7 +139,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Restore / Save SwiftPM Debug Scratch Cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .build/verify-all/spm-scratch
           key: spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift') }}-${{ github.sha }}
@@ -147,7 +147,7 @@ jobs:
             spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift') }}-
             spm-debug-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.key }}-
 
-      - name: Verify SwiftPM 14-Module DAG & Headless Core Tests
+      - name: Verify SwiftPM 16-Module DAG & Headless Core Tests
         env:
           CLEAN_MODE: ${{ needs.standards-and-tooling.outputs.clean_mode }}
         run: |
@@ -164,7 +164,7 @@ jobs:
     if: needs.standards-and-tooling.outputs.run_macos == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Resolve Toolchain Cache Key
         id: toolchain
@@ -176,7 +176,7 @@ jobs:
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Restore / Save Unified Xcode DerivedData Cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             .build/verify-app/AppDerivedData
@@ -208,7 +208,7 @@ jobs:
 
       - name: Upload Sanitized Verification Evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: weavepivot-verify-evidence
           path: .build/ci/verify-app-evidence
@@ -221,7 +221,7 @@ jobs:
     if: needs.standards-and-tooling.outputs.run_universal == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Show Xcode & macOS Version
         run: |

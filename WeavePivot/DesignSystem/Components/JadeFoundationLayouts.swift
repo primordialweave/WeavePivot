@@ -52,6 +52,7 @@ public struct JadeCommandMenu: View {
     public var material: JadeMaterial = .muttonFatWhite
     public var height: CGFloat = 34
     public var fullWidth = false
+    public var iconOnly = false
     public var primary: (() -> Void)?
     public var entries: @MainActor () -> [JadeMenuEntry]
 
@@ -64,6 +65,7 @@ public struct JadeCommandMenu: View {
     @FocusState private var triggerFocused: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(
@@ -73,6 +75,7 @@ public struct JadeCommandMenu: View {
         material: JadeMaterial = .muttonFatWhite,
         height: CGFloat = 34,
         fullWidth: Bool = false,
+        iconOnly: Bool = false,
         primary: (() -> Void)? = nil,
         @JadeMenuBuilder entries: @escaping @MainActor () -> [JadeMenuEntry]
     ) {
@@ -82,6 +85,7 @@ public struct JadeCommandMenu: View {
         self.material = material
         self.height = height
         self.fullWidth = fullWidth
+        self.iconOnly = iconOnly
         self.primary = primary
         self.entries = entries
     }
@@ -90,10 +94,24 @@ public struct JadeCommandMenu: View {
         let isPrimaryFocused = primaryFocused
         let isTriggerFocused = triggerFocused
         let needsProbe = isHovered || isPrimaryHovered || isTriggerFocused || isMenuOpen
-        let softSpec = accent.resolvedSoftSelectionSpec(for: colorScheme)
-        let surfaceSpec: JadeMaterial.OpticalSpec = material == .celadonJade
-            ? softSpec
-            : material.resolvedSpec(for: colorScheme)
+        let isObsidian = surfacePalette == .obsidianGold
+        let softSpec = isObsidian
+            ? JadeObsidianPalette.softGoldObsidianSpec
+            : accent.resolvedSoftSelectionSpec(for: colorScheme)
+        let surfaceSpec: JadeMaterial.OpticalSpec = {
+            if isObsidian {
+                if material == .celadonJade { return JadeObsidianPalette.softGoldObsidianSpec }
+                if material == .muttonFatWhite || material == .obsidianGold {
+                    return (isHovered || isPrimaryHovered || isMenuOpen)
+                        ? JadeObsidianPalette.regularObsidianHoverSpec
+                        : JadeObsidianPalette.regularObsidianSpec
+                }
+                return material.resolvedSpec(for: .dark)
+            }
+            return material == .celadonJade
+                ? softSpec
+                : material.resolvedSpec(for: colorScheme)
+        }()
         let foreground = surfaceSpec.foreground
 
         HStack(spacing: 0) {
@@ -137,7 +155,7 @@ public struct JadeCommandMenu: View {
                     ),
                     outset: 1
                 )
-                .onHover { isPrimaryHovered = $0 }
+                .onHover { JadeScrollActivity.shared.applyHover($0, to: &isPrimaryHovered) }
 
                 Rectangle()
                     .fill(foreground.opacity(0.18))
@@ -147,45 +165,51 @@ public struct JadeCommandMenu: View {
             Button {
                 toggleMenu()
             } label: {
-                HStack(spacing: fullWidth && primary == nil ? 4.5 : 5.5) {
-                    if primary == nil {
-                        if let icon {
-                            JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
+                if iconOnly {
+                    JadeIcon(name: icon ?? .more, size: 19, style: .duoJade, material: material, active: isHovered || isMenuOpen)
+                        .frame(width: height, height: height)
+                        .contentShape(Rectangle())
+                } else {
+                    HStack(spacing: fullWidth && primary == nil ? 4.5 : 5.5) {
+                        if primary == nil {
+                            if let icon {
+                                JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
+                            }
+                            Text(title)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.84)
+                                .fixedSize(horizontal: !fullWidth, vertical: false)
+                            if fullWidth {
+                                Spacer(minLength: 2)
+                            }
                         }
-                        Text(title)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.84)
-                            .fixedSize(horizontal: !fullWidth, vertical: false)
-                        if fullWidth {
-                            Spacer(minLength: 2)
+                        JadeIcon(
+                            name: .chevronDown,
+                            size: 11.5,
+                            style: .engraved,
+                            monochromeColor: foreground.opacity(0.86)
+                        )
+                        .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
+                        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
+                    }
+                    .padding(.horizontal, primary == nil ? (fullWidth ? 9 : 12) : 10)
+                    .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
+                    .background {
+                        if isHovered || isMenuOpen {
+                            if primary != nil {
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 0,
+                                    bottomLeadingRadius: 0,
+                                    bottomTrailingRadius: height / 2,
+                                    topTrailingRadius: height / 2,
+                                    style: .continuous
+                                )
+                                .fill(softSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
+                            }
                         }
                     }
-                    JadeIcon(
-                        name: .chevronDown,
-                        size: 11.5,
-                        style: .engraved,
-                        monochromeColor: foreground.opacity(0.86)
-                    )
-                    .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
-                    .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, primary == nil ? (fullWidth ? 9 : 12) : 10)
-                .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
-                .background {
-                    if isHovered || isMenuOpen {
-                        if primary != nil {
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: 0,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: height / 2,
-                                topTrailingRadius: height / 2,
-                                style: .continuous
-                            )
-                            .fill(softSpec.body.opacity(isMenuOpen ? 0.30 : 0.20))
-                        }
-                    }
-                }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focused($triggerFocused)
@@ -194,23 +218,25 @@ public struct JadeCommandMenu: View {
                 in: Capsule(),
                 outset: 1.5
             )
-            .onHover { isHovered = $0 }
-            .jadeTooltip(primary != nil && !optionsLabel.isEmpty ? optionsLabel : "", icon: .chevronDown)
+            .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
+            .jadeTooltip(iconOnly ? title : (primary != nil ? optionsLabel : ""), icon: iconOnly ? icon : .chevronDown)
             .accessibilityLabel(primary == nil ? title : (optionsLabel.isEmpty ? title : optionsLabel))
         }
         .font(JadeTypography.controlCompact)
         .foregroundStyle(foreground)
         .frame(maxWidth: fullWidth ? .infinity : nil)
         .background {
-            JadeStoneSurface(
-                shape: Capsule(),
-                spec: surfaceSpec,
-                hovered: isHovered || isPrimaryHovered || isMenuOpen,
-                elevation: isMenuOpen ? 0.92 : 0.78
-            )
+            if !iconOnly {
+                JadeStoneSurface(
+                    shape: Capsule(),
+                    spec: surfaceSpec,
+                    hovered: isHovered || isPrimaryHovered || isMenuOpen,
+                    elevation: isMenuOpen ? 0.92 : 0.78
+                )
+            }
         }
         .overlay {
-            if isMenuOpen {
+            if isMenuOpen && !iconOnly {
                 Capsule()
                     .strokeBorder(accent.spec.body.opacity(0.42), lineWidth: 1.1)
                     .allowsHitTesting(false)
@@ -227,10 +253,16 @@ public struct JadeCommandMenu: View {
                 .allowsHitTesting(false)
             }
         }
+        .onChange(of: needsProbe) { _, active in
+            if !active {
+                anchorView = nil
+            }
+        }
         .onDisappear {
             if JadeMenuPresenter.shared.isShowing(token: token) {
                 JadeMenuPresenter.shared.dismiss()
             }
+            anchorView = nil
             isMenuOpen = false
         }
     }
@@ -242,8 +274,10 @@ public struct JadeCommandMenu: View {
             return
         }
         isMenuOpen = true
-        if let anchorView {
+        if let anchorView, anchorView.window != nil {
             present(from: anchorView)
+        } else {
+            anchorView = nil
         }
     }
 
@@ -257,7 +291,8 @@ public struct JadeCommandMenu: View {
             token: token,
             from: view,
             entries: items,
-            accentMaterial: accent
+            accentMaterial: accent,
+            surfacePalette: surfacePalette
         ) {
             isMenuOpen = false
         }
@@ -276,10 +311,12 @@ public struct JadeInlineAction: View {
     }
 
     @FocusState private var focused: Bool
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovered = false
 
     public var body: some View {
         let isFocused = focused
+        let isObsidian = surfacePalette == .obsidianGold
         Button(action: action) {
             HStack(spacing: 5) {
                 Text(title)
@@ -293,14 +330,14 @@ public struct JadeInlineAction: View {
             .padding(.vertical, 3)
             .background {
                 if isHovered {
-                    Capsule().fill(JadePalette.celadonMist.opacity(0.72))
+                    Capsule().fill(isObsidian ? JadeObsidianPalette.goldWash : JadePalette.celadonMist.opacity(0.72))
                 }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(JadePalette.deep)
-        .onHover { isHovered = $0 }
+        .foregroundStyle(isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.deep)
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .focused($focused)
         .jadeFocusRing(isFocused, in: Capsule(), outset: 1.5)
         .accessibilityHint(destination ?? "")
@@ -361,6 +398,208 @@ public struct JadeAdaptiveFormRow<Control: View>: View {
     }
 }
 
+/// Single-instantiation adaptive two-column `Layout` that places two children side-by-side
+/// when available width reaches `breakpoint` and stacks them vertically below `breakpoint`.
+///
+/// Unlike `ViewThatFits(in: .horizontal)`, this layout instantiates each child subtree exactly
+/// once — eliminating 2× view construction, icon rendering, and control layout on dense pages.
+public struct JadeAdaptiveTwoColumnLayout: Layout {
+    public var breakpoint: CGFloat
+    public var leadingWidth: CGFloat?
+    public var horizontalSpacing: CGFloat
+    public var verticalSpacing: CGFloat
+    public var verticalAlignment: VerticalAlignment
+    public var trailingAlignedWhenSideBySide: Bool
+
+    public init(
+        breakpoint: CGFloat = 580,
+        leadingWidth: CGFloat? = nil,
+        horizontalSpacing: CGFloat = 14,
+        verticalSpacing: CGFloat = 12,
+        verticalAlignment: VerticalAlignment = .top,
+        trailingAlignedWhenSideBySide: Bool = false
+    ) {
+        self.breakpoint = breakpoint
+        self.leadingWidth = leadingWidth
+        self.horizontalSpacing = horizontalSpacing
+        self.verticalSpacing = verticalSpacing
+        self.verticalAlignment = verticalAlignment
+        self.trailingAlignedWhenSideBySide = trailingAlignedWhenSideBySide
+    }
+
+    public func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        let availableWidth = proposal.width ?? breakpoint
+        if subviews.count == 2, availableWidth >= breakpoint {
+            let leading = subviews[0]
+            let trailing = subviews[1]
+            let leadSize: CGSize
+            let trailSize: CGSize
+            if let fixedLead = leadingWidth {
+                let clampedLead = min(fixedLead, availableWidth)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: clampedLead, height: nil))
+                let rem = max(0, availableWidth - clampedLead - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: rem, height: nil))
+                return CGSize(
+                    width: proposal.width ?? (clampedLead + horizontalSpacing + trailSize.width),
+                    height: max(leadSize.height, trailSize.height)
+                )
+            } else {
+                let naturalTrail = trailing.sizeThatFits(.unspecified)
+                let remLead = max(0, availableWidth - naturalTrail.width - horizontalSpacing)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: remLead, height: nil))
+                let remTrail = max(0, availableWidth - leadSize.width - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: remTrail, height: nil))
+                return CGSize(
+                    width: proposal.width ?? (leadSize.width + horizontalSpacing + trailSize.width),
+                    height: max(leadSize.height, trailSize.height)
+                )
+            }
+        }
+
+        var totalHeight: CGFloat = 0
+        var maxWidth: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+            totalHeight += size.height
+            if index > 0 { totalHeight += verticalSpacing }
+            maxWidth = max(maxWidth, size.width)
+        }
+        return CGSize(width: proposal.width ?? maxWidth, height: totalHeight)
+    }
+
+    public func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        guard !subviews.isEmpty else { return }
+        if subviews.count == 2, bounds.width >= breakpoint {
+            let leading = subviews[0]
+            let trailing = subviews[1]
+            let leadWidth: CGFloat
+            let leadSize: CGSize
+            let trailProposalWidth: CGFloat
+            let trailSize: CGSize
+
+            if let fixedLead = leadingWidth {
+                leadWidth = min(fixedLead, bounds.width)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: leadWidth, height: nil))
+                trailProposalWidth = max(0, bounds.width - leadWidth - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: trailProposalWidth, height: nil))
+            } else {
+                let naturalTrail = trailing.sizeThatFits(.unspecified)
+                let remLead = max(0, bounds.width - naturalTrail.width - horizontalSpacing)
+                leadSize = leading.sizeThatFits(ProposedViewSize(width: remLead, height: nil))
+                leadWidth = leadSize.width
+                trailProposalWidth = max(0, bounds.width - leadWidth - horizontalSpacing)
+                trailSize = trailing.sizeThatFits(ProposedViewSize(width: trailProposalWidth, height: nil))
+            }
+
+            let rowHeight = max(leadSize.height, trailSize.height)
+            let leadY: CGFloat
+            let trailY: CGFloat
+            switch verticalAlignment {
+            case .center:
+                leadY = bounds.minY + (rowHeight - leadSize.height) / 2
+                trailY = bounds.minY + (rowHeight - trailSize.height) / 2
+            case .bottom:
+                leadY = bounds.minY + (rowHeight - leadSize.height)
+                trailY = bounds.minY + (rowHeight - trailSize.height)
+            default:
+                leadY = bounds.minY
+                trailY = bounds.minY
+            }
+
+            leading.place(
+                at: CGPoint(x: bounds.minX, y: leadY),
+                proposal: ProposedViewSize(width: leadWidth, height: leadSize.height)
+            )
+            let trailX: CGFloat
+            let finalTrailWidth: CGFloat
+            if trailingAlignedWhenSideBySide {
+                finalTrailWidth = min(trailSize.width, trailProposalWidth)
+                trailX = bounds.maxX - finalTrailWidth
+            } else {
+                trailX = bounds.minX + leadWidth + horizontalSpacing
+                finalTrailWidth = trailProposalWidth
+            }
+            trailing.place(
+                at: CGPoint(x: trailX, y: trailY),
+                proposal: ProposedViewSize(width: finalTrailWidth, height: trailSize.height)
+            )
+            return
+        }
+
+        var y = bounds.minY
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subview.place(
+                at: CGPoint(x: bounds.minX, y: y),
+                proposal: ProposedViewSize(width: bounds.width, height: size.height)
+            )
+            y += size.height + verticalSpacing
+        }
+    }
+}
+
+public struct JadeCompactDisclosure<Content: View>: View {
+    public let title: String
+    @Binding public var expanded: Bool
+    public let expandedLabel: String
+    public let collapsedLabel: String
+    @ViewBuilder public var content: () -> Content
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(
+        title: String,
+        expanded: Binding<Bool>,
+        expandedLabel: String,
+        collapsedLabel: String,
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self._expanded = expanded
+        self.expandedLabel = expandedLabel
+        self.collapsedLabel = collapsedLabel
+        self.content = content
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    JadeSectionHeader(title, showsRule: true)
+                    JadeIcon(
+                        name: expanded ? .chevronDown : .chevronRight,
+                        size: 11,
+                        style: .engraved,
+                        monochromeColor: JadePalette.muted
+                    )
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(JadePressableStyle(scale: 0.99))
+            .accessibilityLabel(title)
+            .accessibilityValue(expanded ? expandedLabel : collapsedLabel)
+
+            if expanded {
+                content()
+            }
+        }
+    }
+}
+
 public struct JadeFoundationDisclosure<Content: View>: View {
     public let title: String
     public var icon: JadeIconName = .sliders
@@ -391,6 +630,7 @@ public struct JadeFoundationDisclosure<Content: View>: View {
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovered = false
 
     private var flat: Bool {
@@ -398,10 +638,13 @@ public struct JadeFoundationDisclosure<Content: View>: View {
     }
 
     public var body: some View {
-        let isDark = colorScheme == .dark
+        let isObsidian = surfacePalette == .obsidianGold
+        let isDark = isObsidian || colorScheme == .dark
         let isHeaderFocused = headerFocused
         let containerShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let softSpec = accent.resolvedSoftSelectionSpec(for: colorScheme)
+        let softSpec = isObsidian
+            ? JadeObsidianPalette.softGoldObsidianSpec
+            : accent.resolvedSoftSelectionSpec(for: colorScheme)
 
         VStack(alignment: .leading, spacing: 0) {
             Button {
@@ -411,12 +654,20 @@ public struct JadeFoundationDisclosure<Content: View>: View {
             } label: {
                 HStack(spacing: 10) {
                     ZStack {
-                        JadeStoneSurface(
-                            shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
-                            material: .muttonFatWhite,
-                            hovered: isHovered || expanded,
-                            elevation: expanded ? 0.78 : 0.45
-                        )
+                        if isObsidian {
+                            JadeObsidianSculptedSurface(
+                                shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
+                                tone: expanded ? .soft : .regular,
+                                hovered: isHovered || expanded
+                            )
+                        } else {
+                            JadeStoneSurface(
+                                shape: RoundedRectangle(cornerRadius: 8.5, style: .continuous),
+                                material: .muttonFatWhite,
+                                hovered: isHovered || expanded,
+                                elevation: expanded ? 0.78 : 0.45
+                            )
+                        }
                         JadeIcon(
                             name: icon,
                             size: 16,
@@ -428,60 +679,82 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                     .overlay {
                         if expanded {
                             RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                .strokeBorder(accent.spec.body.opacity(0.36), lineWidth: 0.9)
+                                .strokeBorder(
+                                    (isObsidian ? JadeObsidianPalette.champagne : accent.spec.body).opacity(0.36),
+                                    lineWidth: 0.9
+                                )
                                 .allowsHitTesting(false)
                         }
                     }
 
                     Text(title)
                         .font(JadeTypography.control)
-                        .foregroundStyle(JadePalette.ink)
+                        .foregroundStyle(JadePalette.ink(for: surfacePalette))
                         .lineLimit(1)
 
                     Spacer(minLength: 8)
 
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(expanded ? accent.spec.body : JadePalette.muted.opacity(0.55))
+                            .fill(
+                                expanded
+                                    ? (isObsidian ? JadeObsidianPalette.champagneBright : accent.spec.body)
+                                    : JadePalette.muted(for: surfacePalette).opacity(0.65)
+                            )
                             .frame(width: 5.5, height: 5.5)
                         Text(expanded ? expandedLabel : collapsedLabel)
                             .font(JadeTypography.captionMedium)
-                            .foregroundStyle(expanded ? softSpec.foreground : JadePalette.secondaryInk)
+                            .foregroundStyle(expanded ? softSpec.foreground : JadePalette.secondaryInk(for: surfacePalette))
                             .lineLimit(1)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                     .padding(.horizontal, 8.5)
                     .padding(.vertical, 3.5)
                     .background {
-                        Capsule()
-                            .fill(
-                                expanded
-                                    ? softSpec.body.opacity(flat ? 0.28 : 0.34)
-                                    : JadePalette.milky.opacity(flat ? 1 : 0.85)
-                            )
-                            .overlay {
-                                Capsule()
-                                    .strokeBorder(
-                                        expanded
-                                            ? accent.spec.body.opacity(0.28)
-                                            : JadePalette.deep.opacity(0.12),
-                                        lineWidth: 0.7
-                                    )
-                            }
+                        if isObsidian {
+                            JadeObsidianSculptedSurface(shape: Capsule(), tone: expanded ? .soft : .regular, elevation: 0.55)
+                        } else {
+                            Capsule()
+                                .fill(
+                                    expanded
+                                        ? softSpec.body.opacity(flat ? 0.28 : 0.34)
+                                        : JadePalette.milky.opacity(flat ? 1 : 0.85)
+                                )
+                                .overlay {
+                                    Capsule()
+                                        .strokeBorder(
+                                            expanded
+                                                ? accent.spec.body.opacity(0.28)
+                                                : JadePalette.deep.opacity(0.12),
+                                            lineWidth: 0.7
+                                        )
+                                }
+                        }
                     }
 
                     ZStack {
-                        JadeStoneSurface(
-                            shape: Circle(),
-                            material: expanded ? .celadonJade : .muttonFatWhite,
-                            hovered: isHovered,
-                            elevation: 0.42
-                        )
+                        if isObsidian {
+                            JadeObsidianSculptedSurface(
+                                shape: Circle(),
+                                tone: expanded ? .soft : .regular,
+                                hovered: isHovered,
+                                elevation: 0.55
+                            )
+                        } else {
+                            JadeStoneSurface(
+                                shape: Circle(),
+                                material: expanded ? .celadonJade : .muttonFatWhite,
+                                hovered: isHovered,
+                                elevation: 0.42
+                            )
+                        }
                         JadeIcon(
                             name: .chevronDown,
                             size: 11,
                             style: .engraved,
-                            monochromeColor: expanded ? softSpec.foreground : JadePalette.deep
+                            monochromeColor: expanded
+                                ? softSpec.foreground
+                                : (isObsidian ? JadeObsidianPalette.champagne : JadePalette.deep)
                         )
                         .rotationEffect(.degrees(expanded ? 0 : -90))
                     }
@@ -502,21 +775,21 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    softSpec.crown.opacity(flat ? 0.14 : 0.26),
-                                    softSpec.body.opacity(flat ? 0.08 : 0.12)
+                                    softSpec.crown.opacity(flat ? 0.16 : 0.28),
+                                    softSpec.body.opacity(flat ? 0.10 : 0.14)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         )
                     } else if isHovered {
-                        containerShape.fill(JadePalette.celadonMist.opacity(0.52))
+                        containerShape.fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.celadonMist.opacity(0.52))
                     }
                 }
                 .contentShape(containerShape)
             }
             .buttonStyle(.plain)
-            .onHover { isHovered = $0 }
+            .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
             .focused($headerFocused)
             .jadeFocusRing(isHeaderFocused, in: containerShape, outset: 1.5)
             .accessibilityValue(expanded ? expandedLabel : collapsedLabel)
@@ -535,18 +808,26 @@ public struct JadeFoundationDisclosure<Content: View>: View {
             }
         }
         .background {
-            if expanded {
+            if isObsidian {
+                containerShape.fill(
+                    LinearGradient(
+                        colors: expanded
+                            ? [JadeObsidianPalette.controlBody.opacity(0.95), JadeObsidianPalette.tile.opacity(0.96)]
+                            : [JadeObsidianPalette.wellBottom.opacity(0.96), JadeObsidianPalette.wellTop.opacity(0.94)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            } else if expanded {
                 if flat {
                     containerShape.fill(JadePalette.milky)
                 } else {
                     containerShape.fill(
                         LinearGradient(
-                            colors: [JadePalette.milky.opacity(0.96), JadePalette.pearl.opacity(0.92)],
+                            colors: [JadePalette.milky.opacity(0.97), JadePalette.pearl.opacity(0.92)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
-                        .shadow(.inner(color: .white.opacity(isDark ? 0.12 : 0.92), radius: 1.4, x: 0, y: 1))
-                        .shadow(.inner(color: JadePalette.deep.opacity(0.06), radius: 2, x: 0, y: -1))
                     )
                 }
             } else {
@@ -557,14 +838,12 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                             : AnyShapeStyle(
                                 LinearGradient(
                                     colors: [
-                                        JadePalette.recessedWell.opacity(0.62),
-                                        JadePalette.milky.opacity(0.76)
+                                        JadePalette.recessedWell.opacity(0.66),
+                                        JadePalette.milky.opacity(0.78)
                                     ],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
-                                .shadow(.inner(color: JadePalette.deep.opacity(0.07), radius: 2.2, x: 0, y: 1.2))
-                                .shadow(.inner(color: .white.opacity(isDark ? 0.10 : 0.82), radius: 1.2, x: 0, y: -1))
                             )
                     )
             }
@@ -572,11 +851,17 @@ public struct JadeFoundationDisclosure<Content: View>: View {
         .overlay {
             containerShape.strokeBorder(
                 LinearGradient(
-                    colors: flat
-                        ? [JadePalette.deep.opacity(0.45), JadePalette.deep.opacity(0.45)]
-                        : (expanded
-                            ? [.white.opacity(isDark ? 0.18 : 0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
-                            : [.white.opacity(isDark ? 0.14 : 0.75), JadePalette.deep.opacity(0.13)]),
+                    colors: isObsidian
+                        ? (flat
+                            ? [JadeObsidianPalette.champagne.opacity(0.42), JadeObsidianPalette.champagne.opacity(0.42)]
+                            : (expanded
+                                ? [JadeObsidianPalette.champagneBright.opacity(0.44), JadeObsidianPalette.champagne.opacity(0.24), JadeObsidianPalette.burnishedGold.opacity(0.16)]
+                                : [JadeObsidianPalette.champagne.opacity(0.22), Color.white.opacity(0.06)]))
+                        : (flat
+                            ? [JadePalette.deep.opacity(0.45), JadePalette.deep.opacity(0.45)]
+                            : (expanded
+                                ? [.white.opacity(isDark ? 0.18 : 0.92), accent.spec.body.opacity(0.28), JadePalette.deep.opacity(0.15)]
+                                : [.white.opacity(isDark ? 0.14 : 0.75), JadePalette.deep.opacity(0.13)])),
                     startPoint: .top,
                     endPoint: .bottom
                 ),
@@ -585,7 +870,7 @@ public struct JadeFoundationDisclosure<Content: View>: View {
             .allowsHitTesting(false)
         }
         .shadow(
-            color: JadePalette.deep.opacity(expanded ? (flat ? 0.08 : 0.11) : 0),
+            color: (isObsidian ? Color.black : JadePalette.deep).opacity(expanded ? (flat ? 0.16 : 0.24) : 0),
             radius: expanded ? 10 : 0,
             y: expanded ? 4 : 0
         )
@@ -617,32 +902,35 @@ public struct JadeSortHeader: View {
         self.action = action
     }
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @State private var isHovered = false
 
     public var body: some View {
+        let isObsidian = surfacePalette == .obsidianGold
+        let activeColor = isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.deep
         Button(action: action) {
             HStack(spacing: 4) {
                 Text(title)
                 if active {
-                    JadeIcon(name: .chevronDown, size: 12, style: .engraved, monochromeColor: JadePalette.deep)
+                    JadeIcon(name: .chevronDown, size: 12, style: .engraved, monochromeColor: activeColor)
                         .rotationEffect(.degrees(ascending ? 180 : 0))
                 }
             }
             .font(JadeTypography.captionMedium)
-            .foregroundStyle(active ? JadePalette.deep : JadePalette.secondaryInk)
+            .foregroundStyle(active ? activeColor : JadePalette.secondaryInk(for: surfacePalette))
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
             .background {
                 if isHovered {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(JadePalette.celadonMist.opacity(0.65))
+                        .fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.celadonMist.opacity(0.65))
                 }
             }
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityValue(active ? (ascending ? ascendingLabel : descendingLabel) : "")
     }
 }

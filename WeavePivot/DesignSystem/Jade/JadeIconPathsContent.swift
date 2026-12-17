@@ -206,6 +206,31 @@ extension JadeIconScene {
                 .fill(g.circle(15.5, 12.5, 1.7), role: .deepMark)
             ])
 
+        case .stopwatch:
+            // 鎏金玉表刻漏 · Amber jade stopwatch with pressing top crown, frosted elapsed sector & revolving hand
+            let s = g.springSettle(t)
+            let press = g.lerp(0, 0.75, s)
+            let sweepDeg = g.lerp(75, 215, s)
+            let crown = g.rect(12.6, 1.8 + press, 5.8, 2.6, r: 1.1)
+            let pusher = g.transformed(g.rect(21.4, 4.6, 3.0, 2.2, r: 0.9), rotateDeg: 38, pivot: CGPoint(x: 22.9, y: 5.7))
+            let disc = g.circle(15.5, 13.6, 9.6)
+            let dial = g.circle(15.5, 13.6, 6.8)
+            let sweep = g.sector(cx: 15.5, cy: 13.6, startDeg: 0, sweepDeg: sweepDeg, r: 6.2)
+            let hand = g.transformed(
+                g.polyline([(15.5, 13.6), (15.5, 7.8)]),
+                rotateDeg: sweepDeg,
+                pivot: CGPoint(x: 15.5, y: 13.6)
+            )
+            return JadeIconScene(layers: [
+                .backJade(crown, shadow: false),
+                .backJade(pusher, shadow: false),
+                .backJade(disc),
+                .ivory(dial),
+                .frontGlass(sweep, outline: false),
+                .stroke(hand, width: 2.0, role: .deepMark),
+                .fill(g.circle(15.5, 13.6, 1.55), role: .cinnabarSeal)
+            ])
+
         case .desktop:
             // 玉屏画案 · Blue-water jade monitor screen with rising frosted card & carved stand
             let stand = g.poly([(13.0, 18.8), (18.0, 18.8), (19.6, 22.8), (11.4, 22.8)], r: 1.0)

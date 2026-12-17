@@ -18,6 +18,7 @@ extension WorkflowOrchestrator {
     static func executeStepWithTimeout(
         step: WorkflowStep,
         items: [WorkflowPipelineItem],
+        expressionContext: WorkflowExpressionContext,
         deferDeskDelivery: Bool,
         itemErrorPolicy: WorkflowItemErrorPolicy,
         pluginStepsSnapshot: [RegisteredPluginFlowStep],
@@ -27,7 +28,8 @@ extension WorkflowOrchestrator {
         imageConverter: ImageConversionService,
         zipService: SafeZipArchiveService,
         captureOperatorProvider: (any CaptureFlowOperatorProviding)?,
-        pluginStepExecutor: (@Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem])?
+        pluginStepExecutor: (@Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem])?,
+        runtimeContext: WorkflowStepRuntimeContext
     ) async throws -> WorkflowStepExecutionResult {
         let timeoutNanos = UInt64(max(1.0, min(300.0, step.timeoutSeconds)) * 1_000_000_000)
         return try await withThrowingTaskGroup(of: WorkflowStepExecutionResult.self) { group in
@@ -35,6 +37,8 @@ extension WorkflowOrchestrator {
                 try await runSingleStep(
                     step: step,
                     items: items,
+                    expressionContext: expressionContext,
+                    depth: 0,
                     deferDeskDelivery: deferDeskDelivery,
                     itemErrorPolicy: itemErrorPolicy,
                     pluginStepsSnapshot: pluginStepsSnapshot,
@@ -44,7 +48,8 @@ extension WorkflowOrchestrator {
                     imageConverter: imageConverter,
                     zipService: zipService,
                     captureOperatorProvider: captureOperatorProvider,
-                    pluginStepExecutor: pluginStepExecutor
+                    pluginStepExecutor: pluginStepExecutor,
+                    runtimeContext: runtimeContext
                 )
             }
             group.addTask {
@@ -123,9 +128,11 @@ extension WorkflowOrchestrator {
         return (flattened, skipped)
     }
 
-    private static func runSingleStep(
-        step: WorkflowStep,
+    private static func runSubChain(
+        steps: [WorkflowStep],
         items: [WorkflowPipelineItem],
+        expressionContext: WorkflowExpressionContext,
+        depth: Int,
         deferDeskDelivery: Bool,
         itemErrorPolicy: WorkflowItemErrorPolicy,
         pluginStepsSnapshot: [RegisteredPluginFlowStep],
@@ -135,12 +142,166 @@ extension WorkflowOrchestrator {
         imageConverter: ImageConversionService,
         zipService: SafeZipArchiveService,
         captureOperatorProvider: (any CaptureFlowOperatorProviding)?,
-        pluginStepExecutor: (@Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem])?
+        pluginStepExecutor: (@Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem])?,
+        runtimeContext: WorkflowStepRuntimeContext
+    ) async throws -> WorkflowStepExecutionResult {
+        let enabled = steps.filter(\.isEnabled)
+        guard !enabled.isEmpty else {
+            return WorkflowStepExecutionResult(items: items)
+        }
+        var currentItems = items
+        var committedAssets: [WeaveAsset] = []
+        var pendingDeskItems: [WorkflowPipelineItem] = []
+        var pendingExports: [PendingExportDelivery] = []
+        var publishedExportURLs: [URL] = []
+        var copiedTexts: [String] = []
+        var skipped = 0
+        var localContext = expressionContext
+
+        for subStep in enabled {
+            try Task.checkCancellation()
+            let res = try await runSingleStep(
+                step: subStep,
+                items: currentItems,
+                expressionContext: localContext,
+                depth: depth,
+                deferDeskDelivery: deferDeskDelivery,
+                itemErrorPolicy: itemErrorPolicy,
+                pluginStepsSnapshot: pluginStepsSnapshot,
+                tempManager: tempManager,
+                repository: repository,
+                ocrService: ocrService,
+                imageConverter: imageConverter,
+                zipService: zipService,
+                captureOperatorProvider: captureOperatorProvider,
+                pluginStepExecutor: pluginStepExecutor,
+                runtimeContext: runtimeContext
+            )
+            currentItems = res.items
+            committedAssets.append(contentsOf: res.committedAssets)
+            pendingDeskItems.append(contentsOf: res.pendingDeskItems)
+            pendingExports.append(contentsOf: res.pendingExports)
+            publishedExportURLs.append(contentsOf: res.publishedExportURLs)
+            if let text = res.copiedText, !text.isEmpty {
+                copiedTexts.append(text)
+            }
+            skipped += res.skippedItemCount
+            if let first = currentItems.first {
+                localContext.originalStem = first.stem
+                localContext.fileExtension = first.fileExtension
+                if let app = first.metadata["sourceApp"] {
+                    localContext.sourceApp = app
+                }
+            }
+        }
+
+        return WorkflowStepExecutionResult(
+            items: currentItems,
+            committedAssets: committedAssets,
+            pendingDeskItems: pendingDeskItems,
+            pendingExports: pendingExports,
+            publishedExportURLs: publishedExportURLs,
+            copiedText: copiedTexts.isEmpty ? nil : copiedTexts.joined(separator: "\n\n"),
+            skippedItemCount: skipped
+        )
+    }
+
+    private static func evaluateCondition(
+        _ condition: WorkflowCondition,
+        item: WorkflowPipelineItem,
+        batchCount: Int,
+        expressionContext: WorkflowExpressionContext
+    ) -> Bool {
+        switch condition {
+        case .assetKindIs(let kind):
+            return item.kind == kind
+        case .byteSizeAtLeastKB(let kb):
+            return item.byteCount >= kb * 1024
+        case .byteSizeAtMostKB(let kb):
+            return item.byteCount <= kb * 1024
+        case .imageWidthAtLeast(let minWidth):
+            guard item.kind == .image, let dims = imagePixelDimensions(for: item) else { return false }
+            return dims.width >= minWidth
+        case .imageHeightAtLeast(let minHeight):
+            guard item.kind == .image, let dims = imagePixelDimensions(for: item) else { return false }
+            return dims.height >= minHeight
+        case .filenameMatchesRegex(let rawPattern):
+            let resolved = WorkflowExpressionEvaluator.evaluate(rawPattern, context: expressionContext)
+            let trimmed = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed.count <= 120,
+                  let regex = try? NSRegularExpression(pattern: trimmed) else {
+                return false
+            }
+            let fullName = item.fileExtension.isEmpty ? item.stem : "\(item.stem).\(item.fileExtension)"
+            let range = NSRange(fullName.startIndex..., in: fullName)
+            return regex.firstMatch(in: fullName, range: range) != nil
+        case .textContainsKeyword(let rawKeyword, let caseSensitive):
+            let resolved = WorkflowExpressionEvaluator.evaluate(rawKeyword, context: expressionContext)
+            let needle = resolved.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !needle.isEmpty else { return false }
+            let haystack: String
+            if let text = item.text {
+                haystack = text
+            } else if item.kind == .text, let raw = try? item.readData() {
+                haystack = String(decoding: raw, as: UTF8.self)
+            } else {
+                return false
+            }
+            return caseSensitive
+                ? haystack.contains(needle)
+                : haystack.localizedCaseInsensitiveContains(needle)
+        case .itemCountAtLeast(let count):
+            return batchCount >= count
+        }
+    }
+
+    private static func imagePixelDimensions(for item: WorkflowPipelineItem) -> (width: Int, height: Int)? {
+        if let wStr = item.metadata["pixelWidth"], let hStr = item.metadata["pixelHeight"],
+           let w = Int(wStr), let h = Int(hStr), w > 0, h > 0 {
+            return (w, h)
+        }
+        let source: CGImageSource?
+        if let fileURL = item.fileURL {
+            source = CGImageSourceCreateWithURL(fileURL as CFURL, nil)
+        } else if !item.data.isEmpty {
+            source = CGImageSourceCreateWithData(item.data as CFData, nil)
+        } else {
+            source = nil
+        }
+        guard let source,
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? NSNumber,
+              let h = props[kCGImagePropertyPixelHeight] as? NSNumber else {
+            return nil
+        }
+        return (w.intValue, h.intValue)
+    }
+
+    private static func runSingleStep(
+        step: WorkflowStep,
+        items: [WorkflowPipelineItem],
+        expressionContext: WorkflowExpressionContext,
+        depth: Int,
+        deferDeskDelivery: Bool,
+        itemErrorPolicy: WorkflowItemErrorPolicy,
+        pluginStepsSnapshot: [RegisteredPluginFlowStep],
+        tempManager: FlowTempArtifactManager,
+        repository: SQLiteAssetRepository,
+        ocrService: any TextRecognizing,
+        imageConverter: ImageConversionService,
+        zipService: SafeZipArchiveService,
+        captureOperatorProvider: (any CaptureFlowOperatorProviding)?,
+        pluginStepExecutor: (@Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem])?,
+        runtimeContext: WorkflowStepRuntimeContext
     ) async throws -> WorkflowStepExecutionResult {
         try Task.checkCancellation()
+        if depth > 0 && step.kind.isControlFlow {
+            throw WorkflowExecutionError.workflowInvalid
+        }
         switch step.kind {
         case .filterItems(let allowedKinds, let minKB, let maxKB, let nameContains):
-            let needle = nameContains.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let resolvedContains = WorkflowExpressionEvaluator.evaluate(nameContains, context: expressionContext)
+            let needle = resolvedContains.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let filtered = items.filter { item in
                 if !allowedKinds.isEmpty && !allowedKinds.contains(item.kind) {
                     return false
@@ -158,6 +319,162 @@ extension WorkflowOrchestrator {
                 throw WorkflowExecutionError.emptyStepInputs(.filterItems)
             }
             return WorkflowStepExecutionResult(items: filtered, skippedItemCount: items.count - filtered.count)
+
+        case .conditionalBranch(let condition, let thenSteps, let elseSteps, let elsePassthrough):
+            guard !items.isEmpty else {
+                throw WorkflowExecutionError.emptyStepInputs(.conditionalBranch)
+            }
+            var matched: [WorkflowPipelineItem] = []
+            var unmatched: [WorkflowPipelineItem] = []
+            if condition.isBatchLevel {
+                if let probe = items.first,
+                   evaluateCondition(condition, item: probe, batchCount: items.count, expressionContext: expressionContext) {
+                    matched = items
+                } else {
+                    unmatched = items
+                }
+            } else {
+                for (offset, item) in items.enumerated() {
+                    var itemCtx = expressionContext
+                    itemCtx.itemIndex = offset + 1
+                    itemCtx.originalStem = item.stem
+                    itemCtx.fileExtension = item.fileExtension
+                    if let app = item.metadata["sourceApp"] { itemCtx.sourceApp = app }
+                    if evaluateCondition(condition, item: item, batchCount: items.count, expressionContext: itemCtx) {
+                        matched.append(item)
+                    } else {
+                        unmatched.append(item)
+                    }
+                }
+            }
+
+            let thenResult: WorkflowStepExecutionResult
+            if !matched.isEmpty {
+                thenResult = try await runSubChain(
+                    steps: thenSteps,
+                    items: matched,
+                    expressionContext: expressionContext,
+                    depth: depth + 1,
+                    deferDeskDelivery: deferDeskDelivery,
+                    itemErrorPolicy: itemErrorPolicy,
+                    pluginStepsSnapshot: pluginStepsSnapshot,
+                    tempManager: tempManager,
+                    repository: repository,
+                    ocrService: ocrService,
+                    imageConverter: imageConverter,
+                    zipService: zipService,
+                    captureOperatorProvider: captureOperatorProvider,
+                    pluginStepExecutor: pluginStepExecutor,
+                    runtimeContext: runtimeContext
+                )
+            } else {
+                thenResult = WorkflowStepExecutionResult(items: [])
+            }
+
+            let elseResult: WorkflowStepExecutionResult
+            let elseHasEnabled = elseSteps.contains(where: \.isEnabled)
+            if !unmatched.isEmpty {
+                if elseHasEnabled {
+                    elseResult = try await runSubChain(
+                        steps: elseSteps,
+                        items: unmatched,
+                        expressionContext: expressionContext,
+                        depth: depth + 1,
+                        deferDeskDelivery: deferDeskDelivery,
+                        itemErrorPolicy: itemErrorPolicy,
+                        pluginStepsSnapshot: pluginStepsSnapshot,
+                        tempManager: tempManager,
+                        repository: repository,
+                        ocrService: ocrService,
+                        imageConverter: imageConverter,
+                        zipService: zipService,
+                        captureOperatorProvider: captureOperatorProvider,
+                        pluginStepExecutor: pluginStepExecutor,
+                        runtimeContext: runtimeContext
+                    )
+                } else if elsePassthrough {
+                    elseResult = WorkflowStepExecutionResult(items: unmatched)
+                } else {
+                    elseResult = WorkflowStepExecutionResult(items: [], skippedItemCount: unmatched.count)
+                }
+            } else {
+                elseResult = WorkflowStepExecutionResult(items: [])
+            }
+
+            let mergedCopied = [thenResult.copiedText, elseResult.copiedText]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+            return WorkflowStepExecutionResult(
+                items: thenResult.items + elseResult.items,
+                committedAssets: thenResult.committedAssets + elseResult.committedAssets,
+                pendingDeskItems: thenResult.pendingDeskItems + elseResult.pendingDeskItems,
+                pendingExports: thenResult.pendingExports + elseResult.pendingExports,
+                publishedExportURLs: thenResult.publishedExportURLs + elseResult.publishedExportURLs,
+                copiedText: mergedCopied.isEmpty ? nil : mergedCopied.joined(separator: "\n\n"),
+                skippedItemCount: thenResult.skippedItemCount + elseResult.skippedItemCount,
+                branchSummary: "A:\(matched.count) · B:\(unmatched.count)"
+            )
+
+        case .splitTee(let primarySteps, let secondarySteps):
+            guard !items.isEmpty else {
+                throw WorkflowExecutionError.emptyStepInputs(.splitTee)
+            }
+            let primaryEnabled = primarySteps.contains(where: \.isEnabled)
+            let secondaryEnabled = secondarySteps.contains(where: \.isEnabled)
+            async let primaryRun: WorkflowStepExecutionResult = primaryEnabled
+                ? try runSubChain(
+                    steps: primarySteps,
+                    items: items,
+                    expressionContext: expressionContext,
+                    depth: depth + 1,
+                    deferDeskDelivery: deferDeskDelivery,
+                    itemErrorPolicy: itemErrorPolicy,
+                    pluginStepsSnapshot: pluginStepsSnapshot,
+                    tempManager: tempManager,
+                    repository: repository,
+                    ocrService: ocrService,
+                    imageConverter: imageConverter,
+                    zipService: zipService,
+                    captureOperatorProvider: captureOperatorProvider,
+                    pluginStepExecutor: pluginStepExecutor,
+                    runtimeContext: runtimeContext
+                )
+                : WorkflowStepExecutionResult(items: [])
+
+            async let secondaryRun: WorkflowStepExecutionResult = secondaryEnabled
+                ? try runSubChain(
+                    steps: secondarySteps,
+                    items: items,
+                    expressionContext: expressionContext,
+                    depth: depth + 1,
+                    deferDeskDelivery: deferDeskDelivery,
+                    itemErrorPolicy: itemErrorPolicy,
+                    pluginStepsSnapshot: pluginStepsSnapshot,
+                    tempManager: tempManager,
+                    repository: repository,
+                    ocrService: ocrService,
+                    imageConverter: imageConverter,
+                    zipService: zipService,
+                    captureOperatorProvider: captureOperatorProvider,
+                    pluginStepExecutor: pluginStepExecutor,
+                    runtimeContext: runtimeContext
+                )
+                : WorkflowStepExecutionResult(items: [])
+
+            let (pRes, sRes) = try await (primaryRun, secondaryRun)
+            let mergedCopied = [pRes.copiedText, sRes.copiedText]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+            return WorkflowStepExecutionResult(
+                items: pRes.items + sRes.items,
+                committedAssets: pRes.committedAssets + sRes.committedAssets,
+                pendingDeskItems: pRes.pendingDeskItems + sRes.pendingDeskItems,
+                pendingExports: pRes.pendingExports + sRes.pendingExports,
+                publishedExportURLs: pRes.publishedExportURLs + sRes.publishedExportURLs,
+                copiedText: mergedCopied.isEmpty ? nil : mergedCopied.joined(separator: "\n\n"),
+                skippedItemCount: pRes.skippedItemCount + sRes.skippedItemCount,
+                branchSummary: "A:\(pRes.items.count) · B:\(sRes.items.count)"
+            )
 
         case .ocrExtract(let languages, let cleanLineWraps):
             let imageItems = items.filter { $0.kind == .image }
@@ -210,6 +527,62 @@ extension WorkflowOrchestrator {
                 )
             }
             return WorkflowStepExecutionResult(items: cleanedItems)
+
+        case .onDeviceAI(let task, let instruction, let outputFormat):
+            if runtimeContext.mistShieldActive {
+                throw WorkflowExecutionError.mistShieldBlocked(.onDeviceAI)
+            }
+            let textItems = items.filter { $0.kind == .text }
+            guard !textItems.isEmpty else {
+                throw WorkflowExecutionError.emptyStepInputs(.onDeviceAI)
+            }
+            let resolvedInstruction = WorkflowExpressionEvaluator.evaluate(instruction, context: expressionContext)
+            let filter = SensitiveContentFilter(isEnabled: true)
+            let aiEnabled = runtimeContext.onDeviceAIEnabled
+            let aiService = runtimeContext.onDeviceAIService
+            let (out, skipped) = try await mapPerItemConcurrently(textItems, itemErrorPolicy: itemErrorPolicy) { item in
+                let sourceText = try item.text ?? String(decoding: item.readData(), as: UTF8.self)
+                let output = await aiService.transform(
+                    text: sourceText,
+                    task: task,
+                    instruction: resolvedInstruction,
+                    outputFormat: outputFormat,
+                    enabledByUser: aiEnabled,
+                    sensitiveFilter: filter
+                )
+                let finalStem: String
+                if task == .semanticNameAndTag, let suggested = output.suggestedStem, !suggested.isEmpty {
+                    finalStem = WorkflowFilenameFormatter.format(
+                        template: suggested,
+                        originalStem: item.stem,
+                        fileExtension: item.fileExtension,
+                        oneBasedIndex: 1
+                    )
+                } else {
+                    finalStem = item.stem
+                }
+                let ext = task == .extractStructured ? outputFormat.rawValue : "txt"
+                var meta = item.metadata
+                meta["aiEngine"] = output.usedAppleIntelligence ? "appleIntelligence" : "localFallback"
+                if output.redactedSecretCount > 0 {
+                    meta["redactedSecretCount"] = "\(output.redactedSecretCount)"
+                }
+                if !output.tags.isEmpty {
+                    meta["aiTags"] = output.tags.joined(separator: ",")
+                }
+                let utf8 = Data(output.text.utf8)
+                let spilled = tempManager.spillIfLarge(utf8, fileExtension: ext)
+                return [WorkflowPipelineItem(
+                    kind: .text,
+                    data: spilled.inlineData,
+                    text: output.text,
+                    stem: finalStem,
+                    fileExtension: ext,
+                    fileURL: spilled.fileURL,
+                    metadata: meta
+                )]
+            }
+            return WorkflowStepExecutionResult(items: out, skippedItemCount: skipped)
 
         case .convertImage(let format, let quality, let maxPixelDimension, let stripMetadata):
             let imageItems = items.filter { $0.kind == .image }
@@ -361,8 +734,12 @@ extension WorkflowOrchestrator {
                 }
                 decodedImages.append(cgImage)
             }
-            let stem = documentBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedStem = stem.isEmpty ? "WeavePivot-Captures" : stem
+            let resolvedStem = WorkflowExpressionEvaluator.evaluate(
+                documentBaseName,
+                context: expressionContext,
+                sanitizeForFilename: true,
+                filenameFallback: "WeavePivot-Captures"
+            )
             guard !decodedImages.isEmpty,
                   let pdfData = CaptureFlowImageService.exportMultiPagePDF(images: decodedImages, title: resolvedStem) else {
                 throw WorkflowExecutionError.unreadableImageAsset
@@ -379,16 +756,21 @@ extension WorkflowOrchestrator {
             return WorkflowStepExecutionResult(items: [outItem], skippedItemCount: imageItems.count - decodedImages.count)
 
         case .renamePattern(let template):
-            let now = Date()
             let renamed = items.enumerated().map { index, item in
                 var copy = item
-                copy.stem = WorkflowFilenameFormatter.format(
-                    template: template,
-                    originalStem: item.stem,
-                    fileExtension: item.fileExtension,
-                    sourceApp: item.metadata["sourceApp"],
-                    date: now,
-                    oneBasedIndex: index + 1
+                var itemContext = expressionContext
+                itemContext.itemIndex = index + 1
+                itemContext.originalStem = item.stem
+                itemContext.fileExtension = item.fileExtension
+                if let app = item.metadata["sourceApp"] {
+                    itemContext.sourceApp = app
+                }
+                let idxTag = String(format: "%02d", index + 1)
+                copy.stem = WorkflowExpressionEvaluator.evaluate(
+                    template,
+                    context: itemContext,
+                    sanitizeForFilename: true,
+                    filenameFallback: "weave_\(idxTag)"
                 )
                 return copy
             }
@@ -404,13 +786,18 @@ extension WorkflowOrchestrator {
                 return ArchiveInputEntry(relativePath: name, data: try item.readData())
             }
             let zipData = try zipService.createArchive(entries: archiveEntries)
-            let stem = archiveBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedStem = WorkflowExpressionEvaluator.evaluate(
+                archiveBaseName,
+                context: expressionContext,
+                sanitizeForFilename: true,
+                filenameFallback: "WeavePivot-Workflow"
+            )
             let spilled = tempManager.spillIfLarge(zipData, fileExtension: "zip")
             let outItem = WorkflowPipelineItem(
                 kind: .file,
                 data: spilled.inlineData,
                 text: nil,
-                stem: stem.isEmpty ? "WeavePivot-Workflow" : stem,
+                stem: resolvedStem,
                 fileExtension: "zip",
                 fileURL: spilled.fileURL
             )
@@ -419,6 +806,7 @@ extension WorkflowOrchestrator {
         case .deliverOutput(let copyTextToPasteboard, let saveToDesk, let exportDirectoryPath):
             var committed: [WeaveAsset] = []
             var pendingExports: [PendingExportDelivery] = []
+            var publishedExports: [URL] = []
             var copiedText: String?
 
             if let trimmedDir = exportDirectoryPath?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -434,7 +822,7 @@ extension WorkflowOrchestrator {
                 if deferDeskDelivery {
                     pendingExports.append(PendingExportDelivery(directory: safeDir, items: items))
                 } else {
-                    try publishExportItems(items, to: safeDir)
+                    publishedExports = try publishExportItems(items, to: safeDir)
                 }
             }
 
@@ -460,6 +848,7 @@ extension WorkflowOrchestrator {
                 committedAssets: committed,
                 pendingDeskItems: saveToDesk && deferDeskDelivery ? items : [],
                 pendingExports: pendingExports,
+                publishedExportURLs: publishedExports,
                 copiedText: copiedText
             )
 
@@ -470,15 +859,84 @@ extension WorkflowOrchestrator {
             let descriptor = pluginStepsSnapshot.first { $0.pluginID == pluginID && $0.descriptor.id == stepID }?.descriptor
             if descriptor?.supportsPerItemConcurrency == true && items.count > 1 {
                 let (mapped, skipped) = try await mapPerItemConcurrently(items, itemErrorPolicy: itemErrorPolicy) { item in
-                    let outputs = try await pluginStepExecutor(pluginID, stepID, [item.toPluginItem()], parameters)
+                    var itemContext = expressionContext
+                    itemContext.originalStem = item.stem
+                    itemContext.fileExtension = item.fileExtension
+                    if let app = item.metadata["sourceApp"] { itemContext.sourceApp = app }
+                    let resolvedParams = WorkflowExpressionEvaluator.resolvePluginParameters(parameters, context: itemContext)
+                    let outputs = try await pluginStepExecutor(pluginID, stepID, [item.toPluginItem()], resolvedParams)
                     return outputs.map { WorkflowPipelineItem.fromPluginItem($0, tempManager: tempManager) }
                 }
                 return WorkflowStepExecutionResult(items: mapped, skippedItemCount: skipped)
             }
+            let resolvedParams = WorkflowExpressionEvaluator.resolvePluginParameters(parameters, context: expressionContext)
             let flowInputs = items.map { $0.toPluginItem() }
-            let outputs = try await pluginStepExecutor(pluginID, stepID, flowInputs, parameters)
+            let outputs = try await pluginStepExecutor(pluginID, stepID, flowInputs, resolvedParams)
             let mapped = outputs.map { WorkflowPipelineItem.fromPluginItem($0, tempManager: tempManager) }
             return WorkflowStepExecutionResult(items: mapped)
+
+        case .externalTool(let commandID, let toolName, let arguments):
+            let policy = runtimeContext.externalExtensionPolicy
+            guard policy.isEnabled else {
+                throw WorkflowExecutionError.externalExtensionBlocked("disabled")
+            }
+            if runtimeContext.mistShieldActive {
+                throw WorkflowExecutionError.mistShieldBlocked(.externalTool)
+            }
+            if runtimeContext.safeModeActive {
+                throw WorkflowExecutionError.externalExtensionBlocked("safeMode")
+            }
+            guard let command = policy.command(id: commandID) else {
+                throw WorkflowExecutionError.externalExtensionBlocked("unapprovedCommand")
+            }
+            guard !items.isEmpty else {
+                throw WorkflowExecutionError.emptyStepInputs(.externalTool)
+            }
+            let mistShieldActive = runtimeContext.mistShieldActive
+            let safeModeActive = runtimeContext.safeModeActive
+            let resolvedToolName = WorkflowExpressionEvaluator.evaluate(toolName, context: expressionContext)
+            let resolvedArgs = arguments.map { WorkflowExpressionEvaluator.evaluate($0, context: expressionContext) }
+            let timeoutCap = max(2.0, min(step.timeoutSeconds, command.maxTimeoutSeconds))
+
+            let (out, skipped) = try await mapPerItemConcurrently(items, itemErrorPolicy: itemErrorPolicy) { item in
+                let sourceText: String
+                if let inlineText = item.text {
+                    sourceText = inlineText
+                } else if item.kind == .text {
+                    sourceText = try String(decoding: item.readData(), as: UTF8.self)
+                } else {
+                    sourceText = item.fileURL?.path ?? "\(item.stem).\(item.fileExtension)"
+                }
+                do {
+                    let stdout = try await FlowExternalToolRunner.execute(
+                        command: command,
+                        policy: policy,
+                        mistShieldActive: mistShieldActive,
+                        safeModeActive: safeModeActive,
+                        inputText: sourceText,
+                        inputStem: item.stem,
+                        toolNameOverride: resolvedToolName.isEmpty ? nil : resolvedToolName,
+                        extraArguments: resolvedArgs,
+                        timeoutSeconds: timeoutCap
+                    )
+                    var meta = item.metadata
+                    meta["externalMode"] = command.mode.rawValue
+                    let utf8 = Data(stdout.utf8)
+                    let spilled = tempManager.spillIfLarge(utf8, fileExtension: "txt")
+                    return [WorkflowPipelineItem(
+                        kind: .text,
+                        data: spilled.inlineData,
+                        text: stdout,
+                        stem: item.stem,
+                        fileExtension: "txt",
+                        fileURL: spilled.fileURL,
+                        metadata: meta
+                    )]
+                } catch let toolErr as FlowExternalToolError {
+                    throw WorkflowExecutionError.externalExtensionBlocked(toolErr.localizedDescription)
+                }
+            }
+            return WorkflowStepExecutionResult(items: out, skippedItemCount: skipped)
         }
     }
 

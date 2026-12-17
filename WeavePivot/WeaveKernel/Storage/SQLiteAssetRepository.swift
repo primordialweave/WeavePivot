@@ -86,7 +86,7 @@ public enum ClipboardHistoryRemoval: Equatable, Sendable {
     public func includes(_ asset: WeaveAsset) -> Bool {
         switch self {
         case .all: true
-        case .unpinned: !asset.isPinned
+        case .unpinned: !asset.isPinned(in: .clipboardHistory)
         case .since(let cutoff): asset.updatedAt >= cutoff
         case .source(let id): asset.sourceBundleID == id
         }
@@ -154,7 +154,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         qos: .utility
     )
 
-    public static let currentSchemaVersion: Int32 = 7
+    public static let currentSchemaVersion: Int32 = 9
 
     public nonisolated let mode: Mode
     public nonisolated let blobStore: ManagedBlobStore
@@ -251,6 +251,7 @@ public actor SQLiteAssetRepository: AssetRepository {
         do {
             try Self.configureAndCreateSchema(on: handleBox, persistent: mode != .memoryOnly)
             try Self.migrateSchemaChecked(on: handleBox)
+            Self.hardenDatabasePermissions(for: mode)
         } catch {
             handleBox.close()
             throw error
@@ -321,6 +322,7 @@ public actor SQLiteAssetRepository: AssetRepository {
                 try Task.checkCancellation()
 
                 try Self.migrateSchemaChecked(on: handleBox, beforeCommit: beforeMigrationCommit)
+                Self.hardenDatabasePermissions(for: mode)
                 try Task.checkCancellation()
 
                 hooks?.onWorkerStage?(.afterMigrate)
@@ -363,6 +365,14 @@ public actor SQLiteAssetRepository: AssetRepository {
                 throw SQLiteRepositoryError.openFailed(SQLITE_MISUSE, "Database URL must be a file URL")
             }
             let dir = databaseURL.deletingLastPathComponent()
+            var leafDirInfo = stat()
+            if lstat(dir.path, &leafDirInfo) == 0 {
+                guard (leafDirInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+                    throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Database directory must not be a symbolic link")
+                }
+            } else if errno != ENOENT {
+                throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Unable to inspect database directory")
+            }
             try FileManager.default.createDirectory(
                 at: dir,
                 withIntermediateDirectories: true,
@@ -372,14 +382,20 @@ public actor SQLiteAssetRepository: AssetRepository {
                 throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Unable to resolve database directory")
             }
             defer { free(resolvedDirectory) }
-            let resolvedPath = String(cString: resolvedDirectory) + "/" + databaseURL.lastPathComponent
-            var databaseInfo = stat()
-            if lstat(resolvedPath, &databaseInfo) == 0 {
-                guard (databaseInfo.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else {
-                    throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Database path must not be a symbolic link")
+            let resolvedDirString = String(cString: resolvedDirectory)
+            guard Self.hardenPrivateDirectory(atPath: resolvedDirString) else {
+                throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Database directory ownership or permission check failed")
+            }
+            let resolvedPath = resolvedDirString + "/" + databaseURL.lastPathComponent
+            for candidate in [resolvedPath, resolvedPath + "-wal", resolvedPath + "-shm"] {
+                var fileInfo = stat()
+                if lstat(candidate, &fileInfo) == 0 {
+                    guard (fileInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+                        throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Database path must not be a symbolic link")
+                    }
+                } else if errno != ENOENT {
+                    throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Unable to inspect database path")
                 }
-            } else if errno != ENOENT {
-                throw SQLiteRepositoryError.openFailed(SQLITE_CANTOPEN, "Unable to inspect database path")
             }
             path = resolvedPath
         }
@@ -391,12 +407,55 @@ public actor SQLiteAssetRepository: AssetRepository {
             if let handle { sqlite3_close_v2(handle) }
             throw SQLiteRepositoryError.openFailed(status, msg)
         }
+        Self.hardenDatabasePermissions(for: mode)
         return ConnectionBox(pointer: handle)
+    }
+
+    private nonisolated static func hardenPrivateDirectory(atPath path: String) -> Bool {
+        let dirFD = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dirFD >= 0 else { return false }
+        defer { Darwin.close(dirFD) }
+        var info = stat()
+        guard Darwin.fstat(dirFD, &info) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              info.st_uid == Darwin.geteuid() else {
+            return false
+        }
+        return Darwin.fchmod(dirFD, mode_t(0o700)) == 0
+    }
+
+    private nonisolated static func hardenDatabasePermissions(for mode: Mode) {
+        guard case .persistent(let databaseURL) = mode, databaseURL.isFileURL else { return }
+        let dir = databaseURL.deletingLastPathComponent()
+        var leafDirInfo = stat()
+        guard lstat(dir.path, &leafDirInfo) == 0,
+              (leafDirInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR) else {
+            return
+        }
+        guard let resolvedDirectoryPtr = realpath(dir.path, nil) else { return }
+        defer { free(resolvedDirectoryPtr) }
+        let resolvedDirectory = String(cString: resolvedDirectoryPtr)
+        guard Self.hardenPrivateDirectory(atPath: resolvedDirectory) else { return }
+        let basePath = resolvedDirectory + "/" + databaseURL.lastPathComponent
+        let currentUID = Darwin.geteuid()
+        for candidate in [basePath, basePath + "-wal", basePath + "-shm"] {
+            let fd = Darwin.open(candidate, O_RDONLY | O_NOFOLLOW)
+            guard fd >= 0 else { continue }
+            defer { Darwin.close(fd) }
+            var info = stat()
+            guard Darwin.fstat(fd, &info) == 0,
+                  (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  info.st_uid == currentUID else {
+                continue
+            }
+            _ = Darwin.fchmod(fd, mode_t(0o600))
+        }
     }
 
     private nonisolated static func configureAndCreateSchema(on box: ConnectionBox, persistent: Bool) throws {
         try box.withPointer { db in
             guard let db else { throw SQLiteRepositoryError.closed }
+            if persistent { _ = try Self.checkedSchemaVersion(on: db) }
             try Self.configurePragmas(on: db, persistent: persistent)
             try Self.createSchema(on: db)
         }

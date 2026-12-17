@@ -31,6 +31,11 @@ public struct JadeToastItem: Identifiable, Equatable {
     }
 }
 
+public enum JadeToastPosition: Sendable, Equatable {
+    case windowBottomCenter
+    case screenBottomTrailing
+}
+
 enum JadeToastPlacement {
     static let defaultBottomInset: CGFloat = 28
     static let defaultScreenMargin: CGFloat = 12
@@ -41,15 +46,16 @@ enum JadeToastPlacement {
         hostFrame: CGRect,
         visibleScreenFrame: CGRect,
         bottomInset: CGFloat = defaultBottomInset,
-        margin: CGFloat = defaultScreenMargin
+        margin: CGFloat = defaultScreenMargin,
+        position: JadeToastPosition = .windowBottomCenter
     ) -> CGPoint {
         let minX = visibleScreenFrame.minX + margin
         let maxX = max(minX, visibleScreenFrame.maxX - margin - toastSize.width)
         let minY = visibleScreenFrame.minY + margin
         let maxY = max(minY, visibleScreenFrame.maxY - margin - toastSize.height)
 
-        let rawX = hostFrame.midX - toastSize.width / 2
-        let rawY = hostFrame.minY + bottomInset
+        let rawX = position == .screenBottomTrailing ? maxX : hostFrame.midX - toastSize.width / 2
+        let rawY = (position == .screenBottomTrailing ? visibleScreenFrame.minY : hostFrame.minY) + bottomInset
         return CGPoint(
             x: round(Swift.min(Swift.max(rawX, minX), maxX)),
             y: round(Swift.min(Swift.max(rawY, minY), maxY))
@@ -59,6 +65,8 @@ enum JadeToastPlacement {
 
 struct JadeToastBubble: View {
     let item: JadeToastItem
+    var actionTitle: String?
+    var action: (@MainActor () -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
@@ -97,6 +105,9 @@ struct JadeToastBubble: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if let actionTitle, let action {
+                JadePill(actionTitle, emphasis: .soft, height: 27, horizontalPadding: 9, action: action)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, hasDetail ? 9 : 8)
@@ -107,14 +118,12 @@ struct JadeToastBubble: View {
                 shape.fill(
                     LinearGradient(
                         colors: [
-                            JadePalette.milky.opacity(0.985),
+                            JadePalette.milky.opacity(0.99),
                             softSpec.crown.opacity(0.55)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .shadow(.inner(color: .white.opacity(isDark ? 0.14 : 0.95), radius: 1.5, x: 0, y: 1.1))
-                    .shadow(.inner(color: softSpec.deepEdge.opacity(isDark ? 0.36 : 0.16), radius: 2.4, x: 0, y: -1.4))
                 )
             }
         }
@@ -123,7 +132,7 @@ struct JadeToastBubble: View {
                 LinearGradient(
                     colors: flat
                         ? [JadePalette.deep.opacity(0.55), JadePalette.deep.opacity(0.55)]
-                        : [.white.opacity(isDark ? 0.16 : 0.94), item.tone.material.spec.body.opacity(0.32), JadePalette.deep.opacity(0.18)],
+                        : [.white.opacity(isDark ? 0.18 : 0.94), item.tone.material.spec.body.opacity(0.32), JadePalette.deep.opacity(0.18)],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
@@ -131,13 +140,12 @@ struct JadeToastBubble: View {
             )
             .allowsHitTesting(false)
         }
-        .shadow(color: JadePalette.deep.opacity(flat ? 0.14 : 0.20), radius: flat ? 6 : 16, y: flat ? 3 : 6)
-        .shadow(color: JadePalette.deep.opacity(flat ? 0 : 0.08), radius: 2.5, y: 1)
-        .accessibilityElement(children: .combine)
+        .shadow(color: JadePalette.deep.opacity(flat ? 0.14 : 0.20), radius: flat ? 6 : 14, y: flat ? 3 : 5)
+        .accessibilityElement(children: action == nil ? .combine : .contain)
     }
 }
 
-/// Shared zero-idle-CPU app-wide floating toast presenter using a mouse-transparent borderless `NSPanel`.
+/// Nonactivating toast panel. Passive notices pass pointer events through to the app beneath.
 @MainActor
 public final class JadeToastPresenter {
     public static let shared = JadeToastPresenter()
@@ -160,13 +168,21 @@ public final class JadeToastPresenter {
         tone: JadeNoticeTone = .success,
         icon: JadeIconName? = nil,
         duration: TimeInterval = 2.0,
-        in hostWindow: NSWindow? = nil
+        in hostWindow: NSWindow? = nil,
+        position: JadeToastPosition = .windowBottomCenter,
+        actionTitle: String? = nil,
+        action: (@MainActor () -> Void)? = nil
     ) {
         let item = JadeToastItem(tone: tone, icon: icon, title: title, detail: detail, duration: duration)
-        show(item, in: hostWindow)
+        show(item, in: hostWindow, position: position, actionTitle: actionTitle, action: action)
     }
 
-    public func show(_ item: JadeToastItem, in explicitWindow: NSWindow? = nil) {
+    public func show(
+        _ item: JadeToastItem, in explicitWindow: NSWindow? = nil,
+        position: JadeToastPosition = .windowBottomCenter,
+        actionTitle: String? = nil,
+        action: (@MainActor () -> Void)? = nil
+    ) {
         dismissTask?.cancel()
         currentItem = item
 
@@ -178,13 +194,29 @@ public final class JadeToastPresenter {
             return key
         }()
         let targetWindow = explicitWindow ?? keyCandidate ?? NSApp?.mainWindow
-        let screen = targetWindow?.screen ?? NSScreen.main
+        let screen: NSScreen? = if explicitWindow == nil && position == .screenBottomTrailing {
+            NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+                ?? NSScreen.main
+                ?? targetWindow?.screen
+        } else {
+            targetWindow?.screen ?? NSScreen.main
+        }
         let visibleFrame = screen?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let hostFrame = targetWindow?.frame ?? visibleFrame
 
+        let performAction: (@MainActor () -> Void)?
+        if let action {
+            performAction = { @MainActor [weak self] in
+                guard let self, self.currentItem?.id == item.id else { return }
+                self.dismiss()
+                action()
+            }
+        } else {
+            performAction = nil
+        }
         let surfaceMotion = self.surfaceMotion
         let rootView = JadeFloatingSurfaceContainer(motion: surfaceMotion) {
-            JadeToastBubble(item: item)
+            JadeToastBubble(item: item, actionTitle: actionTitle, action: performAction)
         }
         .padding(Self.shadowInset)
         .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
@@ -193,6 +225,7 @@ public final class JadeToastPresenter {
 
         let wrappedRoot = AnyView(rootView)
         let panel = ensurePanel()
+        panel.ignoresMouseEvents = performAction == nil || actionTitle == nil
         let stage: JadeFloatingStageView
         if let existingStage = stageView {
             if panel.contentView !== existingStage { panel.contentView = existingStage }
@@ -209,7 +242,7 @@ public final class JadeToastPresenter {
             existing.rootView = wrappedRoot
             hosting = existing
         } else {
-            let created = NSHostingView(rootView: wrappedRoot)
+            let created = JadeFirstMouseHostingView(rootView: wrappedRoot)
             created.sizingOptions = [.intrinsicContentSize]
             created.wantsLayer = true
             hostingView = created
@@ -223,7 +256,8 @@ public final class JadeToastPresenter {
         let origin = JadeToastPlacement.computeOrigin(
             toastSize: toastSize,
             hostFrame: hostFrame,
-            visibleScreenFrame: visibleFrame
+            visibleScreenFrame: visibleFrame,
+            position: position
         )
         let frame = CGRect(
             x: origin.x - Self.shadowInset,
@@ -260,12 +294,18 @@ public final class JadeToastPresenter {
         }
     }
 
-    public func dismiss() {
+    public func dismiss(immediately: Bool = false) {
         dismissTask?.cancel()
         dismissTask = nil
         currentItem = nil
         isVisible = false
-        surfaceMotion.dismiss(panel: panel, exitAnimation: JadeMotion.exit)
+        panel?.ignoresMouseEvents = true
+        if immediately {
+            surfaceMotion.snapHidden(panel: panel)
+            hostingView?.rootView = AnyView(EmptyView())
+        } else {
+            surfaceMotion.dismiss(panel: panel, exitAnimation: JadeMotion.exit)
+        }
     }
 
     private func ensurePanel() -> NSPanel {

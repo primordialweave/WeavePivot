@@ -58,7 +58,8 @@ public enum AssetPayloadReader {
         limit: Int,
         desk: SQLiteAssetRepository,
         clipboard: SQLiteAssetRepository?,
-        scopes: [UUID: RetentionScope] = [:]
+        scopes: [UUID: RetentionScope] = [:],
+        orderedIDs: [UUID]? = nil
     ) async throws -> [Input] {
         guard let selection else {
             return try await desk.query(AssetQuery(scope: .deskResident, kind: kind, limit: limit))
@@ -116,8 +117,14 @@ public enum AssetPayloadReader {
                 inputs.append(input)
             }
         }
+        let ranks = Dictionary((orderedIDs ?? []).enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
         return inputs.sorted {
-            if $0.asset.isPinned != $1.asset.isPinned { return $0.asset.isPinned }
+            let lhs = ranks[$0.asset.id] ?? Int.max
+            let rhs = ranks[$1.asset.id] ?? Int.max
+            if lhs != rhs { return lhs < rhs }
+            if $0.asset.isPinned(in: $0.scope) != $1.asset.isPinned(in: $1.scope) {
+                return $0.asset.isPinned(in: $0.scope)
+            }
             if $0.asset.updatedAt != $1.asset.updatedAt { return $0.asset.updatedAt > $1.asset.updatedAt }
             return $0.asset.id.uuidString < $1.asset.id.uuidString
         }

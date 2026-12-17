@@ -445,6 +445,60 @@ struct CleanTrackingURLIntent: AppIntent {
     }
 }
 
+/// Native macOS System Focus Filter (`SetFocusFilterIntent`, `ADR-034` Phase 3).
+/// Allows users in System Settings → Focus → Focus Filters → WeavePivot to silence non-urgent
+/// Island pulses or auto-enable Mist Shield whenever a macOS Focus Mode activates — 100% public AppIntents.
+struct ZhiweiFocusFilterIntent: SetFocusFilterIntent {
+    static let title: LocalizedStringResource = "WeavePivot Focus Filter"
+    static let description: IntentDescription? = IntentDescription(
+        "Silence non-urgent Weave Island pulses or enable Mist Shield automatically during this macOS Focus."
+    )
+
+    @Parameter(title: "Silence Non-Urgent Pulses", default: true)
+    var quietPulses: Bool?
+
+    @Parameter(title: "Enable Mist Shield", default: false)
+    var enableMistShield: Bool?
+
+    var displayRepresentation: DisplayRepresentation {
+        let quiet = quietPulses ?? true
+        let mist = enableMistShield ?? false
+        let subtitle: LocalizedStringResource = if quiet && mist {
+            "Quiet Island Pulses · Mist Shield On"
+        } else if quiet {
+            "Quiet Non-Urgent Island Pulses"
+        } else if mist {
+            "Mist Shield On"
+        } else {
+            "Default Behavior"
+        }
+        return DisplayRepresentation(
+            title: "WeavePivot Focus Filter",
+            subtitle: subtitle
+        )
+    }
+
+    init() {}
+
+    init(quietPulses: Bool? = true, enableMistShield: Bool? = false) {
+        self.quietPulses = quietPulses
+        self.enableMistShield = enableMistShield
+    }
+
+    func perform() async throws -> some IntentResult {
+        let quiet = quietPulses ?? true
+        let mist = enableMistShield ?? false
+        await MainActor.run {
+            WeaveAppIntentsBridge.controller?.applySystemFocusFilter(
+                isActive: quiet || mist,
+                quietPulses: quiet,
+                enableMistShield: mist
+            )
+        }
+        return .result()
+    }
+}
+
 struct WeavePivotShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(

@@ -25,6 +25,21 @@ BUNDLE_IDENTIFIERS: dict[str, str] = {
     "WeaveJSCWorker": "com.willxue.pw.weavepivot.jscworker",
 }
 
+ALLOWED_DEBUG_APP_ENTITLEMENTS: set[str] = {
+    "com.apple.security.personal-information.calendars",
+    "com.apple.security.personal-information.location",
+    "com.apple.security.automation.apple-events",
+    "com.apple.security.device.bluetooth",
+    "com.apple.security.get-task-allow",
+}
+
+ALLOWED_RELEASE_APP_ENTITLEMENTS: set[str] = {
+    "com.apple.security.personal-information.calendars",
+    "com.apple.security.personal-information.location",
+    "com.apple.security.automation.apple-events",
+    "com.apple.security.device.bluetooth",
+}
+
 ALLOWED_DEBUG_WORKER_ENTITLEMENTS: set[str] = {
     "com.apple.security.app-sandbox",
     "com.apple.security.cs.allow-jit",
@@ -37,3 +52,7 @@ ALLOWED_RELEASE_WORKER_ENTITLEMENTS: set[str] = {
 }
 
 GITHUB_REPO = "primordialweave/WeavePivot"
+HOMEBREW_TAP_REPO = "primordialweave/homebrew-tap"
+HOMEBREW_TAP_NAME = "primordialweave/tap"
+HOMEBREW_CASK_TOKEN = "weavepivot"
+

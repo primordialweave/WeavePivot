@@ -69,6 +69,7 @@ struct ShellSettingsView: View {
     let controller: ApplicationController
     var standaloneWindow: Bool = false
     var searchQuery: String = ""
+    weak var chromeWindow: NSWindow?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -82,11 +83,13 @@ struct ShellSettingsView: View {
         standaloneWindow: Bool = false,
         startsOnClipboard: Bool = false,
         initialDestination: SettingsDestination? = nil,
-        searchQuery: String = ""
+        searchQuery: String = "",
+        chromeWindow: NSWindow? = nil
     ) {
         self.controller = controller
         self.standaloneWindow = standaloneWindow
         self.searchQuery = searchQuery
+        self.chromeWindow = chromeWindow
         if let initialDestination {
             _selectedDestination = State(initialValue: initialDestination)
         } else if startsOnClipboard {
@@ -114,16 +117,97 @@ struct ShellSettingsView: View {
 
     private func searchKeywords(for destination: SettingsDestination) -> String {
         switch destination {
-        case .general: "language startup memory storage 语言 通用 启动 存储"
-        case .appearance: "theme dark light jade wallpaper weft 主题 深色 浅色 外观 玉石 金纬 动效"
-        case .island: "island notch dynamic rim gesture swipe hover preview 织岛 刘海 边光 手势 悬停 预览 录屏隐身"
-        case .plugins: "extensions modules 插件 模块 场景"
-        case .shortcuts: "hotkey keybinding keyboard 快捷键 热键"
-        case .privacy: "permission screen recording accessibility redact mist 权限 隐私 脱敏 雾隐"
-        case .plugin(let id): id
-        case .about: "version license 关于 版本"
+        case .general: "language startup launch login dock update window screen display spaces drag hide quit confirm haptic sound storage cache clean finder backup export import reset 语言 通用 基础 启动 开机 自启 程序坞 更新 窗口 屏幕 显示器 桌面 空间 拖出 隐藏 退出 确认 触感 触觉 音效 声音 存储 缓存 清理 访达 备份 导出 导入 恢复 默认"
+        case .appearance: "theme dark light jade accent color wallpaper backdrop translucency density corner radius filigree trim sidebar motion animation font typography size code icon menubar dot reset 主题 深色 浅色 外观 配色 强调色 玉石 玉色 背景 通透 密度 圆角 纹饰 边框 侧栏 动画 动效 字体 字号 等宽 代码 图标 菜单栏 圆点 恢复 默认"
+        case .island: "island notch dynamic rim glow gesture swipe hover click preview wukong ruyi companion hair clone satellite gold weft card layout size zoom motion ripple haptic trackpad drag magnet shake pouch widget bento compartment tab display monitor notchless pill fullscreen screen capture recording hide reset 织岛 刘海 悟空 如意棒 陪伴 猴毛 分身 灵珠 金纬 卡片 尺寸 放大 黑金 边光 配色 预设 手势 滑动 悬停 单击 预览 动画 水波 触控板 震动 拖拽 吸附 摇晃 暂存囊 插件 微件 顶部 舱室 标签页 编排 多屏 显示器 无刘海 胶囊 全屏 录屏 共享屏幕 隐藏 重置 恢复 默认"
+        case .plugins: "extensions modules plugins marketplace catalog profile workspace scene coding capture focus presentation install uninstall quarantine ed25519 signing key weaveplugin 插件 扩展 模块 市场 发现 工作场景 场景 编码 截图 采集 专注 演示 安装 卸载 隔离 验签 公钥 权限 本地包"
+        case .shortcuts: "hotkey keybinding keyboard shortcut record rebind clear reset conflict island clipboard capture mist quick menu paste queue scrolling fullscreen delayed 快捷键 热键 键位 录制 修改 清除 恢复 默认 冲突 织岛 剪贴板 截图 录屏 雾隐 长图 队列"
+        case .privacy: "permission screen recording accessibility redact mist calendar automation clipboard folder network revoke offline helper excluded apps 权限 隐私 脱敏 雾隐 屏幕录制 辅助功能 日历 自动化 剪贴板 文件夹 联网 撤权 离线 权限助手 排除应用 敏感过滤"
+        case .plugin(let id):
+            Self.pluginSearchKeywords(
+                pluginID: id,
+                descriptor: controller.pluginSettingsDescriptor(for: id),
+                summaryKey: controller.pluginState.pluginSnapshots.first(where: { $0.id == id })?.manifest.summaryKey,
+                localize: { key in controller.localizedPluginText(key, pluginID: id) }
+            )
+        case .about: "version build license gpl copyright github open source update check diagnostics logs data folder storage architecture system developer 关于 版本 构建 开源 协议 版权 更新 检查更新 诊断 日志 数据目录 存储 架构 系统 开发者"
         case .designSystem: "tokens components 设计系统 组件"
         }
+    }
+
+    static func pluginSearchKeywords(
+        pluginID: String,
+        descriptor: PluginSettingsDescriptor?,
+        summaryKey: String?,
+        localize: (String) -> String
+    ) -> String {
+        var tokens: [String] = [pluginID]
+        if let summaryKey {
+            tokens.append(localize(summaryKey))
+        }
+        if let descriptor {
+            tokens.append(localize(descriptor.titleKey))
+            switch descriptor.presentation {
+            case .declarative(let schema):
+                for section in schema.sections {
+                    tokens.append(localize(section.titleKey))
+                    for field in section.fields {
+                        tokens.append(field.id)
+                        tokens.append(localize(field.titleKey))
+                        switch field.control {
+                        case .segmented(let options, _), .dropdown(let options, _), .multiSelect(let options, _):
+                            for option in options {
+                                tokens.append(localize(option.titleKey))
+                            }
+                        default:
+                            break
+                        }
+                    }
+                }
+            case .builtInCustom:
+                if pluginID == BuiltInPluginID.clipboard {
+                    let clipboardKeys = [
+                        "settings.clipboard.recordingSection",
+                        "settings.clipboard.captureTypes",
+                        "settings.clipboard.recordOtherDevices",
+                        "settings.clipboard.autoOCR",
+                        "settings.clipboard.excludedAppsTitle",
+                        "settings.clipboard.advancedPrivacy",
+                        "settings.clipboard.sensitiveSection",
+                        "settings.clipboard.sensitiveEnabled",
+                        "settings.clipboard.retentionSection",
+                        "settings.clipboard.storageMode",
+                        "settings.clipboard.storageLocal",
+                        "settings.clipboard.storageSession",
+                        "settings.clipboard.retentionDays",
+                        "settings.clipboard.maxItems",
+                        "settings.clipboard.ephemeralBurn",
+                        "settings.clipboard.backup.export",
+                        "settings.clipboard.backup.import",
+                        "settings.clipboard.pasteSection",
+                        "settings.clipboard.returnAction",
+                        "settings.clipboard.actionCopy",
+                        "settings.clipboard.actionPaste",
+                        "settings.clipboard.defaultFormat",
+                        "settings.clipboard.formatOriginal",
+                        "settings.clipboard.formatPlainText",
+                        "settings.clipboard.keepBrowserHTML",
+                        "settings.clipboard.moveToTopOnPaste",
+                        "settings.clipboard.allowUniversalHandoff",
+                        "settings.clipboard.plainTextApps",
+                        "settings.clipboard.rulesSection",
+                        "settings.clipboard.rulesEnabled",
+                        "settings.clipboard.ai.section",
+                        "settings.clipboard.ai.enabled"
+                    ]
+                    tokens.append(contentsOf: clipboardKeys.map(localize))
+                    tokens.append(
+                        "ocr regex handoff universal clipboard weaveclip backup burn ephemeral plain text html direct paste automation rules apple intelligence 通用剪贴板 阅后即焚 自动焚毁 正则 排除应用 加密备份 直接粘贴 纯文本 自动化规则 本机智能 apple智能"
+                    )
+                }
+            }
+        }
+        return tokens.joined(separator: " ")
     }
 
     private struct SettingsDeckInvalidationToken: Equatable {
@@ -190,12 +274,20 @@ struct ShellSettingsView: View {
                     JadeWallpaper()
                         .ignoresSafeArea()
                     VStack(spacing: 8) {
+                        if let chromeWindow {
+                            HStack(spacing: 8) {
+                                JadeWindowControls(window: chromeWindow, localize: controller.text)
+                                JadeWindowDragRegion()
+                            }
+                            .frame(height: 34)
+                        }
                         if runtimeState.isStorageDegraded {
                             storageDegradedBanner
                         }
                         settingsColumns
                     }
                     .padding(12)
+                    .ignoresSafeArea(.container, edges: .top)
                 }
             } else {
                 settingsColumns
@@ -215,9 +307,15 @@ struct ShellSettingsView: View {
             if controller.pluginState.pluginSnapshots.isEmpty {
                 await controller.refreshPluginRegistryState()
             }
-            if let requested = appearanceState.requestedSettingsDestination {
+            if let requested = appearanceState.requestedSettingsDestination,
+               appearanceState.requestedSettingsTarget.shouldConsume(
+                   standaloneWindow: standaloneWindow,
+                   standaloneVisible: controller.windows.settings?.isVisible == true,
+                   hubSelectedTab: controller.appearanceState.selectedHubTab
+               ) {
                 selectedDestination = requested
                 appearanceState.requestedSettingsDestination = nil
+                appearanceState.requestedSettingsTarget = .any
             }
         }
         .background {
@@ -247,7 +345,7 @@ struct ShellSettingsView: View {
             let pluginMatches = visiblePluginSettingsDescriptors.filter {
                 matchesSettingsSearch(
                     title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
-                    keywords: $0.pluginID
+                    keywords: searchKeywords(for: .plugin(id: $0.pluginID))
                 )
             }.map { SettingsDestination.plugin(id: $0.pluginID) }
             let footerMatches = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
@@ -257,6 +355,15 @@ struct ShellSettingsView: View {
             if let first = allMatches.first, !allMatches.contains(selectedDestination) {
                 selectDestination(first)
             }
+        }
+        .jadeModal(
+            isPresented: Binding(
+                get: { controller.appUpdater.showsDialog },
+                set: { if !$0 { controller.appUpdater.cancelDialogOperation() } }
+            ),
+            isDismissDisabled: controller.appUpdater.phase == .installing || controller.appUpdater.phase == .restarting
+        ) {
+            AppUpdateDialog(updater: controller.appUpdater, localize: controller.text)
         }
     }
 
@@ -297,7 +404,9 @@ struct ShellSettingsView: View {
                 evictionSignature: currentThemeSignature,
                 invalidationToken: token,
                 rhythm: rhythm,
-                disableMotion: disableMotion
+                disableMotion: disableMotion,
+                maxCachedSlots: 7,
+                prewarmKeys: [.appearance, .island].filter { $0 != selectedDestination }
             ) { destination in
                 contentColumn(for: destination)
                     .foregroundStyle(JadePalette.ink)
@@ -323,7 +432,7 @@ struct ShellSettingsView: View {
         let activePluginSettings = visiblePluginSettingsDescriptors.filter {
             matchesSettingsSearch(
                 title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
-                keywords: $0.pluginID
+                keywords: searchKeywords(for: .plugin(id: $0.pluginID))
             )
         }
         let filteredFooter = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
@@ -447,7 +556,7 @@ struct ShellSettingsView: View {
                 icon: .settings,
                 title: controller.text("settings.tab.general")
             ) {
-                GeneralSettingsView(controller: controller)
+                GeneralSettingsView(controller: controller, hostsUpdateDialog: false)
             }
         case .appearance:
             GeometryReader { geo in
@@ -460,8 +569,7 @@ struct ShellSettingsView: View {
                     ) {
                         AppearanceSettingsView(
                             controller: controller,
-                            appearanceState: controller.appearanceState,
-                            onOpenIslandSettings: { selectDestination(.island) }
+                            appearanceState: controller.appearanceState
                         )
                     }
                     AppearancePreviewColumn(
@@ -554,7 +662,8 @@ struct ShellSettingsView: View {
                     }
                 },
                 onOpenPlugins: { selectDestination(.plugins) },
-                onOpenShortcuts: { selectDestination(.shortcuts) }
+                onOpenShortcuts: { selectDestination(.shortcuts) },
+                hostsUpdateDialog: false
             )
         }
     }
@@ -575,12 +684,16 @@ private struct SettingsDestinationRequestObserver: View {
             .accessibilityHidden(true)
             .onChange(of: appearanceState.requestedSettingsDestination) { _, requested in
                 guard let requested else { return }
-                let standaloneVisible = controller.windows.settings?.isVisible == true
-                guard standaloneWindow || (!standaloneVisible && controller.appearanceState.selectedHubTab == .settings) else {
+                guard appearanceState.requestedSettingsTarget.shouldConsume(
+                    standaloneWindow: standaloneWindow,
+                    standaloneVisible: controller.windows.settings?.isVisible == true,
+                    hubSelectedTab: controller.appearanceState.selectedHubTab
+                ) else {
                     return
                 }
                 onSelect(requested)
                 appearanceState.requestedSettingsDestination = nil
+                appearanceState.requestedSettingsTarget = .any
             }
     }
 }
@@ -681,7 +794,7 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
                 .padding(.horizontal, 16)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: density.sectionSpacing) {
+                VStack(alignment: .leading, spacing: density.sectionSpacing) {
                     content()
                 }
                 .padding(density.cardPadding + 2)
@@ -690,9 +803,15 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
             .scrollIndicators(.hidden)
             .scrollClipDisabled(false)
             .clipped()
+            .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            // Keep the static shell surface behind the scroll viewport so scrolling does not re-clip the shell.
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -709,6 +828,23 @@ struct SettingsToggleCardRow: View {
             Toggle(title, isOn: $isOn)
                 .toggleStyle(.jadeSwitch)
                 .labelsHidden()
+        }
+    }
+}
+
+struct SettingsAppleIntelligenceStatusPill: View {
+    let availability: ClipboardIntelligenceAvailability
+    let controller: ApplicationController
+
+    var body: some View {
+        HStack(spacing: 8) {
+            JadeTagPill(
+                title: controller.text(availability.localizationKey),
+                icon: .lightbulbHint,
+                material: availability.usesAppleIntelligence ? .imperialEmerald : .celadonJade,
+                emphasis: .soft
+            )
+            Spacer(minLength: 0)
         }
     }
 }

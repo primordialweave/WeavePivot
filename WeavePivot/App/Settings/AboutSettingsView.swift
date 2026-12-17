@@ -12,19 +12,87 @@ struct AboutSettingsView: View {
     var onOpenDeskSettings: (() -> Void)? = nil
     var onOpenPlugins: (() -> Void)? = nil
     var onOpenShortcuts: (() -> Void)? = nil
+    var hostsUpdateDialog = true
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAppearance) private var appearance
     @Environment(\.jadeTypography) private var typography
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @State private var storageRefreshTask: Task<Void, Never>?
     #if DEBUG || WEAVE_DEV_UI
     @State private var versionTapCount = 0
+    @State private var lastVersionTapAt: Date?
     #endif
 
+    struct UpdateActionPresentation: Equatable {
+        let title: String
+        let emphasis: JadePill.Emphasis
+    }
+
+    static func updateActionPresentation(
+        phase: AppUpdateCoordinator.Phase,
+        releaseVersion: String?,
+        localize: (String) -> String
+    ) -> UpdateActionPresentation {
+        switch phase {
+        case .available:
+            if let releaseVersion {
+                return UpdateActionPresentation(
+                    title: String(format: localize("settings.update.versionAvailable"), releaseVersion),
+                    emphasis: .prominent
+                )
+            }
+            return UpdateActionPresentation(
+                title: localize("settings.update.check"),
+                emphasis: .soft
+            )
+        case .downloading:
+            return UpdateActionPresentation(
+                title: localize("settings.update.downloading"),
+                emphasis: .prominent
+            )
+        case .verifying:
+            return UpdateActionPresentation(
+                title: localize("settings.update.verifying"),
+                emphasis: .prominent
+            )
+        case .installing:
+            return UpdateActionPresentation(
+                title: localize("settings.update.installing"),
+                emphasis: .prominent
+            )
+        case .restarting:
+            return UpdateActionPresentation(
+                title: localize("settings.update.restarting"),
+                emphasis: .prominent
+            )
+        case .installerReady:
+            return UpdateActionPresentation(
+                title: localize("settings.update.installerReady"),
+                emphasis: .prominent
+            )
+        case .idle, .checking, .upToDate, .cancelling, .failed:
+            return UpdateActionPresentation(
+                title: localize("settings.update.check"),
+                emphasis: .soft
+            )
+        }
+    }
+
+    static func resolvedActivePluginCount(
+        snapshots: [PluginSnapshot],
+        fallbackEnabledCount: Int
+    ) -> Int {
+        guard !snapshots.isEmpty else { return fallbackEnabledCount }
+        return snapshots.filter(\.state.isActive).count
+    }
+
     var body: some View {
+        let updater = controller.appUpdater
         let density = appearance.density
         VStack(alignment: .leading, spacing: density.sectionSpacing) {
             heroPlaque(cardPadding: density.cardPadding)
@@ -48,8 +116,32 @@ struct AboutSettingsView: View {
                 .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task {
-            await controller.refreshManagedStorageUsageAsync()
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            if active {
+                storageRefreshTask?.cancel()
+                storageRefreshTask = Task { @MainActor in
+                    guard warmTabActivity.isActive else { return }
+                    await controller.refreshManagedStorageUsageAsync()
+                }
+            } else {
+                storageRefreshTask?.cancel()
+                storageRefreshTask = nil
+                resetDeveloperModeTapState()
+            }
+        }
+        .onDisappear {
+            storageRefreshTask?.cancel()
+            storageRefreshTask = nil
+            resetDeveloperModeTapState()
+        }
+        .jadeModal(
+            isPresented: Binding(
+                get: { hostsUpdateDialog && updater.showsDialog },
+                set: { if !$0 && hostsUpdateDialog { updater.cancelDialogOperation() } }
+            ),
+            isDismissDisabled: updater.phase == .installing || updater.phase == .restarting
+        ) {
+            AppUpdateDialog(updater: updater, localize: controller.text)
         }
     }
 
@@ -59,16 +151,15 @@ struct AboutSettingsView: View {
         let spec = controller.appearanceState.accentMaterial.resolvedSpec(for: colorScheme)
         let showsAtmosphere = !reduceTransparency && colorSchemeContrast != .increased
 
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 18) {
-                brandIdentity
-                Spacer(minLength: 12)
-                brandActions
-            }
-            VStack(alignment: .leading, spacing: 12) {
-                brandIdentity
-                brandActions.frame(maxWidth: .infinity, alignment: .trailing)
-            }
+        return JadeAdaptiveTwoColumnLayout(
+            breakpoint: 560,
+            horizontalSpacing: 18,
+            verticalSpacing: 12,
+            verticalAlignment: .center,
+            trailingAlignedWhenSideBySide: true
+        ) {
+            brandIdentity
+            brandActions
         }
         .padding(.horizontal, cardPadding + 4)
         .padding(.vertical, cardPadding + 3)
@@ -163,10 +254,27 @@ struct AboutSettingsView: View {
     }
 
     private var brandActions: some View {
-        VStack(alignment: .trailing, spacing: 8) {
+        let updater = controller.appUpdater
+        let updateAction = Self.updateActionPresentation(
+            phase: updater.phase,
+            releaseVersion: updater.release?.version,
+            localize: controller.text
+        )
+
+        return VStack(alignment: .trailing, spacing: 8) {
             if let versionLabel {
                 versionBadge(versionLabel)
             }
+
+            JadePill(
+                updateAction.title,
+                icon: .refresh,
+                emphasis: updateAction.emphasis,
+                height: 28
+            ) {
+                updater.openDialog()
+            }
+            .accessibilityIdentifier("settings.about.checkForUpdates")
 
             let repository = "primordialweave/WeavePivot"
             if let url = URL(string: "https://github.com/\(repository)") {
@@ -191,25 +299,34 @@ struct AboutSettingsView: View {
 
     @ViewBuilder
     private func versionBadge(_ label: String) -> some View {
+        let tap = developerModeTap
         let badge = HStack(spacing: 6) {
             Circle()
                 .fill(controller.appearanceState.accentMaterial.resolvedSpec(for: colorScheme).body)
                 .frame(width: 6.5, height: 6.5)
                 .accessibilityHidden(true)
 
-            Text(label)
-                .font(typography.captionMedium.monospacedDigit())
-                .foregroundStyle(JadePalette.ink)
-                .textSelection(.enabled)
-                .lineLimit(1)
+            if tap == nil {
+                Text(label)
+                    .font(typography.captionMedium.monospacedDigit())
+                    .foregroundStyle(JadePalette.ink)
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+            } else {
+                Text(label)
+                    .font(typography.captionMedium.monospacedDigit())
+                    .foregroundStyle(JadePalette.ink)
+                    .lineLimit(1)
+            }
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
         .jadeSurface(.inset, radius: 11)
+        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         .accessibilityIdentifier("settings.about.version")
 
-        if let tap = developerModeTap {
-            badge.simultaneousGesture(TapGesture().onEnded { tap() })
+        if let tap {
+            badge.onTapGesture { tap() }
         } else {
             badge
         }
@@ -268,12 +385,7 @@ struct AboutSettingsView: View {
     // MARK: - 3. Runtime & Architecture Spec Sheet
 
     private func runtimeSpecCard(cardPadding: CGFloat) -> some View {
-        let columns = [
-            GridItem(.flexible(minimum: 200), spacing: 10),
-            GridItem(.flexible(minimum: 200), spacing: 10)
-        ]
-
-        return LazyVGrid(columns: columns, spacing: 10) {
+        JadeUniformGridLayout(.fixed(2), columnSpacing: 10, rowSpacing: 10) {
             specCell(
                 icon: .laptop,
                 label: controller.text("settings.about.spec.system"),
@@ -357,16 +469,15 @@ struct AboutSettingsView: View {
     // MARK: - 4. Diagnostics & Local Governance
 
     private func supportActionsCard(cardPadding: CGFloat) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 9) {
-                diagnosticActions
-                Spacer(minLength: 6)
-                settingsActions
-            }
-            VStack(alignment: .leading, spacing: 9) {
-                diagnosticActions
-                settingsActions
-            }
+        JadeAdaptiveTwoColumnLayout(
+            breakpoint: 540,
+            horizontalSpacing: 9,
+            verticalSpacing: 9,
+            verticalAlignment: .center,
+            trailingAlignedWhenSideBySide: true
+        ) {
+            diagnosticActions
+            settingsActions
         }
         .padding(cardPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -443,11 +554,13 @@ struct AboutSettingsView: View {
 
     private var activePluginCount: Int {
         let pluginState = controller.pluginState
-        let snapshots = pluginState.pluginSnapshots
-        if snapshots.isEmpty {
-            return ApplicationController.builtInPluginIDs.filter { pluginState.isPluginEnabled($0) }.count
-        }
-        return snapshots.filter { pluginState.isPluginEnabled($0.id) }.count
+        let fallbackCount = ApplicationController.builtInPluginIDs.filter {
+            pluginState.isPluginEnabled($0)
+        }.count
+        return Self.resolvedActivePluginCount(
+            snapshots: pluginState.pluginSnapshots,
+            fallbackEnabledCount: fallbackCount
+        )
     }
 
     private var hostSystemSummary: String {
@@ -494,12 +607,24 @@ struct AboutSettingsView: View {
         return controller.text("settings.about.spec.zeroTelemetry")
     }
 
+    private func resetDeveloperModeTapState() {
+        #if DEBUG || WEAVE_DEV_UI
+        versionTapCount = 0
+        lastVersionTapAt = nil
+        #endif
+    }
+
     private var developerModeTap: (() -> Void)? {
         #if DEBUG || WEAVE_DEV_UI
         return {
+            let now = Date()
+            if let lastTap = lastVersionTapAt, now.timeIntervalSince(lastTap) > 2.0 {
+                versionTapCount = 0
+            }
+            lastVersionTapAt = now
             versionTapCount += 1
             guard versionTapCount == 5 else { return }
-            versionTapCount = 0
+            resetDeveloperModeTapState()
             controller.toggleDeveloperMode()
             let key = controller.runtimeState.developerModeEnabled
                 ? "settings.about.devModeEnabled"

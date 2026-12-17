@@ -1,9 +1,9 @@
-# 织枢 WeavePivot · 视觉设计资产库（Brand V3 统一目录）
+# 织枢 WeavePivot · 视觉设计资产库（Brand V3 现役精简版）
 
-> **当前版本**：Brand V3（四方青玉云结 × 暖赤金枢） · **最后整理**：2026-11-29  
+> **当前版本**：Brand V3（四方青玉云结 × 独立暖香槟金菱枢） · **最后整理**：2026-12-16  
 > **配套规范**：[仓库目录契约](../docs/engineering/REPOSITORY_STRUCTURE.md) · [资产规范](../docs/design/ASSET_GUIDELINES.md) · [资产总台账](../docs/design/ASSET_INVENTORY.md)
 
-本目录统一收敛织枢（WeavePivot）的全部离线视觉资产、模块化高保真界面原型、映射元数据与离线复现脚本。所有文件名均遵循全小写 ASCII 连字符（`kebab-case`）规范，完整 SHA-256 与尺寸校验记录在 [assets/manifest.csv](assets/manifest.csv)。
+本目录仅保留与 `WeavePivot/Resources/Assets.xcassets`、DMG 打包脚本及项目 README 同步的现役离线视觉资产与品牌矢量源文件。所有文件名均遵循全小写 ASCII 连字符（`kebab-case`）规范，完整 SHA-256 与尺寸校验记录在 [assets/manifest.csv](assets/manifest.csv)。
 
 ---
 
@@ -11,50 +11,36 @@
 
 ```text
 design/
-├── README.md                            # 本目录总说明（Brand V3 统一版）
-├── assets/                              # 规范化导出资产与唯一 SHA-256 清单
-│   ├── manifest.csv                     # 全量 108 项资产索引、尺寸、接入状态与 SHA-256
-│   ├── branding/                        # Brand V3 四方青玉云结主标、单色标、中英转曲字标、朱砂印
-│   │   └── app-icon/                    # 浅瓷青玉默认 AppIcon（10 槽位）+ 浅/深色 1024×1024 母图
-│   ├── icons/
-│   │   ├── menu-bar/                    # 20×18 pt 纯闭合矢量无遮罩 C4 菜单栏模板（SVG + 1x/2x/3x PNG）
-│   │   └── feature/                     # 8 枚 24×24 织枢专属模板 SVG + WeavePivotFeatureIcons.xcassets
-│   ├── patterns/eastern/                # 8 款东方几何与自然纹样（浅/深 SVG + @2x PNG，共 32 件）
-│   ├── textures/seamless/               # 3 款 512×512 无缝透明材质 PNG（玉石细纹/宣纸纤维/微噪声）
-│   └── backgrounds/interface/           # 3 主题（山水留白/竹影/青瓷釉面）× 浅/深 × wide/window/card PNG
-├── prototypes/                          # 模块化高保真界面原型库与青玉组件扩展设计板
-│   ├── README.md                        # 原型目录说明与复现指令
-│   ├── index.html                       # 交互式总控台（6 大模块 14 张 @2x 原型 + 测量批注浮层）
-│   ├── manifest-prototypes.csv          # 原型文件 SHA-256 校验清单
-│   ├── {island,desk,clipboard,capture,settings,flow}/
-│   └── components/                      # 青玉组件扩展提案设计板（关联 COMPONENT_EXPANSION_PROPOSAL.md）
-└── sources/                             # 按资产类型归档的可编辑源文件、语义映射与复现管线
-    ├── branding/                        # 中英转曲字标 SVG、朱砂印源图与 Brand V3 溯源文档
-    ├── icons/                           # 30 项系统 SF Symbols 语义映射（icon-mapping.json / icon-reference.md）
-    ├── patterns/                        # 8 款东方纹样平铺模式与叠加不透明度映射（pattern-mapping.json）
-    ├── textures/                        # 无缝材质离线生成脚本（generate-textures.py）与背景裁切元数据
-    └── prototypes/                      # 原型生成源码（CSS 令牌 + Python/Swift WebKit @2x 渲染管线）
+├── README.md                            # 本目录总说明（Brand V3 现役精简版）
+├── assets/                              # 现役导出资产与唯一 SHA-256 清单（共 24 项）
+│   ├── manifest.csv                     # 全部 24 项现役资产索引、尺寸、接入状态与 SHA-256
+│   ├── branding/                        # Brand V3 四方青玉云结透明主标与织枢朱砂印
+│   │   └── app-icon/                    # 浅瓷青玉默认 AppIcon（10 槽位）+ 浅/深色 1024×1024 图标
+│   ├── icons/menu-bar/                  # 20×18 pt 纯闭合矢量无遮罩 C4 菜单栏模板（SVG + 1x/2x/3x PNG）
+│   ├── patterns/eastern/                # 2 款现役东方纹样矢量（如意云 / 织结分隔，浅/深 SVG 共 4 件）
+│   └── backgrounds/installer/           # Finder 安装卷背景（1x/2x TIFF）
+└── sources/branding/                    # 品牌矢量源稿与字体溯源文档
+    ├── background-weavepivot-installer.svg
+    ├── brand-weavepivot-wordmark-en.svg
+    ├── brand-weavepivot-wordmark-zh.svg
+    └── provenance-and-typography.md
 ```
 
 ---
 
-## 2. 关键资产接入约定
+## 2. 现役资产接入约定
 
-### 2.1 品牌主标、AppIcon 与菜单栏模板（Brand V3）
-- **核心图形**：四方宋瓷青玉如意云纹交织结 + 中心拉丝暖香槟金（`#DFBE7A`）旋转菱枢，9 个独立负形开孔（四瓣内卷 + 四方框角 + 中心金菱）。
-- **AppIcon**：`assets/branding/app-icon/AppIcon.appiconset` 为默认 **浅瓷青玉（Light Porcelain）** 10 槽位标准 macOS 图标，已全量安装至 `WeavePivot/Resources/Assets.xcassets/AppIcon.appiconset`；同目录保留 `brand-weavepivot-app-icon-dark.png`（曜黑青玉）作为深色备选。
-- **独立主标与单色标**：`brand-weavepivot-mark-primary.png` 为零杂点透明 RGBA（侧栏 `54×54`、关于页 `56×56` 等方形位使用）；单色矢量 `brand-weavepivot-mark-mono-{black,jade,white}.svg` 与 PNG 共用闭合路径无遮罩轮廓。
-- **原生菜单栏模板**：`assets/icons/menu-bar/icon-weavepivot-menu-bar-template.svg` 为 **`20 × 18 pt`** 纯闭合 `fill-rule="evenodd"` C4 矢量模板（零 `<mask>`、零位图），在 AppKit 中启用 `isTemplate = true` 自动随浅/深/透明菜单栏着色。
-- **字体与朱砂印**：中文 Noto Serif CJK SC、英文 EB Garamond 均已转曲为路径或独立 PNG，安装包零字体二进制；详见 [sources/branding/provenance-and-typography.md](sources/branding/provenance-and-typography.md)。
-
-### 2.2 图标、纹样、材质与背景
-- **功能图标体系**：常规控件遵循 `sources/icons/icon-mapping.json` 的 30 项系统 SF Symbols 映射（带兼容回退，生产实现在 `WeavePivot/DesignSystem/Icons/WeaveIcons.swift`）；8 枚专属功能图标（`wp-icon-*`）与 **122 枚代码驱动动态玉器图标（`WeavePivot/DesignSystem/Jade/JadeIconSystem.swift`）** 均已接入运行时。
-- **东方纹样（`assets/patterns/eastern/`）**：`tile-xy`（平织 `80×80`、斜织 `96×96`、平水纹 `160×72`）、`tile-x`（卷云边 `176×42`）、`standalone`（如意云 `224×110`、回水环 `220×130`、玉线角 `110×110`、织结分隔 `264×34`）；浅/深色独立选用，不直接反相。详细参数见 [sources/patterns/pattern-mapping.json](sources/patterns/pattern-mapping.json)。
-- **无缝材质（`assets/textures/seamless/`）**：`512×512 px` 透明 `@2x` PNG 按 `256×256 pt` 双向平铺（不拉伸），浅/深色推荐图层叠加起点：玉石细纹 `72% / 63%`、宣纸纤维 `67% / 56%`、微噪声 `68% / 62%`。可通过 `python3 design/sources/textures/generate-textures.py <output_dir>` 离线复现。
-- **界面留白背景（`assets/backgrounds/interface/`）**：`wide (1920×1080)`、`window (1440×900)`、`card (800×600)` 仅用于空状态或引导页，左侧 `x=8%–56%, y=16%–52%` 为预设文字安全区，禁止铺在常态密集素材列表下方。
+- **品牌主标与 AppIcon（Brand V3）**：四方宋瓷青玉如意云纹交织结 + 独立镂空沟道 + 中心暖香槟金（`#DFBE7A`）旋转菱枢。
+  - `assets/branding/brand-weavepivot-mark-primary.png`（`1024×1024` 零杂点透明 RGBA）同步至 `Assets.xcassets/brand-weavepivot-mark-primary`（运行时另派 `512×512` 至 `brand-jade-mark`），并供根目录 [README.md](../README.md) 引用。
+  - `assets/branding/app-icon/AppIcon.appiconset` 为 **浅瓷青玉（Light Porcelain）** 10 槽位标准 macOS HIG 图标（`824×824` 居中网格、22.4% 连续曲率圆角、柔和底影），与 `brand-weavepivot-app-icon-{light,dark}.png` 均已同步至 `WeavePivot/Resources/Assets.xcassets`。
+- **原生菜单栏模板**：`assets/icons/menu-bar/icon-weavepivot-menu-bar-template.svg`（`20 × 18 pt`，纯闭合 `fill-rule="evenodd"` C4 矢量、零 `<mask>`、零位图），同步至 `Assets.xcassets/icon-weavepivot-menu-bar-template`，在 AppKit 中以 `isTemplate = true` 自适应浅/深/透明菜单栏；同目录保留 CoreSVG 渲染的 `1x/2x/3x` PNG 伴生参考。
+- **字标与朱砂印**：中文 Noto Serif CJK SC 与英文 EB Garamond 转曲矢量 SVG 位于 `sources/branding/brand-weavepivot-wordmark-{zh,en}.svg`，与朱砂印 `assets/branding/brand-weavepivot-seal-vermilion.png` 均已同步至 `Assets.xcassets`（零字体二进制）；详见 [sources/branding/provenance-and-typography.md](sources/branding/provenance-and-typography.md)。
+- **东方纹样与生产图标**：`assets/patterns/eastern/` 保留现役 `pattern-ruyi-cloud-{light,dark}.svg` 与 `pattern-thread-divider-{light,dark}.svg`；界面背景已以 `.heic` 直接维护在 `WeavePivot/Resources/Assets.xcassets/bg-*/`；生产界面图标已统一由 242 枚代码驱动液态青玉动态图标体系（`JadeIconName`）提供。
+- **Finder 安装卷背景**：`assets/backgrounds/installer/background-weavepivot-installer.tiff`（`660×448 pt`，内含 `1x/2x`）由 `scripts/wp_lib/dmg_layout.py` 在 DMG 打包时直接写入；可编辑源稿见 [background-weavepivot-installer.svg](sources/branding/background-weavepivot-installer.svg)。
 
 ---
 
-## 3. 历史清理说明（2026-11-29）
-- 已从工作树移除废弃的早期概念截图（原 `sources/legacy-concepts/`）、被否决的非基线原型（原 `prototypes/png/island/fusion-v2/`）、过时的 V2 无限环品牌横幅/组合图/彩色菜单栏参考图、旧版 V1 `ui-reference` 图标与装饰废稿、重复 `.webp` 副本及零体积 `assets/animations/` 目录；上述历史记录均完整保留在 Git 提交历史中。
-- 原分散的 `README-BATCH01.md`、`README-BATCH02.md` 与 `manifest-batch01/02.csv` 已合并至本文件与统一的 [assets/manifest.csv](assets/manifest.csv)。
+## 3. 清理归档记录
+
+- **2026-12-16（现役精简化）**：清理工作树中全部未入包的历史原型与构建脚本（原 `prototypes/`、`sources/prototypes/`）、未使用的无缝材质与脚本（原 `assets/textures/`、`sources/textures/`）、未压缩界面背景 PNG 源图（原 `assets/backgrounds/interface/`，运行时已改用 `Assets.xcassets` 内的 `.heic`）、未入包的 6 套东方纹样与 `@2x.png` 预览及旧映射（原 `sources/patterns/`、`sources/icons/`）、过时的旧几何单色标与冗余 PNG/源图（原 `brand-weavepivot-mark-mono-*`、`brand-weavepivot-wordmark-*.png`、`source-vermilion-seal.png`、`brand-weavepivot-seal-vermilion.svg`），并同步移除 `manifest.csv` 中的 25 条历史 `icons/feature/*` 死记录。以上历史资产均完整保留在 Git 历史中，需要时可随时检出。
+- **2026-11-29**：移除早期概念截图（`sources/legacy-concepts/`）、非基线原型（`prototypes/png/island/fusion-v2/`）及 V2 过时参考图。

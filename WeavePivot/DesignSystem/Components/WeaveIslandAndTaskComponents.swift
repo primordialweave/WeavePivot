@@ -67,30 +67,14 @@ public struct IslandActionTile: View {
         let optics = IslandAccentOptics.resolve(for: accentMaterial)
         let sublabel = badgeText ?? shortcutHint
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
                     JadeIcon(
                         name: resolvedJadeIcon,
-                        size: 13.5,
+                        size: 20,
                         style: .duoJade,
                         material: accentMaterial,
                         active: isHovering
-                    )
-                    .frame(width: 22, height: 22)
-                    .background(
-                        LinearGradient(
-                            colors: [
-                                optics.crown.opacity(isHovering ? 0.30 : 0.18),
-                                optics.body.opacity(isHovering ? 0.18 : 0.09)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .strokeBorder(optics.crown.opacity(isHovering ? 0.56 : 0.22), lineWidth: 0.7)
                     )
                     .offset(y: isHovering && !reduceMotion ? -1.2 : 0)
 
@@ -99,28 +83,21 @@ public struct IslandActionTile: View {
                     if let sublabel, !sublabel.isEmpty {
                         Text(sublabel)
                             .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(isHovering ? optics.crown.opacity(0.92) : Color.white.opacity(0.56))
+                            .foregroundStyle(isHovering ? optics.crown.opacity(0.94) : Color.white.opacity(0.54))
                             .contentTransition(.numericText())
                             .lineLimit(1)
                     }
                 }
 
                 Text(title)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.white.opacity(isHovering ? 0.98 : 0.92))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
-            .background {
-                IslandObsidianSlotBackground(
-                    cornerRadius: 11,
-                    accentColor: optics.body,
-                    accentHighlight: optics.crown,
-                    isHighlighted: isHovering
-                )
-            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .jadeSurface(.card, radius: 13, hovered: isHovering)
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
         .jadeTooltip(title, icon: resolvedJadeIcon, shortcut: shortcutHint)

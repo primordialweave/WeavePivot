@@ -18,71 +18,58 @@ struct PrivacyPermissionsSettingsView: View {
     @State private var calendarPermissionState: PermissionState = .notDetermined
     @State private var automationPermissionState: PermissionState = .notDetermined
     @State private var capabilityAuditExpanded = false
+    @State private var pendingRevokeAllNetwork = false
     @State private var passiveProbeTask: Task<Void, Never>?
 
     private var auditEntries: [OSPermissionAuditEntry] {
-        let pluginState = controller.pluginState
-        if !pluginState.permissionAuditEntries.isEmpty {
-            return pluginState.permissionAuditEntries
-        }
-        var fallback: [OSPermissionAuditEntry] = []
-        if pluginState.isPluginEnabled(BuiltInPluginID.clipboard) {
-            fallback.append(OSPermissionAuditEntry(
-                permission: .pasteboardRead,
-                requesters: [
-                    PluginPermissionRequester(
-                        pluginID: BuiltInPluginID.clipboard,
-                        displayNameKey: "island.action.clipboard",
-                        capability: .pasteboardObserve,
-                        isOptional: false,
-                        isPluginActive: true
-                    )
-                ]
-            ))
-            fallback.append(OSPermissionAuditEntry(
-                permission: .accessibility,
-                requesters: [
-                    PluginPermissionRequester(
-                        pluginID: BuiltInPluginID.clipboard,
-                        displayNameKey: "island.action.clipboard",
-                        capability: .accessibilityEventPost,
-                        isOptional: true,
-                        isPluginActive: true
-                    )
-                ]
-            ))
-        }
-        if pluginState.isPluginEnabled(BuiltInPluginID.capture) {
-            fallback.append(OSPermissionAuditEntry(
-                permission: .screenRecording,
-                requesters: [
-                    PluginPermissionRequester(
-                        pluginID: BuiltInPluginID.capture,
-                        displayNameKey: "capture.sidebar.title",
-                        capability: .screenCapture,
-                        isOptional: false,
-                        isPluginActive: true
-                    )
-                ]
-            ))
-        }
-        return fallback
+        LivePermissionSnapshot.canonicalOrder(controller.resolvedPermissionAuditEntries())
+    }
+
+    static func isAccessibilityRequired(
+        requesters: [PluginPermissionRequester],
+        autoPasteEnabled: Bool
+    ) -> Bool {
+        autoPasteEnabled || requesters.contains(where: { !$0.isOptional })
+    }
+
+    static func registeredMistShortcutDisplay(
+        statuses: [GlobalShortcutAction: ShortcutBindingStatus]
+    ) -> String? {
+        statuses[.toggleMist]?.registeredCombination?.displayString
     }
 
     var body: some View {
         let currentSettings = controller.currentUserSettings
-        let mistShortcut = controller.islandHost.shortcutStatuses[.toggleMist]?.registeredCombination?.displayString
-            ?? GlobalShortcutAction.toggleMist.defaultCombination.displayString
+        let mistShortcut = Self.registeredMistShortcutDisplay(statuses: controller.islandHost.shortcutStatuses)
 
         return VStack(alignment: .leading, spacing: 16) {
-            JadeSectionHeader(controller.text("settings.privacy.systemPermissionsSection"), showsRule: true)
+            HStack(spacing: 10) {
+                JadeSectionHeader(controller.text("settings.privacy.systemPermissionsSection"), showsRule: true)
+                JadePill(
+                    controller.text("settings.permissionCenter.openButton"),
+                    icon: .shield,
+                    emphasis: .soft,
+                    height: 28,
+                    horizontalPadding: 10
+                ) {
+                    controller.presentPermissionCenter(focusing: nil, openSystemSettings: false)
+                }
+                .accessibilityIdentifier("settings.privacy.openPermissionCenter")
+            }
             VStack(spacing: 0) {
-                ForEach(Array(auditEntries.enumerated()), id: \.element.id) { index, entry in
-                    if index > 0 {
-                        JadeDivider()
-                            .padding(.vertical, 10)
+                if auditEntries.isEmpty {
+                    Text(controller.text("settings.privacy.noSystemPermissions"))
+                        .font(JadeTypography.label)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    ForEach(Array(auditEntries.enumerated()), id: \.element.id) { index, entry in
+                        if index > 0 {
+                            JadeDivider()
+                                .padding(.vertical, 10)
+                        }
+                        permissionAuditRow(entry)
                     }
-                    permissionAuditRow(entry)
                 }
             }
             .padding(14)
@@ -94,7 +81,9 @@ struct PrivacyPermissionsSettingsView: View {
                     JadeIcon(name: .mistVeil, size: 20, style: .relief, useSemanticMaterial: true)
                     Text(controller.text("island.action.mist"))
                         .font(JadeTypography.label)
-                    JadeKeycapBadge(mistShortcut)
+                    if let mistShortcut {
+                        JadeKeycapBadge(mistShortcut)
+                    }
                     Spacer(minLength: 8)
                     Toggle(controller.text("island.action.mist"), isOn: Binding(
                         get: { controller.clipboardStore.mistEnabled },
@@ -135,23 +124,22 @@ struct PrivacyPermissionsSettingsView: View {
                         Text(controller.text("settings.privacy.pluginPolicyContributors"))
                             .font(JadeTypography.captionMedium)
                             .foregroundStyle(JadePalette.secondaryInk)
-                        HStack(spacing: 6) {
+                        PrivacyTagWrapLayout(horizontalSpacing: 6, verticalSpacing: 6) {
                             ForEach(controller.pluginState.activeClipboardPolicies) { policy in
                                 JadeTagPill(
                                     title: controller.localizedPluginText(policy.ruleSetTitleKey, pluginID: policy.pluginID),
                                     icon: .shield,
-                                    material: .blueWater,
+                                    material: JadePluginTagPalette.material(forPluginID: policy.pluginID),
                                     emphasis: .soft
                                 )
                             }
-                            Spacer(minLength: 0)
                         }
                     }
                 }
 
                 let authorizedNetCount = controller.authorizedNetworkPluginSnapshots().count
                 JadeDivider(opacity: 0.22)
-                HStack(spacing: 8) {
+                PrivacyTagWrapLayout(horizontalSpacing: 8, verticalSpacing: 6) {
                     if authorizedNetCount == 0 {
                         JadeTagPill(
                             title: controller.text("settings.privacy.offlineOnlyBadge"),
@@ -161,7 +149,7 @@ struct PrivacyPermissionsSettingsView: View {
                         )
                     } else {
                         JadeTagPill(
-                            title: "\(authorizedNetCount) · \(controller.text("settings.privacy.networkAuthorizedCount"))",
+                            title: String(format: controller.text("settings.privacy.networkAuthorizedCount"), authorizedNetCount),
                             icon: .globe,
                             material: .amberHoney,
                             emphasis: .soft
@@ -173,7 +161,6 @@ struct PrivacyPermissionsSettingsView: View {
                         material: .celadonJade,
                         emphasis: .soft
                     )
-                    Spacer(minLength: 0)
                 }
             }
             .padding(14)
@@ -195,7 +182,12 @@ struct PrivacyPermissionsSettingsView: View {
             } else {
                 passiveProbeTask?.cancel()
                 passiveProbeTask = nil
+                pendingRevokeAllNetwork = false
             }
+        }
+        .onChange(of: controller.permissionCenter.model.snapshot) { _, snapshot in
+            guard controller.permissionCenter.model.hasLoadedInitialSnapshot else { return }
+            applyLivePermissionSnapshot(snapshot)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard warmTabActivity.isActive else { return }
@@ -204,11 +196,12 @@ struct PrivacyPermissionsSettingsView: View {
         .onDisappear {
             passiveProbeTask?.cancel()
             passiveProbeTask = nil
+            pendingRevokeAllNetwork = false
         }
     }
 
     private func permissionAuditRow(_ entry: OSPermissionAuditEntry) -> some View {
-        let status = statusPresentation(for: entry.permission)
+        let status = statusPresentation(for: entry)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 JadeIcon(name: permissionIcon(entry.permission), size: 20, style: .relief, useSemanticMaterial: true)
@@ -241,19 +234,20 @@ struct PrivacyPermissionsSettingsView: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                ForEach(entry.requesters) { req in
-                    let pluginName = controller.localizedPluginText(req.displayNameKey, pluginID: req.pluginID)
-                    let suffix = req.isOptional ? " · \(controller.text("settings.privacy.optionalTag"))" : ""
-                    JadeTagPill(
-                        title: "\(pluginName)\(suffix)",
-                        material: req.isOptional ? .blueWater : .celadonJade,
-                        emphasis: .soft
-                    )
+            if !entry.requesters.isEmpty {
+                PrivacyTagWrapLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(entry.requesters) { req in
+                        let pluginName = controller.localizedPluginText(req.displayNameKey, pluginID: req.pluginID)
+                        let suffix = req.isOptional ? " · \(controller.text("settings.privacy.optionalTag"))" : ""
+                        JadeTagPill(
+                            title: "\(pluginName)\(suffix)",
+                            material: JadePluginTagPalette.material(forPluginID: req.pluginID),
+                            emphasis: .soft
+                        )
+                    }
                 }
-                Spacer(minLength: 0)
+                .padding(.leading, 32)
             }
-            .padding(.leading, 32)
         }
     }
 
@@ -263,16 +257,37 @@ struct PrivacyPermissionsSettingsView: View {
             HStack(spacing: 8) {
                 JadeSectionHeader(controller.text("settings.privacy.pluginNetworkSection"), showsRule: true)
                 if anyAuthorized {
-                    JadePill(
-                        controller.text("settings.privacy.revokeAllNetwork"),
-                        icon: .shield,
-                        emphasis: .soft,
-                        height: 26,
-                        horizontalPadding: 10
-                    ) {
-                        controller.revokeAllPluginNetworkAuthorizations()
+                    if pendingRevokeAllNetwork {
+                        JadePill(
+                            controller.text("settings.privacy.confirmRevokeAllNetwork"),
+                            icon: .shield,
+                            emphasis: .destructive,
+                            height: 26,
+                            horizontalPadding: 10
+                        ) {
+                            pendingRevokeAllNetwork = false
+                            controller.revokeAllPluginNetworkAuthorizations()
+                        }
+                        JadePill(
+                            controller.text("component.action.cancel"),
+                            emphasis: .regular,
+                            height: 26,
+                            horizontalPadding: 10
+                        ) {
+                            pendingRevokeAllNetwork = false
+                        }
+                    } else {
+                        JadePill(
+                            controller.text("settings.privacy.revokeAllNetwork"),
+                            icon: .shield,
+                            emphasis: .destructiveSoft,
+                            height: 26,
+                            horizontalPadding: 10
+                        ) {
+                            pendingRevokeAllNetwork = true
+                        }
+                        .accessibilityIdentifier("settings.privacy.revokeAllNetwork")
                     }
-                    .accessibilityIdentifier("settings.privacy.revokeAllNetwork")
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -295,7 +310,7 @@ struct PrivacyPermissionsSettingsView: View {
                         )
                         if auth.isEnabled && approvedCount > 0 {
                             JadeTagPill(
-                                title: "\(approvedCount) \(controller.text("settings.privacy.domainsApprovedCount"))",
+                                title: String(format: controller.text("settings.privacy.domainsApprovedCount"), approvedCount),
                                 material: .celadonJade,
                                 emphasis: .soft
                             )
@@ -340,13 +355,21 @@ struct PrivacyPermissionsSettingsView: View {
                 ForEach(activePlugins) { snapshot in
                     let caps = snapshot.manifest.allDeclaredCapabilities.sorted { $0.rawValue < $1.rawValue }
                     HStack(alignment: .top, spacing: 8) {
-                        Text(controller.text(snapshot.manifest.displayNameKey))
-                            .font(JadeTypography.captionMedium)
-                            .frame(width: 96, alignment: .leading)
-                        Text(caps.map { controller.text($0.localizationKey) }.joined(separator: " · "))
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.secondaryInk)
-                            .fixedSize(horizontal: false, vertical: true)
+                        JadeTagPill(
+                            title: controller.localizedPluginText(snapshot.manifest.displayNameKey, pluginID: snapshot.id),
+                            material: JadePluginTagPalette.material(forPluginID: snapshot.id),
+                            emphasis: .soft
+                        )
+                        .frame(minWidth: 74, alignment: .leading)
+                        PrivacyTagWrapLayout(horizontalSpacing: 5, verticalSpacing: 5) {
+                            ForEach(caps) { cap in
+                                JadeTagPill(
+                                    title: controller.text(cap.localizationKey),
+                                    material: JadePluginTagPalette.material(for: cap),
+                                    emphasis: .soft
+                                )
+                            }
+                        }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
@@ -364,8 +387,8 @@ struct PrivacyPermissionsSettingsView: View {
         let actionTitle: String?
     }
 
-    private func statusPresentation(for permission: OSPermissionKind) -> PermissionStatusUI {
-        switch permission {
+    private func statusPresentation(for entry: OSPermissionAuditEntry) -> PermissionStatusUI {
+        switch entry.permission {
         case .pasteboardRead:
             switch controller.clipboardStore.captureState {
             case .recording, .paused, .skippingNextCopy:
@@ -406,14 +429,17 @@ struct PrivacyPermissionsSettingsView: View {
                     actionTitle: nil
                 )
             }
-            let autoPaste = controller.runtimeState.clipboardAutoPasteEnabled
+            let isRequired = Self.isAccessibilityRequired(
+                requesters: entry.requesters,
+                autoPasteEnabled: controller.runtimeState.clipboardAutoPasteEnabled
+            )
             return PermissionStatusUI(
-                label: controller.text(autoPaste
+                label: controller.text(isRequired
                     ? "settings.privacy.status.missing"
                     : "settings.privacy.status.onDemand"),
-                icon: autoPaste ? .warning : .info,
-                material: autoPaste ? .amberHoney : .celadonJade,
-                actionTitle: controller.text("settings.clipboard.grantAccessibility")
+                icon: isRequired ? .warning : .info,
+                material: isRequired ? .amberHoney : .celadonJade,
+                actionTitle: controller.text("settings.privacy.grantAccess")
             )
         case .screenRecording:
             if screenRecordingGranted {
@@ -428,7 +454,7 @@ struct PrivacyPermissionsSettingsView: View {
                 label: controller.text("settings.privacy.status.notGranted"),
                 icon: .warning,
                 material: .amberHoney,
-                actionTitle: controller.text("settings.privacy.requestAccess")
+                actionTitle: controller.text("settings.privacy.grantAccess")
             )
         case .folderBookmark:
             return PermissionStatusUI(
@@ -475,7 +501,7 @@ struct PrivacyPermissionsSettingsView: View {
                     label: controller.text("settings.privacy.status.onDemand"),
                     icon: .info,
                     material: .celadonJade,
-                    actionTitle: controller.text("clipboard.access.openSettings")
+                    actionTitle: controller.text("settings.privacy.requestAccess")
                 )
             case .denied, .revoked:
                 return PermissionStatusUI(
@@ -500,41 +526,22 @@ struct PrivacyPermissionsSettingsView: View {
     }
 
     private func performPermissionAction(for permission: OSPermissionKind) {
-        switch permission {
-        case .pasteboardRead:
-            if controller.clipboardStore.captureState == .systemAccessRestricted(.notDetermined) {
-                if controller.clipboardStore.requestInitialSystemAccess() == .systemAccessRestricted(.notDetermined) {
-                    JadeToastPresenter.shared.show(
-                        controller.text("clipboard.access.copyFirstHint"),
-                        tone: .info,
-                        duration: 3.2
-                    )
-                }
-            } else {
-                controller.openSystemPrivacySettings(for: .pasteboardRead)
-            }
-        case .accessibility:
-            _ = controller.clipboardStore.directPasteService.requestAccessibilityPermission()
+        if LivePermissionSnapshot.supportsDragToSystemSettings(permission) {
+            controller.presentPermissionCenter(focusing: permission, openSystemSettings: true)
             refreshPassivePermissionStates()
-        case .screenRecording:
-            if !controller.requestScreenRecordingPermission() {
-                controller.openSystemPrivacySettings(for: .screenRecording)
+        } else {
+            controller.triggerPermissionGrantFlow(for: permission) {
+                refreshPassivePermissionStates()
             }
-            refreshPassivePermissionStates()
-        case .folderBookmark:
-            controller.openSystemPrivacySettings(for: .folderBookmark)
-        case .calendars:
-            if calendarPermissionState == .notDetermined {
-                Task { @MainActor in
-                    _ = await controller.requestCalendarPermission()
-                    refreshPassivePermissionStates()
-                }
-            } else {
-                controller.openSystemPrivacySettings(for: .calendars)
-            }
-        case .automation:
-            controller.openSystemPrivacySettings(for: .automation)
         }
+    }
+
+    private func applyLivePermissionSnapshot(_ snapshot: LivePermissionSnapshot) {
+        accessibilityGranted = snapshot.accessibility
+        screenRecordingGranted = snapshot.screenRecording
+        calendarPermissionState = snapshot.calendars
+        automationPermissionState = snapshot.automation
+        controller.clipboardStore.refreshCaptureState()
     }
 
     private func refreshPassivePermissionStates() {
@@ -560,5 +567,59 @@ struct PrivacyPermissionsSettingsView: View {
             excludedCount,
             regexState
         )
+    }
+}
+
+private struct PrivacyTagWrapLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var currentX: CGFloat = 0
+        var currentY: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var measuredWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > 0 && currentX + size.width > maxWidth {
+                currentX = 0
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            measuredWidth = max(measuredWidth, currentX + size.width)
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
+
+        return CGSize(width: min(maxWidth, measuredWidth), height: currentY + rowHeight)
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        var currentX = bounds.minX
+        var currentY = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if currentX > bounds.minX && currentX + size.width > bounds.maxX {
+                currentX = bounds.minX
+                currentY += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: currentX, y: currentY), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            currentX += size.width + horizontalSpacing
+        }
     }
 }

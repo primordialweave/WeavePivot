@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 架构与产品决策记录（ADR）V2.0 正式定稿
 
-> **文档版本**：V2.5 正式定稿（ADR-001～028） · **最后更新**：2026-12-05 · **维护方**：Primordial Weave（原初织界）
+> **文档版本**：V2.9 正式定稿（ADR-001～038） · **最后更新**：2026-12-16 · **维护方**：Primordial Weave（原初织界）
 > **定位**：本文件是织枢（WeavePivot）产品方向、设计边界与核心工程决策的最高书面依据（仅次于 macOS 平台安全、用户隐私与公开 API 物理边界）。任何影响版本范围、系统兼容、隐私保留、交互语义或视觉令牌的变更，必须先在此新增或修订 ADR，再同步至下游规格文档。
 
 ---
@@ -120,7 +120,7 @@
      - **可选升级档 · Developer ID + Apple 公证**：保留完整 `DEVELOPER_ID_SIGNING_IDENTITY` + `NOTARY_KEYCHAIN_PROFILE` + `--distribution`（`notarytool` / `stapler` / `spctl`）环境变量切换路径，未来接入开发者账号时无需改动打包代码。
   2. 非沙盒环境下依然严守「最小权限与非破坏性文件边界」：自有数据严格收束于 `~/Library/Application Support/WeavePivot/` 与 `~/Library/Caches/WeavePivot/`，绝不静默修改或删除外部源文件。
   3. 文件访问层通过 `FileAccessProviding` 协议封装 URL 与 Bookmark 解析，为未来 V1.x 评估商店版保留架构弹性。
-  4. **更新检查原则（零静默联网）**：不引入 Sparkle 或后台静默轮询守护进程；若官网/应用提供版本检查，仅允许在用户显式点击「检查更新」时读取静态 `latest.json` 并跳转 GitHub Release / 官网下载页。
+  4. **应用内更新（2026-12-10）**。用户可手动点击「检查更新」，或在通用设置中开启自动检查。自动检查默认关闭，开启后在启动时和运行期间每 24 小时查询一次，在右下角提示新版本。宿主从官方 `primordialweave/WeavePivot` 的 GitHub Releases 读取公开稳定版元数据。请求不附带凭据、剪贴板、文件路径或其他素材。用户确认后可在后台下载，宿主检查对应架构的发布制品与 SHA-256。当前实现按分发方式安装。可写的标准安装位置中的 Developer ID 版本验证同发布者、公证及系统信任后自动替换并重启。社区包和本地开发包在 Finder 中安装经过校验的 DMG。全程使用公开 API 和系统工具，沿用宿主进程与当前用户权限。
 
 ---
 
@@ -132,13 +132,14 @@
   1. **剪贴板历史（Weave Clipboard）默认策略**：
      - 默认开启**本地持久化保存**；
      - **保留时长**：默认 **30 天**（用户可选：24 小时 / 7 天 / 30 天 / 90 天）；
-     - **保留条数**：默认 **500 条**（用户可选：100 / 200 / 500 / 1000 条），已「固定（Pin）」条目免于自动滚动淘汰；
+     - **保留条数**：默认 **500 条**（用户可选：100 / 200 / 500 / 1000 条），已「固定（Pin）」条目免于自动滚动淘汰。2026-12-16 明确，未固定且不在看板的共享记录同样计入时长与条数，淘汰只移除剪贴板归属。共享载荷不计为剪贴板独占缓存；
      - **单条载荷上限**：默认 **≤ 10 MB**（超出上限的巨型二进制不复制入库，若为本地文件拷贝则仅记录文件引用 URL 与元信息；受管剪贴板二进制缓存默认软上限 **512 MB**，超限按 LRU 清理最旧未固定项）；
      - **「仅内存模式（会话级无痕）」**：设置内提供显式开关，开启后剪贴板历史仅驻留内存、零落盘，应用退出即清空。
   2. **织台暂存区（Weave Desk）默认策略**：
      - 用户主动拖入、收集或从截图/剪贴板送入织台的素材，**默认本地常驻保留，直至用户手动移出或删除**（设置中提供可选的「未固定暂存项满 30 天提醒清理」辅助开关）；
      - 外部拖入的本地文件默认采用**文件引用 + 轻量预览缩略图**方式登记，避免无谓占用双倍磁盘空间（支持在设置中切换为「导入时复制独立副本」）。
-  3. **清理原子性铁律**：删除单条或「一键清空」时，必须同步清除元数据记录、受管 UUID 二进制载荷与缩略图缓存，**严禁删除任何外部引用的用户原始文件**。
+  3. **归属隔离（2026-12-16）**。截图页移除仅解除截图归属，保留织台与剪贴板；历史按明确归属查询，不以指纹恢复已删除的归属。旧库仅属织台的截图仍可在织台访问。撤销仅恢复本次移除的归属。
+  4. **清理原子性铁律**：删除单条或「一键清空」时，必须同步清除元数据记录、受管 UUID 二进制载荷与缩略图缓存，**严禁删除任何外部引用的用户原始文件**。
 
 ---
 
@@ -365,6 +366,12 @@
 - **影响与约束**：
   - 严守 `ADR-006` 离线隐私（含雾隐护盾下禁止泄露自定义工作流名称与剪贴板输入）、`ADR-009` 非破坏性原文件保护（外部输入只读，临时文件落 `0o700` 受管目录并在结束后自动清理）、`BKD-03` 零跨插件耦合、`JUI-15` 算子图标唯一性与 `MOT-01..05` 零空闲轮询。
 - **验证依据**：`FLOW_ROADMAP_TRACKER.md` Phase 1 全量单测、32 条全栈工程门禁（`scripts/check-engineering-standards.py`）、`xcodebuild test` 全绿、离屏浅/深/降低透明度视觉验收、Debug `--smoke` 与 Universal Release 打包验签。
+- **Phase 2 增量收口（2026-12-13）**：交付 `FLOW-P2-01`..`05`（`.flowBranch`/`.flowFork`/`.folderWatch` 三枚专属青玉图标、`WorkflowExpressionEvaluator`、`FSEvents` 零轮询 `FlowFolderWatchService`、自定义灵犀规则与场景织席联动）。
+- **Phase 3 增量收口（2026-12-13）**：交付 `FLOW-P3-01`..`04` 全栈落地（`20 / 20` 完整收官）：
+  1. **100% 离线端侧智能算子（`WeaveServices/FlowOnDeviceAIService.swift`）**：基于 `FoundationModels` `@Generable` + 确定性本地 `NaturalLanguage`/正则回退，严格在入模前执行 `SensitiveContentFilter.redactMatches` 预脱敏、`≤ 2,400` 字符上下文预算裁剪、雾隐护盾拦截（`WorkflowExecutionError.mistShieldBlocked`）并向用户诚实展示当前使用引擎（Apple 智能 vs 本地确定性引擎）；配套专属图标 `.aiSpark` 与内置配方 `ocrExtractStructuredJSON`；
+  2. **自然语言生成确定性织流（`FlowPromptToWorkflowCompiler.swift`）**：严格按已注册 `WorkflowStepTemplate` + `availablePluginSteps` 白名单映射生成可编辑 `SerialWorkflowDefinition`（显式剔除 `.externalTool` 与未知算子、自动补齐安全交付锚点），日常重复跑流 zero LLM 开销；配套专属图标 `.promptFlow`；
+  3. **`.weaveflow` v3 与权限安全审查卡（`WorkflowValidationAndExport.swift`）**：升级至 Schema v3（100% 向后兼容 v1/v2 导入），导入时独立扫描 AST 生成 `WeaveFlowImportReview`（不轻信导出头声明，强制剥离外部目录路径与宿主外部命令 UUID 绑定，区分缺失 vs 已停用插件并支持一键跳转插件设置）；配套专属图标 `.recipeAudit`；
+  4. **默认关闭的受控 CLI / 本地 stdio MCP 扩展轨道（`FlowExternalToolRunner.swift`）**：`FlowExternalExtensionPolicy.isEnabled` 默认 `false`（绝不随 `.weaveflow` 导出），严格要求显式白名单、`PathSafetyGuard(rejectSymlinks: true)` 普通可执行文件校验、零 `/bin/sh -c` 直接 `Process` 拉起、最小化脱敏环境变量、`4 MB` 输出上限、雾隐护盾与安全模式双阻断以及超时/取消强制杀进程；支持 `.cliPipe` 与零联网本地 stdio JSON-RPC 2.0 `.mcpStdio`（`initialize` + `tools/call`）；配套专属图标 `.terminalBridge`。
 
 ---
 
@@ -484,3 +491,290 @@
      - 通过 `LaunchAtLoginControlling` 协议隔离：自动化 `--smoke` 与单元测试注入纯内存替身，绝不触碰宿主机登录项；静态门禁 `BKD-06` 仅白名单放行 `WeavePivot/App/ShellWindowController.swift` 一处受审实现，其余全仓继续拦截未授权 `SMAppService` 调用。
   3. **零隐私泄露的纯偏好包迁移**：
      - 偏好导出包（`.json`）仅序列化语言、主题外观、织岛布局、通用运行偏好、快捷键映射与工作区画像，强制剥离剪贴板历史、贴板内容、织台素材、本地文件路径与插件 Keychain 密钥。
+
+---
+
+### ADR-029 — 织岛 4.0（灵枢悟空 · Wukong Diegetic Island）：常驻极简悟空角色、如意金箍棒多态变形（含幻化九齿钉耙敛宝）与四层并发状态机
+- **日期**：2026-12-09（融合三轮前期探索精华与「幻化九齿钉耙敛宝」机制定稿）
+- **状态**：已批准并演进至 ADR-030（Accepted · 演进 ADR-003 / ADR-004 / ADR-012 / ADR-015 / ADR-017 / ADR-019 / ADR-021 / ADR-024 / ADR-025；视觉色系与 Bento 舞台由 ADR-030 升级为玄曜黑金 V4.2）
+- **背景**：织岛 2.0/3.0 已建成 $G^2$ 超椭圆贴顶形态、悬链金纬（`WeaveWeftView`）、游龙玉丝边光（`IslandJadeBorderBeamNSView`）、归岛飞线（`SIG-02`）与模块化 `4×2` Bento，但各视觉元素仍分属孤立隐喻（静默金边、抛物挂绳、搜索框、拖放分隔线与卫星圆珠彼此缺乏统一物理来源），且缺少具备持续陪伴感与状态直觉传达能力的环境角色（参考 Grok Bot 刘海化探索与 OpenAI `dots` 极简几何生命体）。
+- **决策**：
+  1. **叙事内生多态界面（Diegetic Polymorphic UI）而非贴纸式桌面宠物**：
+     - 确立 **「一棒万象、金睛识物、幻耙敛宝、腾云巡天」** 统一世界观：织岛与金纬中的所有核心结构线均由**同一根如意金箍棒（`RuyiSpine`）**经同源容器拓扑过渡（Container Transform）与紧支集多项式有向距离场平滑并集（Clamped Polynomial `smin`）连续变形而成，严禁把悟空做成与面板脱节的孤立贴纸。
+     - **色相秩序（演进 ADR-003）**：坚持 **「墨玉为体、青玉为气、鎏金点睛、朱砂示警」**——悟空灵体与流云沿用深曜青玉（`#0B1714` 基底 + 9 大 `JadeMaterial` 微光联动），紧箍金弧、如意棒双端金箍与火眼金睛使用克制的鎏金珀色（复用 `DormantGoldRimPalette` `#B57E22 → #D8A236 → #FFE699`），权限受阻/报错时紧箍泛起克制的朱砂红微光（`JadeMaterial.cinnabarRed`），彻底杜绝高饱和页游配色破坏液态青玉器物感。
+  2. **极简几何悟空绑定（Grok Bot × `dots` 破框灵体 + 球面视线投影）**：
+     - 采用极简平面 SDF 几何灵体（`24–30 pt`，Q 弹圆润灵猴耳廓剪影 + 灵动微卷猴尾 + 顶峰微翘）搭配顶部 `1.5 pt` **紧箍内卷如意金弧**；有刘海屏（`notchFused`）打破被动小圆珠束缚，在左/右翼边缘**破框探身**（严格避开中央 `cameraExclusionRect` 硬件盲区并经 `smin` 从 `#000000` 纯黑领口液态探出），无刘海屏（`detachedCapsule`）居中骑乘于筋斗云胶囊顶缘。
+     - 双眼采用倾斜 `18°` 的圆角胶囊丸眼，基于**虚拟 3D 球面 Rodrigues 旋转 + 正交透视压缩（Spherical Gaze Projection）**实现带弹簧延迟的光标追随（复用 `IslandMotionTransientState.cursorSpecularX` 同源指针采样，零额外 Timer）、键盘检索 `↑/↓` 逐行扫视、边缘透视变窄与轮廓裁剪：
+       - **常态灵眸**：温润玉白（`#EDF6F0`），自然眨眼洗牌与完成任务时的**得意弯月笑眼（`Celebrate`）**；
+       - **火眼金睛（`SIG-03` 检索 / 本地 OCR / 脱敏扫描）**：切换为鎏金缩瞳态并向搜索框或目标文件投射扇形识物微光；
+       - **朱砂紧箍与蚊香眩晕（`Blocked` / `Dizzy`）**：报错时紧箍柔和泛起朱砂红微光；高频摇晃光标或连戳第 3 下后呈现双螺旋蚊香眩晕眼；
+       - **雾隐敛目（`mistEnabled`）**：主动闭合为静谧下弯新月眼并收敛金箍微光，直观传达隐私护盾生效。
+  3. **如意金箍棒（`RuyiSpine`）全状态拓扑映射（含「幻化九齿钉耙」远程敛宝）**：
+     - `dormant`（底缘微光绣花针）：金箍棒缩为卧于 `NotchIslandShape` 底缘的 `1.8 pt` 红金双箍微光绣花针（物理化统一原 `showDormantGoldRim`）；
+     - `awake` 悬停金纬（千钧悬链）：悟空挥棒带起拂风（驱动 `gustToken`），底缘金针向屏幕两侧极速伸展并柔化垂落为横跨顶边的抛物悬链金纬（`GoldenWeftCordView`），两端保留红金双箍端帽，中央锚定同心织结（`WeaveKnotView`），玉扣素材卡随行波阻尼摆动；
+     - **`SIG-02` 收入织台（大圣借宝 · 幻化九齿钉耙远程钩拉敛宝）**：当外部文件、区域截图、剪贴板或网页卡片触发「收入织台」时，金箍棒自织岛底缘破界射向目标素材屏幕坐标 $(x_s, y_s)$，远端金箍在飞抵途中液态分叉幻化为**猪八戒神兵「上宝沁金九齿钉耙」**（横梁金箍 + 九道弧形鎏金耙齿），精准扣拢目标卡片（伴随 `35 ms` 抓持下压蓄力），随即携战利品弹性回抽拖入织岛，入岛瞬间钉耙无缝收拢还原为金箍棒并激起 `weaveJadeRipple` 金玉双色折射水波与悟空得意弯眼笑（`Celebrate`）。语义分工由此彻底清晰：**九齿钉耙主「敛物入仓（耙入织台）」**，**筋斗云主「承托巡天（右翼多任务云朵副岛 & 无刘海踏云底座）」**；
+     - `compact`（横棒撑关）：金箍棒跃至 `safeAreaTop` 下方，中段中空膨胀为持久搜索框（`IslandCompactSearchBarView`）的鎏金青玉箍环；
+     - `SIG-05` 磁吸拖放（定海分水梁 + 九齿钉耙接引）：文件逼近顶边 `60 pt` 时，金箍棒竖立为「左 60% 收入织台 · 右 40% 挂上金纬」分水金梁；悬停左侧「收入织台」落区时棒端预幻化出微缩九齿金耙纹样并迎倾，松手即一耙钩入织台；
+     - `expanded`（定海进度轨 / 青金声波弦 / 顶翼毫毛分身）：金箍棒横贯面板底缘化作红金端帽全局进度与分区主轴；当 `MediaControlPlugin` 播放音频时，棒身中段弹性柔化为**实时青金声波律动弦（`Audio Wave String`）**；后台多任务、粘贴队列与活跃微件在顶翼悟空身侧衍生 1–3 枚带独立色韵（青玉/琥珀/雾紫）的 **Q 弹毫毛小悟空分身气泡**（「主尊聚焦、分身在侧」，点击直达对应舱室）；
+     - `activeTasks > 0`（游龙盘棒）：静默态下化作双端带金箍的流光彗星沿织岛外缘疾驰；
+     - `error`（立棒示警 + 朱砂紧箍）：金箍棒竖直立于侧翼，下端弹出一枚金珠构成具象 `"!"` 惊叹号，悟空紧箍泛起 `cinnabarRed` 朱砂红微光指向恢复动作。
+  4. **筋斗云内生融合（`GlassEffectContainer` 云朵副岛 + 无刘海踏云底座）**：
+     - 右翼 `IslandLiquidSatelliteOverlay` 升级为三瓣流云液态玻璃副岛，承载后台任务计数、粘贴队列与静默双翼微件实况徽标；
+     - 无刘海显示器下（`detachedCapsule`），织岛静默态化身悬浮三瓣筋斗云底座，悟空端坐云头执棒守望。
+  5. **四层并发状态机与工程引擎选型（零依赖原生优先 + 配方数据解耦）**：
+     - 状态架构拆分为四条正交并发层：**L1 宿主舞台层（既有 `IslandStateMachine`） × L2 如意神兵拓扑层（`RuyiSpineState`，含 `nineToothRake` 钉耙敛宝瞬态） × L3 火眼金睛视线层（`WukongGazeState`） × L4 灵性情绪层（`Calm / Celebrate / Poke1 / Poke2 / Annoyed / Dizzy / Blocked`）**；支持连续轻戳悟空 3 次与高频摇晃光标触发彩蛋，全程处于 `.nonactivatingPanel`（`holdsKey == false`，绝不抢夺前台 IDE/终端输入焦点）且绝不打断后台任务。
+     - **运行时选型裁决**：生产客户端优先采用 **100% 原生 `Swift 6 WukongProceduralRig` + `Metal Stitchable SDF Shader` + `CoreAnimation`**（复用 `IslandMotionTransientState` 隔离 120 Hz 高频更新，零主视图树 diff），而非强绑 `rive-ios` 二进制运行时——独立 `.riv` 画布无法跨窗口将同一根金箍棒从 `32 pt` 刘海破界射向全屏任意文件坐标化为九齿钉耙钩回、或拉伸为 `1440 pt` 悬链金纬并与原生 macOS 26 `.glassEffect(.regular)` 实时融合；原生方案同时保持 **0 第三方依赖、0 C++ 编译增量、`GPL-3.0-only` 全源码可审计与 9 大 `JadeMaterial` 零延迟着色**。
+- **影响与约束**：
+  - **空转零开销硬红线（`MOT-01..05` / `TC-PERF-01`）**：`dormant` 无指针悬停且无活跃任务时，弹簧积分器与显示链路必须 **100% 休眠（`0 fps`、`0.00%` 空转 CPU）**，严禁常驻后台眨眼定时器；仅在 `PointerSampler` 感知指针进入顶边邻域或状态迁移期间按需唤醒 120 Hz 物理步进，速度收敛 `< ε` 立即停机。
+  - **无障碍、专注织席与录屏隐身**：`Reduce Motion` 开启时关闭棒/耙伸展钩拉轨迹、声波弦振动、眼球弹簧追随与眩晕摇晃，退化为 `80–120 ms` 姿态直切；提供 `IslandPreferences.companionMode`（`灵枢大圣默认 / 金箍禅定静默 / 素墨经典`）与活泼度三档（`静谧 · 灵动 · 戏耍`），在「专注演示」场景织席下自动切换静谧模式并配合 `NSWindow.sharingType = .none` 录屏隐身。
+- **验证依据**：高保真可交互原型（`design/prototypes/island-wukong/index.html`）全状态实机走查；进入代码阶段后须通过 `WukongBehaviorReducer` 纯函数单测、42 条工程门禁、`--smoke` 空转 CPU `< 0.1%` 与 `xctrace` 120 Hz 零掉帧验收。
+
+---
+
+### ADR-030 — 织岛 V4.2「玄曜黑金 · 插件灵枢 & 十态微骨骼悟空」：织岛/织台视觉正式切割、Droppy 级去描边 Bento 智能叠放与按需聚光检索
+- **日期**：2026-12-09（维护者签核 `design/prototypes/island-blackgold-v4/` V4.2 原型并拍板落地 Swift 6）
+- **状态**：已批准（Accepted · 修正演进 ADR-003 / ADR-015 / ADR-024 / ADR-025 / ADR-029）
+- **背景**：在 ADR-029 初版落地的实机审视中发现三大体验结构病灶：① 将悟空与金箍棒嫁接在旧版青玉绿四层嵌套描边界面（顶栏胶囊 + 常驻搜索框 + 5 枚带框快捷按钮 + 带青玉描边与重复标题头的插件卡片）上，导致 `240 pt` 高度内视觉杂乱、缺乏精密硬件美感；② 物理摄像头刘海恒为 `#000000` 纯黑光学空洞，在黑洞旁叠加冷青玉绿不如「玄曜黑 × 香槟拉丝鎏金」与黑悟空精神内核自洽；③ 内置快捷操作与插件微件被人为割裂为上下两区，无法像 iPhone 主屏 / Control Center 那样自由拖拽混排、无级缩放与智能叠放（Smart Stack）。
+- **决策**：
+  1. **织岛与织台的色系正式切割（90% 玄曜黑 + 7% 暖岩白灰 + 3% 点睛香槟鎏金 · 0% 青玉绿）**：
+     - 织台（`Weave Desk` 主窗口）继续保留温润青玉（`JadePalette` 9 大玉种）；
+     - 生长于物理刘海之上的织岛（`Weave Island`）、金纬（`Weave Weft`）与跨屏九齿钉耙飞线（`ReturnFlightOverlay`）全面锁定独立黑金光学令牌 `IslandAccentOptics.obsidianGold`（`L0 #000000` 刘海黑洞 → `L1 #09090B` 哑光曜石母壳配底缘 `0.5–1 pt` `#DFB86C / #F6DFAA` 香槟鎏金镜面唇线 → `L2 #131317` 纯明度差曜石底块 → `L3` 暖调扁平微洗圆盘/胶囊 `rgba(255,246,228,0.068)` 与唯一主动作鎏金微洗 `rgba(223,184,108,0.18)`，朱砂 `#E0563B` 仅用于录屏/警示/移除微标）。
+  2. **黑金容器与自解释排版（吸收 DroppyKit 设计铁律）**：
+     - 枢台所有微件使用统一黑金 `.inset` 表面与连续香槟金描边。各尺寸角隅纹样响应外观中的边框纹样开关，卡片以大号等宽数字、频谱律动和扁平微洗按钮表达用途。
+     - **搜索框常驻**。紧凑态与展开态的内建舱、插件舱共用同一青玉搜索输入组件，保留 AppKit field editor 的 CJK `markedText` 路径。舱高依据内容与显示器可见空间调整，搜索取得焦点时无需改变舱高。
+  3. **iPhone 级统一 `4 × 2` 可拖拽、可调尺寸、可智能叠放（Smart Stack）插件灵枢（`IslandBentoSlotConfig`）**：
+     - 彻底废除固定的「5 枚快捷按钮行」，将内置系统能力（`剪贴灵匣`、`瞬截控制簇 2×2`、`暂存叠扇`、`灵猴化身 1×1`）与全部 `IslandWidgetContributing` 内置/外部插件微件（媒体律动、番茄速记、日程时刻、织流引擎、百宝箱等）统一收敛为 `IslandPreferences.bentoSlots: [IslandBentoSlotConfig]`；
+     - 每个槽位支持 `1×1` / `2×1` / `2×2` 尺寸及最多 `3` 层 **Smart Stack 智能叠放**（垂直滚轮或点击侧缘金点触发 3D 纵深翻牌过渡）；
+     - 长按任意组件 `0.38 s` 或点击顶领 `✦` 进入**岛内直接拖拽定制态**：拾起卡片呈 `1.05×` 悬浮并根据横向拖拽速度实时产生 `±8.5°` 惯性倾角（Velocity Tilt），拖至目标外围实时 `Spring(duration:bounce:)` 避让重排、拖至中心区自动合成为 Smart Stack，角标悬浮外置绝不遮挡正文，底部同步滑出**黑金插件组件库抽屉**支持一键挂载。
+  4. **画内十态微骨骼黑金悟空与五拍弧线金鞭化耙 2.0**：
+     - **2026-12-10 顶领分工修订**。显露的左翼固定呈现悟空，鼠标移出只结束悬停反馈。雾隐、任务、队列和插件实况统一在右翼呈现。完全收起时保留各伴侣模式的独立栖位行为。
+     - 摒弃外挂贴纸装饰，提炼为**顶领左侧「金箍火眼」几何取景徽印**与**可选 `1×1`「灵猴化身」互动微舞台**双处实时同步的 **10 态参数化微骨骼表情（`WukongVisorExpression`：`calm` 灵台澄明、`joy` 喜笑颜开 `⌒ ⌒`、`fiery` 火眼洞悉 `\ /`、`wink` 狡黠挤眼 `> ●`、`curious` 好奇凝视、`savor` 吞宝满足 `◡ ◡`、`dizzy` 紧箍微眩 `@ @`、`doze` 瞌睡打盹 `– –`、`sentinel` 警觉护法、`backflip` 三连戳 360° 筋斗翻天）**；
+     - 剪贴板复制触发「飞金入眼」与底唇香槟金冲击波纹；跨屏收宝升级为弧线贝塞尔金鞭半空绽放黑金九齿钉耙 2.0，入岛液态吞咽后联动切换 `savor` 满足微点头。
+- **验证依据**：通过 42 条全栈工程门禁（严守 `MOT-01..07` 零空转定时器与自休眠 `CADisplayLink`、`JUI-01..15`、`BKD-01..12`、`L10N-01..03`、`SEC-01`）、`swift test` 核心物理/叠放单测与 `verify-app.py` 全量 XCTest + 原生 Smoke 验收。
+
+---
+
+### ADR-031 — 清音（`builtin.media`）可选在线封面与同步歌词补全（复用 ADR-026 受管网络网关）
+- **日期**：2026-12-12（维护者选定「增加可选在线补全」）
+- **状态**：已批准（Accepted · 演进 ADR-025 / ADR-026）
+- **背景**：清音（`MediaControlPlugin`）已支持 Apple Music / Spotify / 网易云音乐 / QQ 音乐及 `ego lite` 等全系统音频源，并具备本地音频文件内嵌封面/歌词提取与本地同目录 `.lrc` 匹配；但流媒体播放器（网易云音乐、QQ 音乐、Spotify 在线流、浏览器媒体标签页及 Apple Music 流媒体）不会在本地暴露专辑封面字节或同步歌词文件，仅靠纯离线探测无法稳定呈现专辑封面与逐句同步歌词。
+- **决策**：
+  1. **严格默认纯离线，复用 ADR-026 唯一受审网络网关**：
+     - `MediaControlPlugin` 将 `.networkOutbound` 纳入 `optionalCapabilities`（绝不作为 `requiredCapabilities`，保持纯离线完整可用），并声明无通配符的最小显式域名白名单 `PluginNetworkPolicy`（共 3 个免密钥公开 HTTPS 端点）：
+       - `lrclib.net`：开源公共同步歌词检索（`GET /api/get` 与 `GET /api/search`，优先同步 `.lrc`，缺省回退纯文本歌词）；
+       - `api.deezer.com`：公开曲目与专辑元数据检索（`GET /search`，覆盖全球与中文曲库）；
+       - `cdn-images.dzcdn.net`：单一确定性专辑封面 CDN 下载（`250×250` JPEG，不引入多子域或通配符）。
+     - 严禁在插件内直连 `URLSession`（严格遵守 `BKD-04`）；所有请求唯一经由 `PluginContext.services?.network`（`PluginNetworkGateway`）发出，自动继承反 SSRF IP 钉扎拨号、重定向主机复验、5 MB 响应上限、滑动限流、无 Cookie/无持久缓存临时会话、雾隐护盾自动暂停并取消在途请求、安全模式阻断、隐私中心一键撤权与仅记主机名的脱敏审计日志。
+  2. **单一开关与细粒度域名可控**：
+     - 不重复堆叠双层开关：用户在「设置 → 插件 → 清音 → 网络访问」打开主开关即一键授权上述 3 域并立即触发当前曲目补全；亦可单独关闭 `lrclib.net`（仅封面）或关闭封面域（仅歌词），关闭主开关立即取消在途请求并退回 100% 纯离线。
+  3. **最小化查询脱敏与隐私红线**：
+     - 外发查询仅包含清洗后的曲名与艺人名（LRCLIB 精确查询可附带专辑名与取整秒数）；强制过滤空标题、文件路径/URL、带音频扩展名字符串以及播放器/浏览器通用窗口名（如 `ego lite`、`Google Chrome`、`网易云音乐`、`QQ音乐`），绝不上传本地路径、剪贴板、窗口正文或个人标识。
+  4. **受管有界本地缓存与零空转开销**：
+     - 命中结果写入插件隔离受管目录 `PluginData/builtin.media/online-metadata-cache.json`（经 `PluginDataDirectoryBroker` 防软链 `O_NOFOLLOW` 读写），LRU 上限 `64` 首曲目，封面经缩略图归一化与 JPEG 压缩单条不超过 `32 KB`；未命中曲目仅在内存中保留 `15 min` 负向冷却，切歌或撤权时立即取消前序在途任务，零轮询定时器、零空闲 CPU 占用。
+- **验证依据**：新增离线默认零发包、雾隐护盾拦截、路径/通用窗口名过滤、LRCLIB 同步歌词与 Deezer 封面补全及受管缓存命中单元测试，并通过 42 条工程门禁（含 `BKD-04` 零新增白名单）、`swift test` 与 `xcodebuild test`。
+
+---
+
+### ADR-032 — 清音（`builtin.media`）直发版隔离 MediaRemote 桥接器与多层级公开 API 回退
+- **日期**：2026-12-12（维护者基于 `poc/mediaremote-poc/` macOS 27.2.1 实机 PoC 结果签核「修订 ADR 并正式接入清音」）
+- **状态**：已批准（Accepted · 演进 ADR-008 / ADR-025 / ADR-031；仅限独立直发 DMG 构建边界）
+- **背景**：
+  1. 在 macOS 15.4～27.2.1 上，网易云音乐 3.x（CEF 120）、QQ 音乐、主流浏览器（`ego lite`、Chrome、Safari）及 IINA 等播放器仅通过公开 `MPNowPlayingInfoCenter` / `MPRemoteCommandCenter` 向系统 `mediaremoted` 上报正在播放的曲名、艺人、专辑、原生封面字节、精确时长/进度并接收播控指令，既不开放 AppleScript 词典，亦不向第三方开放可读本地播放数据库或完整 Chromium AX 树；同时 macOS 26/27 的 WindowServer 在无 `kTCCServicePostEvent`（辅助功能）权限时会丢弃 `CGEventPost` 合成的媒体键事件，导致清音在零权限下无法读取曲目信息且上一首/暂停/下一首无效。
+  2. 系统自带控制中心「正在播放」依赖私有 `MediaRemote.framework`。macOS 15.4+ 对第三方二进制直接调用 `MediaRemote.framework` 实施 entitlement 屏蔽（`poc/mediaremote-poc` 实测 `mr-direct` 返回 `infoKeyCount: 0`）。
+  3. 实机 PoC（macOS 27.2.1 `Build 26B131`，`arm64`）证实：经由系统内置 `/usr/bin/perl`（`com.apple.perl`，`flags=0x0`）加载应用内置已签名的轻量 Objective-C 动态库 `Contents/Frameworks/libWeaveMediaRemoteBridge.dylib`，可在 **零 TCC 权限（无需辅助功能、自动化或录屏）** 下实时读取完整 `NowPlaying` 曲目元数据、原生 JPEG 专辑封面、精确总时长与实时进度，并使播放/暂停/上/下一首及进度条拖拽跳转（`MRMediaRemoteSetElapsedTime`）全部原生生效。
+- **决策**：
+  1. **严格限定适用范围与边界隔离（零污染 Swift 主工程）**：
+     - 本豁免 **仅适用于织枢独立直发 DMG 构建（ADR-008，非 Mac App Store）**，且 **唯一限定于 `MediaControlPlugin`（`builtin.media` 清音）**。
+     - Swift 业务代码（`WeavePivot/**/*.swift`）继续 **100% 严守 `BKD-04` 红线**，严禁出现任何 `dlopen` / `dlsym` / `NSClassFromString` 或直接链接私有框架；全部 `MediaRemote.framework` 动态符号查找与回调隔离在独立单文件 Objective-C 适配器 `WeavePivot/Helpers/WeaveMediaRemoteBridge/WeaveMediaRemoteBridge.m` 中，随 Xcode 构建生成多架构 `Contents/Frameworks/libWeaveMediaRemoteBridge.dylib` 并与主应用一同执行 Hardened Runtime 签名（`resign_inside_out`）。
+     - **零第三方依赖**：直接复用 macOS 系统内置 `/usr/bin/perl`（SSV 只读签名）与系统 `Foundation`，不引入任何外部库或守护进程。
+  2. **按需生命周期、事件驱动与零孤儿进程红线（性能硬标准）**：
+     - **空闲零开销**：无音频播放且空闲超过 `15 s` 宽限期后自动终止桥接子进程，保持 **`0.0%` 空闲 CPU、`0 MB` 空闲内存**；仅当 `CoreAudioProcessMonitor` 检测到活跃音频输出，或用户主动点击播控/刷新/拖拽进度条时按需拉起单一事件驱动长连进程。
+     - **事件驱动 + stdin 指令通道**：桥接进程运行在 `CFRunLoopRun()` 中监听 `mediaremoted` 推送通知（零轮询），以 NDJSON 行协议回传快照，并对封面字节执行 64 位 FNV-1a 哈希去重（仅在封面变更时附带 Base64 字节，单张上限 4 MB）；同一进程监听 `stdin` 接收 `send` / `seek` / `get` / `quit` 指令，播控延迟 `< 5 ms`。
+     - **零孤儿保障**：Objective-C 侧通过 `DISPATCH_SOURCE_TYPE_PROC`（`DISPATCH_PROC_EXIT`）监听父进程退出并监听 `stdin` EOF，主应用正常退出、崩溃或 `SIGKILL` 后子进程毫秒级自退；Swift 侧 `MediaRemoteBridgeClient` 在 `stop()` 与 `isolated deinit`（`BKD-12`）显式关闭管道并回收子进程。
+     - **熔断器**：连续异常退出达到 3 次/60 s 时自动冷却 5 分钟，杜绝紧循环拉起。
+  3. **多层级优雅降级与零废弃公开 API 回退（未来 macOS 兼容性保证）**：
+     - 若未来 macOS 系统更新封堵 `/usr/bin/perl` 加载本地 `.dylib` 或限制 `MediaRemote` 权限，桥接器返回不可用并自动静默回退至全公开 API 路径：
+       1. AppleScript + `DistributedNotificationCenter`（Apple Music、Spotify、VLC、VOX、Swinsian、Apple TV）；
+       2. `CoreAudioProcessMonitor` + 被动 AX / 本地只读适配器 + 可选在线补全（ADR-031，仍可为 MediaRemote 曲目按需补齐同步歌词）；
+       3. `UniversalMediaKeyPoster`（公开 `NSEvent(.systemDefined).cgEvent?.post(tap: .cghidEventTap)`，避免引入已在 macOS 11 废弃的 `IOHIDPostEvent` 导致 `SWIFT_TREAT_WARNINGS_AS_ERRORS` 编译告警）。
+  4. **隐私红线不变**：
+     - 桥接进程仅在本地内存/管道传递当前播放元数据，绝不落盘、绝不联网；雾隐护盾（`MistShield`）开启时仍由 `MediaControlPlugin` 在展示层与在线补全层全面脱敏拦截。
+- **验证依据**：
+  - `poc/mediaremote-poc/` 实机验证（macOS 27.2.1 `arm64`，网易云音乐 3.1.12 零权限完整元数据、12.7 KB 原生 JPEG 封面、精确时长与实时进度、`send` 返回 `accepted: 1`）；
+  - 新增 `MediaRemoteBridgeClient` NDJSON 协议解析、封面哈希缓存、实时进度推算与熔断降级单元测试；
+  - 通过全部工程门禁（`check-engineering-standards.py` 47 条 0 违规，含 `BKD-04`/`BKD-12`/`PRJ-01`）、`swift build && swift test`、`xcodebuild test` 及 `wp.py build-local` Hardened Runtime 深度验签与实机运行验证。
+
+---
+
+### ADR-033 — 敛星（`builtin.menubar`）双引擎菜单栏管理内置插件：公开 AX 织岛收纳舱与直发版隔离 `MenuBarClientCore` 隐藏桥接
+- **日期**：2026-12-12（维护者基于 `poc/menubar-manager/` macOS 27.2.1 双路线实机 PoC 结果拍板「敛星按路线 2 落地」）
+- **状态**：已批准（Accepted · 演进 ADR-001 / ADR-008 / ADR-016 / ADR-025 / ADR-032；私有隐藏后端仅限独立直发 DMG 构建边界；演进追踪台账见 [MENUBAR_ROADMAP_TRACKER.md](../product/MENUBAR_ROADMAP_TRACKER.md)）
+- **背景**：
+  1. 配备物理刘海的 MacBook 右侧菜单栏可用宽度紧张（`1512 × 982` 机型 `auxRight = 663.5 pt`），高频工具图标极易被刘海或系统溢出箭头遮挡而难以触达。
+  2. `poc/menubar-manager/` 在 `macOS 27.2.1 (Build 26B131)` 上的双路线实机 PoC 证实：macOS 27 已将全部菜单栏项合并渲染为单一 `MenuBarAgent` WindowServer 窗口（`CGWindowList` 仅返回 1 个 `1512 × 33` 窗口）；传统公开 `NSStatusItem` 占位符存在动态硬上限（实测 `347 pt`，`450 pt` 即遭逐出，双占位串联第 2 枚被丢弃到 `y = -33.0`），无法在 macOS 27 上独立实现按 App 精准隐藏。
+  3. 同时，PoC 验证公开 `AXUIElement`（`AXExtrasMenuBar` + `MenuBarAgent` 槽位树）无需录屏权限即可枚举并触发被遮挡/折叠的图标；而私有 `MenuBarClientCore.framework`（`MBAssessmentModeConfiguration` / `MBAssessmentModeAssertion`，参考 `stepn1k/CapyBar`）在 `26B131` 上 ABI 匹配且 XPC 激活返回 `SUCCESS`，但强制受限于 `/Applications` 安装路径锁且在持有期间阻塞系统时钟点击。
+- **决策**：
+  1. **双引擎架构与公开 API 优先主体验**：
+     - 交付内置隔离插件 **`WeaveMenuBarPlugin`（中文名「敛星」，英文名「Lianxing」，`BuiltInPluginID.menuBar = "builtin.menubar"`）**，作为织枢第 9 枚独立 Layer 4 内置插件接入 `Package.swift` 单向 DAG（零跨插件耦合）。
+     - **核心底座 100% 公开 API**：通过公开 `AXUIElement`（`AXExtrasMenuBar` + `MenuBarAgent` 槽位树，仅按需请求辅助功能权限、**零录屏权限**、零后台轮询）扫描全部菜单栏应用并在织岛 Bento 微件 / 独立顶翼收纳舱中集中展示、收藏隐藏分组与一键 `AXPress` 触发原菜单；在 macOS 26 上配套标准公开 `NSStatusItem` 占位折叠，在 macOS 27 未开启或不符合条件时提供校准占位回退。
+  2. **直发版隔离私有隐藏后端（延续 ADR-032 零污染 Swift 原则）**：
+     - 严禁在任何 `.swift` 生产源码中出现 `dlopen` / `dlsym` / `NSClassFromString`（保持 `BKD-05` 零 Swift 白名单）；全部 `MenuBarClientCore.framework` 动态符号探查、ObjC 方法签名（`method_getTypeEncoding`）运行时校验及 `MBAssessmentModeAssertion` 桥接严格隔离在独立单文件 Objective-C 模块 `WeavePivot/Helpers/WeaveMenuBarAssessmentBridge/` 中，由 `WeaveMenuBarPlugin` 唯一链接。
+     - **默认关闭与前置守卫**：顶部栏真实隐藏默认关闭（`hideHiddenAppsInSystemBar = false`）；仅当用户在插件设置中显式开启、系统为 macOS 27+、私有框架 ABI 校验通过、且 `MenuBarInstallLocation` 验证当前运行副本位于 `/Applications/` 并与 LaunchServices 解析路径一致时才激活评估模式断言；否则自动无损回退至公开收纳舱模式并清晰提示原因，绝不隐藏织枢自身图标。
+     - **强制 Fail-Open 与系统副作用缓解**：采用代次（generation）新旧无缝切换与 `3 s` 响应超时机制，任何拒绝、超时、停用插件或应用退出/崩溃（进程级 XPC 自动回收）立即释放全部断言恢复全部图标；仅在持有活跃断言期间按需挂载轻量点击监听（主类声明 `isolated deinit` 符合 `BKD-12`），检测点击右上角系统时钟区域时自动 `suspend()` 放行通知中心并在关闭后 `resume()`，停用或无隐藏项时保持 `0.0%` 空闲 CPU。
+  3. **隐私、雾隐与专属青玉图标**：
+     - 100% 本地离线零联网；`AXIsProcessTrusted()` 启动与渲染期仅做被动检测绝不弹系统框，仅在用户主动点击授权按钮时才请求权限；雾隐护盾（`MistShield`）开启时自动隐藏第三方应用名与菜单标签；遵循 `JUI-15` 通过 `jade-icons` 生成专属液态青玉动态图标 `.menuBarStars`。
+- **验证依据**：
+  - `poc/menubar-manager/` macOS 27.2.1 实机双路线 PoC 数据（`poc/menubar-manager/README.md`）；
+  - 新增 `MenuBarPluginTests` 覆盖路径校验、单调白名单、双引擎 fail-open/超时/挂起恢复、插件生命周期、雾隐脱敏与持久化存储；
+  - 通过 `python3 scripts/wp.py icons`、`python3 scripts/check-engineering-standards.py`、`swift build && swift test` 及 `xcodebuild test`。
+
+---
+
+### ADR-034 — 知微（`builtin.zhiwei`）系统实时活动与专注脉搏内置插件（Phase 1 纯公开 API 观察模式）
+- **日期**：2026-12-13（维护者拍板定名「知微 / Zhiwei Live」，首期从 Phase 1 纯公开 API 五大核心能力起步，暂不拦截硬件键替换原生 HUD，待后续专题调研）
+- **状态**：已批准（Accepted · 演进 ADR-001 / ADR-006 / ADR-012 / ADR-015 / ADR-016 / ADR-022 / ADR-025 / ADR-030）
+- **背景**：
+  1. 织枢现有 9 枚内置插件已覆盖织台、剪贴板、截图、织流、工具箱、玉笺（便签）、月令（日历）、清音（音乐）、敛星（菜单栏），但在 macOS 刘海灵动岛的核心高频场景——**系统实时脉搏与轻量专注工具（Live Activities）**方面仍存在空白。
+  2. 调研同类 macOS 刘海应用（Alcove、Boring Notch、NotchNook Pro、DynamicLake Pro、Droppy、Atoll、MediaMate）与本机 macOS 27.2.1 SDK 后确认：电源充电/低电、麦克风/摄像头系统级占用与一键闭麦、音量变化观察与音频输出切换、浏览器下载实时进度（Safari `.download/Info.plist` 精确百分比 + Chrome/Arc/Edge/Firefox `.crdownload`/`.part` 体积速率）、计时器/秒表/番茄钟均可 **100% 通过公开 API 实现、零私有框架依赖、零高危权限、空闲 `0.0%` CPU**。
+  3. 硬件音量/亮度键拦截替换系统原生 OSD 需全局 `CGEventTap` 吞键及私有 `DisplayServices`/`CoreBrightness` 桥接，风险与维护成本较高，而 macOS 26/27 原生 HUD 已移至右上角不与中间织岛重叠，首期应严格保持纯公开观察模式。
+- **决策**：
+  1. **新增第 10 枚物理隔离内置插件 `WeaveZhiweiPlugin`（中文名「知微」，英文名「Zhiwei Live」/ 短名「Zhiwei」，`BuiltInPluginID.zhiwei = "builtin.zhiwei"`）**：
+     - 独立注册为 `Package.swift` 第 10 枚 Layer 4 插件模块（零跨插件依赖 `BKD-03`，仅由 `App/` 组合根注入宿主回调 `BKD-08`）。
+     - 实现 `WeavePlugin`、`IslandWidgetContributing`（支持 `1×1`、`2×1`、`1×2`、`2×2` 全尺寸 Bento 微件、独立织岛舱室、`.preview`/`.live` 双态画廊与常驻双翼快照）、`SettingsContributing`（逐子感知器独立开关与低电阈值/番茄钟时长配置）与 `ShortcutContributing`（一键切换麦克风静音、一键启停番茄钟）。
+  2. **Phase 1 五大纯公开 API 核心能力（100% 本地离线、零私有 API `BKD-05`）**：
+     - **计时器 / 秒表 / 番茄钟**：纯本地单调时钟 `ContinuousClock` + 可取消 `Task.sleep(1s)`（运行期才 tick，空闲 `0.0%` CPU，严禁 `Timer` / `TimelineView`），支持快捷预设（5m / 15m / 25m）、启停、重置与切换模式。
+     - **电源充电 / 低电量 / 低电量模式**：纯回调 `IOKit/ps`（`IOPSNotificationCreateRunLoopSource` + `IOPSCopyPowerSourcesInfo`）与 `NSProcessInfoPowerStateDidChange`。
+     - **摄像头 & 麦克风系统级占用感知 + 一键全局闭麦**：公开 `CoreMediaIO`（`kCMIODevicePropertyDeviceIsRunningSomewhere`）与 `CoreAudio`（`kAudioDevicePropertyDeviceIsRunningSomewhere` + `kAudioDevicePropertyMute`），只读占用状态无需申请相机/麦克风 TCC 权限。
+     - **音量变化纯观察 + 音频输出快切**：公开 `CoreAudio`（`kAudioHardwarePropertyDefaultOutputDevice`、`kAudioHardwareServiceDeviceProperty_VirtualMainVolume`、`kAudioDevicePropertyMute`），仅观察与主动拖动调节，**不拦截硬件键、不抑制原生 OSD**。
+     - **浏览器下载实时进度 + 完成后直通闭环**：基于 `DispatchSource.makeFileSystemObjectSource` 监听用户 `~/Downloads`（可配置开关），解析 Safari `.download/Info.plist` 精确进度及 Chrome/Arc/Edge/Firefox `.crdownload`/`.part` 体积与速率，完成后提供「打开 / 在访达中显示 / 收入织台」闭环动作（严格遵守原文件非破坏性保护，仅引用绝不删改用户文件）。
+  3. **织岛「瞬态脉冲翼（Transient Pulse）」通道**：
+     - 在 `IslandStageHost` 中复用既有 `IslandWingArbitrator` 的优先级与过期语义，新增面向实时活动的非抢焦瞬态脉冲通道（默认 `2.2 s` 自动回缩，鼠标悬停暂停回缩，兼容全屏免打扰、无刘海悬浮胶囊、`Reduce Motion` / `Reduce Transparency` 与雾隐护盾自动脱敏）。
+  4. **专属液态青玉图标（`JUI-15`）与资源生命周期（`BKD-12`）**：
+     - 通过 `jade-icons` 新增 7 枚专属图标（`.zhiweiPulse`、`.batteryCharge`、`.volume`、`.volumeMuted`、`.microphone`、`.microphoneMuted`、`.timerSandglass`，图鉴总数 225 → 232）。
+     - 全部原生监听 Provider 主类显式声明 `deinit` 彻底反注册 CoreAudio / CoreMediaIO / IOKit RunLoopSource / `DispatchSource`，插件停用或关闭子项时后台 CPU 严格归零。
+  5. **Phase 2 全量纯公开 API 扩展（2026-12-13 已全部落地）与后续调研备忘**：
+     - **输入法切换 / Caps Lock / 外置盘挂载推出**：公开 `Carbon.HIToolbox`（`kTISNotifySelectedKeyboardInputSourceChanged`）+ `NSEvent` `.flagsChanged` 监听大写锁定 + `DiskArbitration`（`DASessionCreate` / `DARegisterDiskAppearedCallback`）监听外置卷挂载并提供一键「打开 / 安全推出」操作横幅；
+     - **蓝牙音频与无线外设电量**：通过公开 CoreAudio `kAudioDevicePropertyTransportType` 识别蓝牙/AirPlay 音频接入与切换，叠加公开 `IOKit`（`IONotificationPortCreate` + `AppleDeviceManagementHIDEventService` / `IOHIDDevice` 纯回调，零蓝牙 TCC、零私有 `IOBluetooth` KVC）读取单值及单耳/盒电量，织岛弹出 `.headphones` 脉冲并联动悟空 `.headsetConnect` 无线耳塞表情与金箍棒电量进度条；
+     - **AI Coding Agent 本地 Hook 脉搏（Claude Code / Codex / 自定义 Agent）**：监听受管目录 `~/Library/Application Support/WeavePivot/agent-hooks/*.json`（`O_EVTONLY` `DispatchSource`，零开放网络端口、零轮询），原生解析 WeavePivot JSON、Claude Code `hook_event_name` 与 Codex CLI `agent-turn-complete` 负载，支持运行中静默活翼、待审批高优脉冲、完成轻提示音与一键复制 Hook 配置脚本；
+     - **网络 / 热点 / VPN 状态脉搏 + 外接显示器插拔 + 屏幕共享联动「雾隐护盾」**：基于公开 `Network.NWPathMonitor`（零外发包）与 `Darwin.getifaddrs` 活跃隧道接口检测、`CoreGraphics` `CGDisplayRegisterReconfigurationCallback` 监听外接屏与屏幕镜像、以及 `NSWorkspace` 监听系统屏幕共享代理进程（命中时自动开启雾隐护盾并在结束时按需无损恢复）；同时保留纯本地 `focusQuietEnabled` 专注计时静默非紧急脉冲；
+     - **专属青玉图标与悟空动态表情**：Phase 2 累计新增 8 枚专属液态青玉动态图标（`.headphones`、`.wifi`、`.wifiOffline`、`.focusQuiet`、`.inputMethod`、`.capsLock`、`.externalDrive`、`.agentBot`，图鉴总数 232 → 240）及 9 套专属悟空动态表情（`WukongVisorExpression` 17 → 26 态）；
+  6. **Phase 3 按需扩展与原生 HUD 边界裁决（2026-12-13 已落地公开部分）**：
+     - **`SetFocusFilterIntent` 系统专注模式双向联动**：在 `WeaveAppIntents.swift` 新增 `ZhiweiFocusFilterIntent: SetFocusFilterIntent`（100% 公开 `AppIntents`，零私有 `DoNotDisturb` 文件），用户在「系统设置 → 专注模式 → 专注过滤条件 → 织枢」配置后，进入/退出系统专注模式自动静默非紧急织岛脉冲并按需开启/无损恢复雾隐护盾；
+     - **可选 Finder 跨目录拷贝进度（默认关闭）**：`LiveFinderCopyProgressProvider` 通过公开 `Progress.addSubscriber(forFileURL:)` 按需监听 `~/Desktop` 与 `~/Documents` 的 Finder 拷贝/解压进度（默认关闭，不触发未授权目录弹窗；开启后复用知微下载进度条与完成后一键「打开 / 访达 / 入织台」）；
+     - **可选硬件音量键接管替代原生音量 HUD（默认关闭，100% 公开 API）**：`LiveHardwareVolumeKeyInterceptor` 仅在用户显式开启且已授辅助功能（`AXIsProcessTrusted()`）时，通过公开 `CGEvent.tapCreate(.cgSessionEventTap, .headInsertEventTap, .defaultTap, ...)` 消费 `NX_SYSDEFINED`（`NX_KEYTYPE_SOUND_UP / DOWN / MUTE`，支持标准 `1/16` 与 `⌥⇧` `1/64` 步进）并经公开 `CoreAudio` 调音，原生音量 HUD 不再弹出、直接由织岛金箍棒音量尺呈现；
+     - **Apple Silicon 内建亮度 / 键盘背光 OSD 接管**：随后由维护者正式批准立项为 **ADR-035**（直发版隔离 Objective-C 桥接器，延续 ADR-032 / ADR-033 零 Swift 污染原则）。
+
+---
+
+### ADR-035 — 知微（`builtin.zhiwei`）直发版隔离亮度 / 键盘背光桥接与全功能硬件 HUD 接管（Volume + Brightness + Backlight）
+- **日期**：2026-12-13（维护者正式批准立项并执行）
+- **状态**：已批准（Accepted · 演进 ADR-001 / ADR-016 / ADR-032 / ADR-033 / ADR-034；私有框架仅限独立直发 DMG 构建边界内的单文件 ObjC 隔离桥接模块）
+- **背景**：
+  1. 在 Apple Silicon（M 系列）Mac 上，内建 Liquid Retina 显示屏亮度与键盘背光不存在公开 Apple API（`IODisplayGetFloatParameter` 不支持 `AppleCLCD2`）。
+  2. 实机验证（macOS 27.2.1 `Build 26B131`，`arm64`）确认：
+     - `/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices` 提供 `DisplayServicesCanChangeBrightness`、`DisplayServicesGetBrightness`、`DisplayServicesSetBrightness`、`DisplayServicesRegisterForBrightnessChangeNotifications` 与 `DisplayServicesUnregisterForBrightnessChangeNotifications`；
+     - `/System/Library/PrivateFrameworks/CoreBrightness.framework/CoreBrightness` 的 `KeyboardBrightnessClient` 提供 `copyKeyboardBacklightIDs`（Apple Silicon 返回动态背光 ID，如 `95158272`，严禁硬编码 `1`）、`brightnessForKeyboard:`（`f24@0:8Q16`）、`setBrightness:forKeyboard:`（`B28@0:8f16Q20`）、`registerNotificationForKeys:keyboardID:block:`（`v40@0:8@16Q24@?32`）与 `unregisterKeyboardNotificationBlock`（`v16@0:8`）。
+  3. 延续 **ADR-032（清音 MediaRemote）** 与 **ADR-033（敛星 MenuBarClientCore）** 已验证的架构铁律：把私有框架动态加载与 ABI 签名校验严格隔离在 `WeavePivot/Helpers/` 下的单文件 Objective-C 模块中，保证 100% `.swift` 生产代码零 `dlopen` / `dlsym` / `NSClassFromString`（`BKD-05` 零放行白名单），并在未来 macOS 变更符号或 ABI 时 **fail-closed 无损退回**（不崩溃、不误吞硬件按键）。
+- **决策**：
+  1. **新增隔离 Objective-C 桥接模块 `WeavePivot/Helpers/WeaveDisplayBrightnessBridge/`**：
+     - 在 `Package.swift` 中注册独立 C/ObjC 目标 `WeaveDisplayBrightnessBridge`（`publicHeadersPath: "include"`），仅由 `WeaveZhiweiPlugin` 唯一链接（零跨插件耦合 `BKD-03`）。
+     - 通过 `dlopen(..., RTLD_NOW | RTLD_LOCAL)`、`dlsym` 与精确 `method_getTypeEncoding` 校验加载 `DisplayServices` 与 `CoreBrightness`；任一符号或 ABI 不匹配立即 fail-closed 返回不可用，绝不崩溃。
+     - 键盘背光 ID 始终先查 `copyKeyboardBacklightIDs` 取首项（为空才回退 `1`）。
+  2. **双轨运行模式（纯观察零高危权限 + 可选接管替代原生 HUD）**：
+     - **亮度与键盘背光纯观察（`brightnessEnabled`，默认开启，零辅助功能权限）**：通过回调通知监听系统亮度与键盘背光变化（含控制中心拖动与硬件键），实时在织岛展示金箍棒流光进度尺与悟空专属动态表情（`.sunBright` 金睛映日 / `.keyGlow` 键辉点星）；
+     - **全功能硬件 HUD 接管（`volumeKeyHudTakeoverEnabled`，默认关闭，需辅助功能权限）**：扩展 `LiveHardwareVolumeKeyInterceptor` 统一解码 `NX_SYSDEFINED` 中的音量键（`SOUND_UP/DOWN/MUTE`）、亮度键（`BRIGHTNESS_UP/DOWN`）与键盘背光键（`ILLUMINATION_UP/DOWN/TOGGLE`），支持标准 `1/16` 与 `⌥⇧` `1/64` 精细步进；仅当对应后端确认可写（例如 `canChangeDisplayBrightness == true` 或存在键盘背光 ID）时才消费事件抑制系统原生 OSD，外接不支持亮度控制的屏幕自动放行交还系统。
+  3. **专属图标与悟空动态表情（`JUI-15`）**：
+     - 新增 2 枚液态青玉动态图标 `.brightness`（朝阳玉轮）与 `.keyboardBacklight`（键灯玉辉），图鉴总数 `240 → 242`；
+     - 新增 2 套悟空动态表情 `.sunBright`（金睛映日）与 `.keyGlow`（键辉点星），全集总数 `26 → 28`。
+- **验证依据**：
+  - `python3 scripts/wp.py icons --only brightness,keyboardBacklight`（视觉与像素光学审计）；
+  - `python3 scripts/check-engineering-standards.py`（47 项全检 0 违规，Swift 侧保持 `BKD-05` 零白名单）；
+  - `swift build && swift test` + `xcodebuild test ... ZhiweiPluginTests` + `python3 scripts/wp.py build-local --arch host`（0 警告 + Hardened Runtime 签名校验）。
+
+---
+
+### ADR-036 — 知微（`builtin.zhiwei`）蓝牙耳机型号精准识别、分耳/盒电量与充电 ⚡ 织岛玄曜浮卡
+- **日期**：2026-12-14（维护者正式批准立项并执行）
+- **状态**：已批准（Accepted · 演进 ADR-001 / ADR-032 / ADR-033 / ADR-034 / ADR-035；隔离 ObjC 桥接 + 公开 `CoreBluetooth` BLE 广播 + 零权限 `SPBluetoothDataType` 自动降级）
+- **背景**：
+  1. 仅依靠 IOKit `IOHIDDevice` 无法稳定获取 AirPods / Beats 的精确型号、左右耳与充电盒 1% 电量、充电中闪电状态（⚡）、入耳检测及降噪/通透模式，也无法在耳机盒于 Mac 旁开盖瞬间触发原生级连接浮卡。
+  2. 实机验证（`macOS 27.2.1` `Build 26B131`，`arm64`）确认：
+     - `IOBluetooth.framework` 的 `IOBluetoothDevice` 暴露 `vendorID` / `productID`（`S16@0:8`）、`batteryPercentLeft` / `batteryPercentRight` / `batteryPercentCase` / `batteryPercentCombined` / `batteryPercentSingle`（`C16@0:8`）、`headsetBattery`（`q16@0:8`）、`inEar` / `isANCSupported` / `primaryInEar` / `secondaryInEar`（`B16@0:8`）以及 `listeningMode` / `setListeningMode:`（`C16@0:8` / `v20@0:8C16`）；
+     - 公开 `CoreBluetooth`（`CBCentralManager`）可零私有 API 解析 Apple Continuity Proximity Pairing（`0x004C` 厂商广播 type `0x07`）帧中的型号 ID、左/右/盒电量、**各自充电中闪电标记（⚡）** 及开盖状态；
+     - 未授权系统蓝牙权限时，按需执行 `system_profiler SPBluetoothDataType -json`（本机实测 `~51 ms`，零轮询、零蓝牙 TCC）仍可读取 Apple `vendorID/productID` 与已连接分耳/盒 1% 电量，实现无缝降级。
+- **决策**：
+  1. **新增隔离 Objective-C 桥接模块 `WeavePivot/Helpers/WeaveBluetoothHeadsetBridge/`**：
+     - 在 `Package.swift` 中注册独立目标 `WeaveBluetoothHeadsetBridge`（`publicHeadersPath: "include"`），仅由 `WeaveZhiweiPlugin` 唯一链接（`BKD-03` 零跨插件耦合，`BKD-05` Swift 生产代码零 `dlopen`/`dlsym`/`NSClassFromString`）；
+     - 全部私有/运行时选择器调用前经 `method_getTypeEncoding` 精确校验并 fail-closed 降级；所有跨队列 ObjC 回调块标注 `NS_SWIFT_SENDABLE`。
+  2. **权限声明与自动零权限降级**：
+     - 在 `WeavePivot/Resources/Info.plist` 声明 `NSBluetoothAlwaysUsageDescription`，在 `WeavePivot/Resources/WeavePivot.entitlements` 与 `scripts/wp_lib/__init__.py` 白名单中增补 `com.apple.security.device.bluetooth`；
+     - 在知微设置提供独立开关 `bluetoothEnhancedBridgeEnabled`（默认开启；当用户关闭或系统蓝牙 TCC 拒绝/未授权时，自动回退至零 TCC 的 CoreAudio + 按需 `SPBluetoothDataType` + IOKit 路径，绝不反复弹窗打扰）。
+  3. **织岛玄曜黑金耳机弹卡（`IslandDormantTransientPulseMode.headsetCard`）**：
+     - 复用 `IslandTransientPulse`（新增可选 `headsetCard: IslandTransientPulseHeadsetCard?`），支持按精确型号（AirPods Pro 1/2/3、AirPods 1/2/3/4、AirPods Max、Beats 全系与第三方头戴/耳塞）渲染专属矢量雕琢图样、左/右耳智能合并或分列显示（电差 `≥ 5%`、单耳佩戴或充电态不一致时自动拆显 `L / R`）、充电盒电量、各自充电闪电 ⚡ 标记、关闭钮及支持设备的一键降噪/通透/关闭切换；雾隐护盾开启时自动脱敏保护。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（47 项全检 0 违规）；
+  - `swift build && swift test` + `xcodebuild test ... ZhiweiPluginTests`（覆盖 Apple Continuity BLE 解析、SPBluetoothDataType 解析、双路融合、左右合并/分列规则与 ANC 切换单测）；
+  - `python3 scripts/wp.py build-local --arch host`（0 警告 + Hardened Runtime 蓝牙权限白名单验签）。
+
+---
+
+### ADR-037 — 敛星（`builtin.menubar`）macOS 27+ 纯公开原生逐应用菜单栏开关引擎（`group.com.apple.controlcenter`）
+- **日期**：2026-12-15（维护者正式批准立项并接入敛星）
+- **状态**：已批准（Accepted · 演进 ADR-001 / ADR-033；100% 公开 API + 单目录安全作用域书签 + 有界 `/usr/bin/defaults` 读写，零私有 API、零完全磁盘访问、零屏幕录制）
+- **背景**：
+  1. `ADR-033` 确立的 `MenuBarClientCore` 评估模式（Assessment Mode）在 `macOS 27.2.1`（`Build 26B131`）存在两项由系统级评估断言带来的物理局限：
+     - 点击右上角时钟/控制中心/通知中心时，必须短暂撤销断言才能唤醒通知中心，导致其余隐藏图标在切换瞬间可见；
+     - 受系统 `/Applications` 安装锁与私密框架 ABI 漂移约束。
+  2. 独立 PoC（`poc/menubar-native-switches/`）于 `macOS 27.2.1`（`Build 26B131`，`arm64`）完成端到端读取、写入与 `MenuBarAgent` 实机生效闭环验证：
+     - macOS 27「系统设置 → 菜单栏 → 允许在菜单栏中显示」的底层状态持久化在用户目录 `~/Library/Group Containers/group.com.apple.controlcenter/Library/Preferences/group.com.apple.controlcenter.plist` 的 `trackedApplications` 二进制 plist 键值中（Swift `PropertyListEncoder` 编码的交替 `[keyDict, valueDict]` 数组，其中 `keyDict["bundle"]["_0"]` 为 bundle ID，`valueDict["isAllowed"]` 为布尔开关）；
+     - 通过单次精确目录 `NSOpenPanel`（`directoryURL` 直指 `group.com.apple.controlcenter` 并通过 `NSOpenSavePanelDelegate` 校验精确路径）获取 `withSecurityScope` 持久化书签后，在 `startAccessingSecurityScopedResource()` 作用域内调用公开 CLI `/usr/bin/defaults export/import` 即可经 `cfprefsd` 自动同步，**零私有 API、零完全磁盘访问权限（FDA）、零屏幕录制权限、无需重启 `MenuBarAgent`/`ControlCenter`**；
+     - 实机系统日志（`MenuBarAgent` 进程）实测：`/usr/bin/defaults import` 写入耗时 **`107.7 ms`**，`MenuBarAgent` 在 **`+12 ms`** 内完成 `trackedApplications` 变更响应并撤下目标应用的 `FBWorkspaceScene`（`trailingItems.count` 精准减 1）；字节级恢复原始开关耗时 **`162.1 ms`**（`exactByteMatch=true`），`+23 ms` 重新激活 scene、`+41 ms` 恢复显示；全过程不持有任何评估模式断言，时钟与通知中心交互 100% 原生零闪烁。
+- **决策**：
+  1. **引擎分层与默认优先策略（向后兼容 `ADR-033`）**：
+     - `MenuBarActiveEngine` 新增 `.nativeSwitches`，`MenuBarEnginePreference` 新增 `.nativeSwitchesPreferred`；
+     - 在 macOS 27+ 且已持有有效控制中心目录安全作用域书签时，`.automatic` **默认优先选用 `.nativeSwitches`**（完全不启用 `Assessment Mode`、不挂接 `MenuBarClockClickBridge` 事件拦截、不受 `/Applications` 评估锁限制）；未授权时自动平滑回退至既有 `ADR-033` 路径（`.assessmentMode` / `.publicSpacer` / `.publicDrawerOnly`），零破坏性升级。
+  2. **四重安全与无损防护边界**：
+     - **单目录最小权限与隔离存储**：`NSOpenPanel` 严格校验选中路径等于 `~/Library/Group Containers/group.com.apple.controlcenter`（父目录不会穿透 TCC），安全作用域书签独立保存于插件私有数据目录 `controlcenter-container.bookmark`，**严禁随 `MenuBarConfigTransfer` JSON 导入导出**；
+     - **先读后改与原值保护（Read-Modify-Write）**：每次写入前必须通过有界超时（`4 s`，超时 `terminate()` 后 `150 ms` 升级 `SIGKILL`）的 `/usr/bin/defaults export` 读取最新在线 plist，仅修改本次托管的第三方 `bundleID` 的 `isAllowed`。2026-12-16 维护者裁决允许在缺项时最小追加匹配的 `menuItemLocations`，并在写入前持久化原始开关和自身增量，恢复仅移除自身追加且未被外部修改的条目。完整保留 `remoteLiveActivityApplications`、`adhocBinary`、`location`、`menuItemLocations` 及用户在系统设置中手动调整的其余应用开关；
+     - **受管基线持久化与一键无损恢复**：在首次隐藏某应用前将其原始 `isAllowed` 值持久化至 `MenuBarPersistedState.nativeSwitchOriginalAllowedByBundleID`；关闭隐藏、取消收集、切换引擎、停用插件、撤销授权或异常重启后，均仅按记录的基线值无损恢复受管应用，绝不误改用户原本在系统设置中手动关闭的应用；
+     - **绝对防锁死与防自伤**：永远拒绝将 `ownBundleID`（WeavePivot 自身）及任何 `com.apple.*` 系统进程写入 `isAllowed = false`；自动化测试/冒烟模式强制注入无害模拟控制器，绝不触碰宿主机真实系统 plist。
+  3. **架构边界与交互一致性**：
+     - 纯编解码与有界控制器封装在 `WeavePivot/Plugins/MenuBarPlugin/MenuBarNativeSwitchEngine.swift`（0 私有 API、0 `dlopen`/`dlsym`/`NSClassFromString`、`isolated deinit` 确定性释放安全作用域资源）；
+     - 宿主 `NSOpenPanel` 授权与撤销严格经 `ApplicationController+PluginEcosystem.swift` 纯值桥接暴露给 `PluginSettingsHostView.swift`（保持 `BKD-08` 组合根隔离）；
+     - 点击敛星织岛中已隐藏的图标时，沿用 `triggerItem` 临时放行与 `autoRehidePolicy` 自动重隐闭环。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（48 项全检 0 违规）；
+  - `swift build && swift test` + `xcodebuild test ... MenuBarPluginTests`（覆盖 `trackedApplications` 交替数组编解码、`adhocBinary` 与未知键保留、并发外部修改保护、基线无损恢复、自保护拦截、引擎优先级与降级回退、临时放行重隐单测）；
+  - `python3 scripts/wp.py build-local --arch host` 并部署 `/Applications/WeavePivot.app` 实机验证。
+
+---
+
+### ADR-038 — 知微（`WeaveZhiweiPlugin`）AI Coding Agent 完整双向交互架构（本地 `AF_UNIX` 审批 + 一键托管 Hook + 四重防乱弹）与环境光亮度误弹根治
+- **日期**：2026-12-15（维护者正式批准完整版立项：Phase 1 + Phase 2 一体落地）
+- **状态**：已批准（Accepted · 演进 ADR-034 / ADR-035；100% 原生 Swift 6 + 公开 API + 私有本地 `AF_UNIX` 域套接字，零开放网络端口、零第三方依赖、零空闲轮询）
+- **背景**：
+  1. 实机排查发现两项独立体验痛点：
+     - **环境光自动亮度/键盘背光闲置渐暗误弹**：`WeaveDisplayBrightnessBridge` 此前同时订阅 `KeyboardBacklightLevel`（硬件环境光/闲置渐暗通道）且 `handleBrightnessChange` 以 `0.8%` 阈值响应被动 `DisplayServices` 回调，导致用户静坐阅读时每当系统自动微调屏幕亮度或 30 秒渐暗键盘背光即弹出 `Wukong(太阳星芒) + 百分比` 浮条，且其星芒造型易被误认为 Claude 图标；
+     - **既有 AI Agent v1 文件投递模型简陋易误报**：`cat > claude-code.json` 截断覆写引发重复触发、`SubagentStop` 被误判为主任务完成、单文件多会话互相覆盖、缺少前台终端防打扰抑制、关闭 `agentHooksEnabled` 不撤回在屏脉冲，且仅支持单向只读通知而无法在织岛直接审批或跳回终端。
+- **决策**：
+  1. **环境光与闲置背光误弹根治**：
+     - `WeaveDisplayBrightnessBridge` 移除 `KeyboardBacklightLevel` 订阅，仅监听用户级 `KeyboardBacklightBrightness`；
+     - `handleBrightnessChange` 区分主动硬件键/滑块控制（`forceDisplayPulse` / `forceKeyboardPulse`）与被动系统回调：在硬件 HUD 接管启用时，被动回调仅在主鼠标键按下（拖动控制中心/系统设置滑块）才弹脉冲；纯观察模式下要求单步跃变 `>= 4.5%` 或拖动滑块，彻底过滤 `< 4.5%` 的 ALS 自动微调；同步重绘 `drawSunBrightProp` 为明确太阳圆盘造型。
+  2. **本地双通道事件与 `AF_UNIX` 双向审批通道（零网络端口、零空闲 CPU）**：
+     - 升级 `LiveAgentHookProvider` 为本地双通道：`DispatchSource` 驱动的私有 Unix Domain Socket（`AF_UNIX` + `SOCK_STREAM`，`chmod 0600` + `getpeereid` 同 UID 校验 + `SO_NOSIGPIPE` + 客户端 EOF 监听，路径过长自动回退 `/tmp/wp-agent-<uid>.sock`）叠加 `O_EVTONLY` 原子文件投递（忽略 `.tmp`）；
+     - Claude Code `PermissionRequest` 通过本地桥接脚本经 `AF_UNIX` 挂起等待审批回包，用户在织岛玄曜浮卡或知微舱室点击「批准 / 拒绝」后即时回写官方 `hookSpecificOutput.decision` JSON；若用户在终端直接响应、关闭开关或织枢退出，服务端立即侦测 EOF / 优雅断开，桥接脚本返回 `0` 令终端原生接管，永不卡死 Agent。
+  3. **四重「零乱弹」状态机（`ZhiweiAgentSessionEngine`）**：
+     - **开关即断、在屏即撤**：关闭 `agentHooksEnabled` 立即停监听、清空会话、递增代际令牌并定向撤回 `zhiwei.agent.*` 脉冲；
+     - **严格去噪与幂等去重**：丢弃 `SubagentStop` 与 `stop_hook_active == true`，按 `(session_id, event_id)` 幂等去重，`SessionEnd` 立即移出会话；
+     - **前台抑制与短回合静默**：经 `__CFBundleIdentifier` / `TERM_PROGRAM` 识别来源终端/IDE（含 Rex / Ghostty / iTerm2 / Terminal / Warp / Cursor / VS Code / Claude Desktop），开启「终端在前台时静默」后若用户已在该终端则吞掉冗余弹窗；已记录起始时间且 `< 5s` 无工具调用的普通回复不弹完成横幅；
+     - **回看即消与短时衰减**：监听 `NSWorkspace.didActivateApplicationNotification`，用户切回来源终端立刻清零该终端的已完成/报错徽标并撤回完成浮卡；已完成条目最长保留 `30s`。
+  4. **一键托管 Hook 安装器（`ZhiweiAgentHookInstaller`）**：
+     - 内置零依赖 `/usr/bin/perl`（`IO::Socket::UNIX` + `JSON::PP`）本地桥接脚本 `weavepivot-agent-bridge`，支持 `AF_UNIX` 双向审批与原子 `rename` 降级；
+     - 提供 Claude Code（`~/.claude/settings.json`）与 Codex CLI（`~/.codex/config.toml`，保留并链式透传原有 `notify` 命令）一键无损安装与干净卸载（自动 `.weavepivot.bak` 备份、仅增删带 `weavepivot-agent-bridge` 标记的条目，绝不破坏用户既有 `rtk`/`rex`/`SkyComputerUseClient`/`oh-my-codex` 配置）。
+  5. **织岛玄曜智能体浮卡（`IslandAgentPulseCardView`）与一键跳回终端**：
+     - 新增 `IslandTransientPulseAgentCard` 与 `IslandDormantTransientPulseMode.agentCard`，按工具风险分级着装（只读翡翠 / 编辑晴蓝 / 终端命令琥珀），完整联动「雾隐护盾」脱敏；
+     - 支持在线审批态（`批准 / 拒绝 / 跳回终端`，最长驻留 `120s` 与 Hook 超时对齐）与后台完成/报错态（`跳回终端 / 关闭`），经公开 `NSRunningApplication.activate(from:)` 协同激活来源终端。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（48 项全检 0 违规）；
+  - `swift build && swift test` + `xcodebuild test ... ZhiweiPluginTests`（覆盖自动亮度/ALS 抑制、四重防乱弹状态机、真实 `AF_UNIX` 双向批准/拒绝与 EOF 自动撤回、Claude/Codex 一键安装卸载无损保留、Agent 浮卡雾隐脱敏与几何契约）；
+  - `python3 scripts/wp.py build-local --arch host` 并部署 `/Applications/WeavePivot.app` 实机验证。

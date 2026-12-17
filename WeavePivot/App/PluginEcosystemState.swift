@@ -17,6 +17,7 @@ final class PluginEcosystemState {
     var pluginSettingsRevision: UInt64 = 0
     var pluginNetworkRevision: UInt64 = 0
     var pluginSecretRevision: UInt64 = 0
+    var pluginAutoRefreshRevision: UInt64 = 0
     var activeWorkspaceProfile: WorkspaceProfile?
     var isSafeModeActive: Bool = false
     var customWorkspaceProfiles: [CustomWorkspaceProfile] = []

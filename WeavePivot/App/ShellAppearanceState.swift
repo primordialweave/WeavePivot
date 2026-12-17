@@ -6,6 +6,29 @@ import WeaveKernelCore
 import WeaveServices
 import WeaveDesignSystem
 
+/// Disambiguates which `ShellSettingsView` host (standalone window vs. Hub `.settings` tab)
+/// should consume a pending `requestedSettingsDestination` jump.
+enum SettingsDestinationTarget: Equatable, Sendable {
+    case any
+    case hub
+    case standalone
+
+    func shouldConsume(
+        standaloneWindow: Bool,
+        standaloneVisible: Bool,
+        hubSelectedTab: ShellHubSidebarTab
+    ) -> Bool {
+        switch self {
+        case .standalone:
+            standaloneWindow
+        case .hub:
+            !standaloneWindow && hubSelectedTab == .settings
+        case .any:
+            standaloneWindow || (!standaloneVisible && hubSelectedTab == .settings)
+        }
+    }
+}
+
 /// Focused `@Observable` UI state domain for Shell appearance, theme/material, language,
 /// Weave Island/Weft visual preferences, and Hub/Settings navigation (`Stage 3 Wave 1B`).
 /// Strictly independent of `Plugins/*` concrete types (`BKD-08`).
@@ -27,6 +50,7 @@ final class ShellAppearanceState {
     }
     var selectedDynamicPluginTabID: String?
     var requestedSettingsDestination: SettingsDestination?
+    var requestedSettingsTarget: SettingsDestinationTarget = .any
     var requestedCaptureSelectionID: UUID?
 
     @ObservationIgnored var onHubTabChanged: ((ShellHubSidebarTab) -> Void)?

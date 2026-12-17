@@ -7,6 +7,7 @@ import XCTest
 @testable import WeavePluginKit
 @testable import WeaveKernelCore
 @testable import WeaveServices
+@testable import WeaveFlowEngine
 @testable import WeaveDesignSystem
 @testable import WeaveMediaUI
 @testable import WeaveCalendarPlugin
@@ -17,6 +18,35 @@ import XCTest
 @testable import WeaveQuickNotePlugin
 
 extension IslandStageTests {
+    func testQuickNoteRejectedWritesAndFullPinnedDeckPreserveDraft() async throws {
+        struct FailingDirectory: PluginDataDirectoryBroker {
+            func readFile(relativePath: String) async throws -> Data { throw PluginDataStoreError.fileNotFound(relativePath) }
+            func writeFile(_ data: Data, relativePath: String) async throws { throw CocoaError(.fileWriteOutOfSpace) }
+            func deleteFile(relativePath: String) async throws {}
+            func listFiles() async throws -> [String] { [] }
+            func removeAllData() async throws {}
+        }
+        let plugin = QuickNotePlugin()
+        let full = (0..<50).map { QuickNoteItem(text: "pin \($0)", isPinned: true) }
+        await plugin.seedItemsForTesting(full)
+        let ctx = PluginContext(pluginID: QuickNotePlugin.pluginID, grantedCapabilities: [],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(dataDirectory: FailingDirectory()))
+        for expected in [full, []] {
+            if expected.isEmpty { try await plugin.activate(context: ctx) }
+            let snapshot = await plugin.handleIslandWidgetAction(
+                JadeDeclarativeActionEvent(pluginID: QuickNotePlugin.pluginID, surfaceID: QuickNotePlugin.widgetID,
+                    actionID: "quicknote.add", fieldValues: ["draft": .string("retry")]),
+                widgetID: QuickNotePlugin.widgetID, size: .wide2x1, isCompartment: false
+            )
+            guard case .noteDeck(_, let deck) = snapshot?.nodes.first else { return XCTFail("Missing deck") }
+            XCTAssertEqual(deck.draft, "retry")
+            let actual = await plugin.currentItems()
+            XCTAssertEqual(actual, expected)
+        }
+        await plugin.deactivate()
+    }
+
     func testIsland3Step2QuickNotePluginLifecyclePersistenceDeskExportAndMistShield() async throws {
         final class TestMistBox: @unchecked Sendable {
             private let lock = NSLock()
@@ -204,12 +234,395 @@ extension IslandStageTests {
         )
         let mistEncoded = try String(data: JSONEncoder().encode(mistSnapshot), encoding: .utf8) ?? ""
         XCTAssertFalse(mistEncoded.contains("Ship Quick Note"))
+        for size in [IslandWidgetSize.small1x1, .wide2x1, .tall1x2, .canvas2x2] {
+            let snapshot = await plugin.renderIslandWidget(
+                widgetID: QuickNotePlugin.widgetID, size: size, mode: .preview, isCompartment: false, fieldValues: [:]
+            )
+            guard case .noteDeck(_, let deck) = snapshot.nodes.first else { return XCTFail("Missing deck") }
+            XCTAssertEqual(deck.status, .mistRedacted)
+            XCTAssertTrue(deck.items.isEmpty && deck.draft.isEmpty)
+        }
         let diag = await plugin.diagnosticMetrics()
         XCTAssertEqual(diag["totalNotes"], "1")
         XCTAssertFalse(diag.values.joined(separator: " ").contains("Ship Quick Note"))
 
         await plugin.deactivate()
         await reloadedPlugin.deactivate()
+    }
+
+    func testYujianNoteDeckLayoutsPinTagParsingAndDelete() async throws {
+        struct TestDataDirectoryBroker: PluginDataDirectoryBroker {
+            let store: PluginDataStore
+            let pluginID: String
+            func readFile(relativePath: String) async throws -> Data {
+                try await store.readFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func writeFile(_ data: Data, relativePath: String) async throws {
+                try await store.writeFile(data, pluginID: pluginID, relativePath: relativePath)
+            }
+            func deleteFile(relativePath: String) async throws {
+                try await store.deleteFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func listFiles() async throws -> [String] {
+                try await store.listFiles(pluginID: pluginID)
+            }
+            func removeAllData() async throws {
+                try await store.removeAllData(for: pluginID)
+            }
+        }
+
+        let dataStore = PluginDataStore(mode: .ephemeral)
+        let plugin = QuickNotePlugin()
+        let services = PluginContextServices(
+            dataDirectory: TestDataDirectoryBroker(store: dataStore, pluginID: QuickNotePlugin.pluginID)
+        )
+        let ctx = PluginContext(
+            pluginID: QuickNotePlugin.pluginID,
+            grantedCapabilities: [.assetStoreReadWrite, .pasteboardWrite],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: services
+        )
+        try await plugin.activate(context: ctx)
+
+        // 1. Preview mode returns rich sample noteDeck when empty
+        let previewSnap = await plugin.renderIslandWidget(
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            mode: .preview,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        guard case .noteDeck(_, let previewModel) = previewSnap.nodes.first else {
+            return XCTFail("Expected .noteDeck node for Yujian preview")
+        }
+        XCTAssertEqual(previewModel.layout, .wide2x1)
+        XCTAssertEqual(previewModel.status, .active)
+        XCTAssertTrue(previewModel.isPreviewMode)
+        XCTAssertEqual(previewModel.items.first?.isPinned, true)
+
+        // 2. Add notes with inline #tags
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("Refine Yujian deck #UI #Jade")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("Ship DMG release #v1")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+
+        let itemsBeforePin = await plugin.currentItems()
+        XCTAssertEqual(itemsBeforePin.count, 2)
+        // Pin the older note so it rises to the top
+        let olderID = itemsBeforePin[1].id
+        let pinnedSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.pin.\(olderID.uuidString)"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        guard case .noteDeck(_, let pinnedModel) = pinnedSnap?.nodes.first else {
+            return XCTFail("Expected .noteDeck after pinning")
+        }
+        XCTAssertEqual(pinnedModel.pinnedCount, 1)
+        XCTAssertEqual(pinnedModel.items.first?.id, olderID.uuidString)
+        XCTAssertEqual(pinnedModel.items.first?.isPinned, true)
+        XCTAssertEqual(pinnedModel.items.first?.text, "Refine Yujian deck")
+        XCTAssertEqual(pinnedModel.items.first?.tags, ["UI", "Jade"])
+
+        // 3. Delete single note
+        let deletedSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.delete.\(olderID.uuidString)"
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .small1x1,
+            isCompartment: false
+        )
+        guard case .noteDeck(_, let compactModel) = deletedSnap?.nodes.first else {
+            return XCTFail("Expected .noteDeck after deletion")
+        }
+        XCTAssertEqual(compactModel.layout, .compact1x1)
+        XCTAssertEqual(compactModel.totalCount, 1)
+        XCTAssertEqual(compactModel.pinnedCount, 0)
+
+        await plugin.deactivate()
+    }
+
+    @MainActor
+    func testQuickNoteHiddenCompletedEmptyStateCacheInvalidationResetAndPinnedCapacity() async throws {
+        struct TestDataDirectoryBroker: PluginDataDirectoryBroker {
+            let store: PluginDataStore
+            let pluginID: String
+            func readFile(relativePath: String) async throws -> Data {
+                try await store.readFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func writeFile(_ data: Data, relativePath: String) async throws {
+                try await store.writeFile(data, pluginID: pluginID, relativePath: relativePath)
+            }
+            func deleteFile(relativePath: String) async throws {
+                try await store.deleteFile(pluginID: pluginID, relativePath: relativePath)
+            }
+            func listFiles() async throws -> [String] {
+                try await store.listFiles(pluginID: pluginID)
+            }
+            func removeAllData() async throws {
+                try await store.removeAllData(for: pluginID)
+            }
+        }
+
+        // 1. Empty state distinguishes truly blank sheet vs all items completed & hidden (using real Localizable.xcstrings entries).
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let catalogURL = repoRoot.appendingPathComponent("WeavePivot/Resources/Localizable.xcstrings")
+        let catalogData = try Data(contentsOf: catalogURL)
+        let catalogJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: catalogData) as? [String: Any])
+        let catalogStrings = try XCTUnwrap(catalogJSON["strings"] as? [String: [String: Any]])
+        func catalogValue(_ key: String, lang: String) -> String {
+            let localizations = catalogStrings[key]?["localizations"] as? [String: Any]
+            let entry = localizations?[lang] as? [String: Any]
+            let unit = entry?["stringUnit"] as? [String: Any]
+            return unit?["value"] as? String ?? key
+        }
+
+        let zhEmpty = JadeObsidianNoteDeckView.emptyStateText(
+            for: JadeNoteDeckModel(
+                layout: .wide2x1,
+                status: .empty,
+                title: "quicknote.widget.title",
+                draft: "",
+                placeholder: "quicknote.input.placeholder",
+                items: [],
+                totalCount: 0,
+                activeCount: 0,
+                doneCount: 0,
+                pinnedCount: 0,
+                showCompleted: false
+            ),
+            resolveText: { catalogValue($0, lang: "zh-Hans") }
+        )
+        XCTAssertEqual(zhEmpty, "笺纸尚空")
+
+        let zhHiddenDone = JadeObsidianNoteDeckView.emptyStateText(
+            for: JadeNoteDeckModel(
+                layout: .wide2x1,
+                status: .empty,
+                title: "quicknote.widget.title",
+                draft: "",
+                placeholder: "quicknote.input.placeholder",
+                items: [],
+                totalCount: 3,
+                activeCount: 0,
+                doneCount: 3,
+                pinnedCount: 0,
+                showCompleted: false
+            ),
+            resolveText: { catalogValue($0, lang: "zh-Hans") }
+        )
+        XCTAssertEqual(zhHiddenDone, "已完成 3 项（已隐藏）")
+
+        let enHiddenDone = JadeObsidianNoteDeckView.emptyStateText(
+            for: JadeNoteDeckModel(
+                layout: .compartment,
+                status: .empty,
+                title: "quicknote.widget.title",
+                draft: "",
+                placeholder: "quicknote.input.placeholder",
+                items: [],
+                totalCount: 2,
+                activeCount: 0,
+                doneCount: 2,
+                pinnedCount: 0,
+                showCompleted: false
+            ),
+            resolveText: { catalogValue($0, lang: "en") }
+        )
+        XCTAssertEqual(enHiddenDone, "2 completed (hidden)")
+
+        // 2. Deactivate + reactivate on empty backing storage clears stale in-memory items.
+        let dataStore = PluginDataStore(mode: .ephemeral)
+        let plugin = QuickNotePlugin()
+        let broker = TestDataDirectoryBroker(store: dataStore, pluginID: QuickNotePlugin.pluginID)
+        let ctx = PluginContext(
+            pluginID: QuickNotePlugin.pluginID,
+            grantedCapabilities: [.assetStoreReadWrite, .pasteboardWrite],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(dataDirectory: broker)
+        )
+        try await plugin.activate(context: ctx)
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("Temporary note")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false
+        )
+        var current = await plugin.currentItems()
+        XCTAssertEqual(current.count, 1)
+
+        await plugin.deactivate()
+        current = await plugin.currentItems()
+        XCTAssertTrue(current.isEmpty, "deactivate() must clear in-memory notes")
+
+        try await dataStore.removeAllData(for: QuickNotePlugin.pluginID)
+        try await plugin.activate(context: ctx)
+        current = await plugin.currentItems()
+        XCTAssertTrue(current.isEmpty, "reactivating with missing quick-notes.json must stay empty")
+
+        // 3. Reaching 50-item cap evicts unpinned completed / oldest unpinned items first, preserving pinned notes.
+        let pinnedItem = QuickNoteItem(text: "Keep me pinned", isDone: false, isPinned: true)
+        let oldestDoneItem = QuickNoteItem(text: "Evict completed first", isDone: true, isPinned: false)
+        var seeded: [QuickNoteItem] = (0..<48).map { idx in
+            QuickNoteItem(text: "Active \(idx)", isDone: false, isPinned: false)
+        }
+        seeded.append(pinnedItem)
+        seeded.append(oldestDoneItem)
+        await plugin.seedItemsForTesting(seeded)
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: QuickNotePlugin.pluginID,
+                surfaceID: QuickNotePlugin.widgetID,
+                actionID: "quicknote.add",
+                fieldValues: ["draft": .string("New note #51")]
+            ),
+            widgetID: QuickNotePlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: false
+        )
+        let afterCap = await plugin.currentItems()
+        XCTAssertEqual(afterCap.count, 50)
+        XCTAssertTrue(afterCap.contains(where: { $0.id == pinnedItem.id }), "Pinned note must be preserved at capacity")
+        XCTAssertFalse(afterCap.contains(where: { $0.id == oldestDoneItem.id }), "Oldest unpinned completed note should be evicted first")
+
+        // 4. IslandStageHost invalidates inactive cached snapshots for the changed plugin without disturbing other plugins.
+        let host = IslandStageHost(
+            haptics: SilentTestHaptics(),
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {}
+        )
+        defer { host.shutDown() }
+
+        final class GenerationBox: @unchecked Sendable {
+            var value: UInt64 = 1
+        }
+        let renderGeneration = GenerationBox()
+        host.onRenderIslandWidget = { _, widgetID, size, mode, isCompartment in
+            let gen = renderGeneration.value
+            return JadeDeclarativeViewSnapshot(
+                title: widgetID,
+                subtitle: "gen-\(gen)-\(size.rawValue)-\(mode.rawValue)-\(isCompartment)",
+                iconName: "quickNote",
+                nodes: [],
+                revision: gen
+            )
+        }
+        host.updateRegisteredIslandWidgets([
+            IslandWidgetDescriptor(
+                id: QuickNotePlugin.widgetID,
+                pluginID: QuickNotePlugin.pluginID,
+                displayNameKey: "quicknote.widget.title",
+                iconName: "quickNote",
+                supportedSizes: [.small1x1, .wide2x1],
+                defaultSize: .wide2x1,
+                placement: .both
+            ),
+            IslandWidgetDescriptor(
+                id: CalendarPlugin.widgetID,
+                pluginID: CalendarPlugin.pluginID,
+                displayNameKey: "calendar.widget.title",
+                iconName: "calendar",
+                supportedSizes: [.wide2x1],
+                defaultSize: .wide2x1,
+                placement: .both
+            )
+        ])
+        var prefs = host.islandPreferences
+        prefs.widgetPlacements = [
+            IslandWidgetPlacementConfig(
+                widgetID: QuickNotePlugin.widgetID,
+                pluginID: QuickNotePlugin.pluginID,
+                enabled: true,
+                size: .wide2x1,
+                showInHub: true,
+                showAsCompartment: true
+            ),
+            IslandWidgetPlacementConfig(
+                widgetID: CalendarPlugin.widgetID,
+                pluginID: CalendarPlugin.pluginID,
+                enabled: true,
+                size: .wide2x1,
+                showInHub: true,
+                showAsCompartment: false
+            )
+        ]
+        host.applyIslandPreferences(prefs)
+
+        // Populate hub, compartment, preview snapshots for QuickNote + a snapshot for Calendar.
+        host.selectPluginCompartment(QuickNotePlugin.widgetID)
+        await host.refreshActiveIslandWidgetSnapshotsNow()
+        await host.refreshGalleryPreviewSnapshotsNow(for: QuickNotePlugin.pluginID)
+        host.selectCompartment(.hub)
+        await host.refreshActiveIslandWidgetSnapshotsNow()
+
+        let compKeyBefore = host.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, size: .wide2x1, mode: .live, isCompartment: true)
+        let previewKeyBefore = host.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, size: .wide2x1, mode: .preview, isCompartment: false)
+        let calBefore = host.widgetSnapshot(widgetID: CalendarPlugin.widgetID, size: .wide2x1, mode: .live, isCompartment: false)
+        XCTAssertEqual(compKeyBefore?.revision, 1)
+        XCTAssertEqual(previewKeyBefore?.revision, 1)
+
+        // Move away to .shelf and simulate QuickNote setting change.
+        host.selectCompartment(.shelf)
+        renderGeneration.value = 2
+        await host.invalidateAndRefreshWidgetSnapshots(forPluginID: QuickNotePlugin.pluginID)
+
+        XCTAssertNil(
+            host.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, size: .wide2x1, mode: .live, isCompartment: true),
+            "Inactive compartment cache must be evicted when plugin settings change"
+        )
+        XCTAssertNil(
+            host.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, size: .wide2x1, mode: .preview, isCompartment: false),
+            "Inactive gallery preview cache must be evicted when plugin settings change"
+        )
+        XCTAssertNil(
+            host.widgetSnapshot(widgetID: QuickNotePlugin.widgetID, size: .wide2x1, mode: .live, isCompartment: false),
+            "Inactive hub cache must be evicted when user is on another compartment"
+        )
+        if let calBefore {
+            XCTAssertEqual(
+                host.widgetSnapshot(widgetID: CalendarPlugin.widgetID, size: .wide2x1, mode: .live, isCompartment: false)?.revision,
+                calBefore.revision,
+                "Other plugins' cached snapshots must remain untouched"
+            )
+        }
+
+        await plugin.deactivate()
     }
 
     func testIsland3Step2CalendarPluginAuthorizationCountdownMistShieldAndStudioBento() async throws {
@@ -366,6 +779,286 @@ extension IslandStageTests {
         await plugin.deactivate()
     }
 
+    func testYuelingCalendarAlmanacAdaptiveLayoutsAndInteractiveNavigation() async throws {
+        final class ActionRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var openedURLs: [URL] = []
+            private var openedCalendarCount = 0
+            func recordURL(_ url: URL) { lock.withLock { openedURLs.append(url) } }
+            func recordOpenCalendar() { lock.withLock { openedCalendarCount += 1 } }
+            var urls: [URL] { lock.withLock { openedURLs } }
+            var calendarOpens: Int { lock.withLock { openedCalendarCount } }
+        }
+        final class PasteboardCapture: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var copied: [String] = []
+            var lastCopied: String? { lock.withLock { copied.last } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { copied.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
+        }
+
+        // Fixed UTC calendar on 2026-12-12 10:15 UTC
+        var utcCal = Calendar(identifier: .gregorian)
+        utcCal.timeZone = TimeZone(secondsFromGMT: 0)!
+        utcCal.firstWeekday = 2
+        let fixedNow = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 10, minute: 15)))
+        let dec15Start = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 14, minute: 0)))
+        let jan05Start = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2027, month: 1, day: 5, hour: 9, minute: 30)))
+
+        // 1. CalendarAlmanac pure-Foundation math checks
+        let decGrid = CalendarAlmanac.monthGrid(containing: fixedNow, calendar: utcCal)
+        XCTAssertTrue(decGrid.dayStarts.count == 35 || decGrid.dayStarts.count == 42)
+        XCTAssertEqual(CalendarAlmanac.dayKey(for: fixedNow, calendar: utcCal), "2026-12-12")
+        XCTAssertNotNil(CalendarAlmanac.date(fromDayKey: "2026-12-15", calendar: utcCal))
+        XCTAssertNil(CalendarAlmanac.date(fromDayKey: "2026-02-31", calendar: utcCal))
+        let lunarTitle = CalendarAlmanac.lunarMonthDay(for: fixedNow, timeZone: utcCal.timeZone, includeGanZhiYear: true)
+        XCTAssertTrue(lunarTitle.contains("年 · "))
+
+        let events = [
+            CalendarAgendaItem(
+                id: "ev-ongoing",
+                title: "Ongoing Sync",
+                startDate: fixedNow.addingTimeInterval(-15 * 60),
+                endDate: fixedNow.addingTimeInterval(30 * 60),
+                isAllDay: false,
+                calendarTitle: "Studio",
+                location: "Room B",
+                meetingURLString: "https://meet.example.com/ongoing",
+                calendarColorHex: "#57B89A"
+            ),
+            CalendarAgendaItem(
+                id: "ev-later",
+                title: "Architecture Review",
+                startDate: fixedNow.addingTimeInterval(2 * 3600),
+                endDate: fixedNow.addingTimeInterval(3 * 3600),
+                isAllDay: false,
+                calendarTitle: "Eng",
+                meetingURLString: "https://meet.example.com/arch",
+                calendarColorHex: "#6FA3D8"
+            ),
+            CalendarAgendaItem(
+                id: "ev-dec15",
+                title: "Design Critique",
+                startDate: dec15Start,
+                endDate: dec15Start.addingTimeInterval(3600),
+                isAllDay: false,
+                calendarTitle: "Design",
+                meetingURLString: "https://meet.example.com/dec15",
+                calendarColorHex: "#E2BC72"
+            ),
+            CalendarAgendaItem(
+                id: "ev-jan05",
+                title: "New Year Kickoff",
+                startDate: jan05Start,
+                endDate: jan05Start.addingTimeInterval(3600),
+                isAllDay: false,
+                calendarTitle: "Company",
+                calendarColorHex: "#D97B72"
+            )
+        ]
+
+        let provider = MockCalendarEventProvider(state: .authorized, events: events)
+        let recorder = ActionRecorder()
+        let pasteboard = PasteboardCapture()
+        let frozenCal = utcCal
+        let plugin = CalendarPlugin(
+            provider: provider,
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { false },
+                localize: { key in
+                    switch key {
+                    case "calendar.widget.title": return "月令"
+                    case "calendar.action.today": return "今天"
+                    case "calendar.badge.now": return "进行中"
+                    default: return key
+                    }
+                },
+                openURL: { recorder.recordURL($0) },
+                openCalendarApp: { recorder.recordOpenCalendar() }
+            ),
+            nowProvider: { fixedNow },
+            calendarProvider: { frozenCal }
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // 2. Five adaptive footprints map to 5 distinct JadeCalendarDeckLayout values with tailored payloads
+        let snap1x1 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .small1x1, isCompartment: false, fieldValues: [:])
+        let snap2x1 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
+        let snap1x2 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .tall1x2, isCompartment: false, fieldValues: [:])
+        let snap2x2 = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: false, fieldValues: [:])
+        let snapComp = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+
+        guard case .calendarDeck(_, let m1x1) = snap1x1.nodes.first,
+              case .calendarDeck(_, let m2x1) = snap2x1.nodes.first,
+              case .calendarDeck(_, let m1x2) = snap1x2.nodes.first,
+              case .calendarDeck(_, let m2x2) = snap2x2.nodes.first,
+              case .calendarDeck(_, let mComp) = snapComp.nodes.first else {
+            return XCTFail("Expected single .calendarDeck node across all 5 Yueling footprints")
+        }
+
+        XCTAssertEqual(m1x1.layout, .compact1x1)
+        XCTAssertEqual(m2x1.layout, .wide2x1)
+        XCTAssertEqual(m1x2.layout, .tall1x2)
+        XCTAssertEqual(m2x2.layout, .canvas2x2)
+        XCTAssertEqual(mComp.layout, .compartment)
+
+        XCTAssertTrue(m1x1.dayCells.isEmpty)
+        XCTAssertTrue(m2x1.dayCells.isEmpty)
+        XCTAssertFalse(m1x2.dayCells.isEmpty)
+        XCTAssertFalse(m2x2.dayCells.isEmpty)
+        XCTAssertFalse(mComp.dayCells.isEmpty)
+        XCTAssertEqual(mComp.spotlightEvent?.id, "ev-ongoing")
+        XCTAssertEqual(mComp.spotlightEvent?.isOngoing, true)
+        XCTAssertNotNil(mComp.spotlightEvent?.progress)
+        XCTAssertNotNil(mComp.lunarSubtitle)
+        XCTAssertEqual(mComp.dayCells.first(where: { $0.id == "2026-12-15" })?.dotHexes, ["#E2BC72"])
+
+        // 3. Clicking Dec 15 selects that day and scopes events to Dec 15
+        let dec15Snap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.selectDay.2026-12-15"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        guard case .calendarDeck(_, let dec15Model) = dec15Snap?.nodes.first else {
+            return XCTFail("Expected .calendarDeck after selecting Dec 15")
+        }
+        XCTAssertFalse(dec15Model.isViewingToday)
+        XCTAssertEqual(dec15Model.events.map(\.id), ["ev-dec15"])
+
+        // 4. Per-event joinMeeting + copyMeetingLink + openCalendarApp host actions
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting.ev-dec15"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(recorder.urls.last?.absoluteString, "https://meet.example.com/dec15")
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-later"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.lastCopied, "https://meet.example.com/arch")
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.openCalendarApp"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(recorder.calendarOpens, 1)
+
+        // 5. Next month shifts to Jan 2027 (dots on Jan 5), goToday snaps back to Dec 12
+        let janSnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.nextMonth"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        guard case .calendarDeck(_, let janModel) = janSnap?.nodes.first else {
+            return XCTFail("Expected .calendarDeck for Jan 2027")
+        }
+        XCTAssertTrue(janModel.monthTitle.contains("2027"))
+        XCTAssertEqual(janModel.dayCells.first(where: { $0.id == "2027-01-05" })?.dotHexes, ["#D97B72"])
+
+        let backTodaySnap = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.goToday"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        guard case .calendarDeck(_, let backTodayModel) = backTodaySnap?.nodes.first else {
+            return XCTFail("Expected .calendarDeck after goToday")
+        }
+        XCTAssertTrue(backTodayModel.isViewingToday)
+
+        // 6. Toggle showLunarDate hides lunar subtitle cleanly
+        await plugin.handleSettingChanged(key: "showLunarDate", value: .bool(false))
+        let noLunarSnap = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+        guard case .calendarDeck(_, let noLunarModel) = noLunarSnap.nodes.first else {
+            return XCTFail("Expected .calendarDeck with lunar off")
+        }
+        XCTAssertNil(noLunarModel.lunarSubtitle)
+
+        await plugin.deactivate()
+    }
+
+    func testYuelingAuthorizeActionFallsBackToSystemSettingsWhenTCCRemainsNotDetermined() async throws {
+        final class StalledNotDeterminedCalendarProvider: CalendarEventProviding {
+            func authorizationState() async -> CalendarAuthorizationState { .notDetermined }
+            func requestAccess() async -> CalendarAuthorizationState { .notDetermined }
+            func fetchEvents(from startDate: Date, to endDate: Date, includeAllDay: Bool) async -> [CalendarAgendaItem] { [] }
+        }
+        final class SpyPermissionBroker: @unchecked Sendable, PluginPermissionBroker {
+            private let lock = NSLock()
+            private var opened: [OSPermissionKind] = []
+            var openedPermissions: [OSPermissionKind] { lock.withLock { opened } }
+
+            func status(for permission: OSPermissionKind) async -> PermissionState { .notDetermined }
+            func requestExplicitAccess(for permission: OSPermissionKind) async -> Bool { false }
+            func openSystemSettings(for permission: OSPermissionKind) async {
+                lock.withLock { opened.append(permission) }
+            }
+        }
+
+        let permissions = SpyPermissionBroker()
+        let plugin = CalendarPlugin(
+            provider: StalledNotDeterminedCalendarProvider(),
+            hostActions: CalendarPluginHostActions(localize: { $0 })
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(permissions: permissions)
+        )
+        try await plugin.activate(context: ctx)
+
+        // Dispatch through protocol existential to guarantee signature fidelity (see HANDOFF).
+        let contributor: any IslandWidgetContributing = plugin
+        let snap = await contributor.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: CalendarPlugin.pluginID,
+                surfaceID: CalendarPlugin.widgetID,
+                actionID: "calendar.authorize"
+            ),
+            widgetID: CalendarPlugin.widgetID,
+            size: .small1x1,
+            isCompartment: false
+        )
+        XCTAssertNotNil(snap)
+        XCTAssertEqual(permissions.openedPermissions, [.calendars])
+
+        // Verify Hardened Runtime entitlements plist includes the Calendar TCC entitlement.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let entitlementsURL = repoRoot.appendingPathComponent("WeavePivot/Resources/WeavePivot.entitlements")
+        let plistData = try Data(contentsOf: entitlementsURL)
+        let plist = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(plist["com.apple.security.personal-information.calendars"] as? Bool, true)
+
+        await plugin.deactivate()
+    }
+
     @MainActor
     func renderInteractivePillCGImage<V: View>(
         _ content: V,
@@ -457,9 +1150,9 @@ extension IslandStageTests {
         let wideJSON = try String(data: JSONEncoder().encode(wideSnap), encoding: .utf8) ?? ""
         let smallJSON = try String(data: JSONEncoder().encode(smallSnap), encoding: .utf8) ?? ""
         let canvasJSON = try String(data: JSONEncoder().encode(canvasSnap), encoding: .utf8) ?? ""
-        XCTAssertTrue(wideJSON.contains("quicknote.composer"), "wide2x1 should render composer HStack")
-        XCTAssertFalse(smallJSON.contains("quicknote.composer"), "small1x1 should render compact single input without wide composer row")
-        XCTAssertTrue(canvasJSON.contains("quicknote.footer"), "canvas2x2 should render footer action bar")
+        XCTAssertTrue(wideJSON.contains("quicknote.deck") && wideJSON.contains("wide2x1"), "wide2x1 should render obsidian note deck with wide2x1 layout")
+        XCTAssertTrue(smallJSON.contains("quicknote.deck") && smallJSON.contains("compact1x1"), "small1x1 should render obsidian note deck with compact1x1 layout")
+        XCTAssertTrue(canvasJSON.contains("quicknote.deck") && canvasJSON.contains("canvas2x2"), "canvas2x2 should render obsidian note deck with canvas2x2 layout")
     }
 
     @MainActor
@@ -607,6 +1300,11 @@ extension IslandStageTests {
         let mistSnap = await mediaPlugin.renderIslandWidget(widgetID: MediaControlPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
         let mistJSON = try String(data: JSONEncoder().encode(mistSnap), encoding: .utf8) ?? ""
         XCTAssertFalse(mistJSON.contains("Obsidian Moon"))
+        XCTAssertEqual(mistSnap.subtitle, "island.action.mist")
+        guard case .mediaDeck(_, let maskedModel) = mistSnap.nodes.first else {
+            return XCTFail("Expected a redacted media deck")
+        }
+        XCTAssertEqual(maskedModel.subtitle, mistSnap.subtitle)
         let mistWing = await mediaPlugin.islandLiveWingSnapshot(widgetID: MediaControlPlugin.widgetID)
         XCTAssertNil(mistWing)
 
@@ -847,438 +1545,279 @@ extension IslandStageTests {
     }
 
     @MainActor
-    func testPointerSamplingPolicyStaysIdleOnPlainMouseDownAndDormantScrollMonitorsDetach() async throws {
-        // 1. Plain mouse down without drag pasteboard change stays at 8Hz idle; drag change elevates to 60Hz.
+    func testAgentPulseCardRedactsToolNameAndBlocksBlindApprovalUnderMistShield() async throws {
+        // 1. Working badge must never leak `toolName` when Mist Shield redaction is active.
         XCTAssertEqual(
-            PointerSamplingPolicy.interval(
-                nearTopEdge: false,
-                islandVisible: false,
-                primaryButtonDown: true,
-                dragChangedDuringPress: false
-            ),
-            PointerSamplingPolicy.idleInterval
+            IslandAgentPulseCardView.resolvedWorkingBadgeLabel(toolName: "Bash", workingShort: "Working", isRedacted: true),
+            "Working"
         )
         XCTAssertEqual(
-            PointerSamplingPolicy.interval(
-                nearTopEdge: false,
-                islandVisible: false,
-                primaryButtonDown: true,
-                dragChangedDuringPress: true
-            ),
-            PointerSamplingPolicy.activeInterval
+            IslandAgentPulseCardView.resolvedWorkingBadgeLabel(toolName: "Bash", workingShort: "Working", isRedacted: false),
+            "Bash"
+        )
+        XCTAssertEqual(
+            IslandAgentPulseCardView.resolvedWorkingBadgeLabel(toolName: "   ", workingShort: "Working", isRedacted: false),
+            "Working"
         )
 
-        // 2. Dormant scroll monitors do not stay attached away from top edge, and stale .drag pasteboard
-        //    never activates floating pouch on a plain left-mouse press + shake.
-        let dragBoard = NSPasteboard.withUniqueName()
-        defer { dragBoard.releaseGlobally() }
-        dragBoard.clearContents()
-        dragBoard.setString("file:///tmp/stale-file.txt", forType: .fileURL)
+        // 2. Only strictly non-revealing deny/dismiss actions remain interactive under Mist Shield.
+        XCTAssertTrue(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "approve", isRedacted: true))
+        XCTAssertTrue(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "focus", isRedacted: true))
+        XCTAssertTrue(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "open", isRedacted: true))
+        XCTAssertFalse(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "deny", isRedacted: true))
+        XCTAssertFalse(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "dismiss", isRedacted: true))
+        XCTAssertFalse(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "approve", isRedacted: false))
 
+        // 3. Defense-in-depth host gate blocks all non-safe actions on sensitive pulses while Mist Shield is on.
         let host = IslandStageHost(
             haptics: SilentTestHaptics(),
             localize: { $0 },
             onOpenHub: {},
-            onOpenSettings: {},
-            dragPasteboard: dragBoard
+            onOpenSettings: {}
         )
-        var prefs = IslandPreferences.defaults
-        prefs.cursorShakePouchEnabled = true
-        host.applyIslandPreferences(prefs)
-        host.liveMonitoringEnabled = true
-        host.installDormantClickMonitorIfNeeded()
         defer { host.shutDown() }
 
-        let screenFrame = host.layout.screenFrame
-        let midX = screenFrame.midX
-        let awayY = max(screenFrame.minY + 10, screenFrame.maxY - 240)
-        let topY = screenFrame.maxY - 20
-
-        // Away from top edge: dormant scroll monitors stay detached.
-        host.handlePointerSnapshot(PointerSnapshot(
-            time: 1.0,
-            location: CGPoint(x: midX - 200, y: awayY),
-            primaryButtonDown: false,
-            dragPasteboardChangeCount: dragBoard.changeCount
-        ))
-        XCTAssertFalse(host.hasActiveDormantScrollMonitors)
-
-        // Plain mouse down + shake with pre-existing (stale) drag pasteboard count must NOT open pouch.
-        let staleCount = dragBoard.changeCount
-        for step in 0..<8 {
-            let x = step % 2 == 0 ? midX - 90 : midX + 90
-            host.handlePointerSnapshot(PointerSnapshot(
-                time: 2.0 + Double(step) * 0.04,
-                location: CGPoint(x: x, y: awayY),
-                primaryButtonDown: true,
-                dragPasteboardChangeCount: staleCount
-            ))
+        var triggeredActionIDs: [String] = []
+        host.onHandleTransientPulseAction = { _, action in
+            triggeredActionIDs.append(action.id)
         }
-        XCTAssertFalse(host.isFloatingPouchVisible, "Stale .drag pasteboard without changeCount bump must not trigger pouch")
-        XCTAssertFalse(host.isActiveExternalFileDrag)
 
-        // Moving near top edge attaches dormant scroll monitors; retreating detaches them cleanly.
-        host.handlePointerSnapshot(PointerSnapshot(
-            time: 3.0,
-            location: CGPoint(x: midX, y: topY),
-            primaryButtonDown: false,
-            dragPasteboardChangeCount: staleCount
-        ))
-        XCTAssertTrue(host.hasActiveDormantScrollMonitors)
-
-        host.handlePointerSnapshot(PointerSnapshot(
-            time: 3.2,
-            location: CGPoint(x: midX - 200, y: awayY),
-            primaryButtonDown: false,
-            dragPasteboardChangeCount: staleCount
-        ))
-        XCTAssertFalse(host.hasActiveDormantScrollMonitors)
-    }
-
-    @MainActor
-    func testWeftShareDismissRestoresOwnershipStagesManagedMediaAndMistMenuAndMultiDrag() async throws {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("weavepivot-weftshare-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        // 1. makeSharingItems stages full file URL in persistent mode and stays memory-safe in memoryOnly mode.
-        let persistentRepo = try SQLiteAssetRepository(
-            mode: .persistent(databaseURL: directory.appendingPathComponent("clip.sqlite")),
-            blobStore: ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs", isDirectory: true)))
+        let approveAction = IslandTransientPulseAction(id: "approve", title: "Allow", iconName: "check", actionID: "zhiwei.agent.approve.req-1")
+        let denyAction = IslandTransientPulseAction(id: "deny", title: "Deny", iconName: "close", actionID: "zhiwei.agent.deny.req-1")
+        let dismissAction = IslandTransientPulseAction(id: "dismiss", title: "Close", iconName: "close", actionID: "zhiwei.agent.dismiss")
+        let focusAction = IslandTransientPulseAction(id: "focus", title: "Jump", iconName: "externalLink", actionID: "zhiwei.agent.focus.sess-1")
+        let openAction = IslandTransientPulseAction(id: "open", title: "Open", iconName: "openExternal", actionID: "zhiwei.download.open.1")
+        let ejectAction = IslandTransientPulseAction(id: "eject", title: "Eject", iconName: "externalDrive", actionID: "zhiwei.volume.eject.1")
+        let revealAction = IslandTransientPulseAction(id: "reveal", title: "Reveal", iconName: "folderOpen", actionID: "zhiwei.download.reveal.1")
+        let sensitivePulse = IslandTransientPulse(
+            id: "zhiwei.agent.waiting",
+            pluginID: "builtin.zhiwei",
+            iconName: "bolt",
+            label: "Claude",
+            value: "rm -rf /tmp/demo",
+            durationSeconds: 30,
+            priority: 40,
+            isSensitive: true,
+            actions: [approveAction, denyAction, focusAction, dismissAction]
         )
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let store = ClipboardStore(
-            repository: persistentRepo,
-            broker: PasteboardBroker(board: board)
-        )
-        let persistentStagingDir = store.dragStagingDirectory
-        defer { try? FileManager.default.removeItem(at: persistentStagingDir) }
-        let mp4Bytes = Data([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6D, 0x70, 0x34, 0x32])
-        let mp4Published = try await persistentRepo.publishManagedAssets([
-            .init(
-                asset: WeaveAsset(
-                    kind: .file,
-                    scopes: [.clipboardHistory],
-                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "mp4"),
-                    contentFingerprint: "share-mp4",
-                    byteCount: Int64(mp4Bytes.count)
-                ),
-                title: "recording.mp4",
-                searchText: "recording.mp4",
-                blobData: mp4Bytes
-            )
-        ])
-        let mp4Asset = try XCTUnwrap(mp4Published.first)
 
-        let sharedPersistent = await store.makeSharingItems(for: mp4Asset)
-        let sharedURL = try XCTUnwrap(sharedPersistent.first as? URL)
-        XCTAssertEqual(try Data(contentsOf: sharedURL), mp4Bytes)
-
-        store.setMistEnabled(true)
-        let maskedShare = await store.makeSharingItems(for: mp4Asset)
-        XCTAssertTrue(maskedShare.isEmpty)
-        store.setMistEnabled(false)
-        await persistentRepo.close()
-
-        // Memory-only mode must NOT stage files onto disk for managed image or mp4.
-        let memRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
-        let memStore = ClipboardStore(repository: memRepo, broker: PasteboardBroker(board: board))
-        let memStagingDir = memStore.dragStagingDirectory
-        defer { try? FileManager.default.removeItem(at: memStagingDir) }
-        let ctx = try XCTUnwrap(CGContext(
-            data: nil, width: 20, height: 16, bitsPerComponent: 8, bytesPerRow: 20 * 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
-        let cgImg = try XCTUnwrap(ctx.makeImage())
-        let pngOut = NSMutableData()
-        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(pngOut, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(dest, cgImg, nil)
-        XCTAssertTrue(CGImageDestinationFinalize(dest))
-        let memPublished = try await memRepo.publishManagedAssets([
-            .init(
-                asset: WeaveAsset(
-                    kind: .image,
-                    scopes: [.clipboardHistory],
-                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
-                    contentFingerprint: "mem-share-png",
-                    byteCount: Int64(pngOut.length)
-                ),
-                title: "mem.png",
-                searchText: "mem.png",
-                blobData: pngOut as Data
-            )
-        ])
-        let memImgAsset = try XCTUnwrap(memPublished.first)
-        let memItems = await memStore.makeSharingItems(for: memImgAsset)
-        XCTAssertTrue(memItems.first is NSImage)
-        XCTAssertTrue((try? FileManager.default.contentsOfDirectory(atPath: memStagingDir.path))?.isEmpty ?? true)
-        await memRepo.close()
-
-        // 2. Mist Shield hides copyPath and share from WeaveWeft card context menu.
-        let host = WeaveWeftHost(haptics: SilentTestHaptics())
-        host.reveal(openSearch: false, ignoreFullScreenCheck: true)
-        host.install(liveMonitoring: true)
-        defer { host.shutDown() }
-
-        let externalAsset = WeaveAsset(
-            kind: .file,
-            scopes: [.deskResident],
-            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/doc.txt"),
-            contentFingerprint: "ctx-ext"
-        )
         host.setMistEnabled(true)
-        let mistMenuIDs = host.contextMenuEntries(for: externalAsset).map(\.id)
-        XCTAssertFalse(mistMenuIDs.contains(where: { $0.contains("weft.action.copyPath") || $0.contains("weft.action.share") }))
+        host.presentTransientPulse(sensitivePulse)
+        for blocked in [approveAction, focusAction, openAction, ejectAction, revealAction] {
+            host.triggerTransientPulseAction(blocked)
+        }
+        await Task.yield()
+        XCTAssertTrue(triggeredActionIDs.isEmpty, "Mist Shield must fail-closed block all non-safe actions on sensitive pulses")
+        XCTAssertEqual(host.activeTransientPulse?.id, sensitivePulse.id)
+
+        host.triggerTransientPulseAction(dismissAction)
+        await Task.yield()
+        XCTAssertEqual(triggeredActionIDs, ["dismiss"])
+        XCTAssertNil(host.activeTransientPulse)
+
+        host.presentTransientPulse(sensitivePulse)
+        host.triggerTransientPulseAction(denyAction)
+        await Task.yield()
+        XCTAssertEqual(triggeredActionIDs, ["dismiss", "deny"])
+        XCTAssertNil(host.activeTransientPulse)
+
+        // With Mist Shield disabled, approve dispatches normally.
         host.setMistEnabled(false)
-        let normalMenuIDs = host.contextMenuEntries(for: externalAsset).map(\.id)
-        XCTAssertTrue(normalMenuIDs.contains(where: { $0.contains("weft.action.copyPath") }))
-        XCTAssertTrue(normalMenuIDs.contains(where: { $0.contains("weft.action.share") }))
+        host.presentTransientPulse(sensitivePulse)
+        host.triggerTransientPulseAction(approveAction)
+        await Task.yield()
+        XCTAssertEqual(triggeredActionIDs, ["dismiss", "deny", "approve"])
+    }
 
-        // 3. Multi-selection outbound drag skips missing item instead of aborting entire batch.
-        let existingAsset = WeaveAsset(
-            kind: .text,
-            scopes: [.clipboardHistory],
-            payloadLocation: .inlineText("valid item"),
-            contentFingerprint: "multi-valid"
-        )
-        let missingAsset = WeaveAsset(
-            kind: .file,
-            scopes: [.clipboardHistory],
-            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/does-not-exist-\(UUID().uuidString).txt"),
-            contentFingerprint: "multi-missing"
-        )
-        host.prepareDragItems = { asset in
-            if asset.id == missingAsset.id { return [] }
-            let item = NSPasteboardItem()
-            item.setString("valid item", forType: .string)
-            return [item]
+    func testCalendarEventScopedMeetingURLDoesNotFallbackToUnrelatedNextMeeting() async throws {
+        final class ActionRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var openedURLs: [URL] = []
+            func recordURL(_ url: URL) { lock.withLock { openedURLs.append(url) } }
+            var urls: [URL] { lock.withLock { openedURLs } }
         }
-        let dropHost = try XCTUnwrap(host.dropHostView)
-        let batchItems = await dropHost.prepareDragItems?([missingAsset, existingAsset]) ?? []
-        XCTAssertEqual(batchItems.count, 1)
-
-        // 4. WeaveWeftSharingSession dismissal restores keyboard ownership & pointer state.
-        let panel = try XCTUnwrap(host.panel)
-        panel.holdsKey = true
-        host.sharingSession = WeaveWeftSharingSession(items: ["hello"]) { [weak host] session in
-            guard let host, host.sharingSession === session else { return }
-            host.sharingSession = nil
-            host.syncPanelKeyboardOwnership()
-            if host.isRevealed {
-                host.handlePointerSample(location: NSEvent.mouseLocation, insideIslandZone: false)
+        final class PasteboardCapture: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var copied: [String] = []
+            var copiedTexts: [String] { lock.withLock { copied } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { copied.append(text) }
+                return true
             }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
         }
-        host.sharingSession?.sharingServicePicker(NSSharingServicePicker(items: ["hello"]), didChoose: nil)
-        try await Task.sleep(for: .milliseconds(40))
-        XCTAssertNil(host.sharingSession)
-        XCTAssertFalse(panel.holdsKey)
-    }
 
-    @MainActor
-    func testShellWindowControllerDragYieldMonitorsFollowHubVisibilityAndCheckEventWindow() throws {
-        let controller = ApplicationController(automated: true)
-        controller.currentUserSettings.general.autoYieldHubOnExternalDrag = true
-        controller.windows.allowsMonitorsWhenAutomated = true
-        defer { controller.windows.shutDown() }
-
-        // Hub closed initially -> zero monitors attached.
-        controller.windows.applyGeneralWindowPreferences(controller.currentUserSettings.general)
-        XCTAssertFalse(controller.windows.hasActiveDragYieldMonitors)
-
-        // Show Hub -> monitors attach.
-        controller.windows.showHub(activate: false)
-        let hub = try XCTUnwrap(controller.windows.hub)
-        XCTAssertTrue(hub.isVisible)
-        XCTAssertTrue(controller.windows.hasActiveDragYieldMonitors)
-
-        // Left-mouse-down targeting a different window (Settings/other) must NOT yield Hub even inside Hub frame.
-        let foreignWindow = NSWindow(
-            contentRect: hub.frame,
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        foreignWindow.isReleasedWhenClosed = false
-        defer { foreignWindow.orderOut(nil) }
-
-        let foreignMouseDown = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDown,
-            location: CGPoint(x: hub.frame.midX, y: hub.frame.midY),
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: foreignWindow.windowNumber,
-            context: nil,
-            eventNumber: 1,
-            clickCount: 1,
-            pressure: 1
-        ))
-        controller.windows.handleDragMonitorEvent(foreignMouseDown)
-        let dragOutside = try XCTUnwrap(NSEvent.mouseEvent(
-            with: .leftMouseDragged,
-            location: CGPoint(x: hub.frame.maxX + 100, y: hub.frame.midY),
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: foreignWindow.windowNumber,
-            context: nil,
-            eventNumber: 2,
-            clickCount: 1,
-            pressure: 1
-        ))
-        controller.windows.handleDragMonitorEvent(dragOutside)
-        XCTAssertFalse(controller.windows.isHubYieldedForExternalDrag)
-
-        // Close Hub -> monitors tear down immediately.
-        controller.windows.closeHub()
-        XCTAssertFalse(controller.windows.hasActiveDragYieldMonitors)
-    }
-
-    @MainActor
-    func testIslandShelfMakeDraggingItemBlockedWhenMistEnabled() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("weavepivot-shelf-mist-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let tempFile = dir.appendingPathComponent("secret.txt")
-        try Data("confidential".utf8).write(to: tempFile)
-
-        let dragBoard = NSPasteboard.withUniqueName()
-        defer { dragBoard.releaseGlobally() }
-        let host = IslandStageHost(
-            haptics: SilentTestHaptics(),
-            localize: { $0 },
-            onOpenHub: {},
-            onOpenSettings: {},
-            dragPasteboard: dragBoard
-        )
-        defer { host.shutDown() }
-
-        let thumbImg = NSImage(size: NSSize(width: 16, height: 16))
-        thumbImg.lockFocus()
-        NSColor.systemTeal.setFill()
-        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 16, height: 16)).fill()
-        thumbImg.unlockFocus()
-
-        let fileItem = IslandShelfItem(
-            id: "shelf-file",
-            kind: .file,
-            title: "secret.txt",
-            subtitle: "12 B",
-            filePath: tempFile.path
-        )
-        let imageItem = IslandShelfItem(
-            id: "shelf-image",
-            kind: .image,
-            title: "snap.png",
-            subtitle: "16x16"
-        )
-        let linkItem = IslandShelfItem(
-            id: "shelf-link",
-            kind: .link,
-            title: "Internal Portal",
-            subtitle: "https",
-            previewText: "https://primordialweave.dev/internal"
-        )
-        let textItem = IslandShelfItem(
-            id: "shelf-text",
-            kind: .text,
-            title: "Secret Note",
-            subtitle: "Text",
-            previewText: "Top secret payload"
-        )
-        host.shelfThumbnails[imageItem.id] = thumbImg
-
-        let sourceView = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 120))
-        XCTAssertNotNil(host.makeDraggingItem(for: fileItem, in: sourceView))
-        XCTAssertNotNil(host.makeDraggingItem(for: imageItem, in: sourceView))
-        XCTAssertNotNil(host.makeDraggingItem(for: linkItem, in: sourceView))
-        XCTAssertNotNil(host.makeDraggingItem(for: textItem, in: sourceView))
-
-        host.setMistEnabled(true)
-        XCTAssertNil(host.makeDraggingItem(for: fileItem, in: sourceView))
-        XCTAssertNil(host.makeDraggingItem(for: imageItem, in: sourceView))
-        XCTAssertNil(host.makeDraggingItem(for: linkItem, in: sourceView))
-        XCTAssertNil(host.makeDraggingItem(for: textItem, in: sourceView))
-    }
-
-    @MainActor
-    func testWeaveWeftDoubleClickLinkEnforcesNonEmptyHostWhitelist() {
-        let host = WeaveWeftHost()
-        defer { host.shutDown() }
-
-        var openedURLs: [URL] = []
-        var openedInHubIDs: [UUID] = []
-        host.openExternalURL = { openedURLs.append($0) }
-        host.onOpenInHub = { openedInHubIDs.append($0.id) }
-
-        let invalidPayloads = [
-            "https://",
-            "http:///etc/passwd",
-            "https://:8080",
-            "file:///etc/passwd",
-            "javascript:alert(1)"
-        ]
-        for (idx, payload) in invalidPayloads.enumerated() {
-            let badAsset = WeaveAsset(
-                kind: .link,
-                scopes: [.clipboardHistory],
-                payloadLocation: .inlineText(payload),
-                contentFingerprint: "bad-link-\(idx)"
+        let fixedNow = Date(timeIntervalSince1970: 1_796_280_000)
+        let events = [
+            CalendarAgendaItem(
+                id: "ev-with-link",
+                title: "Design Sync",
+                startDate: fixedNow.addingTimeInterval(15 * 60),
+                endDate: fixedNow.addingTimeInterval(45 * 60),
+                isAllDay: false,
+                calendarTitle: "Work",
+                meetingURLString: "https://meet.example.com/design-sync"
+            ),
+            CalendarAgendaItem(
+                id: "ev-no-link",
+                title: "In-Person Coffee",
+                startDate: fixedNow.addingTimeInterval(90 * 60),
+                endDate: fixedNow.addingTimeInterval(120 * 60),
+                isAllDay: false,
+                calendarTitle: "Personal",
+                meetingURLString: nil
             )
-            host.handleCardDoubleClick(badAsset)
-            XCTAssertTrue(openedURLs.isEmpty, "Hostless or disallowed URL '\(payload)' must not open externally")
-            XCTAssertEqual(openedInHubIDs.last, badAsset.id)
-        }
+        ]
 
-        let validAsset = WeaveAsset(
-            kind: .link,
-            scopes: [.clipboardHistory],
-            payloadLocation: .inlineText("  https://primordialweave.dev/path  "),
-            contentFingerprint: "good-link"
+        let recorder = ActionRecorder()
+        let pasteboard = PasteboardCapture()
+        let plugin = CalendarPlugin(
+            provider: MockCalendarEventProvider(state: .authorized, events: events),
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { false },
+                localize: { $0 },
+                openURL: { recorder.recordURL($0) }
+            ),
+            nowProvider: { fixedNow }
         )
-        host.handleCardDoubleClick(validAsset)
-        XCTAssertEqual(openedURLs, [URL(string: "https://primordialweave.dev/path")!])
-        XCTAssertEqual(openedInHubIDs.count, invalidPayloads.count)
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // Render first to populate `meetingURLsByEventID` and `lastNextMeetingURL`.
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+
+        // Event-scoped copy/join for an event with no meeting URL must NOT fall back to `ev-with-link`'s URL.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-no-link"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting.ev-no-link"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertTrue(pasteboard.copiedTexts.isEmpty, "Event without a meeting link must not copy another meeting's URL")
+        XCTAssertTrue(recorder.urls.isEmpty, "Event without a meeting link must not open another meeting's URL")
+
+        // Event-scoped action for an event that DOES have a link works normally.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-with-link"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.copiedTexts, ["https://meet.example.com/design-sync"])
+
+        // Unscoped next-meeting join still uses `lastNextMeetingURL`.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(recorder.urls.map(\.absoluteString), ["https://meet.example.com/design-sync"])
+        await plugin.deactivate()
     }
 
-    func testSourceSymlinkResolutionUnifiedAcrossWeftThumbnailAndWindowPolicy() throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("weavepivot-symlink-policy-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        let targetSwift = dir.appendingPathComponent("target.swift")
-        let swiftContent = "struct SymlinkPreview { let value = 42 }\n"
-        try Data(swiftContent.utf8).write(to: targetSwift)
-        let swiftSymlink = dir.appendingPathComponent("current.swift")
-        try FileManager.default.createSymbolicLink(at: swiftSymlink, withDestinationURL: targetSwift)
-
-        // Direct SourceFileReader rejects unresolved symlinks (TOCTOU protection),
-        // while PathSafetyGuard.validateIncomingFileURL resolves final symlinks consistently across Weft/Thumbnail/AssetWindow.
-        XCTAssertNil(SourceFileReader.readUTF8(at: swiftSymlink, byteLimit: 4096, allowPrefix: true))
-        guard case .success(let resolvedSwift) = PathSafetyGuard.validateIncomingFileURL(swiftSymlink) else {
-            return XCTFail("Expected PathSafetyGuard to resolve safe external symlink")
+    @MainActor
+    func testCalendarMistShieldBlocksMeetingURLActionsAndCompactRenderPreservesMonthGridURLs() async throws {
+        final class MistAndURLRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _mist = false
+            private var _urls: [URL] = []
+            var isMist: Bool { lock.withLock { _mist } }
+            var urls: [URL] { lock.withLock { _urls } }
+            func setMist(_ enabled: Bool) { lock.withLock { _mist = enabled } }
+            func recordURL(_ url: URL) { lock.withLock { _urls.append(url) } }
         }
-        XCTAssertEqual(resolvedSwift.path, targetSwift.resolvingSymlinksInPath().path)
-        XCTAssertEqual(SourceFileReader.readUTF8(at: resolvedSwift, byteLimit: 4096, allowPrefix: true), swiftContent)
-
-        var tsData = Data(count: 4 * 188)
-        for packetIndex in 0..<4 {
-            let offset = packetIndex * 188
-            tsData[offset] = 0x47
-            tsData[offset + 3] = 0x10
+        final class PasteboardCapture: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var texts: [String] = []
+            var copiedTexts: [String] { lock.withLock { texts } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { texts.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
         }
-        let targetTS = dir.appendingPathComponent("video.ts")
-        try tsData.write(to: targetTS)
-        let tsSymlink = dir.appendingPathComponent("stream.ts")
-        try FileManager.default.createSymbolicLink(at: tsSymlink, withDestinationURL: targetTS)
 
-        XCTAssertFalse(SourceFileReader.isMPEGTransportStream(at: tsSymlink))
-        guard case .success(let resolvedTS) = PathSafetyGuard.validateIncomingFileURL(tsSymlink) else {
-            return XCTFail("Expected PathSafetyGuard to resolve safe TS symlink")
-        }
-        XCTAssertTrue(SourceFileReader.isMPEGTransportStream(at: resolvedTS))
+        let fixedNow = Date(timeIntervalSince1970: 1_770_000_000)
+        let futureEvent = CalendarAgendaItem(
+            id: "ev-future-grid",
+            title: "Next Week Review",
+            startDate: fixedNow.addingTimeInterval(4 * 86_400),
+            endDate: fixedNow.addingTimeInterval(4 * 86_400 + 3600),
+            calendarTitle: "Work",
+            meetingURLString: "https://meet.example.com/future-review"
+        )
+        let todayEvent = CalendarAgendaItem(
+            id: "ev-today",
+            title: "Today Standup",
+            startDate: fixedNow.addingTimeInterval(15 * 60),
+            endDate: fixedNow.addingTimeInterval(45 * 60),
+            calendarTitle: "Work",
+            meetingURLString: "https://meet.example.com/today-standup"
+        )
+        let recorder = MistAndURLRecorder()
+        let pasteboard = PasteboardCapture()
+        let plugin = CalendarPlugin(
+            provider: MockCalendarEventProvider(state: .authorized, events: [todayEvent, futureEvent]),
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { recorder.isMist },
+                localize: { $0 },
+                openURL: { recorder.recordURL($0) }
+            ),
+            nowProvider: { fixedNow }
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // 1. Month-grid render caches both today and future event URLs; subsequent compact render must NOT wipe the future URL.
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-future-grid"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.copiedTexts, ["https://meet.example.com/future-review"])
+
+        // 2. Enabling Mist Shield clears cached URLs on render and blocks both copy and join actions.
+        recorder.setMist(true)
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting.ev-today"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.copiedTexts.count, 1, "Mist Shield must block copying meeting links")
+        XCTAssertTrue(recorder.urls.isEmpty, "Mist Shield must block opening meeting links")
+
+        await plugin.deactivate()
     }
 }

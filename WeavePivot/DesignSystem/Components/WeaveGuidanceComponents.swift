@@ -284,7 +284,7 @@ public struct PermissionExplainer: View {
             HStack(spacing: JadeSpacing.sm) {
                 if model.allowsDirectPrompt {
                     JadePill(requestTitle, icon: .permissionKey, emphasis: .prominent, height: 34, action: onRequestPermission)
-                } else {
+                } else if model.state != .granted {
                     JadePill(openSettingsTitle, icon: .settings, emphasis: .prominent, height: 34, action: onOpenSystemSettings)
                 }
                 JadePill(recheckTitle, icon: .refresh, emphasis: .regular, height: 34, action: onRecheck)

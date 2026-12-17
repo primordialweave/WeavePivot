@@ -12,7 +12,9 @@ import subprocess
 import sys
 
 from . import (
+    ALLOWED_DEBUG_APP_ENTITLEMENTS,
     ALLOWED_DEBUG_WORKER_ENTITLEMENTS,
+    ALLOWED_RELEASE_APP_ENTITLEMENTS,
     ALLOWED_RELEASE_WORKER_ENTITLEMENTS,
     BUNDLE_IDENTIFIERS,
     LSREGISTER,
@@ -145,6 +147,7 @@ def verify_macho_binaries(
     app_path: Path,
     *,
     require_universal: bool = False,
+    required_architectures: tuple[str, ...] | None = None,
     required_minos: str = REQUIRED_DEPLOYMENT_TARGET,
 ) -> dict[str, list[str]]:
     """Verify WeavePivot and embedded WeaveJSCWorker architectures and minimum macOS version."""
@@ -155,18 +158,19 @@ def verify_macho_binaries(
         if not required_bin.is_file():
             raise VerificationError(f"Missing required binary: {required_bin}")
 
+    expected_architectures = ("arm64", "x86_64") if require_universal else required_architectures
     minos_map: dict[str, list[str]] = {}
-    for item in sorted(macos_dir.iterdir()):
+    for item in sorted(macos_dir.iterdir()) + sorted((app_path / "Contents/Frameworks").glob("*.dylib")):
         if not item.is_file():
             continue
         archs = read_macho_archs(item)
-        if require_universal:
-            if "arm64" not in archs or "x86_64" not in archs:
+        if expected_architectures:
+            if set(archs) != set(expected_architectures):
                 raise VerificationError(
-                    f"Expected universal (arm64 + x86_64) slices for {item.name}, found: {' '.join(archs)}"
+                    f"Expected {' + '.join(expected_architectures)} slices for {item.name}, found: {' '.join(archs)}"
                 )
             found_minos: set[str] = set()
-            for arch in ("arm64", "x86_64"):
+            for arch in expected_architectures:
                 slice_minos = read_macho_minos(item, arch=arch)
                 if slice_minos != [required_minos]:
                     raise VerificationError(
@@ -182,6 +186,20 @@ def verify_macho_binaries(
                 )
             minos_map[item.name] = found
     return minos_map
+
+
+def read_localized_info(path: Path) -> dict:
+    """Xcode can emit UTF-16 strings with a UTF-8 XML declaration. Normalize without changing the signed file."""
+    result = subprocess.run(
+        ["/usr/bin/plutil", "-convert", "xml1", "-o", "-", str(path)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    if result.returncode:
+        raise VerificationError(f"Invalid localized InfoPlist.strings in {path.parent.name}")
+    localized = plistlib.loads(result.stdout)
+    if not isinstance(localized, dict):
+        raise VerificationError(f"Expected a localized dictionary in {path.parent.name}")
+    return localized
 
 
 def verify_info_plist(
@@ -213,6 +231,33 @@ def verify_info_plist(
         )
     if require_lsui and lsui is not True:
         raise VerificationError(f"Expected LSUIElement=true, got {lsui!r}")
+    if info.get("LSHasLocalizedDisplayName") is not True:
+        raise VerificationError(
+            f"Expected LSHasLocalizedDisplayName=true, got {info.get('LSHasLocalizedDisplayName')!r}"
+        )
+    display_name = str(info.get("CFBundleDisplayName", "")).strip()
+    if not display_name:
+        raise VerificationError("Missing or empty CFBundleDisplayName in Info.plist")
+
+    expected_localized_names = {
+        "en": "WeavePivot",
+        "zh-Hans": "织枢",
+    }
+    for locale, expected_name in expected_localized_names.items():
+        strings_path = app_path / f"Contents/Resources/{locale}.lproj/InfoPlist.strings"
+        if not strings_path.is_file():
+            raise VerificationError(f"Missing localized InfoPlist.strings at {strings_path}")
+        localized = read_localized_info(strings_path)
+        for key in ("NSLocationUsageDescription", "NSBluetoothAlwaysUsageDescription",
+                    "NSAppleEventsUsageDescription", "NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription"):
+            if key in info and (not isinstance(localized.get(key), str) or not localized[key].strip()):
+                raise VerificationError(f"Missing {locale} permission description for {key}")
+        for key in ("CFBundleDisplayName", "CFBundleName"):
+            actual = localized.get(key)
+            if actual != expected_name:
+                raise VerificationError(
+                    f"Unexpected {locale} InfoPlist.strings {key}={actual!r}, expected {expected_name!r}"
+                )
     return info
 
 
@@ -280,6 +325,16 @@ def verify_release_bundle(
     app_ents = read_codesign_entitlements(app_path)
     if "com.apple.security.get-task-allow" in app_ents:
         raise VerificationError("Release bundle unexpectedly contains get-task-allow entitlement.")
+    unexpected_app_keys = sorted(set(app_ents.keys()) - ALLOWED_RELEASE_APP_ENTITLEMENTS)
+    if unexpected_app_keys:
+        raise VerificationError(
+            f"Release bundle contains unexpected entitlement keys: {unexpected_app_keys}"
+        )
+    if app_ents.get("com.apple.security.personal-information.calendars") is not True:
+        raise VerificationError(
+            "Release bundle missing Hardened Runtime calendar entitlement "
+            "(com.apple.security.personal-information.calendars)."
+        )
 
     verify_codesign_strict(worker_binary, deep=False)
     worker_info = read_codesign_info(worker_binary, include_requirements=False)
@@ -323,8 +378,9 @@ def verify_debug_bundle(app_path: Path) -> tuple[dict[str, object], dict[str, ob
 
     verify_codesign_strict(app_path, deep=True)
     app_ents = read_codesign_entitlements(app_path)
-    if any(key != "com.apple.security.get-task-allow" for key in app_ents):
-        raise VerificationError(f"Unexpected ordinary-app entitlement keys: {sorted(app_ents)}")
+    unexpected_debug_app_keys = sorted(set(app_ents.keys()) - ALLOWED_DEBUG_APP_ENTITLEMENTS)
+    if unexpected_debug_app_keys:
+        raise VerificationError(f"Unexpected ordinary-app entitlement keys: {unexpected_debug_app_keys}")
 
     verify_codesign_strict(worker_binary, deep=False)
     worker_ents = read_codesign_entitlements(worker_binary)
@@ -341,6 +397,7 @@ def resign_inside_out(
     identity: str,
     *,
     timestamp: bool = True,
+    app_entitlements: Path = ROOT / "WeavePivot/Resources/WeavePivot.entitlements",
     worker_entitlements: Path = ROOT / "WeavePivot/WeaveJSCWorker/WeaveJSCWorker.entitlements",
 ) -> None:
     """Re-sign nested binaries, sandboxed WeaveJSCWorker, and top-level .app inside-out."""
@@ -381,10 +438,17 @@ def resign_inside_out(
             check=True,
         )
 
-    subprocess.run(
-        ["codesign", "--force", "--options", "runtime", ts_flag, "--sign", identity, str(app_path)],
-        check=True,
-    )
+    app_sign_cmd = [
+        "codesign",
+        "--force",
+        "--options",
+        "runtime",
+        ts_flag,
+    ]
+    if app_entitlements.is_file():
+        app_sign_cmd.extend(["--entitlements", str(app_entitlements)])
+    app_sign_cmd.extend(["--sign", identity, str(app_path)])
+    subprocess.run(app_sign_cmd, check=True)
 
 
 def discover_local_signing_identity(override: str | None = None) -> tuple[str, str]:

@@ -124,12 +124,12 @@ final class DesignTokenTests: XCTestCase {
         }
     }
 
-    /// ADR-012 + MOTION_STANDARD V2.0: perceptual spring single source of truth.
+    /// ADR-012 + MOTION_STANDARD V3.0: four-tier perceptual spring single source of truth.
     func testMotionDurationsMatchADR012() {
-        XCTAssertEqual(WeaveMotion.allCases.map(\.milliseconds), [150, 240, 300, 200, 600])
-        XCTAssertEqual(WeaveMotion.hoverWake.curve, .spring(bounce: 0.08))
-        XCTAssertEqual(WeaveMotion.compactExpand.curve, .spring(bounce: 0.18))
-        XCTAssertEqual(WeaveMotion.fullExpand.curve, .spring(bounce: 0.16))
+        XCTAssertEqual(WeaveMotion.allCases.map(\.milliseconds), [110, 240, 300, 190, 600])
+        XCTAssertEqual(WeaveMotion.hoverWake.curve, .spring(bounce: 0.0))
+        XCTAssertEqual(WeaveMotion.compactExpand.curve, .spring(bounce: 0.14))
+        XCTAssertEqual(WeaveMotion.fullExpand.curve, .spring(bounce: 0.14))
         XCTAssertEqual(WeaveMotion.collapse.curve, .spring(bounce: 0.0))
         XCTAssertEqual(WeaveMotion.completionHold.curve, .hold)
         for token in WeaveMotion.allCases {
@@ -176,5 +176,141 @@ final class DesignTokenTests: XCTestCase {
         }
         // The two appearances must differ for at least the surfaces, or the check above proves nothing.
         XCTAssertNotEqual(WeaveColorToken.surfaceCanvas.value(.light), WeaveColorToken.surfaceCanvas.value(.dark))
+    }
+
+    func testJadeCursorStackResolverPriorityAndNesting() {
+        var resolver = JadeCursorStackResolver()
+        XCTAssertTrue(resolver.isEmpty)
+        XCTAssertEqual(resolver.resolvedStyle, .automatic)
+
+        let cardToken = UUID()
+        let searchToken = UUID()
+        let buttonToken = UUID()
+        let resizeToken = UUID()
+
+        // Draggable card -> open hand (.grab)
+        XCTAssertEqual(resolver.upsert(token: cardToken, style: .grab), .grab)
+
+        // Search input well inside card -> I-beam (.text) outranks .grab
+        XCTAssertEqual(resolver.upsert(token: searchToken, style: .text), .text)
+
+        // Inner clickable button (e.g. unpin / clear) -> pointing hand (.pointer) outranks .text and .grab
+        XCTAssertEqual(resolver.upsert(token: buttonToken, style: .pointer), .pointer)
+
+        // Split/timeline resize handle outranks .pointer
+        XCTAssertEqual(resolver.upsert(token: resizeToken, style: .resizeHorizontal), .resizeHorizontal)
+
+        // Active dragging (.grabbing) outranks everything
+        XCTAssertEqual(resolver.upsert(token: cardToken, style: .grabbing), .grabbing)
+
+        // Releasing drag restores highest remaining affordance
+        XCTAssertEqual(resolver.upsert(token: cardToken, style: .grab), .resizeHorizontal)
+        XCTAssertEqual(resolver.remove(token: resizeToken), .pointer)
+        XCTAssertEqual(resolver.remove(token: buttonToken), .text)
+        XCTAssertEqual(resolver.remove(token: searchToken), .grab)
+
+        // Updating to .automatic removes the entry cleanly
+        XCTAssertEqual(resolver.upsert(token: cardToken, style: .automatic), .automatic)
+        XCTAssertTrue(resolver.isEmpty)
+    }
+
+    func testJadeCursorHitResolverPriorityDepthAreaAndOrder() {
+        XCTAssertNil(JadeCursorHitResolver.resolve([]))
+        XCTAssertNil(
+            JadeCursorHitResolver.resolve([
+                JadeCursorCandidate(token: UUID(), style: .automatic, hierarchyDepth: 4, area: 100, order: 1),
+            ])
+        )
+
+        // 1. Semantic priority beats depth/area/order: clickable button (.pointer) beats draggable card (.grab)
+        //    and enclosing search field (.text), while active drag (.grabbing) beats everything.
+        let card = JadeCursorCandidate(token: UUID(), style: .grab, hierarchyDepth: 3, area: 40_000, order: 1)
+        let search = JadeCursorCandidate(token: UUID(), style: .text, hierarchyDepth: 4, area: 8_000, order: 2)
+        let clearButton = JadeCursorCandidate(token: UUID(), style: .pointer, hierarchyDepth: 5, area: 400, order: 3)
+        let resize = JadeCursorCandidate(token: UUID(), style: .resizeHorizontal, hierarchyDepth: 2, area: 600, order: 4)
+        let dragging = JadeCursorCandidate(token: UUID(), style: .grabbing, hierarchyDepth: 1, area: 50_000, order: 5)
+
+        XCTAssertEqual(JadeCursorHitResolver.resolve([card, search]), .text)
+        XCTAssertEqual(JadeCursorHitResolver.resolve([card, search, clearButton]), .pointer)
+        XCTAssertEqual(JadeCursorHitResolver.resolve([card, search, clearButton, resize]), .resizeHorizontal)
+        XCTAssertEqual(JadeCursorHitResolver.resolve([card, search, clearButton, resize, dragging]), .grabbing)
+
+        // 2. Equal priority: deeper hierarchy depth beats shallower ancestor.
+        let outerButton = JadeCursorCandidate(token: UUID(), style: .pointer, hierarchyDepth: 3, area: 2_000, order: 10)
+        let innerButton = JadeCursorCandidate(token: UUID(), style: .pointer, hierarchyDepth: 6, area: 4_000, order: 1)
+        XCTAssertEqual(JadeCursorHitResolver.resolve([outerButton, innerButton]), .pointer)
+
+        // 3. Equal priority & depth: smaller area beats larger container (flat ZStack nesting).
+        let outerResize = JadeCursorCandidate(token: UUID(), style: .resizeVertical, hierarchyDepth: 4, area: 9_000, order: 20)
+        let innerResize = JadeCursorCandidate(token: UUID(), style: .resizeHorizontal, hierarchyDepth: 4, area: 400, order: 1)
+        XCTAssertEqual(JadeCursorHitResolver.resolve([outerResize, innerResize]), .resizeHorizontal)
+
+        // 4. Equal priority, depth, and area: newer registration order wins deterministically.
+        let older = JadeCursorCandidate(token: UUID(), style: .resizeVertical, hierarchyDepth: 4, area: 400, order: 1)
+        let newer = JadeCursorCandidate(token: UUID(), style: .resizeHorizontal, hierarchyDepth: 4, area: 400, order: 2)
+        XCTAssertEqual(JadeCursorHitResolver.resolve([older, newer]), .resizeHorizontal)
+    }
+
+    func testJadeCursorNativeMacOSPolicyNormalizesPointerAndIdleGrabToAutomatic() {
+        // Plan A (macOS HIG KISS policy): standard buttons/links/lists and idle draggable surfaces
+        // stay on the system arrow (`.automatic`), while genuine interaction affordances survive.
+        XCTAssertEqual(JadeCursorStyle.automatic.nativeEffectiveStyle, .automatic)
+        XCTAssertEqual(JadeCursorStyle.pointer.nativeEffectiveStyle, .automatic)
+        XCTAssertEqual(JadeCursorStyle.grab.nativeEffectiveStyle, .automatic)
+
+        XCTAssertEqual(JadeCursorStyle.text.nativeEffectiveStyle, .text)
+        XCTAssertEqual(JadeCursorStyle.resizeHorizontal.nativeEffectiveStyle, .resizeHorizontal)
+        XCTAssertEqual(JadeCursorStyle.resizeVertical.nativeEffectiveStyle, .resizeVertical)
+        XCTAssertEqual(JadeCursorStyle.grabbing.nativeEffectiveStyle, .grabbing)
+    }
+
+    func testJadePluginTagPaletteConsistencyAndDistinctness() {
+        let builtInIDs = [
+            BuiltInPluginID.desk,
+            BuiltInPluginID.clipboard,
+            BuiltInPluginID.capture,
+            BuiltInPluginID.flow,
+            BuiltInPluginID.archiveConvert,
+            BuiltInPluginID.quickNote,
+            BuiltInPluginID.calendar,
+            BuiltInPluginID.mediaControl,
+            BuiltInPluginID.menuBar
+        ]
+        let pluginMaterials = builtInIDs.map { JadePluginTagPalette.material(forPluginID: $0) }
+        XCTAssertEqual(Set(pluginMaterials).count, builtInIDs.count, "Every built-in plugin must have its own distinct tag color")
+        for id in builtInIDs {
+            XCTAssertEqual(
+                JadePluginTagPalette.material(forPluginID: id),
+                JadePluginTagPalette.material(forPluginID: id),
+                "Same plugin ID must always resolve to the same tag color"
+            )
+        }
+
+        // External plugin IDs must also map deterministically without mutating across calls.
+        let externalA = JadePluginTagPalette.material(forPluginID: "com.example.pomodoro")
+        XCTAssertEqual(externalA, JadePluginTagPalette.material(forPluginID: "com.example.pomodoro"))
+        XCTAssertNotEqual(externalA, .muttonFatWhite)
+
+        // Co-occurring capability tags within each built-in plugin must remain visually distinct,
+        // while identical capabilities across plugins always resolve to the same color.
+        let pluginCapabilityGroups: [(String, [PluginCapability])] = [
+            ("desk", [.assetStoreReadWrite, .externalFileBookmark, .pasteboardWrite]),
+            ("flow", [.assetStoreReadWrite, .localVision, .pasteboardWrite]),
+            ("clipboard", [.pasteboardObserve, .pasteboardWrite, .assetStoreReadWrite, .localVision, .accessibilityEventPost]),
+            ("capture", [.screenCapture, .assetStoreReadWrite, .pasteboardWrite, .externalFileBookmark, .accessibilityEventPost]),
+            ("toolbox", [.assetStoreReadWrite, .externalFileBookmark]),
+            ("quicknote", [.assetStoreReadWrite, .pasteboardWrite]),
+            ("calendar", [.pasteboardWrite, .calendarRead]),
+            ("media", [.mediaAutomation, .networkOutbound]),
+            ("menubar", [.accessibilityEventPost])
+        ]
+        for (name, caps) in pluginCapabilityGroups {
+            let capMaterials = caps.map { JadePluginTagPalette.material(for: $0) }
+            XCTAssertEqual(
+                Set(capMaterials).count,
+                caps.count,
+                "All capability tags in plugin '\(name)' should be visually distinct"
+            )
+        }
     }
 }

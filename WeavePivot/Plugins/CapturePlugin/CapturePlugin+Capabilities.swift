@@ -46,7 +46,7 @@ extension CapturePlugin {
             case "captureShutterSoundEnabled":
                 if let flag = value?.boolValue { coordinator.shutterSoundEnabled = flag }
             case "captureFilenameTemplate":
-                if let tpl = value?.stringValue, !tpl.isEmpty { coordinator.filenameTemplate = tpl }
+                coordinator.filenameTemplate = CaptureFilenameFormatter.normalizedTemplate(value?.stringValue)
             case "captureOutputFormat":
                 if let raw = value?.stringValue, let fmt = ImageOutputFormat(rawValue: raw) {
                     coordinator.outputOptions.format = fmt

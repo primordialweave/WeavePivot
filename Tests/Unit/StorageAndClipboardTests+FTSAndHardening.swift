@@ -926,7 +926,7 @@ extension StorageAndClipboardTests {
 
             let migrated = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
             let version = try await migrated.schemaVersion()
-            XCTAssertEqual(version, 7)
+            XCTAssertEqual(version, SQLiteAssetRepository.currentSchemaVersion)
             try await assertCodeGroup(migrated)
             await migrated.close()
         }
@@ -1084,6 +1084,360 @@ extension StorageAndClipboardTests {
         XCTAssertEqual(evictedOld.count, 520)
         let remainingAfter365 = try await repo.summaryCounts(scope: .clipboardHistory).totalCount
         XCTAssertEqual(remainingAfter365, 0)
+        await repo.close()
+    }
+
+    func testSQLiteV8FTSRowidAlignmentAcrossMigrationVacuumAndHeal() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbURL = directory.appendingPathComponent("v8-fts-rowid.sqlite")
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+
+        func alignedFTSCount(at url: URL) -> (assets: Int, fts: Int, aligned: Int) {
+            var db: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+            defer { _ = sqlite3_close(db) }
+            func scalar(_ sql: String) -> Int {
+                var stmt: OpaquePointer?
+                XCTAssertEqual(sqlite3_prepare_v2(db, sql, -1, &stmt, nil), SQLITE_OK)
+                defer { sqlite3_finalize(stmt) }
+                return sqlite3_step(stmt) == SQLITE_ROW ? Int(sqlite3_column_int64(stmt, 0)) : -1
+            }
+            return (
+                scalar("SELECT COUNT(*) FROM assets;"),
+                scalar("SELECT COUNT(*) FROM assets_fts;"),
+                scalar("SELECT COUNT(*) FROM assets a INNER JOIN assets_fts f ON f.rowid = a.rowid AND f.asset_id = a.id;")
+            )
+        }
+
+        // 1. Create fresh v8 DB, insert & update rows, verify rowid alignment.
+        let now = Date()
+        let oldTs = now.addingTimeInterval(-3600)
+        let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        let initialVersion = try await repo.schemaVersion()
+        XCTAssertEqual(initialVersion, SQLiteAssetRepository.currentSchemaVersion)
+
+        let alpha = try await repo.upsert(
+            WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("alpha token one"), contentFingerprint: "v8-alpha", createdAt: oldTs, updatedAt: oldTs),
+            title: "alpha",
+            searchText: "alpha token one"
+        )
+        let beta = try await repo.upsert(
+            WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("beta token two"), contentFingerprint: "v8-beta", createdAt: now, updatedAt: now),
+            title: "beta",
+            searchText: "beta token two"
+        )
+        let gamma = try await repo.upsert(
+            WeaveAsset(kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("gamma token three"), contentFingerprint: "v8-gamma", createdAt: now, updatedAt: now),
+            title: "gamma",
+            searchText: "gamma token three"
+        )
+        // Update beta text to exercise rowid-aligned upsert overwrite.
+        _ = try await repo.updateTextContent(id: beta.id, newText: "beta updated phoenix", newFingerprint: "v8-beta-phoenix")
+        await repo.close()
+
+        let afterWrite = alignedFTSCount(at: dbURL)
+        XCTAssertEqual(afterWrite.assets, 3)
+        XCTAssertEqual(afterWrite.fts, 3)
+        XCTAssertEqual(afterWrite.aligned, 3)
+
+        // 2. Simulate a legacy v7 DB whose FTS rowids drifted away from assets.rowid -> v8 migration realigns them.
+        do {
+            var rawDB: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+            defer { XCTAssertEqual(sqlite3_close(rawDB), SQLITE_OK) }
+            let driftSQL = """
+            DELETE FROM assets_fts;
+            INSERT INTO assets_fts (rowid, asset_id, title, search_text)
+            SELECT rowid + 100, id, title, search_text FROM assets;
+            PRAGMA user_version = 7;
+            """
+            XCTAssertEqual(sqlite3_exec(rawDB, driftSQL, nil, nil, nil), SQLITE_OK)
+        }
+        XCTAssertEqual(alignedFTSCount(at: dbURL).aligned, 0)
+
+        let migrated = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        let migratedVersion = try await migrated.schemaVersion()
+        XCTAssertEqual(migratedVersion, SQLiteAssetRepository.currentSchemaVersion)
+        let phoenixHits = try await migrated.query(AssetQuery(scope: .clipboardHistory, searchText: "phoenix"))
+        XCTAssertEqual(phoenixHits.map(\.id), [beta.id])
+
+        // 3. Delete alpha & trigger VACUUM via compaction -> remaining rowids must stay realigned.
+        try await migrated.remove(ids: [alpha.id])
+        try await migrated.compactClipboardHistoryAfterRemoval()
+        let gammaHitsAfterVacuum = try await migrated.query(AssetQuery(scope: .clipboardHistory, searchText: "gamma"))
+        XCTAssertEqual(gammaHitsAfterVacuum.map(\.id), [gamma.id])
+        let phoenixHitsAfterVacuum = try await migrated.query(AssetQuery(scope: .clipboardHistory, searchText: "phoenix"))
+        XCTAssertEqual(phoenixHitsAfterVacuum.map(\.id), [beta.id])
+        await migrated.close()
+
+        let afterVacuum = alignedFTSCount(at: dbURL)
+        XCTAssertEqual(afterVacuum.assets, 2)
+        XCTAssertEqual(afterVacuum.fts, 2)
+        XCTAssertEqual(afterVacuum.aligned, 2, "VACUUM must realign FTS5 rowids with renumbered assets.rowid")
+
+        // 4. Corrupt FTS rowids on v8 and verify `verifyAndHealIndex()` detects and rebuilds alignment.
+        do {
+            var rawDB: OpaquePointer?
+            XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+            defer { XCTAssertEqual(sqlite3_close(rawDB), SQLITE_OK) }
+            let corruptSQL = """
+            DELETE FROM assets_fts;
+            INSERT INTO assets_fts (rowid, asset_id, title, search_text)
+            SELECT rowid + 50, id, title, search_text FROM assets;
+            """
+            XCTAssertEqual(sqlite3_exec(rawDB, corruptSQL, nil, nil, nil), SQLITE_OK)
+        }
+        let healedRepo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        let didHeal = try await healedRepo.verifyAndHealIndex()
+        XCTAssertTrue(didHeal, "verifyAndHealIndex must detect rowid drift and rebuild FTS5")
+        let postHealHits = try await healedRepo.query(AssetQuery(scope: .clipboardHistory, searchText: "phoenix"))
+        XCTAssertEqual(postHealHits.map(\.id), [beta.id])
+        await healedRepo.close()
+
+        let afterHeal = alignedFTSCount(at: dbURL)
+        XCTAssertEqual(afterHeal.aligned, 2)
+    }
+
+    @MainActor
+    func testPasteboardBrokerAsyncPollParsesHTMLOffMainActorAndDiscardsPausedCapture() async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let broker = PasteboardBroker(board: board, frontmostBundleIDProvider: { "com.apple.Safari" })
+        broker.preservesBrowserHTML = true
+
+        let html = """
+        <html><head><style>body { color: red; }</style><script>alert('xss')</script></head>
+        <body><!-- hidden comment --><p>Hello&nbsp;<b>WeavePivot</b>&#33;</p><div>Line&amp;Two</div></body></html>
+        """
+        let item = NSPasteboardItem()
+        XCTAssertTrue(item.setData(Data(html.utf8), forType: .html))
+        board.prepareForNewContents(with: [.currentHostOnly])
+        XCTAssertTrue(board.writeObjects([item]))
+
+        let outcomes = await broker.pollOnceAsync()
+        let parsed = try XCTUnwrap(outcomes.compactMap { outcome -> ParsedPasteboardPayload? in
+            guard case .payload(let payload) = outcome else { return nil }
+            return payload
+        }.first)
+        XCTAssertEqual(parsed.contentType, "public.html")
+        XCTAssertFalse(parsed.searchableText.contains("alert"))
+        XCTAssertFalse(parsed.searchableText.contains("color: red"))
+        XCTAssertFalse(parsed.searchableText.contains("hidden comment"))
+        XCTAssertTrue(parsed.searchableText.contains("Hello WeavePivot!"))
+        XCTAssertTrue(parsed.searchableText.contains("Line&Two"))
+
+        // While paused, pollOnceAsync must return empty and not emit captures.
+        broker.pause()
+        let item2 = NSPasteboardItem()
+        XCTAssertTrue(item2.setString("Should not be captured while paused", forType: .string))
+        board.prepareForNewContents(with: [.currentHostOnly])
+        XCTAssertTrue(board.writeObjects([item2]))
+        let pausedOutcomes = await broker.pollOnceAsync()
+        XCTAssertTrue(pausedOutcomes.isEmpty)
+    }
+
+    func testPersistentSQLiteHardensDirectoryAndDatabaseSidecarPermissions() async throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let dbDir = root.appendingPathComponent("Database", isDirectory: true)
+        try FileManager.default.createDirectory(at: dbDir, withIntermediateDirectories: true)
+        XCTAssertEqual(chmod(dbDir.path, 0o755), 0)
+
+        let dbURL = dbDir.appendingPathComponent("weavepivot.sqlite")
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        _ = try await repo.upsert(
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("private clipboard entry"),
+                contentFingerprint: "perm-hardening-1"
+            ),
+            title: "private",
+            searchText: "private clipboard entry"
+        )
+
+        func posixMode(at path: String) -> mode_t? {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            return info.st_mode & 0o777
+        }
+
+        XCTAssertEqual(posixMode(at: dbDir.path), 0o700, "Database directory must be tightened to 0700")
+        XCTAssertEqual(posixMode(at: dbURL.path), 0o600, "SQLite database file must be restricted to 0600")
+        XCTAssertEqual(posixMode(at: dbURL.path + "-wal"), 0o600, "SQLite WAL sidecar must exist and be restricted to 0600")
+        XCTAssertEqual(posixMode(at: dbURL.path + "-shm"), 0o600, "SQLite SHM sidecar must exist and be restricted to 0600")
+        await repo.close()
+
+        // Loosen permissions back to 0755/0644 and verify `openAsync` re-hardens them on reopen.
+        XCTAssertEqual(chmod(dbDir.path, 0o755), 0)
+        XCTAssertEqual(chmod(dbURL.path, 0o644), 0)
+        let reopened = try await SQLiteAssetRepository.openAsync(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+        XCTAssertEqual(posixMode(at: dbDir.path), 0o700)
+        XCTAssertEqual(posixMode(at: dbURL.path), 0o600)
+        await reopened.close()
+    }
+
+    func testScopedPinningIsolatesClipboardAndDeskAcrossQueriesRetentionAndRemoval() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let now = Date()
+
+        // Shared item present in both Clipboard and Desk, plus a newer unpinned item in both scopes.
+        let shared = try await repo.upsert(
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory, .deskResident],
+                payloadLocation: .inlineText("shared-scoped-pin"),
+                contentFingerprint: "scoped-pin-shared",
+                createdAt: now.addingTimeInterval(-120),
+                updatedAt: now.addingTimeInterval(-120)
+            ),
+            title: "shared-scoped-pin",
+            searchText: "shared-scoped-pin"
+        )
+        let newer = try await repo.upsert(
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory, .deskResident],
+                payloadLocation: .inlineText("newer-unpinned"),
+                contentFingerprint: "scoped-pin-newer",
+                createdAt: now.addingTimeInterval(-10),
+                updatedAt: now.addingTimeInterval(-10)
+            ),
+            title: "newer-unpinned",
+            searchText: "newer-unpinned"
+        )
+
+        // 1. Pinning in Clipboard only affects Clipboard ordering, pinnedOnly filter, and summaryCounts.
+        let pinnedClipboardRaw = try await repo.setPinned(id: shared.id, pinned: true, in: .clipboardHistory)
+        let pinnedClipboard = try XCTUnwrap(pinnedClipboardRaw)
+        XCTAssertTrue(pinnedClipboard.isPinnedInClipboard)
+        XCTAssertFalse(pinnedClipboard.isPinnedInDesk)
+        XCTAssertEqual(pinnedClipboard.pinnedScopes, [.clipboardHistory])
+
+        let clipOrder = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        let deskOrder = try await repo.query(AssetQuery(scope: .deskResident))
+        XCTAssertEqual(clipOrder.map(\.id), [shared.id, newer.id], "Clipboard must sort clipboard-pinned item first")
+        XCTAssertEqual(deskOrder.map(\.id), [newer.id, shared.id], "Desk must NOT promote clipboard-only pinned item")
+
+        let clipPinnedOnly = try await repo.query(AssetQuery(scope: .clipboardHistory, pinnedOnly: true))
+        let deskPinnedOnly = try await repo.query(AssetQuery(scope: .deskResident, pinnedOnly: true))
+        XCTAssertEqual(clipPinnedOnly.map(\.id), [shared.id])
+        XCTAssertTrue(deskPinnedOnly.isEmpty)
+
+        let clipCounts = try await repo.summaryCounts(scope: .clipboardHistory)
+        let deskCounts = try await repo.summaryCounts(scope: .deskResident)
+        XCTAssertEqual(clipCounts.pinnedCount, 1)
+        XCTAssertEqual(deskCounts.pinnedCount, 0)
+
+        // 2. Pinning in Desk and unpinning in Clipboard leaves Desk pin intact, and Desk-only pin must NOT block Clipboard retention eviction.
+        _ = try await repo.setPinned(id: shared.id, pinned: true, in: .deskResident)
+        let deskOnlyPinnedRaw = try await repo.setPinned(id: shared.id, pinned: false, in: .clipboardHistory)
+        let deskOnlyPinned = try XCTUnwrap(deskOnlyPinnedRaw)
+        XCTAssertFalse(deskOnlyPinned.isPinnedInClipboard)
+        XCTAssertTrue(deskOnlyPinned.isPinnedInDesk)
+
+        let deskOrderAfterPin = try await repo.query(AssetQuery(scope: .deskResident))
+        XCTAssertEqual(deskOrderAfterPin.map(\.id), [shared.id, newer.id])
+
+        // Retention maxItems = 1 for Clipboard evicts `shared` from `.clipboardHistory` (even though pinned in Desk) while preserving Desk copy & Desk pin.
+        var retentionSettings = UserSettings()
+        retentionSettings.clipboardRetentionDays = 30
+        retentionSettings.clipboardMaxItems = 1
+        let evicted = try await repo.enforceRetentionReturningRemoved(settings: retentionSettings, now: now)
+        XCTAssertEqual(evicted.map(\.id), [shared.id])
+        let remainingClipboard = try await repo.query(AssetQuery(scope: .clipboardHistory))
+        XCTAssertEqual(remainingClipboard.map(\.id), [newer.id])
+        let survivingDeskRaw = try await repo.asset(id: shared.id, in: .deskResident)
+        let survivingDesk = try XCTUnwrap(survivingDeskRaw)
+        XCTAssertEqual(survivingDesk.scopes, [.deskResident])
+        XCTAssertEqual(survivingDesk.pinnedScopes, [.deskResident])
+        XCTAssertTrue(survivingDesk.isPinnedInDesk)
+        XCTAssertFalse(survivingDesk.isPinnedInClipboard)
+
+        // 3. Promoting a clipboard-pinned item to Desk preserves Clipboard pin without leaking into Desk, and clearing Clipboard clears Clipboard pin only.
+        let clipOnly = try await repo.upsert(
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("promote-without-pin-leak"),
+                contentFingerprint: "scoped-pin-promote",
+                pinnedScopes: [.clipboardHistory],
+                createdAt: now,
+                updatedAt: now
+            ),
+            title: "promote-without-pin-leak",
+            searchText: "promote-without-pin-leak"
+        )
+        let promotedRaw = try await repo.promoteToDesk(id: clipOnly.id)
+        let promoted = try XCTUnwrap(promotedRaw)
+        XCTAssertEqual(promoted.scopes, [.clipboardHistory, .deskResident])
+        XCTAssertTrue(promoted.isPinnedInClipboard)
+        XCTAssertFalse(promoted.isPinnedInDesk, "Promoting a clipboard-pinned item to Desk must NOT copy its pin into Desk")
+
+        // Pin in both scopes, then clear clipboard history -> Clipboard pin cleared, Desk pin preserved.
+        _ = try await repo.setPinned(id: promoted.id, pinned: true, in: .deskResident)
+        try await repo.clearClipboardHistory()
+        let deskAfterClearRaw = try await repo.asset(id: promoted.id, in: .deskResident)
+        let deskAfterClear = try XCTUnwrap(deskAfterClearRaw)
+        XCTAssertEqual(deskAfterClear.scopes, [.deskResident])
+        XCTAssertEqual(deskAfterClear.pinnedScopes, [.deskResident])
+        XCTAssertTrue(deskAfterClear.isPinnedInDesk)
+        XCTAssertFalse(deskAfterClear.isPinnedInClipboard)
+
+        await repo.close()
+    }
+
+    @MainActor
+    func testClipboardAndDeskStoresTogglePinIndependently() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboardStore = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board),
+            settings: UserSettings(),
+            deskRepository: repo
+        )
+        let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine())
+
+        let saved = try await repo.upsert(
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory, .deskResident],
+                payloadLocation: .inlineText("store-pin-isolation"),
+                contentFingerprint: "store-pin-isolation-fp"
+            ),
+            title: "store-pin-isolation",
+            searchText: "store-pin-isolation"
+        )
+        await clipboardStore.reload()
+        await deskStore.reload()
+
+        // Toggle pin via ClipboardStore -> pinned in Clipboard, unpinned in Desk.
+        await clipboardStore.togglePin(saved)
+        await deskStore.reload()
+        XCTAssertEqual(clipboardStore.items.first(where: { $0.id == saved.id })?.isPinnedInClipboard, true)
+        XCTAssertEqual(deskStore.items.first(where: { $0.id == saved.id })?.isPinnedInDesk, false)
+
+        // Toggle pin via DeskStore -> pinned in both; unpin via ClipboardStore -> still pinned in Desk.
+        let deskSnapshot = try XCTUnwrap(deskStore.items.first(where: { $0.id == saved.id }))
+        await deskStore.togglePin(deskSnapshot)
+        await clipboardStore.reload()
+        XCTAssertEqual(deskStore.items.first(where: { $0.id == saved.id })?.isPinnedInDesk, true)
+        XCTAssertEqual(clipboardStore.items.first(where: { $0.id == saved.id })?.isPinnedInClipboard, true)
+
+        let clipSnapshot = try XCTUnwrap(clipboardStore.items.first(where: { $0.id == saved.id }))
+        await clipboardStore.togglePin(clipSnapshot)
+        await deskStore.reload()
+        XCTAssertEqual(clipboardStore.items.first(where: { $0.id == saved.id })?.isPinnedInClipboard, false)
+        XCTAssertEqual(deskStore.items.first(where: { $0.id == saved.id })?.isPinnedInDesk, true)
+
         await repo.close()
     }
 }

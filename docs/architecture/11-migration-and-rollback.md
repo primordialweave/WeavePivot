@@ -1,10 +1,10 @@
 # 11 · 数据迁移兼容性与分级回滚方案（Migration & Rollback）
 
-> **更新日期**：2026-12-07 · **核心底线**：任何版本升级或回滚**绝不破坏既有用户 SQLite 数据、偏好配置或外部用户原始文件**。
+> **更新日期**：2026-12-16 · **核心底线**：任何版本升级或回滚**绝不破坏既有用户 SQLite 数据、偏好配置或外部用户原始文件**。
 
 ## 1. 本地数据与配置前向/后向兼容性
 
-1. **SQLite 资产数据库（`SQLiteAssetRepository`，`currentSchemaVersion = 7`）**：
+1. **SQLite 资产数据库（`SQLiteAssetRepository`，`currentSchemaVersion = 8`）**：
    - 采用严格递增幂等的 `PRAGMA user_version` 串行原子迁移链（`BEGIN IMMEDIATE ... COMMIT` 包裹，`beforeCommit` 异常触发原子回滚保持原版本不脏写）：
      - `v1 → v2`（`custom_alias`, `tags_json`）
      - `v2 → v3`（`capture_project_json`, `original_blob_id`, `original_blob_ext` 非破坏性截图标注工程）
@@ -12,6 +12,7 @@
      - `v4 → v5`（`board_ids_json` 自定义钉板成员）
      - `v5 → v6`（HTML 文本与首批源码文件 `smart_group_mask.code` 回填）
      - `v6 → v7`（扩展源码语言注册表 `SourceCodeLanguage` 识别与智能分组位回填）
+     - `v7 → v8`（对齐 `assets_fts.rowid` 与 `assets.rowid` 并提供 `realignFTSRowidsStatic`，将 FTS 更新/删除从 `O(N)` 全表扫描降至 `O(log N)` B-Tree 查找）
    - 阶段 2 起冷启动 `ManagedBlobStore.openAsync` 与 `SQLiteAssetRepository.openAsync` 全程在后台 `Task.detached(priority: .utility)` 执行，主线程引导期间的读写经 `drainInFlightWrites()` 两阶段无损合入，并在挂载前后精确区分按条件清空（如 `.unpinned`，保留冷启动期已钉选条目）与全清（`.all`）。
    - 所有新增列均采用向后兼容的 `NULL` / `0` 默认值增列（`ALTER TABLE ... ADD COLUMN`），零破坏既有表记录与 `ManagedBlobs/` 二进制文件；若遇到未知损坏或高版本降级异常，存储层通过 `degradeToMemoryOnly` 自动切换 `:memory:` 实例并置 `isStorageDegraded = true` 横幅告警，**绝不静默 `DROP` 或覆盖用户原有 `.sqlite` 文件**。
 2. **用户与插件偏好设置（`SettingsStore` / `PluginSettingsStore`）**：

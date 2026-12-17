@@ -9,19 +9,38 @@ import WeaveMediaUI
 extension ClipboardHubView {
     // MARK: - Right Inspector Column (`26.4%`)
 
+    func refreshInspectorCache(for asset: WeaveAsset?, forceUnmasked: Bool = false) {
+        guard let asset else {
+            cachedInspectorAssetID = nil
+            cachedInspectorHint = nil
+            cachedInspectorSourceInfo = nil
+            return
+        }
+        cachedInspectorAssetID = asset.id
+        if store.mistEnabled && !forceUnmasked {
+            cachedInspectorHint = nil
+            cachedInspectorSourceInfo = nil
+            return
+        }
+        cachedInspectorHint = detectedHint(for: asset)
+        cachedInspectorSourceInfo = SourceAppMetadataResolver.shared.resolve(
+            bundleID: asset.sourceBundleID,
+            fallbackName: localize("app.name")
+        )
+    }
+
     var inspectorColumn: some View {
-        VStack(alignment: .leading, spacing: 11) {
+        VStack(alignment: .leading, spacing: 12) {
             if let asset = selectedAsset {
-                let contextHint = detectedHint(for: asset)
+                let cacheMatches = cachedInspectorAssetID == asset.id
+                let contextHint: AssetContextHint? = cacheMatches ? cachedInspectorHint : nil
                 let isMasked = store.mistEnabled && !isInspectorPeeking
                 let copied = copiedAssetID == asset.id
-                let sourceInfo = SourceAppMetadataResolver.shared.resolve(
-                    bundleID: asset.sourceBundleID,
-                    fallbackName: localize("app.name")
-                )
+                let sourceInfo = (cacheMatches ? cachedInspectorSourceInfo : nil)
+                    ?? SourceAppInfo(bundleID: asset.sourceBundleID ?? "", displayName: localize("app.name"), icon: nil)
 
                 HStack(spacing: 6) {
-                    JadeGlyph(JadeIconName.forAsset(asset), size: 38)
+                    JadeGlyph(isMasked ? .mistVeil : JadeIconName.forAsset(asset), size: 38)
                     Text(filterTitle(for: asset.kind))
                         .font(.system(size: 19, weight: .semibold))
                         .lineLimit(1)
@@ -41,8 +60,8 @@ extension ClipboardHubView {
                     JadePill(
                         localize("detail.action.openWindow"),
                         icon: .openExternal,
-                        height: 34,
-                        horizontalPadding: 9
+                        height: 38,
+                        horizontalPadding: 10
                     ) {
                         guard !store.mistEnabled else { return }
                         if let onOpenAssetWindow {
@@ -54,11 +73,12 @@ extension ClipboardHubView {
                     .disabled(store.mistEnabled)
                 }
 
-                inspectorPreview(for: asset, height: 152, isMasked: isMasked)
+                inspectorPreview(for: asset, height: 172, isMasked: isMasked)
                     .jadeWindowPortalAnchor(id: "clipboard.inspector.\(asset.id.uuidString)", cornerRadius: 14)
                     .onHover { isInspectorPeeking = $0 }
-                    .task(id: "\(asset.id.uuidString)|\(isMasked)") {
-                        guard !isMasked else { return }
+                    .task(id: "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(store.mistEnabled)") {
+                        guard !store.mistEnabled else { return }
+                        store.ensureImageMetadata(for: asset)
                         if asset.isMultiFileBundle {
                             store.ensureBundleThumbnails(for: asset, limit: 12)
                         } else {
@@ -66,34 +86,48 @@ extension ClipboardHubView {
                         }
                     }
 
-                if !isMasked {
-                    inspectorContextualBar(for: asset, contextHint: contextHint)
-                    inspectorAliasAndTags(for: asset)
+                let scrollBleed = JadeFocusRingModifier<RoundedRectangle>.scrollViewportBleed(outset: 1.5)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        if !isMasked {
+                            inspectorContextualBar(for: asset, contextHint: contextHint)
+                            inspectorAliasAndTags(for: asset)
+                        }
+
+                        JadeSectionHeader(localize("detail.section.info"), showsRule: true)
+                            .padding(.top, 2)
+
+                        VStack(spacing: 0) {
+                            JadeDetailRow(
+                                title: localize("detail.field.name"),
+                                value: isMasked ? MistShieldMask.fixedPlaceholder : asset.preferredDisplayTitle,
+                                jadeIcon: .document
+                            )
+                            JadeDetailRow(title: localize("detail.field.type"), value: filterTitle(for: asset.kind), jadeIcon: .tag)
+                            ClipboardInspectorSizeDetailRow(
+                                store: store,
+                                asset: asset,
+                                isMasked: isMasked,
+                                localize: localize
+                            )
+                            JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
+                            JadeDetailRow(
+                                title: localize("detail.field.source"),
+                                value: isMasked ? MistShieldMask.fixedPlaceholder : sourceInfo.displayName,
+                                jadeIcon: .sourceApp,
+                                valueImage: isMasked ? nil : sourceInfo.icon
+                            )
+                        }
+                    }
+                    .padding(scrollBleed)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
+                .padding(-scrollBleed)
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
-                JadeSectionHeader(localize("detail.section.info"), showsRule: true)
-                    .padding(.top, 2)
-
-                VStack(spacing: 0) {
-                    JadeDetailRow(title: localize("detail.field.type"), value: filterTitle(for: asset.kind), jadeIcon: .tag)
-                    JadeDetailRow(
-                        title: localize("detail.field.size"),
-                        value: isMasked ? MistShieldMask.fixedPlaceholder : enrichedSizeSummary(for: asset),
-                        jadeIcon: .fileSize
-                    )
-                    JadeDetailRow(title: localize("detail.field.time"), value: ClipboardStore.relativeTimeLabel(for: asset.updatedAt, localize: localize), jadeIcon: .clock)
-                    JadeDetailRow(
-                        title: localize("detail.field.source"),
-                        value: isMasked ? MistShieldMask.fixedPlaceholder : sourceInfo.displayName,
-                        jadeIcon: .sourceApp,
-                        valueImage: isMasked ? nil : sourceInfo.icon
-                    )
-                }
-
-                Spacer(minLength: 4)
-
-                // Unified 5-tile icon-only carved jade inspector action dock (hover shows JadeTooltip)
-                HStack(spacing: 4) {
+                // Unified 5-button circular carved jade inspector action dock (hover shows JadeTooltip)
+                JadeInspectorActionDock {
                     JadeCaptionAction(
                         icon: copied ? .check : .copy,
                         title: localize(
@@ -101,28 +135,33 @@ extension ClipboardHubView {
                                 ? (transientFeedbackKey ?? (copiedAsPlainText ? "clipboard.copiedPlainText" : "clipboard.copied"))
                                 : "capture.action.copy"
                         ),
-                        height: 42,
+                        height: 36,
                         selected: copied,
-                        showsTitle: false
+                        showsTitle: false,
+                        circular: true
                     ) {
                         copy(asset, allowDirectPaste: false)
                     }
 
                     JadeCaptionAction(
-                        icon: asset.isPinned ? .pinFilled : .pin,
-                        title: localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                        height: 42,
-                        selected: asset.isPinned,
-                        showsTitle: false
+                        icon: asset.isPinnedInClipboard ? .pinFilled : .pin,
+                        title: localize(asset.isPinnedInClipboard ? "component.asset.unpin" : "component.asset.pin"),
+                        height: 36,
+                        selected: asset.isPinnedInClipboard,
+                        showsTitle: false,
+                        circular: true
                     ) {
                         Task { await store.togglePin(asset) }
                     }
 
+                    let inDesk = store.isInDesk(asset)
                     JadeCaptionAction(
                         icon: .saveToDesk,
-                        title: localize("capture.action.collect"),
-                        height: 42,
-                        showsTitle: false
+                        title: localize(inDesk ? "island.result.collected" : "capture.action.collect"),
+                        height: 36,
+                        selected: inDesk,
+                        showsTitle: false,
+                        circular: true
                     ) {
                         Task { await store.promoteToDesk(asset) }
                     }
@@ -130,23 +169,23 @@ extension ClipboardHubView {
                     JadeCaptionAction(
                         icon: .trash,
                         title: localize("clipboard.action.delete"),
-                        height: 42,
-                        showsTitle: false
+                        height: 36,
+                        showsTitle: false,
+                        circular: true
                     ) {
-                        Task { await store.remove(asset) }
+                        pendingRemovalIDs = [asset.id]
                     }
 
                     JadeCaptionAction(
                         icon: .eye,
                         title: localize("desk.action.preview"),
-                        height: 42,
-                        showsTitle: false
+                        height: 36,
+                        showsTitle: false,
+                        circular: true
                     ) {
                         openQuickLook(for: asset)
                     }
                 }
-                .padding(4)
-                .jadeSurface(.inset, radius: 13)
             } else {
                 VStack(spacing: 10) {
                     JadeIcon(name: .clipboard, size: 36, style: .relief)
@@ -160,7 +199,11 @@ extension ClipboardHubView {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 20)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 20)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: selectedAsset?.id)
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isInspectorPeeking)
     }
@@ -276,9 +319,9 @@ extension ClipboardHubView {
                 ) {
                     copyFilePaths(for: asset)
                 }
-                JadeBundleFileListView(
+                ClipboardInspectorBundleFileList(
+                    store: store,
                     paths: asset.allExternalFilePaths,
-                    thumbnails: store.filePathThumbnails,
                     focusedPath: focusedBundleFilePath,
                     moreOverflowText: { remaining in
                         String(format: localize("clipboard.fileBundle.more"), remaining)
@@ -333,7 +376,7 @@ extension ClipboardHubView {
     }
 
     func inspectorAliasAndTags(for asset: WeaveAsset) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 JadeTextField(
                     placeholder: localize("clipboard.alias.placeholder"),
@@ -341,14 +384,16 @@ extension ClipboardHubView {
                     height: 28,
                     radius: 8,
                     onSubmit: {
-                        let draft = aliasDraft
-                        Task { _ = await store.updateAssetMetadata(asset, customAlias: draft, tags: asset.tags) }
+                        let trimmed = aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        aliasDraft = trimmed
+                        Task { _ = await store.updateAssetMetadata(asset, customAlias: trimmed, tags: asset.tags) }
                     }
                 )
                 if aliasDraft != (asset.customAlias ?? "") {
                     JadePill(localize("component.action.confirm"), emphasis: .soft, height: 24, horizontalPadding: 8) {
-                        let draft = aliasDraft
-                        Task { _ = await store.updateAssetMetadata(asset, customAlias: draft, tags: asset.tags) }
+                        let trimmed = aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        aliasDraft = trimmed
+                        Task { _ = await store.updateAssetMetadata(asset, customAlias: trimmed, tags: asset.tags) }
                     }
                 }
                 JadeIconButton(
@@ -406,7 +451,7 @@ extension ClipboardHubView {
                 .scrollIndicators(.hidden)
             }
 
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 if !asset.tags.isEmpty {
                     ScrollView(.horizontal) {
                         HStack(spacing: 4) {
@@ -454,7 +499,7 @@ extension ClipboardHubView {
                 showingCustomMergeSheet = false
             }
             .keyboardShortcut(.cancelAction)
-            JadePill(localize("component.action.confirm"), selected: true, height: 32) {
+            JadePill(localize("component.action.confirm"), emphasis: .prominent, height: 32) {
                 let sep = customMergeSeparator
                 let targets = multiSelectedAssets
                 showingCustomMergeSheet = false
@@ -481,20 +526,12 @@ extension ClipboardHubView {
     func inspectorPreview(for asset: WeaveAsset, height: CGFloat, isMasked: Bool) -> some View {
         let paths = asset.allExternalFilePaths
         let activeFocusedPath = (!isMasked && asset.isMultiFileBundle) ? focusedBundleFilePath : nil
-        JadeInspectorArtifactPreviewCard(
+        ClipboardInspectorPreviewCard(
+            store: store,
             asset: asset,
             height: height,
-            thumbnail: isMasked ? nil : store.thumbnails[asset.id],
-            bundleThumbnails: isMasked ? [:] : store.filePathThumbnails,
             focusedBundlePath: activeFocusedPath,
             isMasked: isMasked,
-            displayTitle: asset.preferredDisplayTitle,
-            displayBody: asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText,
-            fileFallbackIcon: JadeIconName.forAsset(asset),
-            onOpenURL: { url in
-                guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
-                NSWorkspace.shared.open(url)
-            },
             onClearFocusedBundlePath: { focusedBundleFilePath = nil },
             onQuickLookBundlePath: { path in
                 let idx = paths.firstIndex(of: path) ?? 0
@@ -566,7 +603,7 @@ extension ClipboardHubView {
                 .disabled(editorDraftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
 
-            JadePill(localize("component.action.confirm"), selected: true, height: 34) {
+            JadePill(localize("component.action.confirm"), emphasis: .prominent, height: 34) {
                 let draft = editorDraftText
                 let pin = editorPinSnippet
                 editorMode = nil
@@ -596,7 +633,7 @@ extension ClipboardHubView {
         return JadeSheetContainer(
             title: localize(isEditing ? "clipboard.boards.edit" : "clipboard.boards.new"),
             icon: JadeIconName.resolve(boardIconDraft, fallback: .bookmark),
-            iconMaterial: JadeMaterial(rawValue: boardMaterialDraft) ?? .celadonJade,
+            iconMaterial: Self.resolvedPinboardMaterial(boardMaterialDraft),
             minWidth: 390,
             idealWidth: 410
         ) {
@@ -612,7 +649,7 @@ extension ClipboardHubView {
                         let icon = JadeIconName.resolve(rawIcon, fallback: .bookmark)
                         JadeIconButton(
                             icon: icon,
-                            title: icon.rawValue,
+                            title: localize(Self.pinboardIconTitleKey(for: rawIcon)),
                             selected: boardIconDraft == rawIcon,
                             size: 32
                         ) {
@@ -622,22 +659,16 @@ extension ClipboardHubView {
                 }
                 HStack(spacing: 8) {
                     ForEach(ClipboardPinboard.availableMaterialRaws, id: \.self) { rawMat in
-                        let mat = JadeMaterial(rawValue: rawMat) ?? .celadonJade
+                        let mat = Self.resolvedPinboardMaterial(rawMat)
                         let active = boardMaterialDraft == rawMat
-                        Button {
+                        JadeColorSwatchButton(
+                            color: mat.spec.body,
+                            selected: active,
+                            size: 24,
+                            accessibilityLabel: localize(Self.pinboardMaterialTitleKey(for: rawMat))
+                        ) {
                             boardMaterialDraft = rawMat
-                        } label: {
-                            Circle()
-                                .fill(mat.spec.body)
-                                .frame(width: 24, height: 24)
-                                .overlay {
-                                    if active {
-                                        Circle().strokeBorder(JadePalette.ink, lineWidth: 2)
-                                    }
-                                }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(rawMat)
                     }
                 }
             }
@@ -647,7 +678,7 @@ extension ClipboardHubView {
                 boardEditorMode = nil
             }
             .keyboardShortcut(.cancelAction)
-            JadePill(localize("component.action.confirm"), selected: true, height: 32) {
+            JadePill(localize("component.action.confirm"), emphasis: .prominent, height: 32) {
                 let name = trimmed
                 let icon = boardIconDraft
                 let mat = boardMaterialDraft
@@ -667,6 +698,39 @@ extension ClipboardHubView {
             }
             .keyboardShortcut(.defaultAction)
             .disabled(trimmed.isEmpty)
+        }
+    }
+
+    private static func resolvedPinboardMaterial(_ raw: String) -> JadeMaterial {
+        if raw == "obsidianJade" {
+            return .obsidianInk
+        }
+        return JadeMaterial(rawValue: raw) ?? .celadonJade
+    }
+
+    private static func pinboardIconTitleKey(for rawIcon: String) -> String {
+        switch rawIcon {
+        case "bookmark": "clipboard.boards.icon.bookmark"
+        case "star": "clipboard.boards.icon.star"
+        case "workBag": "clipboard.boards.icon.workBag"
+        case "code": "clipboard.boards.icon.code"
+        case "palette": "clipboard.boards.icon.palette"
+        case "book": "clipboard.boards.icon.book"
+        case "flask": "clipboard.boards.icon.flask"
+        case "link": "clipboard.boards.icon.link"
+        default: "clipboard.boards.icon.bookmark"
+        }
+    }
+
+    private static func pinboardMaterialTitleKey(for rawMaterial: String) -> String {
+        switch rawMaterial {
+        case "celadonJade": "jade.material.celadonJade"
+        case "imperialEmerald": "jade.material.imperialEmerald"
+        case "blueWater": "jade.material.blueWater"
+        case "amberHoney": "jade.material.amberHoney"
+        case "cinnabarRed": "jade.material.cinnabarRed"
+        case "obsidianJade", "obsidianInk": "jade.material.obsidianInk"
+        default: "jade.material.celadonJade"
         }
     }
 
@@ -697,7 +761,7 @@ extension ClipboardHubView {
                         )
                     }
                 }
-                ScrollView {
+                JadeScrollViewport {
                     Text(preview)
                         .font(JadeTypography.code)
                         .foregroundStyle(JadePalette.secondaryInk)
@@ -713,7 +777,7 @@ extension ClipboardHubView {
                 templateFillTarget = nil
             }
             .keyboardShortcut(.cancelAction)
-            JadePill(localize("component.action.confirm"), selected: true, height: 32) {
+            JadePill(localize("component.action.confirm"), emphasis: .prominent, height: 32) {
                 let values = templateFieldValues
                 let asset = target.asset
                 let directPaste = target.allowDirectPaste
@@ -808,3 +872,89 @@ extension ClipboardHubView {
         }
     }
 }
+
+// MARK: - Isolated Observation Leaf Views (Zero Root-Hub Redraws on Thumbnail/Metadata Churn)
+
+private struct ClipboardInspectorPreviewCard: View {
+    let store: ClipboardStore
+    let asset: WeaveAsset
+    let height: CGFloat
+    let focusedBundlePath: String?
+    let isMasked: Bool
+    let onClearFocusedBundlePath: () -> Void
+    let onQuickLookBundlePath: (String) -> Void
+
+    var body: some View {
+        JadeInspectorArtifactPreviewCard(
+            asset: asset,
+            height: height,
+            thumbnail: isMasked ? nil : store.thumbnails[asset.id],
+            bundleThumbnails: isMasked ? [:] : store.filePathThumbnails,
+            focusedBundlePath: focusedBundlePath,
+            isMasked: isMasked,
+            displayTitle: asset.preferredDisplayTitle,
+            displayBody: asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText,
+            fileFallbackIcon: isMasked ? .mistVeil : JadeIconName.forAsset(asset),
+            onOpenURL: { url in
+                guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
+                NSWorkspace.shared.open(url)
+            },
+            onClearFocusedBundlePath: onClearFocusedBundlePath,
+            onQuickLookBundlePath: onQuickLookBundlePath
+        )
+    }
+}
+
+private struct ClipboardInspectorBundleFileList: View {
+    let store: ClipboardStore
+    let paths: [String]
+    let focusedPath: String?
+    let moreOverflowText: (Int) -> String
+    let quickLookTitle: String
+    let onToggleFocus: (String) -> Void
+    let onQuickLookIndex: (Int) -> Void
+
+    var body: some View {
+        JadeBundleFileListView(
+            paths: paths,
+            thumbnails: store.filePathThumbnails,
+            focusedPath: focusedPath,
+            moreOverflowText: moreOverflowText,
+            quickLookTitle: quickLookTitle,
+            onToggleFocus: onToggleFocus,
+            onQuickLookIndex: onQuickLookIndex
+        )
+    }
+}
+
+private struct ClipboardInspectorSizeDetailRow: View {
+    let store: ClipboardStore
+    let asset: WeaveAsset
+    let isMasked: Bool
+    let localize: (String) -> String
+
+    private var summary: String {
+        if isMasked {
+            return MistShieldMask.fixedPlaceholder
+        }
+        let baseSize = ClipboardStore.formattedByteCount(asset.byteCount)
+        if let text = asset.readableText {
+            let stats = AssetContextDetector.textStatistics(for: text)
+            let statsLabel = String(format: localize("clipboard.stats.text"), stats.characterCount, stats.lineCount)
+            return "\(baseSize) · \(statsLabel)"
+        }
+        if asset.kind == .image, let meta = store.imageMetadata[asset.id] {
+            return "\(meta.summaryLabel) · \(baseSize)"
+        }
+        return baseSize
+    }
+
+    var body: some View {
+        JadeDetailRow(
+            title: localize("detail.field.size"),
+            value: summary,
+            jadeIcon: .fileSize
+        )
+    }
+}
+

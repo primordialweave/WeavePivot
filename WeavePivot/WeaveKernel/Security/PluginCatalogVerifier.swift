@@ -194,13 +194,17 @@ public actor PluginCatalogStore {
     }
 
     public func addTrustedKey(_ key: PluginCatalogTrustedKey) throws {
+        let trimmedID = key.id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty else {
+            throw PluginCatalogError.invalidPublicKey(key.id)
+        }
         let trimmedKey = key.publicKeyBase64.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let rawKey = Data(base64Encoded: trimmedKey),
               (try? Curve25519.Signing.PublicKey(rawRepresentation: rawKey)) != nil else {
-            throw PluginCatalogError.invalidPublicKey(key.id)
+            throw PluginCatalogError.invalidPublicKey(trimmedID)
         }
-        trustedKeyMap[key.id] = PluginCatalogTrustedKey(
-            id: key.id.trimmingCharacters(in: .whitespacesAndNewlines),
+        trustedKeyMap[trimmedID] = PluginCatalogTrustedKey(
+            id: trimmedID,
             label: key.label.trimmingCharacters(in: .whitespacesAndNewlines),
             publicKeyBase64: trimmedKey
         )
@@ -208,9 +212,10 @@ public actor PluginCatalogStore {
     }
 
     public func removeTrustedKey(id: String) throws {
-        trustedKeyMap.removeValue(forKey: id)
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        trustedKeyMap.removeValue(forKey: trimmedID)
         // Drop any cached catalog signed solely by the revoked key.
-        catalogsByID = catalogsByID.filter { $0.value.signingKeyID != id }
+        catalogsByID = catalogsByID.filter { $0.value.signingKeyID != trimmedID }
         try persistTrustedKeysIfNeeded()
     }
 
@@ -243,9 +248,11 @@ public actor PluginCatalogStore {
     public func removeCatalog(id: String) throws {
         catalogsByID.removeValue(forKey: id)
         if case .persistent(let dir) = mode {
-            let fileURL = dir.appendingPathComponent("\(PluginDataStore.sanitizedDirectoryName(for: id)).catalog.json", isDirectory: false)
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                try FileManager.default.removeItem(at: fileURL)
+            let fileName = "\(PluginDataStore.sanitizedDirectoryName(for: id)).catalog.json"
+            do {
+                try POSIXAtomicFileStore.deleteRegularFile(fileName: fileName, inDirectory: dir)
+            } catch POSIXAtomicFileStoreError.fileNotFound {
+                // Already absent on disk.
             }
         }
     }
@@ -254,17 +261,25 @@ public actor PluginCatalogStore {
     public func loadPersisted() {
         guard case .persistent(let dir) = mode else { return }
         let fm = FileManager.default
-        let keysURL = dir.appendingPathComponent("trusted-keys.json", isDirectory: false)
-        if let keyData = try? Data(contentsOf: keysURL),
+        if let keyData = try? POSIXAtomicFileStore.readRegularFile(
+            fileName: "trusted-keys.json",
+            inDirectory: dir,
+            maxBytes: 1_048_576
+        ),
            let decodedKeys = try? JSONDecoder().decode([PluginCatalogTrustedKey].self, from: keyData) {
             for key in decodedKeys {
-                trustedKeyMap[key.id] = key
+                let trimmedID = key.id.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedID.isEmpty else { continue }
+                trustedKeyMap[trimmedID] = key
             }
         }
         guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { return }
         for name in names.sorted() where name.hasSuffix(".catalog.json") {
-            let fileURL = dir.appendingPathComponent(name, isDirectory: false)
-            guard let data = try? Data(contentsOf: fileURL),
+            guard let data = try? POSIXAtomicFileStore.readRegularFile(
+                fileName: name,
+                inDirectory: dir,
+                maxBytes: 4_194_304
+            ),
                   let document = try? JSONDecoder().decode(SignedPluginCatalogDocument.self, from: data),
                   let verified = try? PluginCatalogVerifier.verify(
                     document: document,
@@ -309,18 +324,15 @@ public actor PluginCatalogStore {
 
     private func persistTrustedKeysIfNeeded() throws {
         guard case .persistent(let dir) = mode else { return }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let keysURL = dir.appendingPathComponent("trusted-keys.json", isDirectory: false)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(trustedKeys())
-        try data.write(to: keysURL, options: [.atomic])
+        try POSIXAtomicFileStore.writeAtomic(data, fileName: "trusted-keys.json", inDirectory: dir)
     }
 
     private func persistCatalogDocumentIfNeeded(data: Data, catalogID: String) throws {
         guard case .persistent(let dir) = mode else { return }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let fileURL = dir.appendingPathComponent("\(PluginDataStore.sanitizedDirectoryName(for: catalogID)).catalog.json", isDirectory: false)
-        try data.write(to: fileURL, options: [.atomic])
+        let fileName = "\(PluginDataStore.sanitizedDirectoryName(for: catalogID)).catalog.json"
+        try POSIXAtomicFileStore.writeAtomic(data, fileName: fileName, inDirectory: dir)
     }
 }

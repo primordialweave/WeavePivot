@@ -76,6 +76,19 @@ public enum JadeIconGeo {
         return CGFloat(min(1.0, max(0.0, x)))
     }
 
+    /// Unified smooth liquid timing curve for icons driven directly by progress (without `unease`
+    /// helpers): blends gentle quadratic ease-out (`1 − (1 − u)²`) with smoothstep (`u²(3 − 2u)`)
+    /// so initial velocity stays calm (`0.90×` vs `4.55×` for `rease`) and motion spans the full
+    /// 460 ms hover / 280 ms retreat window in lockstep with `unease`-choreographed icons.
+    public static func unifiedSmoothProgress(_ linearTime: CGFloat) -> CGFloat {
+        let u = min(1, max(0, linearTime))
+        if u <= 0 { return 0 }
+        if u >= 1 { return 1 }
+        let easeOutQuad = 1 - (1 - u) * (1 - u)
+        let smoothstep = u * u * (3 - 2 * u)
+        return 0.45 * easeOutQuad + 0.55 * smoothstep
+    }
+
     /// Reshapes real time `u ∈ [0, 1]` so cyclic motions decelerate smoothly to zero velocity at `u = 1`.
     static func settle(_ u: CGFloat) -> CGFloat {
         let clamped = min(1, max(0, u))
@@ -1067,13 +1080,16 @@ enum JadeIconRenderer {
 
         let strokeBoost: CGFloat = side <= 16 ? 1.12 : 1.0
         let clampedActive = min(1.0, max(0.0, activeIntensity))
+        let spec = material.resolvedIconBackSpec(for: colorScheme)
+        let glassSpec = material.iconGlassSpec
 
         for layer in scene.layers {
             drawLayer(
                 layer,
                 in: &ctx,
                 style: style,
-                material: material,
+                spec: spec,
+                glassSpec: glassSpec,
                 monochromeColor: monochromeColor,
                 flat: flat,
                 outlineWidth: outlineWidth,
@@ -1169,7 +1185,8 @@ enum JadeIconRenderer {
         _ layer: JadeIconLayer,
         in ctx: inout GraphicsContext,
         style: JadeIconStyle,
-        material: JadeMaterial,
+        spec: JadeMaterial.OpticalSpec,
+        glassSpec: JadeMaterial.OpticalSpec,
         monochromeColor: Color?,
         flat: Bool,
         outlineWidth: CGFloat,
@@ -1177,8 +1194,6 @@ enum JadeIconRenderer {
         colorScheme: ColorScheme,
         activeIntensity: CGFloat
     ) {
-        let spec = material.resolvedIconBackSpec(for: colorScheme)
-        let glassSpec = material.iconGlassSpec
         let isDark = colorScheme == .dark
         let activeBoost = Double(activeIntensity)
 
@@ -1186,7 +1201,6 @@ enum JadeIconRenderer {
         case let .backJade(path, bandHeight, shadow, outline, evenOdd):
             guard !path.isEmpty else { return }
             let fillStyle = FillStyle(eoFill: evenOdd)
-            let bounds = path.boundingRect
 
             if style == .engraved {
                 let ink = monochromeColor ?? defaultEngravedInk(for: colorScheme)
@@ -1196,6 +1210,7 @@ enum JadeIconRenderer {
                 }
                 return
             }
+            let bounds = path.boundingRect
 
             let shadowOpacity: Double = flat ? 0 : (style == .relief ? (isDark ? 0.34 : 0.25) : (isDark ? 0.20 : 0.14))
             let renderBody: (inout GraphicsContext) -> Void = { target in
@@ -1272,13 +1287,13 @@ enum JadeIconRenderer {
 
         case let .ivory(path, outline, opacity):
             guard !path.isEmpty, opacity > 0.01 else { return }
-            let bounds = path.boundingRect
             ctx.drawLayer { layerCtx in
                 layerCtx.opacity = Double(opacity)
                 if style == .engraved {
                     let ink = monochromeColor ?? defaultEngravedInk(for: colorScheme)
                     layerCtx.fill(path, with: .color(ink.opacity(0.92)))
                 } else {
+                    let bounds = path.boundingRect
                     let topPt = CGPoint(x: bounds.midX, y: bounds.minY)
                     let botPt = CGPoint(x: bounds.midX, y: bounds.maxY)
                     let ivoryGrad = isDark
@@ -1304,7 +1319,6 @@ enum JadeIconRenderer {
         case let .frontGlass(path, bandHeight, shadow, outline, evenOdd):
             guard !path.isEmpty else { return }
             let fillStyle = FillStyle(eoFill: evenOdd)
-            let bounds = path.boundingRect
 
             if style == .engraved {
                 let ink = monochromeColor ?? defaultEngravedInk(for: colorScheme)
@@ -1314,6 +1328,7 @@ enum JadeIconRenderer {
                 }
                 return
             }
+            let bounds = path.boundingRect
 
             let shadowOpacity: Double = flat ? 0 : (style == .relief ? (isDark ? 0.24 : 0.16) : (isDark ? 0.16 : 0.10))
             let renderGlass: (inout GraphicsContext) -> Void = { target in
@@ -1409,7 +1424,8 @@ enum JadeIconRenderer {
             let color = resolveMarkColor(
                 role: role,
                 style: style,
-                material: material,
+                spec: spec,
+                glassSpec: glassSpec,
                 monochromeColor: monochromeColor,
                 flat: flat,
                 colorScheme: colorScheme
@@ -1425,7 +1441,8 @@ enum JadeIconRenderer {
             let color = resolveMarkColor(
                 role: role,
                 style: style,
-                material: material,
+                spec: spec,
+                glassSpec: glassSpec,
                 monochromeColor: monochromeColor,
                 flat: flat,
                 colorScheme: colorScheme
@@ -1448,7 +1465,8 @@ enum JadeIconRenderer {
                         child,
                         in: &clippedCtx,
                         style: style,
-                        material: material,
+                        spec: spec,
+                        glassSpec: glassSpec,
                         monochromeColor: monochromeColor,
                         flat: flat,
                         outlineWidth: outlineWidth,
@@ -1470,7 +1488,8 @@ enum JadeIconRenderer {
                         child,
                         in: &groupCtx,
                         style: style,
-                        material: material,
+                        spec: spec,
+                        glassSpec: glassSpec,
                         monochromeColor: monochromeColor,
                         flat: flat,
                         outlineWidth: outlineWidth,
@@ -1490,7 +1509,8 @@ enum JadeIconRenderer {
                         child,
                         in: &ctx,
                         style: style,
-                        material: material,
+                        spec: spec,
+                        glassSpec: glassSpec,
                         monochromeColor: monochromeColor,
                         flat: flat,
                         outlineWidth: outlineWidth,
@@ -1507,7 +1527,8 @@ enum JadeIconRenderer {
                         child,
                         in: &koCtx,
                         style: style,
-                        material: material,
+                        spec: spec,
+                        glassSpec: glassSpec,
                         monochromeColor: monochromeColor,
                         flat: flat,
                         outlineWidth: outlineWidth,
@@ -1545,7 +1566,8 @@ enum JadeIconRenderer {
     private static func resolveMarkColor(
         role: JadeMarkRole,
         style: JadeIconStyle,
-        material: JadeMaterial,
+        spec: JadeMaterial.OpticalSpec,
+        glassSpec: JadeMaterial.OpticalSpec,
         monochromeColor: Color?,
         flat: Bool,
         colorScheme: ColorScheme
@@ -1558,8 +1580,6 @@ enum JadeIconRenderer {
             default: return ink
             }
         }
-        let spec = material.resolvedIconBackSpec(for: colorScheme)
-        let glassSpec = material.iconGlassSpec
         switch role {
         case .whiteMark:
             return spec.isLight ? glassSpec.foreground : .white.opacity(flat ? 1.0 : 0.96)

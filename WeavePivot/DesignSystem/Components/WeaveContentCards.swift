@@ -153,7 +153,7 @@ public struct AssetTile: View {
         .offset(y: (isHovering && !reduceMotion) ? -2 : 0)
         .opacity(model.isDragSource ? 0.65 : (model.isMissingSource ? 0.94 : 1.0))
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isHovering)
-        .onHover { isHovering = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovering) }
         .onTapGesture(count: 2) {
             if let onQuickLook {
                 onQuickLook()
@@ -196,7 +196,7 @@ public struct AssetTile: View {
                                 name: .mistVeil,
                                 size: 22,
                                 style: .engraved,
-                                monochromeColor: Color.secondary
+                                monochromeColor: JadePalette.secondaryInk
                             )
                         )
                 } else {
@@ -237,7 +237,7 @@ public struct AssetTile: View {
             HStack(spacing: 6) {
                 Text(model.visibleTitle(isPeeking: isHovering))
                     .font(WeaveTypography.body.font.weight(.medium))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if model.isPinned {
@@ -245,14 +245,14 @@ public struct AssetTile: View {
                         name: .pinFilled,
                         size: 12,
                         style: .engraved,
-                        monochromeColor: Color.secondary
+                        monochromeColor: JadePalette.secondaryInk
                     )
                 }
             }
 
             Text(model.visibleMetadata(isPeeking: isHovering))
                 .font(WeaveTypography.caption.monospacedDigitFont)
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(JadePalette.secondaryInk)
                 .lineLimit(1)
         }
     }
@@ -269,7 +269,7 @@ public struct AssetTile: View {
                         name: .pinFilled,
                         size: 12,
                         style: .engraved,
-                        monochromeColor: Color.secondary
+                        monochromeColor: JadePalette.secondaryInk
                     )
                 }
                 selectionCircle
@@ -293,7 +293,7 @@ public struct AssetTile: View {
             HStack {
                 Text(model.visibleMetadata(isPeeking: isHovering))
                     .font(WeaveTypography.caption.monospacedDigitFont)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(JadePalette.secondaryInk)
                     .lineLimit(1)
                 Spacer()
             }
@@ -310,19 +310,19 @@ public struct AssetTile: View {
             } else {
                 Text(resolvedExtensionBadge ?? "FILE")
                     .font(WeaveTypography.compactLabel.monospacedDigitFont.weight(.semibold))
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(JadePalette.secondaryInk)
                     .frame(width: 42, height: 42)
-                    .background(Color.primary.opacity(0.06), in: BegoniaWindowShape())
+                    .background(JadePalette.ink.opacity(0.06), in: BegoniaWindowShape())
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(model.visibleTitle(isPeeking: isHovering))
                     .font(WeaveTypography.body.font.weight(.semibold))
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
                 Text(model.visibleSummary(isPeeking: isHovering))
                     .font(WeaveTypography.caption.font)
-                    .foregroundStyle(Color.secondary)
+                    .foregroundStyle(JadePalette.secondaryInk)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
@@ -336,11 +336,11 @@ public struct AssetTile: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(model.visibleTitle(isPeeking: isHovering))
                 .font(WeaveTypography.body.font.weight(.semibold))
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(JadePalette.ink)
                 .lineLimit(2)
             Text(model.visibleSummary(isPeeking: isHovering))
                 .font(WeaveTypography.caption.font)
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(JadePalette.secondaryInk)
                 .lineLimit(2)
             Spacer(minLength: 0)
         }
@@ -362,7 +362,7 @@ public struct AssetTile: View {
             }
             Text(model.visibleSummary(isPeeking: isHovering))
                 .font(WeaveTypography.codeSnippet.font)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(JadePalette.ink)
                 .lineLimit(5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -383,12 +383,12 @@ public struct AssetTile: View {
 
             Text(model.title)
                 .font(WeaveTypography.cardTitle.font.weight(.semibold))
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(JadePalette.ink)
                 .lineLimit(2)
 
             Text(model.metadataText)
                 .font(WeaveTypography.caption.monospacedDigitFont)
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(JadePalette.secondaryInk)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
@@ -417,15 +417,15 @@ public struct AssetTile: View {
                 name: model.jadeIcon,
                 size: 12,
                 style: .engraved,
-                monochromeColor: Color.secondary
+                monochromeColor: JadePalette.secondaryInk
             )
             Text(labelText)
                 .font(WeaveTypography.compactLabel.monospacedDigitFont)
         }
-        .foregroundStyle(Color.secondary)
+        .foregroundStyle(JadePalette.secondaryInk)
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .background(Color.primary.opacity(0.05), in: Capsule())
+        .background(JadePalette.ink.opacity(0.05), in: Capsule())
     }
 
     @ViewBuilder
@@ -445,7 +445,7 @@ public struct AssetTile: View {
                             name: .eye,
                             size: 13,
                             style: .engraved,
-                            monochromeColor: Color.primary
+                            monochromeColor: JadePalette.ink
                         )
                         .frame(width: 26, height: 26)
                         .background(WeaveColorToken.surfaceCard.color.opacity(0.94), in: Circle())
@@ -459,7 +459,7 @@ public struct AssetTile: View {
                             name: showCopiedCheck ? .checkCircle : .copy,
                             size: 13,
                             style: .engraved,
-                            monochromeColor: showCopiedCheck ? WeaveColorToken.stateSuccess.color : Color.primary
+                            monochromeColor: showCopiedCheck ? WeaveColorToken.stateSuccess.color : JadePalette.ink
                         )
                         .frame(width: 26, height: 26)
                         .background(WeaveColorToken.surfaceCard.color.opacity(0.94), in: Circle())
@@ -603,7 +603,7 @@ public struct ClipRow: View {
                     if isSelected {
                         shape.fill(WeaveColorToken.jadePrimary.color.opacity(colorScheme == .dark ? 0.18 : 0.13))
                     } else if isHovering {
-                        shape.fill(Color.primary.opacity(0.045))
+                        shape.fill(JadePalette.ink.opacity(0.045))
                     }
                 }
                 .contentShape(shape)
@@ -618,7 +618,7 @@ public struct ClipRow: View {
             }
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onHover { isHovering = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovering) }
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             if onSelect != nil { onCopy() }
         })
@@ -653,7 +653,7 @@ public struct ClipRow: View {
                                     name: .mistVeil,
                                     size: 13,
                                     style: .engraved,
-                                    monochromeColor: Color.secondary
+                                    monochromeColor: JadePalette.secondaryInk
                                 )
                             )
                     } else {
@@ -685,13 +685,13 @@ public struct ClipRow: View {
                     useSemanticMaterial: true
                 )
                 .frame(width: 30, height: 30)
-                .background(Color.primary.opacity(0.05), in: BegoniaWindowShape())
+                .background(JadePalette.ink.opacity(0.05), in: BegoniaWindowShape())
             }
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.visibleSummary(isPeeking: isHovering))
                     .font(WeaveTypography.body.font)
-                    .foregroundStyle(Color.primary)
+                    .foregroundStyle(JadePalette.ink)
                     .lineLimit(2)
 
                 HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
@@ -705,14 +705,14 @@ public struct ClipRow: View {
                             name: .pinFilled,
                             size: 11,
                             style: .engraved,
-                            monochromeColor: Color.secondary
+                            monochromeColor: JadePalette.secondaryInk
                         )
                         .accessibilityHidden(false)
                         .accessibilityLabel(localize("clipboard.filter.pinned"))
                     }
                 }
                 .font(WeaveTypography.caption.monospacedDigitFont)
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(JadePalette.secondaryInk)
             }
 
             Spacer(minLength: 4)

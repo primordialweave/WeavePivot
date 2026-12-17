@@ -83,6 +83,7 @@ final class CaptureQuickAccessStackManager {
     private var panels: [UUID: CaptureQuickAccessCardPanel] = [:]
     private var dismissTasks: [UUID: Task<Void, Never>] = [:]
     private var closeAllPanel: CaptureQuickAccessCloseAllPanel?
+    private var cachedOnDismissAll: (@MainActor () -> Void)?
     private let presentsOverlays: Bool
     private let localize: (String) -> String
 
@@ -121,6 +122,7 @@ final class CaptureQuickAccessStackManager {
         entry: CaptureQuickAccessEntry,
         callbacks: CaptureQuickAccessCallbacks
     ) -> UUID {
+        cachedOnDismissAll = callbacks.onDismissAll
         entries.insert(entry, at: 0)
         while entries.count > Self.maxStackedCards {
             if let evicted = entries.popLast() {
@@ -152,6 +154,7 @@ final class CaptureQuickAccessStackManager {
         document: CaptureAnnotationDocument,
         callbacks: CaptureQuickAccessCallbacks
     ) {
+        cachedOnDismissAll = callbacks.onDismissAll
         guard let idx = entries.firstIndex(where: { $0.id == id }) else { return }
         entries[idx].output = output
         entries[idx].document = document
@@ -169,6 +172,7 @@ final class CaptureQuickAccessStackManager {
             refreshed.orderFrontRegardless()
             relayoutStack(callbacks: callbacks)
         }
+        scheduleAutoDismissIfNeeded(for: id)
     }
 
     func dismiss(id: UUID, callbacks: CaptureQuickAccessCallbacks? = nil) {
@@ -182,6 +186,7 @@ final class CaptureQuickAccessStackManager {
     func dismissAll() {
         let ids = entries.map(\.id)
         entries.removeAll()
+        cachedOnDismissAll = nil
         for id in ids {
             tearDownCard(id: id)
         }
@@ -229,16 +234,17 @@ final class CaptureQuickAccessStackManager {
         let cardH = Self.cardSize.height
         let x = visible.maxX - cardW - Self.cornerInset
 
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         for (index, entry) in entries.enumerated() {
             guard let panel = panels[entry.id] else { continue }
             let y = visible.minY + Self.cornerInset + CGFloat(index) * (cardH + Self.cardSpacing)
             let target = CGRect(x: x.rounded(), y: y.rounded(), width: cardW, height: cardH)
-            panel.setFrame(target, display: true, animate: panel.frame.origin != .zero)
+            panel.setFrame(target, display: true, animate: panel.frame.origin != .zero && !reduceMotion)
         }
 
-        if entries.count >= 2, let callbacks {
+        if entries.count >= 2, let onDismissAll = callbacks?.onDismissAll ?? cachedOnDismissAll {
             if closeAllPanel == nil {
-                closeAllPanel = CaptureQuickAccessCloseAllPanel(localize: localize, onDismissAll: callbacks.onDismissAll)
+                closeAllPanel = CaptureQuickAccessCloseAllPanel(localize: localize, onDismissAll: onDismissAll)
             }
             let topY = visible.minY + Self.cornerInset + CGFloat(entries.count) * (cardH + Self.cardSpacing)
             let pillSize = CGSize(width: 112, height: 32)
@@ -276,6 +282,7 @@ final class CaptureQuickAccessCloseAllPanel: NSPanel {
             defer: false
         )
         isFloatingPanel = true
+        hidesOnDeactivate = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         backgroundColor = .clear
@@ -292,6 +299,7 @@ final class CaptureQuickAccessCloseAllPanel: NSPanel {
                 action: onDismissAll
             )
             .padding(2)
+            .environment(\.jadeTooltipActiveAlways, true)
         )
     }
 }
@@ -314,6 +322,7 @@ final class CaptureQuickAccessCardPanel: NSPanel {
             defer: false
         )
         isFloatingPanel = true
+        hidesOnDeactivate = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         backgroundColor = .clear
@@ -328,6 +337,7 @@ final class CaptureQuickAccessCardPanel: NSPanel {
                 callbacks: callbacks,
                 onHoverChanged: onHoverChanged
             )
+            .environment(\.jadeTooltipActiveAlways, true)
         )
         host.frame = CGRect(origin: .zero, size: size)
         contentView = host
@@ -376,7 +386,7 @@ private struct CaptureQuickAccessCardView: View {
                 Spacer()
                 JadeIconButton(
                     icon: .xmark,
-                    title: localize("component.action.cancel"),
+                    title: localize("component.action.close"),
                     size: 22,
                     standAlone: false
                 ) {
@@ -416,10 +426,14 @@ private struct CaptureQuickAccessCardView: View {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .nativeJadeGlass(
-                        in: Capsule(),
-                        tint: nil,
-                        interactive: true
+                    .background(
+                        Capsule()
+                            .fill(JadePalette.milky.opacity(0.94))
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(JadePalette.divider.opacity(0.45), lineWidth: 0.75)
+                            )
+                            .shadow(color: Color.black.opacity(0.14), radius: 8, y: 3)
                     )
                     .padding(.bottom, 11)
                 }
@@ -502,7 +516,9 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
     private var format: ImageOutputFormat
     private var filename: String
     private var mouseDownLocation: NSPoint?
+    private var mouseDownEvent: NSEvent?
     private var activePromiseDelegate: CaptureFilePromiseDelegate?
+    private let cursorToken = UUID()
 
     init(cgImage: CGImage, encodedData: Data, format: ImageOutputFormat, filename: String) {
         self.cgImage = cgImage
@@ -515,6 +531,19 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+
+    isolated deinit {
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     func configure(cgImage: CGImage, encodedData: Data, format: ImageOutputFormat, filename: String) {
         self.cgImage = cgImage
@@ -548,12 +577,23 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
 
     override func mouseDown(with event: NSEvent) {
         mouseDownLocation = convert(event.locationInWindow, from: nil)
+        mouseDownEvent = event
+        JadeActiveCursorCoordinator.shared.setDragOverride(token: cursorToken, style: .grabbing)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        mouseDownLocation = nil
+        mouseDownEvent = nil
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
     }
 
     override func mouseDragged(with event: NSEvent) {
         let current = convert(event.locationInWindow, from: nil)
         guard let start = mouseDownLocation, hypot(current.x - start.x, current.y - start.y) >= 4 else { return }
+        let dragEvent = mouseDownEvent ?? event
         mouseDownLocation = nil
+        mouseDownEvent = nil
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
 
         let delegate = CaptureFilePromiseDelegate(data: encodedData, filename: filename)
         activePromiseDelegate = delegate
@@ -561,10 +601,14 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
         let dragItem = NSDraggingItem(pasteboardWriter: provider)
         let preview = NSImage(cgImage: cgImage, size: bounds.size)
         dragItem.setDraggingFrame(bounds, contents: preview)
-        beginDraggingSession(with: [dragItem], event: event, source: self)
+        beginDraggingSession(with: [dragItem], event: dragEvent, source: self)
     }
 
     func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
         .copy
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
     }
 }

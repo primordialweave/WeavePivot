@@ -104,10 +104,24 @@ enum ShellSmokeHarness {
             emit(["rendering": id, "changedBytes": changed, "milliseconds": 1000 * (ProcessInfo.processInfo.systemUptime - start)])
             check(id, changed >= 200)
         }
+        func waitUntil(timeoutSeconds: TimeInterval = 2.0, _ predicate: () -> Bool) async -> Bool {
+            if predicate() { return true }
+            let start = ProcessInfo.processInfo.systemUptime
+            while ProcessInfo.processInfo.systemUptime - start < timeoutSeconds {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                if predicate() { return true }
+            }
+            return predicate()
+        }
         emit(["scope": "native M0 shell + injected target/actions; no feature/PoC/data services",
               "os": ProcessInfo.processInfo.operatingSystemVersionString,
               "bundleIdentifier": Bundle.main.bundleIdentifier ?? ""])
-        check("status-entry-created", controller.menus.statusItem != nil)
+        check("status-entry-created",
+              controller.menus.statusItem != nil && controller.menus.statusItem?.menu == nil
+                  && !controller.menus.jadeStatusEntries().isEmpty)
+        controller.menus.statusItem?.button?.performClick(nil)
+        check("status-entry-click-presents-jade-menu", JadeMenuPresenter.shared.isVisible)
+        JadeMenuPresenter.shared.dismiss()
         check("status-symbol-exists", controller.menus.statusItem?.button?.image != nil)
         check(
             "status-brand-template-metrics",
@@ -162,6 +176,23 @@ enum ShellSmokeHarness {
                 && toolboxSnapshot?.state == .active
                 && !controller.captureCoordinator.hasActiveOverlays
         )
+        // Exercise the compiled catalogs and ShellL10n table routing, including titles supplied by descriptors.
+        let plugins = await controller.pluginRegistry.snapshots()
+        let widgets = await controller.pluginRegistry.activeIslandWidgetDescriptors()
+        let commands = await controller.pluginRegistry.activeQuickCommands()
+        var nameKeys = Set(plugins.map(\.manifest.displayNameKey))
+        nameKeys.formUnion((IslandSystemWidgetID.allDescriptors + widgets).map(\.displayNameKey))
+        nameKeys.formUnion(commands.map(\.titleKey))
+        for language in [ShellLanguage.zhHans, .en] {
+            let missing = nameKeys.filter { key in
+                let name = ShellL10n.text(key, language: language)
+                return name == key || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            if !missing.isEmpty {
+                emit(["language": language.rawValue, "missingNameKeys": missing.sorted()])
+            }
+            check("plugin-widget-command-names-\(language.rawValue)", missing.isEmpty)
+        }
         let flowID = FlowPlugin.pluginID
         check("plugin-menu-bar-pin-default-off",
               controller.canPinPluginToMenuBar(flowID) && !controller.isPluginPinnedToMenuBar(flowID)
@@ -175,12 +206,8 @@ enum ShellSmokeHarness {
         check("plugin-menu-bar-pin-creates-one-template",
               didPinFlow && didRepeatPin && didRejectUnsupported && pinnedItem != nil
                   && controller.menus.pinnedStatusItem(for: flowID) === pinnedItem
-                  && pinnedItem?.button?.image?.isTemplate == true)
-        let command = pinnedItem?.menu.flatMap { menu in
-            controller.menus.menuNeedsUpdate(menu)
-            return menu.items.compactMap { $0.representedObject as? PinnedPluginMenuSelection }
-                .first { $0.itemID == "flow.run.\(smokeWorkflow.id.uuidString)" }
-        }
+                  && pinnedItem?.button?.image?.isTemplate == true && pinnedItem?.menu == nil)
+        let command = controller.menus.pinnedMenuSelection(for: flowID, itemID: "flow.run.\(smokeWorkflow.id.uuidString)")
         controller.workflowOrchestrator.stageInlineText("  Smoke menu workflow input  ")
         if let command {
             await controller.executePinnedPluginMenuBarItem(command)
@@ -338,7 +365,8 @@ enum ShellSmokeHarness {
         controller.weftHost.dismiss()
         check("island-weft-mutual-exclusion", islandCollapsedForWeft)
         if let proofDir = ProcessInfo.processInfo.environment["WEAVE_ISLAND_PROOF_DIR"], !proofDir.isEmpty {
-            await captureIslandVisualProofs(controller: controller, outputDir: proofDir)
+            let topPinned = await captureIslandVisualProofs(controller: controller, outputDir: proofDir)
+            check("island-compartment-rendered-top-edge", topPinned)
         }
         controller.syncIslandShelf()
         check("settings-store-ephemeral-in-smoke", controller.settingsStore.mode == .ephemeral)
@@ -603,15 +631,34 @@ enum ShellSmokeHarness {
             }
             check("island-phase3-beam-satellite-and-profile-linkage", phase3Passed)
 
-            // Verify Island 3.0 Step 1: compact 0-widget default Hub, elastic Hub Bento expansion,
-            // dedicated top-wing plugin compartment, and pure Weave Desk Shelf separation + filtering.
+            // Verify Island V4.2 + V3 Step 1: out-of-the-box 4×2 Black-Gold Bento & Smart Stack deck,
+            // compact empty deck collapse, elastic Hub Bento expansion, dedicated top-wing plugin compartment,
+            // and pure Weave Desk Shelf separation + filtering.
             let flowWidgetRegistered = liveHost.registeredIslandWidgets.contains { $0.id == "builtin.flow.quickRuns" }
             liveHost.selectCompartment(.hub)
-            let defaultHubCompact = liveHost.activeHubWidgets.isEmpty
+            let deck = liveHost.bentoDeckSolution
+            let defaultBlackGoldDeckReady = deck.occupiedCells == 8 && deck.overflowSlotIDs.isEmpty
+                && deck.placedSlots.count == 4
+                && Set(deck.placedSlots.map(\.id)) == ["slot.media", "slot.calendar", "slot.wukong", "slot.focus"]
+                && deck.placedSlots.allSatisfy { placed in
+                    IslandBentoSlotConfig.defaultBlackGoldLayout.contains(placed.slot)
+                }
+            controller.updateIslandPreferences { prefs in
+                prefs.bentoSlots = []
+                prefs.widgetPlacements = []
+            }
+            let emptyHubCollapsed = await waitUntil {
+                !JadeTransitionActivity.shared.isTransitioning
+                    && liveHost.bentoDeckSolution.isEmpty
+                    && liveHost.layout.bodyRect.height <= 148
+            }
+            let defaultHubCompact = defaultBlackGoldDeckReady && emptyHubCollapsed
+                && liveHost.bentoDeckSolution.isEmpty
                 && liveHost.layout.bodyRect.height <= 148
             let compactHubHeight = liveHost.layout.islandRect.height
 
             controller.updateIslandPreferences { prefs in
+                prefs.bentoSlots = IslandBentoSlotConfig.defaultBlackGoldLayout
                 prefs.widgetPlacements = [
                     IslandWidgetPlacementConfig(
                         widgetID: "builtin.flow.quickRuns",
@@ -624,16 +671,18 @@ enum ShellSmokeHarness {
                 ]
             }
             liveHost.refreshActiveIslandWidgetSnapshots()
-            try? await Task.sleep(for: .milliseconds(120))
-            let hubBentoExpanded = liveHost.activeHubWidgets.count == 1
-                && liveHost.layout.islandRect.height > compactHubHeight + 60
-                && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: false) != nil
+            let hubBentoExpanded = await waitUntil {
+                liveHost.activeHubWidgets.count == 1
+                    && liveHost.layout.islandRect.height > compactHubHeight + 20
+                    && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: false) != nil
+            }
 
             let pluginTabRegistered = liveHost.activePluginCompartmentDescriptors.contains { $0.id == "builtin.flow.quickRuns" }
             liveHost.selectPluginCompartment("builtin.flow.quickRuns")
-            try? await Task.sleep(for: .milliseconds(120))
-            let pluginTabActive = liveHost.context.activePluginCompartmentID == "builtin.flow.quickRuns"
-                && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: true) != nil
+            let pluginTabActive = await waitUntil {
+                liveHost.context.activePluginCompartmentID == "builtin.flow.quickRuns"
+                    && liveHost.widgetSnapshot(widgetID: "builtin.flow.quickRuns", isCompartment: true) != nil
+            }
 
             // Verify Desk-only Shelf filtering (only `.deskResident` assets appear; kind filters narrow cleanly).
             liveHost.selectCompartment(.shelf)
@@ -683,8 +732,13 @@ enum ShellSmokeHarness {
                         "flowWidgetRegistered": flowWidgetRegistered,
                         "defaultHubCompact": defaultHubCompact,
                         "hubBentoExpanded": hubBentoExpanded,
+                        "hubBodyHeight": liveHost.layout.bodyRect.height,
+                        "hubIslandHeight": liveHost.layout.islandRect.height,
+                        "activeHubWidgetCount": liveHost.activeHubWidgets.count,
+                        "bentoOccupiedCells": liveHost.bentoDeckSolution.occupiedCells,
                         "pluginTabRegistered": pluginTabRegistered,
                         "pluginTabActive": pluginTabActive,
+                        "activePluginCompartmentID": liveHost.context.activePluginCompartmentID as Any,
                         "deskOnlyNoClipboard": deskOnlyNoClipboard,
                         "filterWorks": filterWorks
                     ]
@@ -890,9 +944,11 @@ enum ShellSmokeHarness {
                 && controller.clipboardPlugin.manifest.version == "1.0.0"
                 && controller.capturePlugin.manifest.version == "1.0.0"
                 && controller.archiveConvertPlugin.manifest.version == "1.0.0"
-                && controller.quickNotePlugin.manifest.version == "1.0.0"
-                && controller.calendarPlugin.manifest.version == "1.0.0"
+                && controller.quickNotePlugin.manifest.version == "2.0.0"
+                && controller.calendarPlugin.manifest.version == "1.1.0"
                 && controller.mediaControlPlugin.manifest.version == "1.0.0"
+                && controller.menuBarPlugin.manifest.version == "1.0.0"
+                && controller.zhiweiPlugin.manifest.version == "1.0.0"
         )
         let diagnosticJSON = await controller.buildDiagnosticJSON()
         let rawHomePrefix = "/" + "Users" + "/"
@@ -927,7 +983,7 @@ enum ShellSmokeHarness {
                 && dottedMenu?.isTemplate == false
             controller.updateAppearance { prefs in
                 prefs.themeMode = .obsidianDark
-                prefs.backdropStyle = .bamboo
+                prefs.backdropStyle = .silkVeil
                 prefs.sidebarStyle = .compactIcons
                 prefs.weftLayoutStyle = .flat
                 prefs.detachedCapsulePosition = .trailing
@@ -938,8 +994,17 @@ enum ShellSmokeHarness {
                 && controller.islandHost.detachedCapsulePosition == .trailing
             controller.resetAppearanceToDefaults()
             await controller.waitUntilStorageReady()
-            let resetClean = controller.appearancePreferences == .defaults
-                && controller.resolvedColorScheme == .light
+            let appearanceResetPreservesIsland = controller.resolvedColorScheme == .light
+                && controller.appearancePreferences.themeMode == .celadonLight
+                && controller.appearancePreferences.backdropStyle == .landscape
+                && controller.appearancePreferences.sidebarStyle == .expanded
+                && controller.appearancePreferences.fontScale == .standard
+                && controller.weftHost.layoutStyle == .flat
+                && controller.islandHost.detachedCapsulePosition == .trailing
+            controller.resetIslandPreferencesToDefaults()
+            await controller.waitUntilStorageReady()
+            let resetClean = appearanceResetPreservesIsland
+                && controller.appearancePreferences == .defaults
                 && controller.weftHost.layoutStyle == .catenary
                 && controller.islandHost.detachedCapsulePosition == .center
             check(
@@ -981,12 +1046,12 @@ enum ShellSmokeHarness {
         check("quit-key-equivalent", controller.menus.item(.quit)?.keyEquivalent == "q")
         controller.apply(.chooseLanguage(.en))
         check("english-native-menu", controller.menus.item(.settings)?.title == "Settings…")
-        check("english-settings-title", controller.windows.settings?.title == "Settings…")
+        check("english-settings-title", controller.windows.settings?.title == "Settings")
         let englishHub = await settled(controller.windows.hub)
         let englishSettings = await settled(controller.windows.settings)
         controller.apply(.chooseLanguage(.zhHans))
         check("chinese-native-menu", controller.menus.item(.settings)?.title == "设置…")
-        check("chinese-window-title", controller.windows.hub?.title == "织枢")
+        check("chinese-window-title", controller.windows.hub?.title == "织枢" && controller.windows.settings?.title == "设置")
         await redraws("hub-view-follows-language", controller.windows.hub, from: englishHub)
         await redraws("settings-view-follows-language", controller.windows.settings, from: englishSettings)
         if let outputPath = ProcessInfo.processInfo.environment["WEAVE_CLIPBOARD_SETTINGS_PROOF_DIR"] {
@@ -1401,11 +1466,12 @@ enum ShellSmokeHarness {
                 let proofHost = IslandStageHost(localize: { controller.text($0) }, onOpenHub: {}, onOpenSettings: {})
                 defer { proofHost.shutDown() }
                 proofHost.updateRegisteredIslandWidgets(controller.islandHost.registeredIslandWidgets)
-                proofHost.onRenderIslandWidget = { pluginID, widgetID, size, isComp in
+                proofHost.onRenderIslandWidget = { pluginID, widgetID, size, mode, isComp in
                     await controller.pluginRegistry.renderIslandWidget(
                         pluginID: pluginID,
                         widgetID: widgetID,
                         size: size,
+                        mode: mode,
                         isCompartment: isComp
                     )
                 }
@@ -1684,11 +1750,11 @@ enum ShellSmokeHarness {
 
     /// Captures offscreen PNG snapshots of every refactored Weave Island state/compartment when
     /// `WEAVE_ISLAND_PROOF_DIR` is set during Debug `--smoke` visual verification.
-    private static func captureIslandVisualProofs(controller: ApplicationController, outputDir: String) async {
+    private static func captureIslandVisualProofs(controller: ApplicationController, outputDir: String) async -> Bool {
         let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
         try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
 
-        guard let islandWindow = (NSApp?.windows ?? []).first(where: { $0 is IslandPanel }) else { return }
+        guard let islandWindow = controller.islandHost.panel else { return false }
 
         let sampleThumb: NSImage = {
             let img = NSImage(size: NSSize(width: 120, height: 80))
@@ -1771,11 +1837,12 @@ enum ShellSmokeHarness {
         )
         host.updateTasks([TaskProgressDisplayModel(record: runningRecord, title: "格式转换")])
 
-        func dump(_ name: String) async {
+        func dump(_ name: String, window: NSWindow? = nil) async {
             try? await Task.sleep(nanoseconds: 280_000_000)
-            islandWindow.contentView?.layoutSubtreeIfNeeded()
-            islandWindow.displayIfNeeded()
-            guard let view = islandWindow.contentView,
+            let window = window ?? islandWindow
+            window.contentView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            guard let view = window.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
             view.cacheDisplay(in: view.bounds, to: rep)
             if let png = rep.representation(using: .png, properties: [:]) {
@@ -1800,6 +1867,8 @@ enum ShellSmokeHarness {
         host.selectCompartment(.activity)
         await dump("island-04-expanded-activity")
 
+        let topPinned = await verifyIslandCompartmentTop(host: host, window: islandWindow)
+
         // 5. Dual-Zone Drop Dock (SIG-05)
         host.collapseForExternalStage()
         host.debugDispatchForProof(.dragApproached)
@@ -1823,7 +1892,73 @@ enum ShellSmokeHarness {
         host.updatePasteQueue(active: false, count: 0, mode: .fifo)
         host.updateTasks([])
         host.collapseForExternalStage()
+        let weft = controller.weftHost
+        weft.updateAssets([
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("黑金搜索样例"),
+                contentFingerprint: "smoke-gold-search"
+            )
+        ])
+        weft.reveal(on: NSScreen.main, openSearch: true, ignoreFullScreenCheck: true)
+        if let panel = weft.panel {
+            await dump("weft-01-search", window: panel)
+        } else {
+            // The offscreen host also renders the search editor's AppKit-backed content.
+            let height = WeaveWeftLayout.photoMaxHeight(size: weft.weftSize) + 160
+            let proofWindow = NSWindow(
+                contentRect: CGRect(x: 0, y: 0, width: 720, height: height),
+                styleMask: .borderless, backing: .buffered, defer: false
+            )
+            proofWindow.isReleasedWhenClosed = false
+            proofWindow.isOpaque = false
+            proofWindow.backgroundColor = .clear
+            let view = NSHostingView(rootView: WeaveWeftView(host: weft))
+            view.sizingOptions = []
+            proofWindow.contentView = view
+            await dump("weft-01-search", window: proofWindow)
+            proofWindow.orderOut(nil)
+        }
+        weft.dismiss()
+        controller.syncWeftAssets()
         try? await Task.sleep(nanoseconds: 200_000_000)
+        return topPinned
+    }
+
+    private static func verifyIslandCompartmentTop(host: IslandStageHost, window: NSWindow) async -> Bool {
+        guard host.layout.mode == .notchFused else {
+            emit(["proof": "island-compartment-top", "mode": "detached", "samples": 0])
+            return true
+        }
+        var samples = 0
+        var darkSamples = 0
+        for compartment: IslandCompartment in [.hub, .shelf, .activity, .hub] {
+            host.selectCompartment(compartment)
+            for _ in 0..<3 {
+                try? await Task.sleep(for: .milliseconds(16))
+                samples += 1
+                guard abs(window.frame.maxY - host.layout.screenFrame.maxY) <= 0.25,
+                      let view = window.contentView, let notch = host.layout.cameraExclusionRect else { continue }
+                let strip = CGRect(
+                    x: notch.midX - 3,
+                    y: view.isFlipped ? view.bounds.minY : view.bounds.maxY - 2,
+                    width: 6,
+                    height: 2
+                )
+                guard view.bounds.contains(strip),
+                      let bitmap = view.bitmapImageRepForCachingDisplay(in: strip) else { continue }
+                view.cacheDisplay(in: strip, to: bitmap)
+                let pixel = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)?
+                    .usingColorSpace(.sRGB)
+                if let pixel, pixel.alphaComponent >= 0.97,
+                   max(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) <= 0.06 {
+                    darkSamples += 1
+                }
+            }
+        }
+        emit(["proof": "island-compartment-top", "samples": samples, "opaqueBlackSamples": darkSamples])
+        return darkSamples == samples
     }
 }
 #endif

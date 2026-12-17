@@ -96,9 +96,11 @@ MyPlugin.weaveplugin/
 
 ---
 
-## 5. 织岛 3.0 插件双形态上岛契约（`ADR-025` Step 3）
+## 5. 织岛插件多尺寸微件契约（`ADR-025` Step 3 + WidgetKit 风格多族适配）
 
-外部 `.weaveplugin`（`jscScript` 与 `extensionKit`）均可通过 `contributions.json` 声明 `islandWidgets` 正式接入织岛枢台 `4 × 2` Bento 网格、顶翼独立插件舱室（上限 4 枚）与可选静默双翼/卫星玉珠实况，无需任何 AppKit/SwiftUI 代码：
+外部 `.weaveplugin`（`jscScript` 与 `extensionKit`）均可通过 `contributions.json` 声明 `islandWidgets` 正式接入织岛枢台 `4 × 2` Bento 网格、编辑态织岛下方双层插件微件画廊、顶翼独立插件舱室（上限 4 枚）与可选静默双翼/卫星玉珠实况，无需任何 AppKit/SwiftUI 代码。
+
+> **无标题栏卡片原则（Chromeless Tiles）**：织岛 Bento 微件卡片默认**不再绘制外框图标与微件名称栏**（`displayNameKey` 与 `iconName` 仅用于辅助功能、下方画廊卡片标注与设置列表），让微件内容本身按尺寸族自适应排布并填满卡片空间。
 
 ```json
 {
@@ -109,6 +111,12 @@ MyPlugin.weaveplugin/
       "iconName": "clock",
       "supportedSizes": ["small1x1", "wide2x1", "tall1x2", "canvas2x2"],
       "defaultSize": "wide2x1",
+      "familySpecs": {
+        "small1x1": { "summaryKey": "pomodoro.family.small", "supportsPreview": true },
+        "wide2x1": { "summaryKey": "pomodoro.family.wide", "supportsPreview": true },
+        "tall1x2": { "summaryKey": "pomodoro.family.tall", "supportsPreview": true },
+        "canvas2x2": { "summaryKey": "pomodoro.family.canvas", "supportsPreview": true }
+      },
       "placement": "both",
       "supportsDormantLiveWing": true,
       "preferredCompartmentWidth": 468,
@@ -118,12 +126,26 @@ MyPlugin.weaveplugin/
 }
 ```
 
+### 四尺寸族参考画布（对标 Apple WidgetKit Family）
+- `small1x1`（`1×1`，约 `148 × 96 pt`）：单焦点核心指标/状态（推荐 1 个 `metric` 节点或 1 个紧凑动作簇）。
+- `wide2x1`（`2×1`，约 `308 × 96 pt`）：双栏横排（左主指标/封面 + 右操作或 2 条精选摘要）。
+- `tall1x2`（`1×2`，约 `156 × 200 pt`）：纵向信息流（顶部指标 + `divider` + 3–4 行清单 + 底部动作）。
+- `canvas2x2`（`2×2`，约 `316 × 200 pt`）：完整操作画布（头区概览 + `grid(columns: 2)` 或完整控制/输入区）。
+
 ### JSC 导出方法 / ExtensionKit XPC 命令
-- **`renderIslandWidget(widgetID, size, isCompartment, fieldValues)`**：返回 `JadeDeclarativeViewSnapshot` JSON；`size` 取值 `"small1x1" | "wide2x1" | "tall1x2" | "canvas2x2"`（`132×84` / `272×84` / `132×176` / `272×176 pt`）。
+- **`renderIslandWidget(widgetID, size, isCompartment, fieldValues, context)`**：返回 `JadeDeclarativeViewSnapshot` JSON；
+  - `size` 取值 `"small1x1" | "wide2x1" | "tall1x2" | "canvas2x2"`；
+  - `context`（第 5 参，旧 2–4 参插件完全向后兼容）：`{ "family": size, "mode": "live" | "preview", "isCompartment": boolean, "fieldValues": { ... } }`；当 `context.mode === "preview"`（织岛下方编辑画廊渲染尺寸缩略图）时，推荐在无数据、未授权或离线状态下返回**代表性示例快照**，保证用户切换 `1×1 / 2×1 / 1×2 / 2×2` 时所见即所得且零联网开销。
 - **`handleIslandWidgetAction(actionID, widgetID, size, isCompartment, fieldValues)`**：处理按钮点击、开关切换（`toggle:<fieldID>`）与输入框回车提交（`submit:<fieldID>`），返回更新后的 `JadeDeclarativeViewSnapshot` JSON 或 `null`。
 - **`islandLiveWingSnapshot(widgetID)`**（可选，需 `supportsDormantLiveWing: true`）：返回 `IslandWidgetLiveWingSnapshot` JSON 或 `null`。
 
+### 声明式布局节点（推荐用于多尺寸微件）
+除 `card`、`hstack`、`vstack`、`text`、`badge`、`keyValue`、`actionButton`、`textField`、`toggle`、`divider`、`progress` 外，微件新增 3 类布局原语：
+- **`metric`**：`{ "metric": { "id": "...", "value": "22.5°C", "label": "Shanghai", "detail": "Clear", "iconName": "sunHorizon", "tone": "jade" } }` — 紧凑大字指标块，适配 `1×1` / `1×2` 主视觉。
+- **`grid`**：`{ "grid": { "id": "...", "columns": 2, "spacing": 6, "children": [...] } }` — 固定多列网格（自动钳制 `1...4` 列），适配 `2×1` / `2×2` 动作或参数矩阵。
+- **`spacer`**：`{ "spacer": { "id": "..." } }` — 弹性留白，配合 `hstack` / `vstack` 做两端对齐。
+
 ### 安全与性能护栏
-1. **防伪造约束**：外部包 `islandWidgets[].id` 严禁以保留前缀 `"builtin."` 开头；宿主自动将 `pluginID` 重写为清单真实 `manifest.id`，独立舱宽高钳制在 `380...580 × 124...252 pt`。
+1. **防伪造约束**：外部包 `islandWidgets[].id` 严禁以保留前缀 `"builtin."` 开头；宿主自动将 `pluginID` 重写为清单真实 `manifest.id`，`familySpecs` 仅保留声明于 `supportedSizes` 中的键，独立舱宽高钳制在 `380...580 × 124...252 pt`。
 2. **双翼优先级限幅**：外部微件的静默双翼 `priority` 由内核钳制在 `0...19`，绝不抢占高优内建任务/剪贴板队列或日程临近提醒（`25`），且在雾隐护盾开启时自动隐藏。
-3. **零轮询与多语言隔离**：严禁在插件脚本中做后台轮询；所有展示文案均通过插件自身 `Localizable.xcstrings`（`PluginLocalizer`）优先解析。
+3. **零轮询与多语言隔离**：严禁在插件脚本中做后台轮询；`mode == "preview"` 严禁触发 `weave.fetch`；所有展示文案均通过插件自身 `Localizable.xcstrings`（`PluginLocalizer`）优先解析。

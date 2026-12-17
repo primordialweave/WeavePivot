@@ -222,8 +222,8 @@ extension ClipboardStore {
             hasMoreHistory = matches.count > limit
             if reversed {
                 // Keep pinned items anchored even when slicing oldest-first pagination windows.
-                let pinned = matches.filter(\.isPinned)
-                let unpinned = matches.filter { !$0.isPinned }
+                let pinned = matches.filter(\.isPinnedInClipboard)
+                let unpinned = matches.filter { !$0.isPinnedInClipboard }
                 let keptPinned = Array(pinned.prefix(limit))
                 let remainingSlots = max(0, limit - keptPinned.count)
                 let keptUnpinned = remainingSlots > 0 ? Array(unpinned.suffix(remainingSlots)) : []

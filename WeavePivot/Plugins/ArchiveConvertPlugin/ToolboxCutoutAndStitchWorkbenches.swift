@@ -15,6 +15,7 @@ struct ToolboxCutoutWorkbenchView: View {
     let localize: (String) -> String
 
     @State private var isDropTargeted = false
+    @State private var showAllInputs = false
 
     private let backdropChoices: [(labelKey: String, hex: UInt32?)] = [
         ("toolbox.backdrop.transparent", nil),
@@ -30,8 +31,8 @@ struct ToolboxCutoutWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                            let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                            Task {
+                            Task { @MainActor in
+                                let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
                                 let loaded = await store.loadImageEntriesAsync(from: urls)
                                 store.cutoutInputs.append(contentsOf: loaded)
                             }
@@ -48,7 +49,7 @@ struct ToolboxCutoutWorkbenchView: View {
                             }
                         }
                         if !store.cutoutInputs.isEmpty {
-                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                                 store.cutoutInputs.removeAll()
                             }
                         }
@@ -75,11 +76,29 @@ struct ToolboxCutoutWorkbenchView: View {
                             minHeight: 130
                         )
                     } else {
-                        HStack(spacing: 8) {
-                            ForEach(store.cutoutInputs.prefix(6)) { entry in
-                                JadeTagPill(title: entry.name, icon: .image)
+                        let maxCollapsed = 6
+                        let visibleInputs = showAllInputs ? store.cutoutInputs : Array(store.cutoutInputs.prefix(maxCollapsed))
+                        let hiddenCount = max(0, store.cutoutInputs.count - visibleInputs.count)
+
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 135, maximum: 220), spacing: 8, alignment: .leading)],
+                            alignment: .leading,
+                            spacing: 8
+                        ) {
+                            ForEach(visibleInputs) { entry in
+                                ToolboxRemovableFileChip(
+                                    title: entry.name,
+                                    icon: .image,
+                                    removeTitle: localize("toolbox.action.remove")
+                                ) {
+                                    store.cutoutInputs.removeAll { $0.id == entry.id }
+                                }
                             }
-                            Spacer(minLength: 0)
+                            if hiddenCount > 0 {
+                                JadePill("+\(hiddenCount)", emphasis: .soft, height: 26, horizontalPadding: 10) {
+                                    showAllInputs = true
+                                }
+                            }
                         }
                     }
 
@@ -91,7 +110,7 @@ struct ToolboxCutoutWorkbenchView: View {
                         }
                         .disabled(store.isRunningCutout || store.cutoutInputs.isEmpty)
 
-                        JadePill(localize("toolbox.cutout.runAndSave"), icon: .saveToDesk, selected: true, height: 36, horizontalPadding: 14) {
+                        JadePill(localize("toolbox.cutout.runAndSave"), icon: .saveToDesk, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                             Task {
                                 let saved = await store.runAICutout(saveToDesk: true)
                                 if !saved.isEmpty { bridge.showToast(localize("toolbox.toast.savedToDesk"), false) }
@@ -117,11 +136,13 @@ struct ToolboxCutoutWorkbenchView: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 ZStack {
                                     ToolboxCheckerboardBackground()
-                                    if let nsImg = NSImage(data: item.pngData) {
+                                    ToolboxDecodedDataImage(data: item.pngData, cacheKey: item.id) { nsImg in
                                         Image(nsImage: nsImg)
                                             .resizable()
                                             .scaledToFit()
                                             .padding(8)
+                                    } placeholder: {
+                                        JadeSpinner(size: 16)
                                     }
                                 }
                                 .frame(height: 170)
@@ -145,8 +166,15 @@ struct ToolboxCutoutWorkbenchView: View {
                                         }
                                     }
                                     JadeIconButton(icon: .export, title: localize("toolbox.action.exportFile"), size: .small, standAlone: false) {
-                                        if ToolboxFileDialogHelpers.saveData(item.pngData, defaultFilename: item.outputFilename, allowedType: .png) != nil {
-                                            bridge.showToast(localize("toolbox.toast.exported"), false)
+                                        Task { @MainActor in
+                                            switch await ToolboxFileDialogHelpers.saveData(item.pngData, defaultFilename: item.outputFilename, allowedType: .png) {
+                                            case .saved:
+                                                bridge.showToast(localize("toolbox.toast.exported"), false)
+                                            case .cancelled:
+                                                break
+                                            case .failed(let message):
+                                                bridge.showToast(message, true)
+                                            }
                                         }
                                     }
                                 }
@@ -199,8 +227,8 @@ struct ToolboxStitchWorkbenchView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 33, horizontalPadding: 11) {
-                                let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                                Task {
+                                Task { @MainActor in
+                                    let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
                                     let loaded = await store.loadImageEntriesAsync(from: urls)
                                     store.stitchEntries.append(contentsOf: loaded)
                                     store.regenerateStitchPreview()
@@ -341,12 +369,15 @@ struct ToolboxStitchWorkbenchView: View {
 
                         ZStack {
                             ToolboxCheckerboardBackground()
-                            if let png = store.stitchedPreviewPNG, let nsImg = NSImage(data: png) {
+                            ToolboxDecodedDataImage(
+                                data: store.stitchedPreviewPNG,
+                                cacheKey: store.stitchedPreviewPNG
+                            ) { nsImg in
                                 Image(nsImage: nsImg)
                                     .resizable()
                                     .scaledToFit()
                                     .padding(12)
-                            } else {
+                            } placeholder: {
                                 JadeIcon(name: .imageStitch, size: 36, style: .relief, useSemanticMaterial: true)
                             }
                         }
@@ -388,10 +419,17 @@ struct ToolboxStitchWorkbenchView: View {
                             }
                             .disabled(store.stitchedPreviewPNG == nil)
 
-                            JadePill(localize("toolbox.action.exportFile"), icon: .export, selected: true, height: 34, horizontalPadding: 13) {
+                            JadePill(localize("toolbox.action.exportFile"), icon: .export, emphasis: .prominent, height: 34, horizontalPadding: 13) {
                                 guard let png = store.stitchedPreviewPNG else { return }
-                                if ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-Stitch.png", allowedType: .png) != nil {
-                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                Task { @MainActor in
+                                    switch await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-Stitch.png", allowedType: .png) {
+                                    case .saved:
+                                        bridge.showToast(localize("toolbox.toast.exported"), false)
+                                    case .cancelled:
+                                        break
+                                    case .failed(let message):
+                                        bridge.showToast(message, true)
+                                    }
                                 }
                             }
                             .disabled(store.stitchedPreviewPNG == nil)

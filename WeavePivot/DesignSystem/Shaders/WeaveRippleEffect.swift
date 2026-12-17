@@ -44,9 +44,20 @@ public struct IslandAccentOptics: Sendable, Equatable {
         self.shaderRGB = shaderRGB
     }
 
+    /// V4.2 Obsidian & Burnished Champagne Gold Island optics (`ADR-030`).
+    /// Decouples Weave Island, Golden Weft, and Nine-Toothed Rake flights from Desk Celadon Jade (`0%` green).
+    public static let obsidianGold = IslandAccentOptics(
+        crown: Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0),
+        body: Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0),
+        buttonForeground: Color(red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 11.0 / 255.0),
+        shaderRGB: SIMD3<Float>(0.92, 0.76, 0.45)
+    )
+
     public static func resolve(for material: JadeMaterial) -> IslandAccentOptics {
         let spec = material.spec
         switch material {
+        case .obsidianGold:
+            return .obsidianGold
         case .obsidianInk:
             // On a dark obsidian island, lift Obsidian Ink jade to luminous moonlit celadon-silver for crisp legibility.
             let crown = spec.rimLight
@@ -87,6 +98,11 @@ public struct IslandAccentOptics: Sendable, Equatable {
         guard let ns = NSColor(color).usingColorSpace(.sRGB) else { return fallback }
         return SIMD3<Float>(Float(ns.redComponent), Float(ns.greenComponent), Float(ns.blueComponent))
     }
+}
+
+private enum WeaveRippleMetalLibraryCache {
+    static let hasDefaultMetalLibrary: Bool =
+        Bundle.main.url(forResource: "default", withExtension: "metallib") != nil
 }
 
 /// SIG-04 Jade Ripple view modifier (`ADR-018`, `ADR-024`).
@@ -135,7 +151,7 @@ public struct WeaveJadeRippleModifier<ClipShape: Shape>: ViewModifier, Animatabl
     }
 
     private static var hasDefaultMetalLibrary: Bool {
-        Bundle.main.url(forResource: "default", withExtension: "metallib") != nil
+        WeaveRippleMetalLibraryCache.hasDefaultMetalLibrary
     }
 
     @ViewBuilder

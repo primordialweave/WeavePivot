@@ -90,6 +90,7 @@ public enum IslandLivePreviewMode: String, CaseIterable, Sendable, Equatable, Id
 @Observable
 final class IslandStageHost {
     let motion = IslandMotionTransientState()
+    @ObservationIgnored var lastCompartmentReleaseVelocity: CGFloat = 0
     var context = IslandContext()
     var layout: IslandLayout
     var islandPreferences: IslandPreferences = .defaults
@@ -105,23 +106,57 @@ final class IslandStageHost {
     var bloomAmount: CGFloat = 0
     var rippleProgress: Double = 0
     var focusToken: UInt64 = 0
+    var searchResetToken: UInt64 = 0
+    @ObservationIgnored var measuredPluginCompartment: (widgetID: String, height: CGFloat)?
     var localizationGeneration: UInt64 = 0
     var shortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [:]
     var shortcutStatusesByActionID: [String: ShortcutBindingStatus] = [:]
     var activeShortcutDescriptors: [PluginShortcutDescriptor] = []
     var recentShelfItems: [IslandShelfItem] = []
+    /// Recent clipboard history items powering the built-in V4.2 `剪贴灵匣` Bento widget (`ADR-030`),
+    /// kept strictly separate from `recentShelfItems` (`.deskResident` only).
+    var recentClipboardItems: [IslandShelfItem] = []
     var shelfKindFilter: IslandShelfKindFilter = .all
     var registeredIslandWidgets: [IslandWidgetDescriptor] = []
     var islandWidgetSnapshots: [String: JadeDeclarativeViewSnapshot] = [:]
     var activeWidgetLiveWing: IslandWidgetLiveWingSnapshot?
+    /// Non-focus-stealing transient Live Activity pulse shown briefly on Island wings (`ADR-034`).
+    var activeTransientPulse: IslandTransientPulse?
+    @ObservationIgnored var transientPulseGeneration: UInt64 = 0
+    @ObservationIgnored var transientPulseTask: Task<Void, Never>?
+    @ObservationIgnored var transientPulseDeferredDismiss = false
+    /// True whenever any active live-wing snapshot represents audio playback (independent of which
+    /// wing won dormant priority or whether dormant live wings are visible).
+    var hasMediaPlaybackLiveWing: Bool = false
+    /// V4.2 inline Bento customization & below-Island two-tier plugin widget gallery state (`ADR-030`).
+    var isBentoEditing: Bool = false
+    /// Active plugin group selected in the top row of the below-Island widget gallery.
+    var selectedGalleryPluginID: String = "builtin.system"
+    /// Currently previewed size family per widget inside the below-Island widget gallery.
+    var gallerySelectedSizeByWidgetID: [String: IslandWidgetSize] = [:]
+    /// Active single-card showcase page index per plugin group in Row 2 of the below-Island widget gallery.
+    var galleryShowcaseIndexByPluginID: [String: Int] = [:]
+    /// Shows the Island search bar in `.compact` quick search and in `.expanded` only for the three
+    /// built-in compartments (`.hub`, `.shelf`, `.activity`), never in standalone plugin compartments.
+    var showsSearchField: Bool {
+        context.state == .compact
+            || (context.state == .expanded && context.activePluginCompartmentID == nil)
+    }
+    /// Active Smart Stack flip transition direction (`+1` next, `-1` previous) per slot ID.
+    var bentoStackFlipDirection: [String: Int] = [:]
+    /// Monotonic revision per slot ID driving 3D depth-flip animation when stepping a Smart Stack.
+    var bentoStackFlipRevision: [String: UInt64] = [:]
+    /// True while a screen recording session is active (`sentinel` cinnabar-gold Wukong guard).
+    var isScreenRecordingActive: Bool = false
     @ObservationIgnored var liveWingRefreshGeneration: UInt64 = 0
     @ObservationIgnored var liveWingRefreshTask: Task<Void, Never>?
+    @ObservationIgnored var widgetSnapshotGeneration: UInt64 = 0
     @ObservationIgnored var shelfThumbnails: [String: NSImage] = [:]
     var shelfThumbnailRevision: UInt64 = 0
     @ObservationIgnored var shelfSourceIcons: [String: NSImage] = [:]
     var clipboardTotalCount: Int = 0
     var deskTotalCount: Int = 0
-    var accentMaterial: JadeMaterial = .imperialEmerald
+    var accentMaterial: JadeMaterial = .amberHoney
     var language: ShellLanguage = .system
     var activeTaskModels: [TaskProgressDisplayModel] = []
     var pasteQueueActive: Bool = false
@@ -150,7 +185,7 @@ final class IslandStageHost {
     var queryText: String = "" {
         didSet {
             guard queryText != oldValue else { return }
-            handleQueryChanged(queryText)
+            handleQueryChanged(queryText, previousQuery: oldValue)
         }
     }
 
@@ -166,6 +201,12 @@ final class IslandStageHost {
     @ObservationIgnored var dragDetector = DragApproachDetector()
     @ObservationIgnored var dragGuard = DragActivationGuard()
     @ObservationIgnored var shakeDetector = CursorShakeDetector()
+    @ObservationIgnored var wukongShakeDetector = WukongTurningPointShakeDetector()
+    @ObservationIgnored var wukongPokeTracker = WukongPokeTracker()
+    @ObservationIgnored var wukongTemperamentResetTask: Task<Void, Never>?
+    @ObservationIgnored var wukongMicroIdleTask: Task<Void, Never>?
+    @ObservationIgnored var wukongMicroIdleGeneration: UInt64 = 0
+    @ObservationIgnored var lastWukongHoverGreetingAt: TimeInterval = -Double.greatestFiniteMagnitude
     @ObservationIgnored var searchSession = IslandSearchSession()
     @ObservationIgnored var wingArbitrator = IslandWingArbitrator()
     @ObservationIgnored var searchCatalog: [IslandSearchItem] = []
@@ -175,14 +216,15 @@ final class IslandStageHost {
 
     @ObservationIgnored var hoverWakeTimer: Timer?
     @ObservationIgnored var completionHoldTimer: Timer?
+    @ObservationIgnored var pointerExitCollapseTimer: Timer?
     @ObservationIgnored var dropGraceTimer: Timer?
     @ObservationIgnored var policyRestoreTimer: Timer?
     @ObservationIgnored var pouchDismissTimer: Timer?
     @ObservationIgnored var swallowResetTask: Task<Void, Never>?
     @ObservationIgnored var handBackTimer: Timer?
-    @ObservationIgnored var isScreenAsleep = false
-    @ObservationIgnored var isSessionInactive = false
-    @ObservationIgnored var isPanelOccluded = false
+    var isScreenAsleep = false
+    var isSessionInactive = false
+    var isPanelOccluded = false
     @ObservationIgnored var isFrontmostFullScreen = false
     @ObservationIgnored var lastFullScreenCheckUptime: TimeInterval = 0
     @ObservationIgnored var wasNearTopForGoldRim = false
@@ -206,10 +248,12 @@ final class IslandStageHost {
     @ObservationIgnored var onOpenToolboxRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onRunPrimaryFlowRequested: (@MainActor () -> Void)?
     @ObservationIgnored var onQuickUpdateIslandPreferences: (@MainActor ((inout IslandPreferences) -> Void) -> Void)?
-    @ObservationIgnored var onRenderIslandWidget: (@MainActor (String, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onRenderIslandWidget: (@MainActor (String, String, IslandWidgetSize, IslandWidgetRenderMode, Bool) async -> JadeDeclarativeViewSnapshot?)?
     @ObservationIgnored var onHandleIslandWidgetAction: (@MainActor (JadeDeclarativeActionEvent, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onHandleTransientPulseAction: (@MainActor (IslandTransientPulse, IslandTransientPulseAction) async -> Void)?
     @ObservationIgnored var onFetchIslandLiveWingSnapshots: (@MainActor () async -> [IslandWidgetLiveWingSnapshot])?
     @ObservationIgnored var localizeForPlugin: ((String, String) -> String)?
+    @ObservationIgnored var resolvePluginDisplayName: (@MainActor (String) -> String?)?
     @ObservationIgnored var latestPointerLocation: CGPoint?
     @ObservationIgnored lazy var floatingPouch = FloatingPouchHost(
         localize: localize,
@@ -234,7 +278,6 @@ final class IslandStageHost {
     @ObservationIgnored var enteredDropInCurrentPress = false
     @ObservationIgnored var observers: [NSObjectProtocol] = []
     @ObservationIgnored var panelOcclusionObserver: NSObjectProtocol?
-    @ObservationIgnored var clickOutsideMonitor: Any?
     @ObservationIgnored var dormantClickMonitor: Any?
     @ObservationIgnored var dormantLocalClickMonitor: Any?
     @ObservationIgnored var dormantScrollMonitor: Any?
@@ -295,7 +338,12 @@ final class IslandStageHost {
         self.onPasteToDeskRequested = onPasteToDeskRequested
         self.onShelfItemClicked = onShelfItemClicked
         self.dragPasteboard = dragPasteboard
-        self.layout = Self.resolveLayout(state: .dormant, screen: NSScreen.main ?? NSScreen.screens.first)
+        self.layout = Self.resolveLayout(
+            state: .dormant,
+            screen: NSScreen.main ?? NSScreen.screens.first,
+            hasResidentCompanion: IslandPreferences.defaults.companionMode.showsWukongCharacter,
+            usesWukongSymmetricWings: IslandPreferences.defaults.companionMode.usesRuyiStaffProps
+        )
         refreshAccessibilityFlags()
         rebuildCommandSearchCatalog()
     }
@@ -383,9 +431,13 @@ final class IslandStageHost {
         liveWingRefreshGeneration &+= 1
         liveWingRefreshTask?.cancel()
         liveWingRefreshTask = nil
+        transientPulseGeneration &+= 1
+        transientPulseTask?.cancel()
+        transientPulseTask = nil
+        activeTransientPulse = nil
+        transientPulseDeferredDismiss = false
         dismissFloatingPouch()
         pointerSampler.stop()
-        removeClickOutsideMonitor()
         removeDormantClickMonitor()
         shortcutManager?.unregisterAll()
         shortcutManager = nil
@@ -481,11 +533,42 @@ final class IslandStageHost {
         }
     }
 
-    /// Context menu entries shown when right-clicking non-card Weave Island chrome (`ADR-024`).
+    func islandCompartmentMenuEntries(enabled: Bool = true) -> [JadeMenuEntry] {
+        availableCompartments.map { compartment in
+            JadeMenuEntry.item(
+                text(compartment.menuTitleKey),
+                id: "island.compartment.\(compartment.rawValue)",
+                icon: compartment.menuIcon,
+                selected: context.state == .expanded && context.activePluginCompartmentID == nil
+                    && context.activeCompartment == compartment,
+                enabled: enabled
+            ) { [weak self] in
+                self?.selectCompartment(compartment)
+            }
+        }
+    }
+
+    /// Shared by the Island collar trigger and background right-click.
     @JadeMenuBuilder
     func islandShellContextMenuEntries() -> [JadeMenuEntry] {
+        JadeMenuEntry.submenu(
+            text("menu.island.compartments"),
+            id: "island-compartments",
+            icon: .columns,
+            items: islandCompartmentMenuEntries()
+        )
+        JadeMenuEntry.item(text("shell.open"), id: "open-hub", icon: .desk) { [weak self] in
+            self?.openHubFromIsland()
+        }
+        if onWeftRevealRequested != nil {
+            JadeMenuEntry.item(text("menu.island.openWeft"), id: "show-weft", icon: .goldenWeft) { [weak self] in
+                self?.triggerShortcut(.showClipboard)
+            }
+        }
+        JadeMenuEntry.divider(id: "island.shell.actions")
         JadeMenuEntry.item(
             text("settings.island.surface.obsidianGlass"),
+            id: "settings.island.surface.obsidianGlass",
             icon: .overlayLayers,
             selected: surfaceStyle == .obsidianGlass
         ) { [weak self] in
@@ -493,6 +576,7 @@ final class IslandStageHost {
         }
         JadeMenuEntry.item(
             text("settings.island.surface.pureObsidian"),
+            id: "settings.island.surface.pureObsidian",
             icon: .weaveIsland,
             selected: surfaceStyle == .pureObsidian
         ) { [weak self] in
@@ -500,6 +584,7 @@ final class IslandStageHost {
         }
         JadeMenuEntry.item(
             text("settings.island.surface.celadonLustre"),
+            id: "settings.island.surface.celadonLustre",
             icon: .jadeMaterial,
             selected: surfaceStyle == .celadonLustre
         ) { [weak self] in
@@ -508,6 +593,7 @@ final class IslandStageHost {
         JadeMenuEntry.divider(id: "island.shell.ctx.1")
         JadeMenuEntry.item(
             text("island.action.mist"),
+            id: "island.action.mist",
             icon: .mistVeil,
             selected: mistEnabled
         ) { [weak self] in
@@ -515,6 +601,7 @@ final class IslandStageHost {
         }
         JadeMenuEntry.item(
             text("settings.island.hideInCapture"),
+            id: "settings.island.hideInCapture",
             icon: .eyeSlash,
             selected: islandPreferences.hideInScreenCaptureAndSharing
         ) { [weak self] in
@@ -523,15 +610,10 @@ final class IslandStageHost {
         JadeMenuEntry.divider(id: "island.shell.ctx.2")
         JadeMenuEntry.item(
             text("settings.island.openSettings"),
+            id: "settings.island.openSettings",
             icon: .settings
         ) { [weak self] in
-            guard let self else { return }
-            self.dispatch(.outsideClicked)
-            if let onOpenIslandSettings = self.onOpenIslandSettings {
-                onOpenIslandSettings()
-            } else {
-                self.onOpenSettings()
-            }
+            self?.openSettingsFromIsland()
         }
     }
 
@@ -549,6 +631,10 @@ final class IslandStageHost {
     func handleEscape() -> Bool {
         if isFloatingPouchVisible {
             dismissFloatingPouch()
+            return true
+        }
+        if context.state == .expanded && isBentoEditing {
+            setBentoEditing(false)
             return true
         }
         if context.state == .expanded && !queryText.isEmpty {
@@ -605,6 +691,7 @@ final class IslandStageHost {
         let next = preferences.sanitized()
         let previous = islandPreferences
         let previousLive = hasLiveDormantWings
+        let previousResident = showsResidentWukong
         islandPreferences = next
         surfaceStyle = next.surfaceStyle
         goldRimStyle = next.rimStyle
@@ -627,25 +714,52 @@ final class IslandStageHost {
             refreshFullScreenStateIfStale(force: true)
         }
 
+        if !next.showsDormantLiveWings && activeTransientPulse != nil {
+            transientPulseTask?.cancel()
+            transientPulseTask = nil
+            transientPulseGeneration &+= 1
+            transientPulseDeferredDismiss = false
+            activeTransientPulse = nil
+        }
+
         let layoutChanged = previous.sizePreset != next.sizePreset
             || previous.detachedStyle != next.detachedStyle
             || previous.detachedPosition != next.detachedPosition
             || previous.displayPolicy != next.displayPolicy
             || previous.sneakPeekStyle != next.sneakPeekStyle
             || previous.widgetPlacements != next.widgetPlacements
+            || previous.bentoSlots != next.bentoSlots
+            || previous.companionMode != next.companionMode
             || previousLive != hasLiveDormantWings
+            || previousResident != showsResidentWukong
+            || (context.state == .dormant && !dormantLayoutMatchesExpected())
 
         if let activePluginID = context.activePluginCompartmentID,
            !activePluginCompartmentDescriptors.contains(where: { $0.id == activePluginID }) {
             context.activePluginCompartmentID = nil
         }
 
-        if previous.widgetPlacements != next.widgetPlacements || previous.showsDormantLiveWings != next.showsDormantLiveWings {
+        if previous.widgetPlacements != next.widgetPlacements
+            || previous.bentoSlots != next.bentoSlots
+            || previous.showsDormantLiveWings != next.showsDormantLiveWings {
             // Invalidate cached snapshots whose Bento size or placement changed so collapsed edits never show stale node trees on next expand.
             let prevByID = Dictionary(uniqueKeysWithValues: previous.widgetPlacements.map { ($0.widgetID, $0) })
             for item in next.widgetPlacements {
-                if prevByID[item.widgetID]?.size != item.size || prevByID[item.widgetID]?.enabled != item.enabled {
-                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, isCompartment: false))
+                if let prev = prevByID[item.widgetID], prev.size != item.size || prev.enabled != item.enabled {
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, size: prev.size, mode: .live, isCompartment: false))
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: item.widgetID, size: item.size, mode: .live, isCompartment: false))
+                }
+            }
+            let prevSlotSizeByWidget: [String: IslandWidgetSize] = Dictionary(
+                previous.bentoSlots.flatMap { slot in slot.stackWidgetIDs.map { ($0, slot.size) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            for slot in next.bentoSlots {
+                for widgetID in slot.stackWidgetIDs where prevSlotSizeByWidget[widgetID] != slot.size {
+                    if let prevSize = prevSlotSizeByWidget[widgetID] {
+                        islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: widgetID, size: prevSize, mode: .live, isCompartment: false))
+                    }
+                    islandWidgetSnapshots.removeValue(forKey: snapshotKey(widgetID: widgetID, size: slot.size, mode: .live, isCompartment: false))
                 }
             }
             if context.state == .expanded || livePreviewMode == .expanded {
@@ -664,6 +778,21 @@ final class IslandStageHost {
             ))
         }
 
+        if previous.companionMode != next.companionMode || previous.companionLiveliness != next.companionLiveliness {
+            if !next.companionMode.usesRuyiStaffProps {
+                wukongTemperamentResetTask?.cancel()
+                wukongPokeTracker.reset()
+                wukongShakeDetector.reset()
+                motion.snapWukongToDormantRest()
+            }
+            syncWukongWakeMicroIdleLoop()
+        }
+
+        if previous.showsTrailingHairClone != next.showsTrailingHairClone
+            || previous.showsDormantLiveWings != next.showsDormantLiveWings {
+            syncSatelliteHitRect()
+        }
+
         syncFullScreenVisibility()
         syncGoldRimAmbientState()
     }
@@ -671,6 +800,19 @@ final class IslandStageHost {
     func applyAppearanceSettings(_ preferences: AppearancePreferences) {
         let layoutAffectingChange = detachedCapsulePosition != preferences.detachedCapsulePosition
             || appearance.cornerSoftness != preferences.cornerSoftness
+        // Weave Island renders on an obsidian optical surface independent of Hub Light/Dark mode,
+        // wallpaper backdrop, dock icon style, and Weft card/layout style. Skip `@Observable` churn
+        // when none of the Island-relevant fields changed (keeps Hub Light <-> Dark flips zero-cost).
+        let islandVisibleChange = layoutAffectingChange
+            || appearance.density != preferences.density
+            || appearance.motionRhythm != preferences.motionRhythm
+            || appearance.fontStyle != preferences.fontStyle
+            || appearance.fontScale != preferences.fontScale
+            || appearance.codeFontScale != preferences.codeFontScale
+            || appearance.surfaceTranslucency != preferences.surfaceTranslucency
+            || appearance.showsFiligree != preferences.showsFiligree
+        guard islandVisibleChange else { return }
+
         appearance = preferences
         detachedCapsulePosition = preferences.detachedCapsulePosition
         if islandPreferences.detachedPosition != preferences.detachedCapsulePosition {

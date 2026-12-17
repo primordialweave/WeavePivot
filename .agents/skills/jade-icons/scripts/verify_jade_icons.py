@@ -29,6 +29,7 @@ REPO_ROOT = SCRIPT_DIR.parents[3]
 
 ICON_PATH_FILES = (
     "WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift",
+    "WeavePivot/DesignSystem/Jade/JadeIconPathsActions.swift",
     "WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift",
     "WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift",
 )

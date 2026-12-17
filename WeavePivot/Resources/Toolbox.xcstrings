@@ -819,13 +819,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop images or pick from Desk for offline foreground cutout"
+            "value": "Drop images or pick from Desk to extract the foreground"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖入图片或从织台选取，100% 本地离线提取前景主体"
+            "value": "拖入图片或从织台选取，提取前景主体"
           }
         }
       }
@@ -1210,6 +1210,54 @@
         }
       }
     },
+    "toolbox.error.archivePreflightFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Archive failed security preflight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "压缩包未通过安全检查，已阻止解压"
+          }
+        }
+      }
+    },
+    "toolbox.error.invalidPageRange": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid page range"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "页码范围无效，请检查格式（如 1-3, 5）"
+          }
+        }
+      }
+    },
+    "toolbox.error.pdfFromImagesFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to generate PDF from images"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将所选图片合并为 PDF"
+          }
+        }
+      }
+    },
     "toolbox.exif.cleanAlready": {
       "extractionState": "manual",
       "localizations": {
@@ -1250,13 +1298,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop photos to inspect EXIF / GPS and scrub metadata"
+            "value": "Drop photos to inspect and clear location and camera metadata"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖入照片检视 GPS / 机型 / EXIF 元数据并批量洗白"
+            "value": "拖入照片查看并清除位置与拍摄信息"
           }
         }
       }
@@ -1352,13 +1400,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scrub to Folder..."
+            "value": "Scrub to Folder…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "批量洗白导出..."
+            "value": "批量洗白导出…"
           }
         }
       }
@@ -1471,13 +1519,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose File..."
+            "value": "Choose File…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择文件..."
+            "value": "选择文件…"
           }
         }
       }
@@ -1488,13 +1536,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop any file to hash locally"
+            "value": "Drop any file to calculate its SHA / MD5 checksum"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖入任意文件流式计算 SHA / MD5"
+            "value": "拖入任意文件计算 SHA / MD5 校验值"
           }
         }
       }
@@ -1529,6 +1577,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "校验不匹配"
+          }
+        }
+      }
+    },
+    "toolbox.hash.sourceText": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文本"
           }
         }
       }
@@ -1630,7 +1694,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "居中裁切为正方形"
+            "value": "居中裁剪为正方形"
           }
         }
       }
@@ -1658,13 +1722,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export ZIP..."
+            "value": "Export ZIP…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出 ZIP..."
+            "value": "导出 ZIP…"
           }
         }
       }
@@ -1961,6 +2025,22 @@
         }
       }
     },
+    "toolbox.jwt.header": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Header"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "头部 (Header)"
+          }
+        }
+      }
+    },
     "toolbox.jwt.noExpiry": {
       "localizations": {
         "en": {
@@ -2005,6 +2085,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "100% 本地离线解析"
+          }
+        }
+      }
+    },
+    "toolbox.jwt.payload": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Payload"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "载荷 (Payload)"
           }
         }
       }
@@ -2111,13 +2207,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose Media..."
+            "value": "Choose Media…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择音视频..."
+            "value": "选择音视频…"
           }
         }
       }
@@ -2128,13 +2224,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop .mov / .mp4 / audio to transcode, trim, or make GIF"
+            "value": "Drop .mov, .mp4, or audio files to convert, trim, or make a GIF"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖入 .mov / .mp4 / 音频文件，100% 本地转码、裁剪与转 GIF"
+            "value": "拖入 .mov、.mp4 或音频文件，转码、裁剪或转为 GIF"
           }
         }
       }
@@ -2145,13 +2241,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export GIF..."
+            "value": "Export GIF…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出 GIF..."
+            "value": "导出 GIF…"
           }
         }
       }
@@ -2162,13 +2258,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export M4A..."
+            "value": "Export M4A…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出 M4A..."
+            "value": "导出 M4A…"
           }
         }
       }
@@ -2179,13 +2275,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export MP4..."
+            "value": "Export MP4…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出 MP4..."
+            "value": "导出 MP4…"
           }
         }
       }
@@ -2412,13 +2508,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Drop images or scanned PDFs for offline OCR & table extraction"
+            "value": "Drop images or scanned PDFs to recognize text and extract tables"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拖入多张图片或扫描版 PDF，100% 离线识字与提取表格"
+            "value": "拖入图片或扫描版 PDF，识别文字并提取表格"
           }
         }
       }
@@ -2839,6 +2935,70 @@
         }
       }
     },
+    "toolbox.qr.swatch.blue": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Blue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "青蓝"
+          }
+        }
+      }
+    },
+    "toolbox.qr.swatch.cinnabar": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cinnabar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "朱砂"
+          }
+        }
+      }
+    },
+    "toolbox.qr.swatch.emerald": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Emerald"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翡翠绿"
+          }
+        }
+      }
+    },
+    "toolbox.qr.swatch.ink": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ink"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "墨色"
+          }
+        }
+      }
+    },
     "toolbox.qr.template.text": {
       "localizations": {
         "en": {
@@ -3093,7 +3253,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "IPv4"
+            "value": "IP Address"
           }
         },
         "zh-Hans": {
@@ -3475,7 +3635,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Replacement template ($1, $2...)"
+            "value": "Replacement template ($1, $2…)"
           }
         },
         "zh-Hans": {
@@ -3560,13 +3720,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add Files..."
+            "value": "Add Files…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "添加文件..."
+            "value": "添加文件…"
           }
         }
       }
@@ -3652,6 +3812,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "区分大小写"
+          }
+        }
+      }
+    },
+    "toolbox.rename.confirmInPlaceMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename %d file(s) directly in their original folder? You can undo this batch right after."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将直接在原文件夹重命名 %d 个文件，完成后可立即一键撤销本次修改。"
           }
         }
       }
@@ -3798,13 +3975,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export Copies..."
+            "value": "Export Copies…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "安全复制导出..."
+            "value": "安全复制导出…"
           }
         }
       }
@@ -4069,13 +4246,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search tools, PDF, JSON, JWT, OCR, QR…"
+            "value": "Search tools or formats…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜索工具、PDF、JSON、JWT、OCR、二维码…"
+            "value": "搜索工具或格式…"
           }
         }
       }
@@ -4408,13 +4585,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Possible secrets in clipboard ready to redact"
+            "value": "Sensitive info detected in clipboard — click to redact"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "剪贴板含疑似敏感凭据，可一键洗稿"
+            "value": "检测到剪贴板含敏感信息，点击脱敏"
           }
         }
       }
@@ -4778,7 +4955,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Saved to Weave Desk"
+            "value": "Saved to Desk"
           }
         },
         "zh-Hans": {
@@ -5466,13 +5643,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Checks path traversal, symlinks, and ratio limits before extraction."
+            "value": "Automatically checks archive safety before extraction."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "解压前自动完成路径穿越、符号链接与解压炸弹预检。"
+            "value": "解压前自动检查文件安全性。"
           }
         }
       }

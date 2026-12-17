@@ -94,6 +94,9 @@ public struct CaptureStudioAnnotationDock<Style: View>: View {
     }
 
     public var body: some View {
+        // 15 tools × 30 pt + 14 × 3 pt gaps + 14 pt horizontal padding = 506 pt.
+        // Using a single bounded ScrollView eliminates ViewThatFits double-instantiation
+        // while staying centered and non-scrolling whenever the canvas is >= 506 pt wide.
         let toolRow = HStack(spacing: 3) {
             ForEach(annotationTools.indices, id: \.self) { index in
                 let entry = annotationTools[index]
@@ -104,9 +107,7 @@ public struct CaptureStudioAnnotationDock<Style: View>: View {
                     size: 30,
                     standAlone: false
                 ) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        onSelectTool(entry.tool)
-                    }
+                    onSelectTool(entry.tool)
                 }
             }
         }
@@ -117,12 +118,11 @@ public struct CaptureStudioAnnotationDock<Style: View>: View {
         return VStack(spacing: 6) {
             style()
 
-            ViewThatFits(in: .horizontal) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 toolRow
-                ScrollView(.horizontal, showsIndicators: false) {
-                    toolRow
-                }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxWidth: 506)
         }
         .frame(maxWidth: .infinity)
     }
@@ -217,7 +217,7 @@ public struct CaptureStudioStyleStrip: View {
 
                 JadePill(
                     localize("capture.crop.cancel"),
-                    emphasis: .soft,
+                    emphasis: .regular,
                     height: 24,
                     horizontalPadding: 9
                 ) {
@@ -231,7 +231,7 @@ public struct CaptureStudioStyleStrip: View {
                 JadePill(
                     localize("capture.crop.apply"),
                     icon: .check,
-                    selected: true,
+                    emphasis: .prominent,
                     height: 24,
                     horizontalPadding: 10
                 ) {

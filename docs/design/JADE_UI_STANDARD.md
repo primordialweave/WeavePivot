@@ -72,7 +72,8 @@ flowchart TB
 业务视图（`App/`、`Plugins/`）**严禁硬编码十六进制色值、原生 `Color.blue / .red / .green / .gray` 或随意字体大小**（纯装饰微缩示意图除外），一律调用以下单一真源：
 
 - **色彩令牌（[JadeTokens.swift](../../WeavePivot/DesignSystem/Jade/JadeTokens.swift)）**：
-  - 文字三级：`JadePalette.ink`（正文与表单项标签）、`JadePalette.secondaryInk`（说明与次级文字）、`JadePalette.muted`（时间戳、版本号、计数、弱元数据）。
+  - 文字三级：`JadePalette.ink`（正文与表单项标签）、`JadePalette.secondaryInk`（说明与次级文字）、`JadePalette.muted`（时间戳、版本号、计数、弱元数据）；跨青玉与黑金共用的组件一律通过 `JadePalette.ink(for: surfacePalette)` / `secondaryInk(for:)` / `muted(for:)` 解析。
+  - **鎏金墨玉双肤唯一真源（`JadeObsidianPalette` & `JadeObsidianSculptedSurface`）**：织岛 / 金纬 / 黑金微件（`jadeSurfacePalette == .obsidianGold`）严禁在各视图文件私自拷贝 `Color(red:...)` 定义香槟金与暖灰，必须统一读取 `JadeObsidianPalette.*`、嵌套凹槽调用 `.jadeObsidianWell(...)`，交互控件优先直接复用核心 `JadeButton(size: .compact/.micro)`、`JadePill`、`JadeSegmentedControl`、`JadeCircleButton`、`JadeIconButton`、`JadeSlider`、`JadeBadge`、`JadeTagPill`、`JadeStatusPill`、`JadeDropdown`（上述控件均已原生响应 `@Environment(\.jadeSurfacePalette)` 并以「精雕轻玉感」渲染）。
   - 强调与状态色优先通过 `JadeMaterial` 语义映射，彻底禁止使用历史废弃荧光绿 `#27E684`。
 - **九大玉石材质语义（[JadeMaterials.swift](../../WeavePivot/DesignSystem/Jade/JadeMaterials.swift)）**：
   - `.muttonFatWhite`（羊脂白玉）：默认卡片、按钮底、下拉触发器、开关圆珠。
@@ -147,6 +148,18 @@ flowchart TB
 1. 所有非插件设置页统一使用 `SettingsPanelShell(icon:title:headerTrailing:content:)`；所有活跃插件设置页统一经 `PluginSettingsHostView` 承载（声明式 Schema 优先，复杂内置插件方可使用 `.builtInCustom` 逃生舱）。
 2. 设置卡片内单行控件优先直接复用 `SettingsToggleCardRow`、`SettingsDropdownRow`、`SettingsSegmentedRow`，确保标签色（`JadePalette.ink`）、行距（`12 pt`）、内边距（`14 pt`）、圆角（`16 pt`）与右缘基准线全应用 100% 统一。
 3. 同一卡片中，开关、下拉、分段、动作胶囊、命令菜单的**右侧边缘必须完全对齐**。
+
+### 5.4 按钮语义层级铁律（`JadePill` / `JadeButton` 统一矩阵）
+
+所有胶囊按钮与表单动作按钮必须严格按语义选用变体，严禁将「关闭/取消」标为主按钮，严禁给非切换按钮写 `selected: true`，也严禁手写 `emphasis: .prominent, material: .cinnabarRed` 替代破坏性变体：
+
+| 语义角色 | `JadePill` 写法 | `JadeButton` 写法 | 使用场景 | 铁律 |
+| :--- | :--- | :--- | :--- | :--- |
+| **主操作（Primary CTA）** | `emphasis: .prominent` | `variant: .primary` | 保存、确认、导出、运行、开始录制、下载更新、同意安装 | 每个弹窗/面板/工具栏**最多 1 枚**；严禁用 `selected: true` 充当动作主按钮（`selected:` 仅限切换/筛选态） |
+| **次操作（Secondary）** | `emphasis: .regular`（默认） | `variant: .secondary` | 取消、关闭、稍后、导入/导出辅助操作、次级并行动作 | 所有弹窗与内联确认条的「取消 / 关闭」统一使用 `.regular` 并绑定 `.keyboardShortcut(.cancelAction)` |
+| **轻量工具（Quiet / Soft）** | `emphasis: .soft` | `variant: .quiet` | 复制、在访达显示、插入占位符、卡片/工具栏内高频轻操作 | 不用于破坏性操作，也不用于弹窗主确认或取消 |
+| **破坏性入口（Destructive Entry）** | `emphasis: .destructiveSoft` | — | 清空、重置为默认、卸载、撤销授权、解散工作集（触发二次确认或清空草稿） | 淡朱砂材质，与普通 `.soft` 工具清晰区分但不喧宾夺主 |
+| **破坏性终审（Destructive Confirm）** | `emphasis: .destructive` | `variant: .destructive` | 确认删除、确认卸载、确认撤销、确认重置、确认解散 | 实心朱砂红玉凸面，仅用于二段确认态或 `ConfirmSheet` 最终执行按钮；相邻取消键保持 `.regular` |
 
 ---
 

@@ -14,6 +14,9 @@ enum JSCWorkerExecutable {
 
     static func run() {
         let session = WorkerSession()
+        // Signal parent once dyld + Swift runtime + JavaScriptCore bootstrap completes so
+        // cold-start launch overhead is budgeted separately from JS `activate` execution time.
+        writeMessage(["ready": true])
         while let line = session.nextInboundLine() {
             guard let data = line.data(using: .utf8),
                   let request = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -299,6 +302,24 @@ private final class WorkerSession {
             return reply.success && reply.resultJSON == "true"
         }
         weave?.setObject(isNetworkEnabled, forKeyedSubscript: "isNetworkEnabled" as NSString)
+
+        let requestCurrentLocation: @convention(block) () -> [String: Any] = { [weak self] in
+            guard let self else {
+                return ["ok": false, "code": "unavailable", "error": "Worker session inactive."]
+            }
+            let reply = self.performHostCall(method: "requestCurrentLocation", payload: [:])
+            if let json = reply.resultJSON,
+               let data = json.data(using: .utf8),
+               let decoded = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                return decoded
+            }
+            return [
+                "ok": false,
+                "code": "unavailable",
+                "error": reply.error ?? "Location unavailable."
+            ]
+        }
+        weave?.setObject(requestCurrentLocation, forKeyedSubscript: "requestCurrentLocation" as NSString)
 
         context.setObject(weave, forKeyedSubscript: "weave" as NSString)
     }

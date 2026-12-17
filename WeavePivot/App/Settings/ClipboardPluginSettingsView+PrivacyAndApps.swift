@@ -12,7 +12,7 @@ extension ClipboardPluginSettingsView {
         SettingsToggleCardRow(
             title: controller.text(key),
             isOn: Binding(
-                get: { controller.clipboardStore.settings[keyPath: setting] },
+                get: { controller.currentUserSettings[keyPath: setting] },
                 set: { setClipboardPreference(setting, $0) }
             )
         )
@@ -21,7 +21,10 @@ extension ClipboardPluginSettingsView {
     func clipboardExcludedAppsSettings(_ currentSettings: UserSettings) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                JadeSectionHeader(controller.text("settings.clipboard.excludedAppsTitle"), showsRule: false)
+                Text(controller.text("settings.clipboard.excludedAppsTitle"))
+                    .font(JadeTypography.label)
+                    .foregroundStyle(JadePalette.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 JadePill(controller.text("settings.clipboard.pickApp"), icon: .sourceApp, height: 30, horizontalPadding: 11) {
                     appPickerFilter = ""
@@ -96,7 +99,10 @@ extension ClipboardPluginSettingsView {
                 VStack(alignment: .leading, spacing: 10) {
                     clipboardExcludedBundleIDField
                     JadeDivider(opacity: 0.22)
-                    JadeSectionHeader(controller.text("settings.clipboard.sensitiveSection"), showsRule: false)
+                    Text(controller.text("settings.clipboard.sensitiveSection"))
+                        .font(JadeTypography.captionMedium)
+                        .foregroundStyle(JadePalette.secondaryInk)
+                        .accessibilityAddTraits(.isHeader)
                     sensitiveRegexSettingsContent(currentSettings: currentSettings)
                 }
             }
@@ -114,14 +120,14 @@ extension ClipboardPluginSettingsView {
         }
         return VStack(alignment: .leading, spacing: 8) {
             JadeTextField(
-                placeholder: controller.text("nav.search.placeholder"),
+                placeholder: controller.text("settings.clipboard.searchApps"),
                 text: $appPickerFilter,
                 icon: .search,
                 height: 32,
                 clearLabel: controller.text("component.search.clear")
             )
-            ScrollView {
-                LazyVStack(spacing: 4) {
+            JadeScrollViewport {
+                VStack(spacing: 4) {
                     ForEach(filtered) { app in
                         let excluded = currentSettings.excludedClipboardBundleIDs.contains(app.bundleID)
                         let info = SourceAppMetadataResolver.shared.resolve(bundleID: app.bundleID, fallbackName: app.displayName)
@@ -165,7 +171,7 @@ extension ClipboardPluginSettingsView {
 
     var clipboardExcludedBundleIDField: some View {
         let bundleID = newExcludedBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let canAdd = !bundleID.isEmpty && !controller.clipboardStore.settings.excludedClipboardBundleIDs.contains(bundleID)
+        let canAdd = !bundleID.isEmpty && !controller.currentUserSettings.excludedClipboardBundleIDs.contains(bundleID)
         return HStack(spacing: 8) {
             JadeTextField(
                 placeholder: controller.text("settings.clipboard.bundleID"),
@@ -247,7 +253,7 @@ extension ClipboardPluginSettingsView {
                         .lineLimit(1)
                         .jadeTooltip(pattern)
                     Spacer()
-                    JadeIconButton(icon: .trash, title: controller.text("a11y.step.remove"), size: 28) {
+                    JadeIconButton(icon: .trash, title: controller.text("settings.clipboard.customRegexRemove"), size: 28) {
                         var updated = controller.settingsStore.current.userSettings
                         updated.customSensitiveRegexPatterns.removeAll { $0 == pattern }
                         controller.updateClipboardSettings(updated)

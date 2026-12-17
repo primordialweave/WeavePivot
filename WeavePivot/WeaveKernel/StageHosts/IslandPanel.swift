@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import WeaveKernelCore
 import WeaveServices
@@ -17,6 +18,7 @@ final class IslandPanelCallbacks {
     var isDormantForClick: (() -> Bool)?
     var isDormantClickHit: ((CGPoint) -> Bool)?
     var onDormantClick: (() -> Void)?
+    var onShellContextMenu: ((CGPoint) -> Bool)?
     var isExpandedForSwipe: (() -> Bool)?
     var onSwipeScrub: ((CGFloat) -> Void)?
     var onSwipeScrubCancelled: (() -> Void)?
@@ -24,6 +26,7 @@ final class IslandPanelCallbacks {
     /// Processes a trackpad `.scrollWheel` vertical pull/push sample; returns `true` when swallowed.
     var onVerticalScrollSample: ((IslandVerticalPullRecognizer.EventSample) -> Bool)?
     var onEscapePressed: (() -> Void)?
+    var onFocusSearch: (() -> Bool)?
     var onMoveSelection: ((Int) -> Void)?
     var onSubmitSelection: (() -> Void)?
     var onKeyFocusLost: (() -> Void)?
@@ -36,8 +39,12 @@ final class IslandPanel: NSPanel {
     var holdsKey = false
     /// Active island silhouette rect in top-down canvas coordinates for exact `hitTest` passthrough.
     var activeHitCanvasRect: CGRect = .zero
+    /// Optional standalone left-of-notch Wukong companion perch rect in top-down canvas coordinates (`ADR-030` V4.4).
+    var companionHitCanvasRect: CGRect = .zero
     /// Optional trailing Liquid Glass satellite pearl rect in top-down canvas coordinates (`ADR-024` Phase 3).
     var satelliteHitCanvasRect: CGRect = .zero
+    /// Optional detached below-Island accessory card rect in top-down canvas coordinates (two-tier widget gallery).
+    var accessoryHitCanvasRect: CGRect = .zero
     var activeHitEarRadius: CGFloat = 0
     var activeHitBottomPadding: CGFloat = 2
     /// Horizontal exclusion zone in top-down canvas coordinates (e.g., Shelf horizontal strip).
@@ -64,6 +71,7 @@ final class IslandPanel: NSPanel {
         isMovable = false
         isMovableByWindowBackground = false
         hidesOnDeactivate = false
+        canHide = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         acceptsMouseMovedEvents = true
@@ -75,8 +83,13 @@ final class IslandPanel: NSPanel {
         frameRect
     }
 
+    func resetDormantClickTracking() {
+        trackingDormantClick = false
+    }
+
     func releaseKeyboard() {
         holdsKey = false
+        resetDormantClickTracking()
         if isKeyWindow {
             NonActivatingKeyReleaseSink.shared.releaseKey(from: self)
         }
@@ -84,6 +97,7 @@ final class IslandPanel: NSPanel {
 
     override func resignKey() {
         super.resignKey()
+        resetDormantClickTracking()
         guard let container = contentView as? IslandHostContainerView else { return }
         if container.callbacks.isOutboundDragActive?() == true {
             return
@@ -95,26 +109,40 @@ final class IslandPanel: NSPanel {
 
     override func sendEvent(_ event: NSEvent) {
         if let container = contentView as? IslandHostContainerView {
-            if event.type == .leftMouseDown,
-               container.callbacks.isDormantForClick?() == true {
-                // Never hijack Command-drag / Option-click intended for nearby menu bar items.
-                let relevantMods = event.modifierFlags.intersection([.command, .control, .option])
-                if relevantMods.isEmpty {
-                    let screenPoint = convertPoint(toScreen: event.locationInWindow)
-                    let isHit = container.callbacks.isDormantClickHit?(screenPoint) ?? {
-                        let localPoint = container.convert(event.locationInWindow, from: nil)
-                        let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
-                        let activeRect = activeHitCanvasRect.insetBy(dx: -activeHitEarRadius, dy: -activeHitBottomPadding)
-                        return !activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)
-                    }()
-                    if isHit {
-                        // Claim the entire press-release sequence so the paired `.leftMouseUp`
-                        // never fires inside the newly opened `.compact` view.
-                        trackingDormantClick = true
-                        container.callbacks.onDormantClick?()
-                        return
+            if event.type == .rightMouseDown
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)) {
+                resetDormantClickTracking()
+                let screenPoint = convertPoint(toScreen: event.locationInWindow)
+                if container.callbacks.onShellContextMenu?(screenPoint) == true {
+                    return
+                }
+            }
+            if event.type == .leftMouseDown {
+                if container.callbacks.isDormantForClick?() == true {
+                    // Never hijack Command-drag / Option-click intended for nearby menu bar items.
+                    let relevantMods = event.modifierFlags.intersection([.command, .control, .option])
+                    if relevantMods.isEmpty {
+                        let screenPoint = convertPoint(toScreen: event.locationInWindow)
+                        let isHit = container.callbacks.isDormantClickHit?(screenPoint) ?? {
+                            let localPoint = container.convert(event.locationInWindow, from: nil)
+                            let canvasPoint = CGPoint(x: localPoint.x, y: container.bounds.height - localPoint.y)
+                            let activeRect = activeHitCanvasRect.insetBy(dx: -activeHitEarRadius, dy: -activeHitBottomPadding)
+                            let inCompanion = !companionHitCanvasRect.isEmpty
+                                && companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
+                            return (!activeHitCanvasRect.isEmpty && activeRect.contains(canvasPoint)) || inCompanion
+                        }()
+                        if isHit {
+                            // Claim the entire press-release sequence so the paired `.leftMouseUp`
+                            // never fires inside the newly opened `.compact` view.
+                            trackingDormantClick = true
+                            container.callbacks.onDormantClick?()
+                            return
+                        }
                     }
                 }
+                // Any non-dormant or non-hit `.leftMouseDown` starts a fresh interaction sequence
+                // and must clear stale dormant-click state (e.g. after a press-and-drag-off).
+                trackingDormantClick = false
             } else if trackingDormantClick {
                 if event.type == .leftMouseDragged {
                     return
@@ -122,6 +150,9 @@ final class IslandPanel: NSPanel {
                 if event.type == .leftMouseUp {
                     trackingDormantClick = false
                     return
+                }
+                if event.type == .mouseMoved || event.type == .rightMouseDown || event.type == .otherMouseDown {
+                    trackingDormantClick = false
                 }
             }
         }
@@ -149,8 +180,9 @@ final class IslandPanel: NSPanel {
 
             // 2. Horizontal two-finger swipe compartment scrubbing & switching when expanded.
             if container.callbacks.isExpandedForSwipe?() == true {
-                let insideExcluded = !horizontalScrollExclusionCanvasRect.isEmpty
-                    && horizontalScrollExclusionCanvasRect.contains(canvasPoint)
+                let insideExcluded = (!horizontalScrollExclusionCanvasRect.isEmpty
+                    && horizontalScrollExclusionCanvasRect.contains(canvasPoint))
+                    || (!accessoryHitCanvasRect.isEmpty && accessoryHitCanvasRect.contains(canvasPoint))
                 let hasHorizontalScroll = insideExcluded || container.hasHorizontalScrollView(at: localPoint)
 
                 let sample = IslandSwipeCompartmentRecognizer.EventSample(
@@ -183,6 +215,16 @@ final class IslandPanel: NSPanel {
             }
         }
         super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f",
+           let container = contentView as? IslandHostContainerView,
+           container.callbacks.onFocusSearch?() == true {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func keyDown(with event: NSEvent) {
@@ -223,19 +265,39 @@ final class IslandPanel: NSPanel {
     }
 }
 
+extension IslandPanel: JadeKeyAcquiringPanel {
+    func acquireKeyForInlineInput() {
+        holdsKey = true
+        makeKey()
+    }
+
+    func releaseKeyForInlineInput() {
+        releaseKeyboard()
+    }
+}
+
+/// First-mouse hosting view so clicks on non-key Island surfaces (such as the dormant download action banner
+/// and result strip) fire immediately without requiring app activation or stealing keyboard focus (`ADR-034`).
+@MainActor
+private final class IslandFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// AppKit container view hosting the SwiftUI island root and serving as `.copy`-only file drop destination.
 @MainActor
 final class IslandHostContainerView: NSView {
     let callbacks: IslandPanelCallbacks
-    private let hostingView: NSHostingView<AnyView>
+    private let hostingView: IslandFirstMouseHostingView<AnyView>
 
     init(rootView: AnyView, callbacks: IslandPanelCallbacks) {
         self.callbacks = callbacks
-        self.hostingView = NSHostingView(rootView: rootView)
+        self.hostingView = IslandFirstMouseHostingView(rootView: rootView)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
+        // The window's content rect owns the viewport, independent of SwiftUI's animated content size.
+        hostingView.sizingOptions = []
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(hostingView)
         NSLayoutConstraint.activate([
@@ -268,9 +330,13 @@ final class IslandHostContainerView: NSView {
                 width: panel.activeHitCanvasRect.width + panel.activeHitEarRadius * 2,
                 height: panel.activeHitCanvasRect.height + panel.activeHitBottomPadding
             )
+            let inCompanion = !panel.companionHitCanvasRect.isEmpty
+                && panel.companionHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
             let inSatellite = !panel.satelliteHitCanvasRect.isEmpty
                 && panel.satelliteHitCanvasRect.insetBy(dx: -3, dy: -3).contains(canvasPoint)
-            if !activeRect.contains(canvasPoint) && !inSatellite {
+            let inAccessory = !panel.accessoryHitCanvasRect.isEmpty
+                && panel.accessoryHitCanvasRect.insetBy(dx: -2, dy: -2).contains(canvasPoint)
+            if !activeRect.contains(canvasPoint) && !inCompanion && !inSatellite && !inAccessory {
                 let screenPoint = panel.convertPoint(toScreen: convert(local, to: nil))
                 if callbacks.isDormantForClick?() != true || callbacks.isDormantClickHit?(screenPoint) != true {
                     return nil
@@ -364,158 +430,12 @@ final class IslandHostContainerView: NSView {
     }
 }
 
-/// Persistent borderless AppKit `NSTextField` mounted once across `compact` ↔ `expanded` Island states.
-/// Eliminates first-expand field-editor creation hitches and preserves CJK IME `markedText` composition.
-struct IslandSearchTextField: NSViewRepresentable {
-    let placeholder: String
-    @Binding var text: String
-    let focusToken: UInt64
-    let shouldHoldFocus: Bool
-    let accentColor: NSColor
-    let onMoveSelection: @MainActor (Int) -> Void
-    let onSubmit: @MainActor () -> Void
-    let onEscape: @MainActor () -> Void
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(
-            text: $text,
-            focusToken: focusToken,
-            onMoveSelection: onMoveSelection,
-            onSubmit: onSubmit,
-            onEscape: onEscape
-        )
-    }
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
-        field.isBordered = false
-        field.isBezeled = false
-        field.drawsBackground = false
-        field.backgroundColor = .clear
-        field.focusRingType = .none
-        field.usesSingleLineMode = true
-        field.lineBreakMode = .byTruncatingTail
-        field.cell?.isScrollable = true
-        field.cell?.wraps = false
-        field.font = .systemFont(ofSize: 13, weight: .regular)
-        field.textColor = NSColor.white.withAlphaComponent(0.94)
-        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        field.delegate = context.coordinator
-        field.target = context.coordinator
-        field.action = #selector(Coordinator.commitAction(_:))
-        field.setAccessibilityIdentifier("island-search-field")
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        let coordinator = context.coordinator
-        coordinator.text = $text
-        coordinator.onMoveSelection = onMoveSelection
-        coordinator.onSubmit = onSubmit
-        coordinator.onEscape = onEscape
-
-        if field.placeholderAttributedString?.string != placeholder {
-            field.placeholderAttributedString = NSAttributedString(
-                string: placeholder,
-                attributes: [
-                    .font: NSFont.systemFont(ofSize: 13, weight: .regular),
-                    .foregroundColor: NSColor.white.withAlphaComponent(0.46)
-                ]
-            )
-            field.setAccessibilityLabel(placeholder)
-        }
-
-        let editor = field.currentEditor() as? NSTextView
-        let editorHasMarkedText = editor?.hasMarkedText() == true
-        if text.isEmpty {
-            if !field.stringValue.isEmpty || editor?.string.isEmpty == false || editorHasMarkedText {
-                editor?.unmarkText()
-                field.stringValue = ""
-                editor?.string = ""
-            }
-        } else if !editorHasMarkedText && field.stringValue != text {
-            field.stringValue = text
-            editor?.string = text
-        }
-
-        if let editor = field.currentEditor() as? NSTextView {
-            editor.insertionPointColor = accentColor
-        }
-
-        if shouldHoldFocus, coordinator.focusToken != focusToken, let window = field.window {
-            coordinator.focusToken = focusToken
-            if window.firstResponder !== field.currentEditor() {
-                window.makeFirstResponder(field)
-            }
-        } else if !shouldHoldFocus, let window = field.window, window.firstResponder === field.currentEditor() {
-            window.makeFirstResponder(nil)
-        }
-    }
-
-    @MainActor
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var text: Binding<String>
-        var focusToken: UInt64
-        var onMoveSelection: @MainActor (Int) -> Void
-        var onSubmit: @MainActor () -> Void
-        var onEscape: @MainActor () -> Void
-
-        init(
-            text: Binding<String>,
-            focusToken: UInt64,
-            onMoveSelection: @escaping @MainActor (Int) -> Void,
-            onSubmit: @escaping @MainActor () -> Void,
-            onEscape: @escaping @MainActor () -> Void
-        ) {
-            self.text = text
-            self.focusToken = focusToken
-            self.onMoveSelection = onMoveSelection
-            self.onSubmit = onSubmit
-            self.onEscape = onEscape
-        }
-
-        func controlTextDidChange(_ notification: Notification) {
-            guard let field = notification.object as? NSTextField else { return }
-            let next = field.stringValue
-            if text.wrappedValue != next {
-                text.wrappedValue = next
-            }
-        }
-
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            // Respect active IME composition (Pinyin / Japanese / Korean) before intercepting navigation keys.
-            if textView.hasMarkedText() {
-                return false
-            }
-            if commandSelector == #selector(NSResponder.moveUp(_:)) {
-                onMoveSelection(-1)
-                return true
-            }
-            if commandSelector == #selector(NSResponder.moveDown(_:)) {
-                onMoveSelection(1)
-                return true
-            }
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                onSubmit()
-                return true
-            }
-            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-                onEscape()
-                return true
-            }
-            return false
-        }
-
-        @objc func commitAction(_ sender: NSTextField) {
-            onSubmit()
-        }
-    }
-}
-
 /// Outbound drag-and-drop source overlay for Island Shelf tiles using AppKit `NSDraggingSource`.
 /// Supports single click & double click pass-through, 4 pt drag threshold, `.copy`-only outbound
 /// drags (`withinApplication` returns `[]` to prevent self-drop), and exact session begin/end callbacks.
 struct IslandShelfDragOverlay: NSViewRepresentable {
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+
     let accessibilityTitle: String
     let makeDraggingItem: @MainActor (NSView) -> NSDraggingItem?
     let onTap: @MainActor () -> Void
@@ -525,6 +445,7 @@ struct IslandShelfDragOverlay: NSViewRepresentable {
     func makeNSView(context: Context) -> IslandShelfDragSourceNSView {
         let view = IslandShelfDragSourceNSView()
         view.accessibilityTitle = accessibilityTitle
+        view.warmTabActivity = warmTabActivity
         view.makeDraggingItem = makeDraggingItem
         view.onTap = onTap
         view.onBeginDrag = onBeginDrag
@@ -534,6 +455,7 @@ struct IslandShelfDragOverlay: NSViewRepresentable {
 
     func updateNSView(_ nsView: IslandShelfDragSourceNSView, context: Context) {
         nsView.accessibilityTitle = accessibilityTitle
+        nsView.warmTabActivity = warmTabActivity
         nsView.makeDraggingItem = makeDraggingItem
         nsView.onTap = onTap
         nsView.onBeginDrag = onBeginDrag
@@ -544,6 +466,7 @@ struct IslandShelfDragOverlay: NSViewRepresentable {
 @MainActor
 final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
     var accessibilityTitle: String = ""
+    var warmTabActivity: JadeWarmTabSlotActivity?
     var makeDraggingItem: (@MainActor (NSView) -> NSDraggingItem?)?
     var onTap: (@MainActor () -> Void)?
     var onBeginDrag: (@MainActor () -> Void)?
@@ -551,8 +474,22 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
 
     private var mouseDownPoint: NSPoint?
     private var didStartDrag = false
+    private let cursorToken = UUID()
+    private let activeDragOperationMaskRaw = OSAllocatedUnfairLock(initialState: NSDragOperation.copy.rawValue)
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            didStartDrag = false
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    isolated deinit {
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
+    }
 
     override func isAccessibilityElement() -> Bool { true }
 
@@ -581,7 +518,14 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         let current = convert(event.locationInWindow, from: nil)
         guard hypot(current.x - start.x, current.y - start.y) >= 4 else { return }
         guard let item = makeDraggingItem?(self) else { return }
+        let mask: NSDragOperation = if let pasteboardItem = item.item as? NSPasteboardItem {
+            PasteboardBroker.outboundDragOperationMask(for: [pasteboardItem])
+        } else {
+            .copy
+        }
+        activeDragOperationMaskRaw.withLock { $0 = mask.rawValue }
         didStartDrag = true
+        JadeActiveCursorCoordinator.shared.setDragOverride(token: cursorToken, style: .grabbing)
         onBeginDrag?()
         beginDraggingSession(with: [item], event: event, source: self)
     }
@@ -590,6 +534,7 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         defer {
             mouseDownPoint = nil
             didStartDrag = false
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
         }
         guard !didStartDrag else { return }
         let point = convert(event.locationInWindow, from: nil)
@@ -603,9 +548,9 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         sourceOperationMaskFor context: NSDraggingContext
     ) -> NSDragOperation {
         switch context {
-        case .outsideApplication: .copy
+        case .outsideApplication: NSDragOperation(rawValue: activeDragOperationMaskRaw.withLock { $0 })
         case .withinApplication: []
-        @unknown default: .copy
+        @unknown default: NSDragOperation(rawValue: activeDragOperationMaskRaw.withLock { $0 })
         }
     }
 
@@ -615,6 +560,8 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         operation: NSDragOperation
     ) {
         Task { @MainActor in
+            self.didStartDrag = false
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: self.cursorToken)
             self.onEndDrag?()
         }
     }

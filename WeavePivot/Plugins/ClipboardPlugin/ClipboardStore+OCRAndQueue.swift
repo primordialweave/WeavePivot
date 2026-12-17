@@ -297,8 +297,12 @@ extension ClipboardStore {
                     title: asset.defaultDisplayTitle,
                     searchText: asset.defaultSearchableText
                 )
-                if pinned && !upserted.isPinned {
-                    saved = (try? await targetRepo.setPinned(id: upserted.id, pinned: true)) ?? upserted
+                if pinned && !upserted.isPinnedInClipboard {
+                    saved = (try? await targetRepo.setPinned(
+                        id: upserted.id,
+                        pinned: true,
+                        in: .clipboardHistory
+                    )) ?? upserted
                 } else {
                     saved = upserted
                 }
@@ -306,7 +310,7 @@ extension ClipboardStore {
             await reload()
             return items.first { $0.id == saved.id } ?? saved
         } catch {
-            lastErrorSummary = String(describing: error)
+            lastErrorSummary = LogRedactor.redact(String(describing: error))
             return nil
         }
     }
@@ -320,7 +324,7 @@ extension ClipboardStore {
     ) async -> WeaveAsset? {
         guard !newText.isEmpty else { return nil }
         if saveAsNew {
-            return await createSnippet(text: newText, pinned: asset.isPinned)
+            return await createSnippet(text: newText, pinned: asset.isPinnedInClipboard)
         }
         let previousText = asset.readableText
         let data = Data(newText.utf8)
@@ -356,13 +360,14 @@ extension ClipboardStore {
             await reload()
             return updated
         } catch {
-            lastErrorSummary = String(describing: error)
+            lastErrorSummary = LogRedactor.redact(String(describing: error))
             return nil
         }
     }
 
     @discardableResult
     public func undoLastTextEdit() async -> Bool {
+        guard !mistEnabled else { return false }
         guard let backup = textEditUndoStack.popLast() else { return false }
         syncUndoFlags()
         guard backup.repository === repository else { return false }
@@ -394,7 +399,7 @@ extension ClipboardStore {
         drafts.reserveCapacity(batch.entries.count)
         for entry in batch.entries {
             var asset = entry.asset
-            asset.scopes.insert(.clipboardHistory)
+            asset.scopes = [.clipboardHistory]
             if case .managedBlob(_, let ext) = asset.payloadLocation {
                 guard let blobData = entry.blobData else { continue }
                 asset.payloadLocation = .managedBlob(blobID: UUID(), fileExtension: ext)

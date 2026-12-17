@@ -14,24 +14,27 @@ struct ShortcutsSettingsView: View {
     @State private var recordingActionID: String?
     @State private var recorderMonitor: Any?
     @State private var recordingWindow: NSWindow?
+    @State private var inlineConflictByActionID: [String: String] = [:]
+    @State private var pendingResetConfirmation = false
 
     private struct OwnerGroup: Identifiable {
         let ownerID: String
         let title: String
-        let icon: JadeIconName
         let descriptors: [PluginShortcutDescriptor]
 
         var id: String { ownerID }
     }
 
-    private var ownerGroups: [OwnerGroup] {
-        let descriptors = controller.islandHost.activeShortcutDescriptors.isEmpty
+    private var allDescriptors: [PluginShortcutDescriptor] {
+        controller.islandHost.activeShortcutDescriptors.isEmpty
             ? GlobalShortcutAction.allCases.map(\.descriptor)
             : controller.islandHost.activeShortcutDescriptors
+    }
 
+    private var ownerGroups: [OwnerGroup] {
         var orderedOwnerIDs: [String] = []
         var grouped: [String: [PluginShortcutDescriptor]] = [:]
-        for descriptor in descriptors {
+        for descriptor in allDescriptors {
             if grouped[descriptor.ownerPluginID] == nil {
                 orderedOwnerIDs.append(descriptor.ownerPluginID)
             }
@@ -42,7 +45,6 @@ struct ShortcutsSettingsView: View {
             OwnerGroup(
                 ownerID: ownerID,
                 title: ownerDisplayTitle(for: ownerID),
-                icon: ownerIcon(for: ownerID),
                 descriptors: grouped[ownerID] ?? []
             )
         }
@@ -90,9 +92,33 @@ struct ShortcutsSettingsView: View {
                 .jadeSurface(.inset, radius: 12)
             }
 
-            JadePill(controller.text("settings.shortcuts.resetDefaults"), icon: .refresh, height: 36) {
-                stopRecordingShortcut()
-                controller.resetShortcuts()
+            if pendingResetConfirmation {
+                HStack(spacing: 8) {
+                    JadePill(
+                        controller.text("settings.shortcuts.confirmResetDefaults"),
+                        icon: .refresh,
+                        emphasis: .destructive,
+                        height: 36
+                    ) {
+                        stopRecordingShortcut()
+                        pendingResetConfirmation = false
+                        inlineConflictByActionID.removeAll()
+                        controller.resetShortcuts()
+                    }
+                    JadePill(
+                        controller.text("component.action.cancel"),
+                        emphasis: .regular,
+                        height: 36
+                    ) {
+                        pendingResetConfirmation = false
+                    }
+                }
+            } else {
+                JadePill(controller.text("settings.shortcuts.resetDefaults"), icon: .refresh, emphasis: .destructiveSoft, height: 36) {
+                    stopRecordingShortcut()
+                    pendingResetConfirmation = true
+                }
+                .disabled(!controller.hasCustomizedShortcuts)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
@@ -114,19 +140,22 @@ struct ShortcutsSettingsView: View {
         .onJadeWarmTabActiveChange { active in
             if !active {
                 stopRecordingShortcut()
+                pendingResetConfirmation = false
             }
         }
         .onDisappear {
             stopRecordingShortcut()
+            pendingResetConfirmation = false
         }
     }
 
     private func shortcutRow(_ descriptor: PluginShortcutDescriptor) -> some View {
         let status = shortcutStatus(for: descriptor)
         let isRecording = recordingActionID == descriptor.id
-        let actionTitle = descriptor.ownerPluginID == GlobalShortcutAction.kernelOwnerID
-            ? controller.text(descriptor.titleKey)
-            : controller.localizedPluginText(descriptor.titleKey, pluginID: descriptor.ownerPluginID)
+        let actionTitle = actionTitle(for: descriptor)
+        let showsRestoreDefault = descriptor.defaultCombination != nil
+            && controller.isShortcutCustomized(forActionID: descriptor.id)
+        let conflictText = inlineConflictByActionID[descriptor.id] ?? status.conflict.map(conflictMessage(for:))
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
@@ -146,11 +175,23 @@ struct ShortcutsSettingsView: View {
                 } else {
                     if let combination = displayCombination(for: status) {
                         JadeKeycapBadge(combination.displayString)
+                        if showsRestoreDefault {
+                            JadeIconButton(
+                                icon: .refresh,
+                                title: controller.text("settings.shortcuts.restoreDefault"),
+                                size: .small
+                            ) {
+                                inlineConflictByActionID.removeValue(forKey: descriptor.id)
+                                _ = controller.restoreDefaultShortcut(for: descriptor)
+                            }
+                            .controlSize(.small)
+                        }
                         JadeIconButton(
                             icon: .xmark,
                             title: controller.text("settings.shortcuts.clearBinding"),
                             size: .small
                         ) {
+                            inlineConflictByActionID.removeValue(forKey: descriptor.id)
                             _ = controller.rebindShortcut(nil, forActionID: descriptor.id)
                         }
                         .controlSize(.small)
@@ -158,6 +199,17 @@ struct ShortcutsSettingsView: View {
                         Text(controller.text("settings.shortcuts.unassigned"))
                             .font(JadeTypography.caption)
                             .foregroundStyle(JadePalette.muted)
+                        if showsRestoreDefault {
+                            JadeIconButton(
+                                icon: .refresh,
+                                title: controller.text("settings.shortcuts.restoreDefault"),
+                                size: .small
+                            ) {
+                                inlineConflictByActionID.removeValue(forKey: descriptor.id)
+                                _ = controller.restoreDefaultShortcut(for: descriptor)
+                            }
+                            .controlSize(.small)
+                        }
                     }
                     JadePill(
                         controller.text("settings.shortcuts.rebind"),
@@ -166,23 +218,56 @@ struct ShortcutsSettingsView: View {
                         height: 32,
                         horizontalPadding: 12
                     ) {
-                        startRecordingShortcut(for: descriptor.id)
+                        startRecordingShortcut(for: descriptor)
                     }
                     .accessibilityLabel("\(controller.text("settings.shortcuts.rebind")) \(actionTitle)")
                 }
             }
             .accessibilityElement(children: .contain)
 
-            if !isRecording, let conflict = status.conflict {
+            if !isRecording, let conflictText {
                 HStack(spacing: 6) {
                     JadeIcon(name: .warning, size: 16, style: .relief, material: .amberHoney)
-                    Text(controller.text(conflict.localizationKey))
+                    Text(conflictText)
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
                 }
             }
         }
         .padding(.vertical, 3)
+    }
+
+    private func actionTitle(for descriptor: PluginShortcutDescriptor) -> String {
+        descriptor.ownerPluginID == GlobalShortcutAction.kernelOwnerID
+            ? controller.text(descriptor.titleKey)
+            : controller.localizedPluginText(descriptor.titleKey, pluginID: descriptor.ownerPluginID)
+    }
+
+    private func actionTitle(forActionID actionID: String) -> String {
+        if let descriptor = allDescriptors.first(where: { $0.id == actionID }) {
+            return actionTitle(for: descriptor)
+        }
+        if let builtIn = GlobalShortcutAction(namespacedID: actionID) {
+            return controller.text(builtIn.titleKey)
+        }
+        return actionID
+    }
+
+    private func conflictMessage(for conflict: ShortcutConflict) -> String {
+        switch conflict {
+        case .duplicateWithinApp(let conflictingAction):
+            return String(
+                format: controller.text("settings.shortcuts.conflictWithAction"),
+                controller.text(conflictingAction.titleKey)
+            )
+        case .duplicateWithinPluginAction(let conflictingActionID):
+            return String(
+                format: controller.text("settings.shortcuts.conflictWithAction"),
+                actionTitle(forActionID: conflictingActionID)
+            )
+        default:
+            return controller.text(conflict.localizationKey)
+        }
     }
 
     private func shortcutStatus(for descriptor: PluginShortcutDescriptor) -> ShortcutBindingStatus {
@@ -208,17 +293,9 @@ struct ShortcutsSettingsView: View {
         case BuiltInPluginID.flow: return controller.text("flow.sidebar.title")
         case BuiltInPluginID.quickNote: return controller.text("quicknote.plugin.title")
         case BuiltInPluginID.calendar: return controller.text("calendar.plugin.title")
+        case BuiltInPluginID.menuBar: return controller.text("plugin.menubar.title")
         default: return ownerID
         }
-    }
-
-    private func ownerIcon(for ownerID: String) -> JadeIconName {
-        if ownerID == GlobalShortcutAction.kernelOwnerID { return .brand }
-        if let snapshot = controller.pluginState.pluginSnapshots.first(where: { $0.id == ownerID }),
-           let iconName = snapshot.manifest.iconName {
-            return JadeIconName.resolve(iconName, fallback: .plugins)
-        }
-        return .plugins
     }
 
     private func displayCombination(for status: ShortcutBindingStatus) -> KeyCombination? {
@@ -230,11 +307,14 @@ struct ShortcutsSettingsView: View {
         }
     }
 
-    private func startRecordingShortcut(for actionID: String) {
+    private func startRecordingShortcut(for descriptor: PluginShortcutDescriptor) {
         stopRecordingShortcut()
         guard let activeWindow = NSApp?.keyWindow else { return }
+        pendingResetConfirmation = false
+        inlineConflictByActionID.removeValue(forKey: descriptor.id)
         recordingWindow = activeWindow
-        recordingActionID = actionID
+        recordingActionID = descriptor.id
+        controller.setShortcutRecordingSuspended(true)
         recorderMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak activeWindow] event in
             guard let activeWindow, event.window === activeWindow else { return event }
             if event.keyCode == 53 {
@@ -247,18 +327,32 @@ struct ShortcutsSettingsView: View {
             if event.modifierFlags.contains(.shift) { mods.insert(.shift) }
             if event.modifierFlags.contains(.command) { mods.insert(.command) }
             let combo = KeyCombination(keyCode: UInt32(event.keyCode), modifiers: mods)
-            _ = controller.rebindShortcut(combo, forActionID: actionID)
+            let currentStatus = shortcutStatus(for: descriptor)
+            if currentStatus.conflict == nil, displayCombination(for: currentStatus) == combo {
+                stopRecordingShortcut()
+                return nil
+            }
+            if let conflict = controller.validateShortcut(combo, forActionID: descriptor.id) {
+                inlineConflictByActionID[descriptor.id] = conflictMessage(for: conflict)
+                stopRecordingShortcut()
+                return nil
+            }
             stopRecordingShortcut()
+            _ = controller.rebindShortcut(combo, forActionID: descriptor.id)
             return nil
         }
     }
 
     private func stopRecordingShortcut() {
+        let wasRecording = recorderMonitor != nil || recordingActionID != nil
         if let recorderMonitor {
             NSEvent.removeMonitor(recorderMonitor)
             self.recorderMonitor = nil
         }
         recordingWindow = nil
         recordingActionID = nil
+        if wasRecording {
+            controller.setShortcutRecordingSuspended(false)
+        }
     }
 }

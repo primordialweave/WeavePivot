@@ -25,6 +25,7 @@ public struct WeaveSearchField: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var localFocused: Bool
+    @State private var appKitFocused: Bool = false
     @State private var debouncer = WeaveSearchDebouncer()
 
     public init(
@@ -54,7 +55,7 @@ public struct WeaveSearchField: View {
     }
 
     private var isCurrentlyFocused: Bool {
-        externalFocus?.wrappedValue ?? localFocused
+        (externalFocus?.wrappedValue ?? localFocused) || appKitFocused
     }
 
     public var body: some View {
@@ -63,6 +64,10 @@ public struct WeaveSearchField: View {
                 JadeSearchCapsule(hasQuery: !query.isEmpty, focused: isCurrentlyFocused,
                                   clearLabel: clearAccessibilityLabel, shortcut: shortcutBadge,
                                   clear: { query = "" }) { editor }
+                    .contentShape(Capsule())
+                    .onTapGesture {
+                        isFocusedBinding.wrappedValue = true
+                    }
             } else {
                 standardCapsule
             }
@@ -70,7 +75,7 @@ public struct WeaveSearchField: View {
             if let noResultsMessage, !query.isEmpty {
                 Text(noResultsMessage)
                     .font(WeaveTypography.caption.font)
-                    .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : Color.secondary)
+                    .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : JadePalette.secondaryInk)
                     .padding(.horizontal, CGFloat(WeaveSpacing.xs.rawValue))
             }
         }
@@ -81,7 +86,7 @@ public struct WeaveSearchField: View {
             .textFieldStyle(.plain)
             .focusEffectDisabled()
             .font(presentation == .jade ? JadeTypography.caption : WeaveTypography.caption.font)
-            .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : Color.primary))
+            .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : JadePalette.ink))
             .focused(isFocusedBinding)
             .onChange(of: query) { _, newValue in
                 if newValue.isEmpty {
@@ -100,7 +105,7 @@ public struct WeaveSearchField: View {
                 style: .engraved,
                 monochromeColor: darkObsidian
                     ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
-                    : (isCurrentlyFocused ? Color.primary : Color.secondary)
+                    : (isCurrentlyFocused ? JadePalette.ink : JadePalette.secondaryInk)
             )
 
             editor
@@ -128,26 +133,34 @@ public struct WeaveSearchField: View {
         .padding(.horizontal, 12)
         .frame(minHeight: 30)
         .background {
-            if darkObsidian {
-                Capsule()
-                    .fill(Color.white.opacity(isCurrentlyFocused ? 0.11 : 0.08))
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isCurrentlyFocused ? WeaveColorToken.jadePrimary.color : Color.white.opacity(0.14),
-                            lineWidth: isCurrentlyFocused ? 1.25 : 0.75
+            ZStack {
+                JadeTextFocusTracker(isFocused: $appKitFocused)
+                if darkObsidian {
+                    Capsule()
+                        .fill(Color.white.opacity(isCurrentlyFocused ? 0.11 : 0.08))
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCurrentlyFocused ? WeaveColorToken.jadePrimary.color : Color.white.opacity(0.14),
+                                lineWidth: isCurrentlyFocused ? 1.5 : 0.75
+                            )
                         )
-                    )
-            } else {
-                Capsule()
-                    .fill(WeaveColorToken.surfaceCard.color)
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isCurrentlyFocused ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
-                            lineWidth: isCurrentlyFocused ? 1.25 : 0.75
+                } else {
+                    Capsule()
+                        .fill(WeaveColorToken.surfaceCard.color)
+                        .overlay(
+                            Capsule().strokeBorder(
+                                isCurrentlyFocused ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
+                                lineWidth: isCurrentlyFocused ? 1.5 : 0.75
+                            )
                         )
-                    )
+                }
             }
         }
+        .contentShape(Capsule())
+        .onTapGesture {
+            isFocusedBinding.wrappedValue = true
+        }
+        .jadeCursor(.text)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCurrentlyFocused)
     }
 }
@@ -156,6 +169,9 @@ public struct WeaveSearchField: View {
 /// One visual treatment for the SwiftUI search editor and the toolbar's AppKit responder.
 public struct JadeSearchCapsule<Editor: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAppearance) private var appearance
+    @State private var appKitFocused: Bool = false
     public let hasQuery: Bool
     public let focused: Bool
     public let clearLabel: String
@@ -181,26 +197,46 @@ public struct JadeSearchCapsule<Editor: View>: View {
 
     public var body: some View {
         let highContrast = contrast == .increased
-        let focusStroke: Color = highContrast ? Color(nsColor: .keyboardFocusIndicatorColor) : JadePalette.selectionStroke
+        let isObsidianGold = surfacePalette == .obsidianGold
+        let effectivelyFocused = focused || appKitFocused
+        let radius: CGFloat = 18
         HStack(spacing: 7) {
-            JadeIcon(name: .search, size: 19, style: .duoJade)
+            JadeIcon(name: .search, size: 19, style: .duoJade, active: effectivelyFocused)
             editor()
             if hasQuery {
                 JadeIconButton(icon: .xmark, title: clearLabel, size: 24, standAlone: false, action: clear)
-            } else if let shortcut, !focused {
+            } else if let shortcut, !effectivelyFocused {
                 JadeKeycapBadge(shortcut)
             }
         }
         .padding(.horizontal, 11)
         .frame(minHeight: 35)
-        .jadeSurface(.inset, radius: 18)
+        .background(JadeTextFocusTracker(isFocused: $appKitFocused))
+        .jadeSurface(.inset, radius: radius, selected: effectivelyFocused && !isObsidianGold, filigree: !isObsidianGold)
+        .jadeFocusRing(effectivelyFocused && !isObsidianGold, in: Capsule(), outset: 0)
+        .jadeCursor(.text)
         .overlay {
-            if focused {
-                Capsule().strokeBorder(focusStroke, lineWidth: highContrast ? 2.2 : 1.5)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            if isObsidianGold {
+                obsidianGoldBorder(radius: radius, highContrast: highContrast, focused: effectivelyFocused)
             }
         }
+    }
+
+    private func obsidianGoldBorder(radius: CGFloat, highContrast: Bool, focused: Bool) -> some View {
+        let gold = JadeMaterial.obsidianGold.resolvedSpec(for: .dark)
+        let cornerRadius = min(20, max(6, radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let rim = focused || highContrast ? gold.rimLight : gold.caustic.opacity(0.82)
+
+        return ZStack {
+            shape.strokeBorder(rim, lineWidth: highContrast ? 2.2 : (focused ? 1.8 : 1.1))
+            if appearance.showsFiligree {
+                JadeFiligreeBorder(tier: .inset, radius: cornerRadius, isTitlePlaque: true, usesPolishedGold: true)
+                    .clipShape(shape)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -378,7 +414,7 @@ public struct BatchActionBar: View {
                         JadeCheckBadge(selected: true, size: 16)
                         Text(selectedLabel)
                             .font(WeaveTypography.caption.monospacedDigitFont.weight(.semibold))
-                            .foregroundStyle(Color.primary)
+                            .foregroundStyle(JadePalette.ink)
                     }
 
                     JadeDivider(orientation: .vertical)

@@ -31,6 +31,7 @@ public struct CaptureDisplayGeometry: Equatable, Sendable {
 /// Lightweight on-screen window geometry metadata captured at freeze time for source-app attribution (`CAP-P0-05`).
 public struct CaptureWindowHint: Equatable, Sendable {
     public let windowID: CGWindowID
+    public let ownerPID: pid_t
     public let ownerBundleID: String?
     public let ownerName: String?
     /// Window bounds converted into AppKit global point coordinates (bottom-left origin).
@@ -39,12 +40,14 @@ public struct CaptureWindowHint: Equatable, Sendable {
 
     public init(
         windowID: CGWindowID,
+        ownerPID: pid_t = 0,
         ownerBundleID: String?,
         ownerName: String? = nil,
         frameGlobalPoints: CGRect,
         layer: Int = 0
     ) {
         self.windowID = windowID
+        self.ownerPID = ownerPID
         self.ownerBundleID = ownerBundleID
         self.ownerName = ownerName
         self.frameGlobalPoints = frameGlobalPoints

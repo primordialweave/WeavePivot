@@ -3,6 +3,13 @@ import Observation
 import QuartzCore
 import SwiftUI
 
+/// `NSHostingView` subclass that accepts first-mouse clicks so buttons and controls respond on the
+/// very first click even when the host window or `.nonactivatingPanel` is not currently key.
+@MainActor
+public final class JadeFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Plain AppKit stage view wrapping a SwiftUI `NSHostingView` inside an isolated `CALayer`-backed
 /// animation container so CoreAnimation `CASpringAnimation` transforms/opacity run purely on the
 /// WindowServer GPU without ever mutating `NSHostingView.layer` (which on macOS 26 triggers
@@ -145,6 +152,8 @@ public final class JadeFloatingSurfaceMotion {
 
     /// Animates the floating surface into its resting state on the exact same frame via GPU `CASpringAnimation`,
     /// retargeting seamlessly from `layer.presentation()` if interrupting an exit.
+    /// When `animatedEntry == false` (MOTION_STANDARD V3.0 Tier 0: right-click context menus and warm tooltip handoffs),
+    /// snaps to full opacity and identity transform in 0 ms while preserving animated `dismiss(...)`.
     public func present(
         on panel: NSPanel,
         anchor: UnitPoint,
@@ -153,6 +162,7 @@ public final class JadeFloatingSurfaceMotion {
         enterAnimation: Animation = JadeMotion.sheet,
         enterSpring: Spring = JadeMotion.Preset.sheet.springSpec,
         isRetargetingVisiblePanel: Bool = false,
+        animatedEntry: Bool = true,
         reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     ) {
         _ = enterAnimation
@@ -163,7 +173,8 @@ public final class JadeFloatingSurfaceMotion {
         self.isPresented = true
         panel.alphaValue = 1
 
-        guard let layer = resolveAnimationLayer(for: panel),
+        guard animatedEntry,
+              let layer = resolveAnimationLayer(for: panel),
               let transformSpring = JadeMotion.makeCASpringAnimation(
                   keyPath: "transform",
                   spring: enterSpring,

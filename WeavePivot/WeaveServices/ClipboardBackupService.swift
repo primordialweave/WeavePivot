@@ -300,16 +300,17 @@ public enum ClipboardBackupService {
             throw ClipboardBackupError.weakPassword
         }
 
-        let allAssets = try await repository.query(
-            AssetQuery(scope: .clipboardHistory, limit: maxImportItems)
+        guard pinboards.count <= maxImportPinboards else { throw ClipboardBackupError.tooManyItems(pinboards.count) }
+        let candidates = try await repository.clipboardBackupCandidates(
+            pinnedOrBoardedOnly: scope == .pinnedAndBoards, limit: maxImportItems + 1
         )
-        let candidates: [WeaveAsset] = switch scope {
-        case .pinnedAndBoards:
-            allAssets.filter { $0.isPinned || !$0.boardIDs.isEmpty }
-        case .allHistory:
-            allAssets
-        }
+        guard candidates.count <= maxImportItems else { throw ClipboardBackupError.tooManyItems(candidates.count) }
 
+        var payloadBytes: Int64 = 0
+        func reservePayload(_ bytes: Int) throws {
+            payloadBytes += Int64(bytes)
+            guard payloadBytes <= maxArchiveBytes else { throw ClipboardBackupError.archiveTooLarge(payloadBytes) }
+        }
         var exportedItems: [ClipboardBackupItem] = []
         exportedItems.reserveCapacity(candidates.count)
         var skippedExternal = 0
@@ -326,13 +327,14 @@ public enum ClipboardBackupService {
                     skippedOversized += 1
                     continue
                 }
+                try reservePayload(text.utf8.count)
                 exportedItems.append(
                     ClipboardBackupItem(
                         id: asset.id,
                         kind: asset.kind,
                         createdAt: asset.createdAt,
                         updatedAt: asset.updatedAt,
-                        isPinned: asset.isPinned,
+                        isPinned: asset.isPinnedInClipboard,
                         inlineText: text,
                         plainText: asset.plainText,
                         blobBase64: nil,
@@ -346,20 +348,19 @@ public enum ClipboardBackupService {
                     )
                 )
             case .managedBlob(let blobID, let ext):
-                guard let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext) else {
-                    continue
-                }
+                let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
                 guard data.count <= maxItemPayloadBytes else {
                     skippedOversized += 1
                     continue
                 }
+                try reservePayload(((data.count + 2) / 3) * 4)
                 exportedItems.append(
                     ClipboardBackupItem(
                         id: asset.id,
                         kind: asset.kind,
                         createdAt: asset.createdAt,
                         updatedAt: asset.updatedAt,
-                        isPinned: asset.isPinned,
+                        isPinned: asset.isPinnedInClipboard,
                         inlineText: nil,
                         plainText: asset.plainText,
                         blobBase64: data.base64EncodedString(),
@@ -377,7 +378,7 @@ public enum ClipboardBackupService {
 
         let payload = ClipboardBackupPayload(
             exportedAt: Date(),
-            pinboards: Array(pinboards.prefix(maxImportPinboards)),
+            pinboards: pinboards,
             items: exportedItems
         )
         let archiveData = try seal(payload: payload, password: password, iterations: iterations)
@@ -400,8 +401,12 @@ public enum ClipboardBackupService {
         password: String,
         into repository: SQLiteAssetRepository,
         existingPinboards: [ClipboardPinboard],
-        sensitiveFilter: SensitiveContentFilter
+        sensitiveFilter: SensitiveContentFilter,
+        mistEnabled: Bool = false
     ) async throws -> ClipboardBackupImportReport {
+        guard !mistEnabled else {
+            throw ClipboardBackupError.blockedByMistShield
+        }
         let archiveData = try readUserArchiveFile(from: sourceURL)
         let payload = try open(archiveData: archiveData, password: password)
 
@@ -455,13 +460,18 @@ public enum ClipboardBackupService {
                 if combinedBoards != existing.boardIDs {
                     _ = try? await repository.updateBoardMembership(id: existing.id, boardIDs: combinedBoards)
                 }
-                if item.isPinned && !existing.isPinned {
-                    _ = try? await repository.setPinned(id: existing.id, pinned: true)
+                if item.isPinned && !existing.isPinnedInClipboard {
+                    _ = try? await repository.setPinned(
+                        id: existing.id,
+                        pinned: true,
+                        in: .clipboardHistory
+                    )
                 }
                 skippedDuplicate += 1
                 continue
             }
 
+            var managedBytes: Data?
             let location: PayloadStorageLocation
             let byteCount: Int64
             let fingerprint: String
@@ -474,7 +484,8 @@ public enum ClipboardBackupService {
                 }
                 let ext = ManagedBlobStore.sanitizeExtension(item.blobExtension ?? "bin")
                 let newBlobID = UUID()
-                let digest = try await repository.storeManagedBlob(id: newBlobID, data: blobData, fileExtension: ext)
+                managedBytes = blobData
+                let digest = ManagedBlobStore.sha256Hex(of: blobData)
                 location = .managedBlob(blobID: newBlobID, fileExtension: ext)
                 byteCount = Int64(blobData.count)
                 fingerprint = item.contentFingerprint.isEmpty
@@ -517,7 +528,12 @@ public enum ClipboardBackupService {
                 detectedQRPayloads: item.detectedQRPayloads,
                 boardIDs: filteredBoards
             )
-            let saved = try await repository.upsert(asset)
+            let draft = SQLiteAssetRepository.ManagedAssetDraft(
+                asset: asset, title: asset.preferredDisplayTitle, searchText: asset.defaultSearchableText, blobData: managedBytes
+            )
+            guard let saved = try await repository.publishManagedAssets([draft]).first else {
+                throw ClipboardBackupError.invalidArchiveFormat
+            }
             existingByFingerprint[saved.contentFingerprint] = saved
             importedCount += 1
         }

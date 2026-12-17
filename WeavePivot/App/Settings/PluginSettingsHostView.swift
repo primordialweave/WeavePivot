@@ -52,6 +52,14 @@ struct PluginSettingsHostView: View {
                                 )
                             }
                         }
+                        if pluginID == BuiltInPluginID.menuBar {
+                            MenuBarSettingsExtrasSection(controller: controller)
+                                .id("menubar.extras.\(pluginID)")
+                        }
+                        if pluginID == BuiltInPluginID.zhiwei {
+                            ZhiweiAgentIntegrationSettingsSection(controller: controller)
+                                .id("zhiwei.agentExtras.\(pluginID)")
+                        }
                         if let manifest {
                             PluginMenuBarPinRow(
                                 controller: controller,
@@ -82,9 +90,14 @@ struct PluginSettingsHostView: View {
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled(false)
                 .clipped()
+                .padding(.bottom, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .jadeSurface(.shell, radius: 21)
+            .background {
+                Color.clear.jadeSurface(.shell, radius: 21)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         } else {
             SettingsPanelShell(icon: .plugins, title: controller.text("settings.tab.plugins")) {
                 Text(controller.text("settings.plugins.notEnabledNotice"))
@@ -144,6 +157,10 @@ struct PluginMenuBarPinRow: View {
     let pluginID: String
     @State private var isSaving = false
 
+    static func shouldShow(supportsPinning: Bool, canPin: Bool, isPinned: Bool) -> Bool {
+        supportsPinning || canPin || isPinned
+    }
+
     var body: some View {
         let pluginState = controller.pluginState
         let title = controller.text("settings.plugins.pinToMenuBar")
@@ -153,39 +170,26 @@ struct PluginMenuBarPinRow: View {
             $0.id == pluginID && $0.supportsMenuBarPin
         }
 
-        Group {
-            if supportsPinning || canPin || isPinned {
-                SettingsToggleCardRow(
-                    title: title,
-                    isOn: Binding(
-                        get: { pluginState.isPluginPinnedToMenuBar(pluginID) },
-                        set: { pinned in
-                            guard !isSaving else { return }
-                            isSaving = true
-                            Task {
-                                _ = await controller.setPluginPinnedToMenuBar(pinned, pluginID: pluginID)
-                                isSaving = false
-                            }
+        if Self.shouldShow(supportsPinning: supportsPinning, canPin: canPin, isPinned: isPinned) {
+            SettingsToggleCardRow(
+                title: title,
+                isOn: Binding(
+                    get: { pluginState.isPluginPinnedToMenuBar(pluginID) },
+                    set: { pinned in
+                        guard !isSaving else { return }
+                        isSaving = true
+                        Task {
+                            _ = await controller.setPluginPinnedToMenuBar(pinned, pluginID: pluginID)
+                            isSaving = false
                         }
-                    )
+                    }
                 )
-                .disabled(isSaving || (!canPin && !isPinned))
-            } else {
-                HStack {
-                    Text(title)
-                        .font(JadeTypography.label)
-                        .foregroundStyle(JadePalette.ink)
-                    Spacer(minLength: 8)
-                    Text(controller.text("settings.plugins.pinToMenuBarUnavailable"))
-                        .font(JadeTypography.label)
-                        .foregroundStyle(JadePalette.secondaryInk)
-                }
-                .accessibilityElement(children: .combine)
-            }
+            )
+            .disabled(isSaving || (!canPin && !isPinned))
+            .accessibilityIdentifier("settings.plugins.pinToMenuBar")
+            .padding(14)
+            .jadeSurface(.card, radius: 16)
         }
-        .accessibilityIdentifier("settings.plugins.pinToMenuBar")
-        .padding(14)
-        .jadeSurface(.card, radius: 16)
     }
 }
 
@@ -202,20 +206,51 @@ struct JadeSchemaSettingsRenderer: View {
         controller.localizedPluginText(key, pluginID: pluginID)
     }
 
+    private var fieldsByID: [String: PluginSettingField] {
+        var result: [String: PluginSettingField] = [:]
+        for section in schema.sections {
+            for field in section.fields {
+                result[field.id] = field
+            }
+        }
+        return result
+    }
+
+    private func isFieldVisible(_ field: PluginSettingField, lookup: [String: PluginSettingField]) -> Bool {
+        if case .permissionLink(let permission) = field.control, footerPermissions.contains(permission) {
+            return false
+        }
+        guard let condition = field.visibleWhen else { return true }
+        let referencedValue: PluginSettingValue?
+        if let referencedField = lookup[condition.fieldID] {
+            referencedValue = controller.declarativeSettingValue(for: referencedField, pluginID: pluginID)
+        } else {
+            referencedValue = controller.pluginSettingsStore.value(forKey: condition.fieldID, pluginID: pluginID)
+        }
+        let currentToken: String? = switch referencedValue {
+        case .string(let value): value
+        case .bool(let flag): flag ? "true" : "false"
+        case .double(let number): number.rounded() == number ? "\(Int(number))" : "\(number)"
+        default: nil
+        }
+        guard let currentToken else { return false }
+        return condition.matchingValues.contains(currentToken)
+    }
+
     var body: some View {
+        let _ = controller.pluginSettingsRevision
+        let lookup = fieldsByID
         VStack(alignment: .leading, spacing: 16) {
             ForEach(schema.sections) { section in
-                let fields = section.fields.filter { field in
-                    if case .permissionLink(let permission) = field.control {
-                        return !footerPermissions.contains(permission)
-                    }
-                    return true
-                }
+                let fields = section.fields.filter { isFieldVisible($0, lookup: lookup) }
                 if !fields.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         JadeSectionHeader(pText(section.titleKey), showsRule: true)
                         VStack(alignment: .leading, spacing: 12) {
-                            ForEach(fields) { field in
+                            ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+                                if index > 0 {
+                                    JadeDivider(opacity: 0.22)
+                                }
                                 renderField(field)
                             }
                         }
@@ -231,17 +266,42 @@ struct JadeSchemaSettingsRenderer: View {
     private func renderField(_ field: PluginSettingField) -> some View {
         switch field.control {
         case .toggle(let defaultValue):
-            SettingsToggleCardRow(
-                title: pText(field.titleKey),
-                isOn: Binding(
-                    get: {
-                        controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
-                    },
-                    set: { newValue in
-                        controller.setDeclarativeSettingValue(.bool(newValue), for: field, pluginID: pluginID)
-                    }
+            let currentBool = controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
+            let isRowDisabled = pluginID == BuiltInPluginID.menuBar
+                && field.id == "hoverRevealPopoverEnabled"
+                && !controller.pluginState.isPluginPinnedToMenuBar(BuiltInPluginID.menuBar)
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsToggleCardRow(
+                    title: pText(field.titleKey),
+                    isOn: Binding(
+                        get: {
+                            controller.declarativeSettingValue(for: field, pluginID: pluginID).boolValue ?? defaultValue
+                        },
+                        set: { newValue in
+                            controller.setDeclarativeSettingValue(.bool(newValue), for: field, pluginID: pluginID)
+                        }
+                    )
                 )
-            )
+                .disabled(isRowDisabled)
+                .opacity(isRowDisabled ? 0.55 : 1)
+                if pluginID == BuiltInPluginID.capture,
+                   field.id == "watchSystemScreenshotsEnabled",
+                   currentBool,
+                   let reasonKey = controller.screenshotWatcherInactiveReasonKey {
+                    Text(controller.text(reasonKey))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadeMaterial.amberHoney.softSelectionSpec.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if pluginID == BuiltInPluginID.flow,
+                   field.id == "flowOnDeviceAIEnabled" {
+                    SettingsAppleIntelligenceStatusPill(
+                        availability: controller.workflowOrchestrator.onDeviceAIAvailability,
+                        controller: controller
+                    )
+                    .padding(.top, 4)
+                }
+            }
         case .segmented(let options, let defaultID):
             let currentID = controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultID
             SettingsSegmentedRow(
@@ -353,13 +413,10 @@ struct JadeSchemaSettingsRenderer: View {
                     .foregroundStyle(JadePalette.muted)
                     .lineLimit(1)
                 JadePill(controller.text("flow.studio.param.chooseFolder"), icon: .folderOpen, emphasis: .soft, height: 30, horizontalPadding: 10) {
-                    let panel = NSOpenPanel()
-                    panel.canChooseFiles = false
-                    panel.canChooseDirectories = true
-                    panel.canCreateDirectories = true
-                    panel.allowsMultipleSelection = false
-                    if panel.runModal() == .OK, let url = panel.url {
-                        controller.setDeclarativeSettingValue(.string(url.path), for: field, pluginID: pluginID)
+                    Task { @MainActor in
+                        if let url = await JadeFileDialog.open(selection: .folders, canCreateFolders: true).first {
+                            controller.setDeclarativeSettingValue(.string(url.path), for: field, pluginID: pluginID)
+                        }
                     }
                 }
             }
@@ -405,6 +462,405 @@ struct JadeSchemaSettingsRenderer: View {
     }
 }
 
+/// Managed one-click AI Coding Agent Hook integration controls for 知微 (`ADR-038`, `BKD-08`).
+/// Communicates exclusively through `ApplicationController` bridge methods.
+private struct ZhiweiAgentIntegrationSettingsSection: View {
+    let controller: ApplicationController
+    @State private var busyTargetID: String?
+
+    private func pText(_ key: String) -> String {
+        controller.localizedPluginText(key, pluginID: BuiltInPluginID.zhiwei)
+    }
+
+    var body: some View {
+        let status = controller.zhiweiAgentHookStatus
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(pText("zhiwei.agent.settings.sectionTitle"), showsRule: true)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    JadeTagPill(
+                        title: pText(
+                            status.isSocketListening
+                                ? "zhiwei.agent.settings.socketReady"
+                                : "zhiwei.agent.settings.socketIdle"
+                        ),
+                        material: status.isSocketListening ? .celadonJade : .obsidianGold,
+                        emphasis: .soft
+                    )
+                    if status.hooksEnabled && status.inlineApprovalEnabled {
+                        JadeTagPill(
+                            title: pText("zhiwei.agent.settings.inlineApprovalBadge"),
+                            material: .amberHoney,
+                            emphasis: .soft
+                        )
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                JadeDivider()
+
+                hookTargetRow(
+                    targetID: "claudeCode",
+                    title: "Claude Code",
+                    installed: status.claudeCodeInstalled
+                )
+
+                hookTargetRow(
+                    targetID: "codexCLI",
+                    title: "Codex CLI",
+                    installed: status.codexCLIInstalled
+                )
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private func hookTargetRow(targetID: String, title: String, installed: Bool) -> some View {
+        HStack(spacing: 10) {
+            JadeIcon(
+                name: .terminalBridge,
+                size: 16,
+                style: .duoJade,
+                material: installed ? .imperialEmerald : .celadonJade,
+                active: installed
+            )
+            Text(title)
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.ink)
+            JadeTagPill(
+                title: pText(installed ? "zhiwei.agent.settings.installed" : "zhiwei.agent.settings.notInstalled"),
+                material: installed ? .celadonJade : .blueWater,
+                emphasis: .soft
+            )
+            Spacer(minLength: 8)
+            if installed {
+                JadePill(
+                    pText("zhiwei.agent.settings.uninstall"),
+                    icon: .trash,
+                    emphasis: .destructiveSoft,
+                    height: 28,
+                    horizontalPadding: 11
+                ) {
+                    runHookAction(targetID: targetID, install: false)
+                }
+                .disabled(busyTargetID != nil)
+            } else {
+                JadePill(
+                    pText("zhiwei.agent.settings.install"),
+                    icon: .agentBot,
+                    emphasis: .prominent,
+                    height: 28,
+                    horizontalPadding: 11
+                ) {
+                    runHookAction(targetID: targetID, install: true)
+                }
+                .disabled(busyTargetID != nil)
+            }
+        }
+    }
+
+    private func runHookAction(targetID: String, install: Bool) {
+        guard busyTargetID == nil else { return }
+        busyTargetID = targetID
+        Task { @MainActor in
+            defer { busyTargetID = nil }
+            if install {
+                await controller.installZhiweiAgentHook(targetID: targetID)
+            } else {
+                await controller.uninstallZhiweiAgentHook(targetID: targetID)
+            }
+        }
+    }
+}
+
+/// Settings extras for 敛星 (`ADR-037` native switches, `MB-P4-01` JSON transfer & `MB-P4-02` Control Center guide).
+/// Communicates exclusively through `ApplicationController` bridge methods (`BKD-08`).
+private struct MenuBarSettingsExtrasSection: View {
+    let controller: ApplicationController
+    @State private var isUpdatingNativeSwitch = false
+    @State private var isTransferring = false
+    @State private var isScanningIndicators = false
+    @State private var systemIndicators: [MenuBarSystemIndicatorViewItem] = []
+
+    private func pText(_ key: String) -> String {
+        controller.localizedPluginText(key, pluginID: BuiltInPluginID.menuBar)
+    }
+
+    var body: some View {
+        let nativeStatus = controller.menuBarNativeSwitchStatus
+        VStack(alignment: .leading, spacing: 16) {
+            if nativeStatus.isSupportedMacOS {
+                nativeSwitchesCard(status: nativeStatus)
+            }
+            transferCard
+            if controller.menuBarShowSystemIndicatorsGuideEnabled {
+                systemIndicatorsCard
+                    .task {
+                        await reloadSystemIndicators()
+                    }
+            }
+        }
+    }
+
+    private func nativeSwitchesCard(status: MenuBarNativeSwitchStatusViewItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(pText("plugin.menubar.settings.nativeSwitchSection"), showsRule: true)
+
+            HStack(spacing: 10) {
+                JadeTagPill(
+                    title: pText(
+                        status.isAuthorized
+                            ? "plugin.menubar.nativeSwitch.authorized"
+                            : "plugin.menubar.nativeSwitch.unauthorized"
+                    ),
+                    material: status.isAuthorized ? .celadonJade : .amberHoney,
+                    emphasis: .soft
+                )
+
+                if status.managedCount > 0 {
+                    JadeTagPill(
+                        title: String(
+                            format: pText("plugin.menubar.nativeSwitch.managedCount"),
+                            Int64(status.managedCount)
+                        ),
+                        material: .blueWater,
+                        emphasis: .soft
+                    )
+                }
+
+                Spacer(minLength: 8)
+
+                if !status.isAuthorized {
+                    JadePill(
+                        pText("plugin.menubar.settings.authorizeNativeSwitch"),
+                        icon: .folderOpen,
+                        emphasis: .prominent,
+                        height: 30,
+                        horizontalPadding: 12
+                    ) {
+                        authorizeNativeSwitches()
+                    }
+                    .disabled(isUpdatingNativeSwitch)
+                } else {
+                    if status.managedCount > 0 {
+                        JadePill(
+                            pText("plugin.menubar.settings.restoreNativeSwitches"),
+                            icon: .undo,
+                            emphasis: .soft,
+                            height: 30,
+                            horizontalPadding: 12
+                        ) {
+                            restoreNativeSwitches()
+                        }
+                        .disabled(isUpdatingNativeSwitch)
+                    }
+
+                    JadePill(
+                        pText("plugin.menubar.settings.revokeNativeSwitch"),
+                        icon: .trash,
+                        emphasis: .destructiveSoft,
+                        height: 30,
+                        horizontalPadding: 12
+                    ) {
+                        revokeNativeSwitches()
+                    }
+                    .disabled(isUpdatingNativeSwitch)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private func authorizeNativeSwitches() {
+        guard !isUpdatingNativeSwitch else { return }
+        isUpdatingNativeSwitch = true
+        Task { @MainActor in
+            defer { isUpdatingNativeSwitch = false }
+            _ = await controller.authorizeMenuBarNativeSwitches()
+        }
+    }
+
+    private func restoreNativeSwitches() {
+        guard !isUpdatingNativeSwitch else { return }
+        isUpdatingNativeSwitch = true
+        Task { @MainActor in
+            defer { isUpdatingNativeSwitch = false }
+            await controller.restoreMenuBarNativeSwitches()
+        }
+    }
+
+    private func revokeNativeSwitches() {
+        guard !isUpdatingNativeSwitch else { return }
+        isUpdatingNativeSwitch = true
+        Task { @MainActor in
+            defer { isUpdatingNativeSwitch = false }
+            await controller.revokeMenuBarNativeSwitchAuthorization()
+        }
+    }
+
+    private var transferCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(pText("plugin.menubar.settings.transferSection"), showsRule: true)
+
+            HStack(spacing: 10) {
+                JadePill(
+                    pText("plugin.menubar.settings.exportJSON"),
+                    icon: .export,
+                    emphasis: .soft,
+                    height: 30,
+                    horizontalPadding: 12
+                ) {
+                    exportConfiguration()
+                }
+                .disabled(isTransferring)
+
+                JadePill(
+                    pText("plugin.menubar.settings.importJSON"),
+                    icon: .importFile,
+                    emphasis: .soft,
+                    height: 30,
+                    horizontalPadding: 12
+                ) {
+                    importConfiguration()
+                }
+                .disabled(isTransferring)
+
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private var systemIndicatorsCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            JadeSectionHeader(pText("plugin.menubar.settings.systemIndicatorsSection"), showsRule: true)
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    JadePill(
+                        pText("plugin.menubar.settings.refreshSystemIndicators"),
+                        icon: .refresh,
+                        emphasis: .soft,
+                        height: 28,
+                        horizontalPadding: 10
+                    ) {
+                        Task {
+                            await reloadSystemIndicators()
+                        }
+                    }
+                    .disabled(isScanningIndicators)
+
+                    JadePill(
+                        pText("plugin.menubar.settings.openControlCenter"),
+                        icon: .openExternal,
+                        emphasis: .prominent,
+                        height: 28,
+                        horizontalPadding: 10
+                    ) {
+                        controller.openControlCenterSystemSettings()
+                    }
+
+                    Spacer(minLength: 0)
+                }
+
+                if systemIndicators.isEmpty {
+                    Text(pText("plugin.menubar.settings.systemIndicatorsEmpty"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.muted)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(systemIndicators) { indicator in
+                            HStack(spacing: 8) {
+                                Text(indicator.displayName)
+                                    .font(JadeTypography.label)
+                                    .foregroundStyle(JadePalette.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                if let widthPoints = indicator.widthPoints {
+                                    JadeTagPill(
+                                        title: "\(widthPoints) pt",
+                                        material: .celadonJade,
+                                        emphasis: .soft
+                                    )
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .jadeSurface(.inset, radius: 10)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .jadeSurface(.card, radius: 16)
+        }
+    }
+
+    private func reloadSystemIndicators() async {
+        guard !isScanningIndicators else { return }
+        isScanningIndicators = true
+        defer { isScanningIndicators = false }
+        systemIndicators = await controller.refreshMenuBarReadOnlySystemIndicators()
+    }
+
+    private func exportConfiguration() {
+        Task { @MainActor in
+            guard let destinationURL = await JadeFileDialog.save(
+                suggestedName: "weavepivot-menubar-config.json",
+                types: [.json]
+            ) else {
+                return
+            }
+            isTransferring = true
+            defer { isTransferring = false }
+            do {
+                let data = try await controller.exportMenuBarConfigurationJSONData()
+                try data.write(to: destinationURL, options: .atomic)
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.exportSucceeded"),
+                    tone: .success
+                )
+            } catch {
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.exportFailed"),
+                    tone: .error
+                )
+            }
+        }
+    }
+
+    private func importConfiguration() {
+        Task { @MainActor in
+            guard let sourceURL = await JadeFileDialog.open(types: [.json]).first else {
+                return
+            }
+            isTransferring = true
+            defer { isTransferring = false }
+            do {
+                let data = try Data(contentsOf: sourceURL)
+                _ = try await controller.importMenuBarConfigurationJSONData(data)
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.importSucceeded"),
+                    tone: .success
+                )
+            } catch {
+                JadeToastPresenter.shared.show(
+                    pText("plugin.menubar.settings.importFailed"),
+                    tone: .error
+                )
+            }
+        }
+    }
+}
+
 /// Keychain-backed secret credential input (`ADR-026`). Never writes secrets into plaintext plugin JSON.
 struct SettingsSecretFieldRow: View {
     let controller: ApplicationController
@@ -440,8 +896,7 @@ struct SettingsSecretFieldRow: View {
             JadePill(
                 controller.text("settings.plugin.secret.save"),
                 icon: .check,
-                selected: !draftValue.isEmpty,
-                emphasis: .soft,
+                emphasis: draftValue.isEmpty ? .soft : .prominent,
                 height: 30,
                 horizontalPadding: 10
             ) {

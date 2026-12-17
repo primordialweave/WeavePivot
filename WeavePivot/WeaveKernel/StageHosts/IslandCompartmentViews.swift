@@ -13,349 +13,623 @@ struct IslandWingHeaderView: View {
     let showLiveDormantWings: Bool
     let optics: IslandAccentOptics
     let reduceMotion: Bool
-    let compartmentNamespace: Namespace.ID
 
     var body: some View {
-        let exclusionWidth = layout.cameraExclusionRect?.width ?? 0
-        HStack(spacing: 0) {
-            leftWingContent
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.leading, 14)
-
-            if exclusionWidth > 0 {
-                Spacer()
-                    .frame(width: exclusionWidth + 10)
-            }
-
-            rightWingContent
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 14)
-        }
-        .frame(height: max(28, layout.safeAreaTop))
-    }
-
-    @ViewBuilder
-    private var leftWingContent: some View {
-        if showLiveDormantWings {
-            HStack(spacing: 5) {
-                if host.mistEnabled {
-                    JadeIcon(name: .mistVeil, size: 12, style: .engraved, monochromeColor: optics.crown)
-                } else if host.pasteQueueActive {
-                    JadeIcon(name: .brand, size: 12, style: .engraved, monochromeColor: optics.crown)
-                    Text("\(host.pasteQueueCount)")
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.92))
-                        .contentTransition(.numericText())
-                } else if host.context.activeTasks == 0, let wing = host.activeWidgetLiveWing {
-                    let wingAccent = wing.priority >= 20 ? JadeMaterial.amberHoney.spec.crown : optics.crown
-                    JadeIcon(
-                        name: JadeIconName.resolve(wing.iconName, fallback: .plugins),
-                        size: 12,
-                        style: .engraved,
-                        monochromeColor: wingAccent
-                    )
-                    if layout.mode == .detachedCapsule, let label = wing.leftLabel, !label.isEmpty {
-                        Text(label)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.90))
-                            .lineLimit(1)
-                    }
-                } else {
-                    JadeIcon(name: .brand, size: 12, style: .engraved, monochromeColor: optics.crown)
-                }
-            }
-        } else if state == .expanded {
-            IslandCompartmentSwitcher(
+        let inset: CGFloat = state == .dormant ? 6 : 14
+        let width = state == .dormant
+            ? max(0, layout.rightWingRect?.width ?? 0)
+            : max(0, (layout.rightWingRect?.width ?? 0) - (inset - 10))
+        let hasStatus = !IslandWingStatusView.indicators(for: host).isEmpty
+        let trailingReserved = estimatedTrailingActionWidth(availableWidth: width, hasStatus: hasStatus)
+        let statusAvailableWidth = max(0, width - trailingReserved)
+        // Wukong is positioned by the unclipped collar overlay. Reserve the complete
+        // leading wing and hardware camera gap even when plugin labels are very long.
+        HStack(spacing: 4) {
+            IslandWingStatusView(
                 host: host,
                 optics: optics,
-                reduceMotion: reduceMotion,
-                namespace: compartmentNamespace
+                compact: state != .awake,
+                availableWidth: statusAvailableWidth
             )
-        } else if state == .result {
-            let destKey: String = {
-                switch host.latestResultPreview?.destination {
-                case .weft: return "island.result.hungToWeft"
-                case .flow: return "island.result.flowStarted"
-                case .desk, .none: return "island.result.collected"
+            trailingActions(availableWidth: width, hasStatus: hasStatus)
+        }
+        .frame(width: width, alignment: .trailing)
+        .clipped()
+        .padding(.trailing, inset)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .frame(height: max(32, layout.safeAreaTop))
+    }
+
+    private func estimatedTrailingActionWidth(availableWidth: CGFloat, hasStatus: Bool) -> CGFloat {
+        switch state {
+        case .dormant:
+            return (!hasStatus && (host.isHoveringDormantIsland || host.isWeftVisible)) ? min(availableWidth, 38) : 0
+        case .awake:
+            if host.context.isDragMagnetActive {
+                return 84
+            }
+            let showsPair = availableWidth >= (hasStatus ? 80 : 58)
+            return showsPair ? 60 : 30
+        case .compact:
+            return 32
+        case .expanded:
+            let isHubActive = host.context.activePluginCompartmentID == nil && host.context.activeCompartment == .hub
+            let utility = IslandTopCollarUtilityCluster.requiredWidth(isHubActive: isHubActive) + 4
+            let statusReserved: CGFloat = hasStatus ? 34 : 0
+            let plan = IslandCompartmentSwitcher.overflowPlan(
+                builtInCount: host.availableCompartments.count,
+                pluginCount: host.activePluginCompartmentDescriptors.count,
+                availableWidth: max(0, availableWidth - utility - statusReserved)
+            )
+            return utility + plan.requiredWidth + 8
+        case .result:
+            return 64
+        case .error:
+            return 24
+        }
+    }
+
+    private var expandGlyph: some View {
+        JadeIcon(name: .expand, size: 18.5, style: .duoJade, material: .obsidianGold, active: host.context.pointerInside)
+            .frame(width: 26, height: 26)
+    }
+
+    @ViewBuilder
+    private func trailingActions(availableWidth: CGFloat, hasStatus: Bool) -> some View {
+        switch state {
+        case .dormant:
+            if !hasStatus && (host.isHoveringDormantIsland || host.isWeftVisible) {
+                let showsWeft = host.isWeftVisible || host.islandPreferences.hoverAction == .revealWeft
+                let icon: JadeIconName = showsWeft ? .goldenWeft : .expand
+                ZStack {
+                    JadeIcon(
+                        name: icon,
+                        size: 18.5,
+                        style: .duoJade,
+                        material: .obsidianGold,
+                        active: host.isWeftVisible || host.context.pointerInside
+                    )
                 }
-            }()
-            HStack(spacing: 5) {
-                JadeIcon(name: .checkCircle, size: 12, style: .engraved, monochromeColor: optics.crown)
-                if host.context.resultPresentation == .expandedActionStrip || host.context.resultPresentation == .inlineWings {
-                    Text(host.text(destKey))
-                        .font(JadeTypography.islandCompact.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.94))
+                .frame(width: min(38, max(24, availableWidth)), height: 26)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(host.text(showsWeft ? "menu.island.openWeft" : "menu.island.expandIsland"))
+                .accessibilityIdentifier("island.collar.weft")
+            } else {
+                EmptyView()
+            }
+        case .awake:
+            if host.context.isDragMagnetActive {
+                HStack(spacing: 6) {
+                    Text(host.text("island.drop.weftZone"))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(host.context.hoveredDropZone == .weft ? ObsidianGoldPalette.champagne : Color.white.opacity(0.68))
                         .lineLimit(1)
+                    JadeIcon(name: .goldenWeft, size: 18.5, style: .duoJade, material: .obsidianGold, active: host.context.hoveredDropZone == .weft)
                 }
+            } else if availableWidth >= (hasStatus ? 80 : 58) {
+                HStack(spacing: 4) {
+                    JadeIcon(name: .search, size: 18.5, style: .duoJade, material: .obsidianGold)
+                        .frame(width: 26, height: 26)
+                    expandGlyph
+                }
+                .fixedSize()
+            } else {
+                expandGlyph
             }
-        } else if state == .awake && host.context.isDragMagnetActive {
-            HStack(spacing: 5) {
-                JadeIcon(name: .desk, size: 12, style: .engraved, monochromeColor: optics.crown)
-                Text(host.text("island.drop.deskZone"))
-                    .font(JadeTypography.islandCompact.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(host.context.hoveredDropZone == .desk ? 0.96 : 0.72))
-                    .lineLimit(1)
-            }
-        } else if let claim = host.wingResult.activeLeft, state != .error {
-            HStack(spacing: 5) {
-                JadeIcon(
-                    name: JadeIconName.resolve(claim.symbolName, fallback: .plugins),
-                    size: 12,
-                    style: .engraved,
-                    monochromeColor: optics.crown
+        case .compact:
+            IslandTopCollarUtilityCluster(host: host, state: state, optics: optics)
+        case .expanded:
+            let isHubActive = host.context.activePluginCompartmentID == nil && host.context.activeCompartment == .hub
+            let utilityReservedWidth = IslandTopCollarUtilityCluster.requiredWidth(isHubActive: isHubActive) + 4
+            let statusReservedWidth: CGFloat = IslandWingStatusView.indicators(for: host).isEmpty ? 0 : 34
+            let switcherBudget = max(0, availableWidth - utilityReservedWidth - statusReservedWidth)
+            HStack(spacing: 4) {
+                IslandCompartmentSwitcher(
+                    host: host,
+                    optics: optics,
+                    reduceMotion: reduceMotion,
+                    availableWidth: switcherBudget
                 )
-                Text(claim.label)
-                    .font(JadeTypography.islandCompact)
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .lineLimit(1)
+                .fixedSize()
+                IslandTopCollarUtilityCluster(host: host, state: state, optics: optics)
+                    .fixedSize()
+                    .layoutPriority(1)
             }
-        } else if state == .error {
-            HStack(spacing: 5) {
-                JadeIcon(name: .errorCircle, size: 12, style: .engraved, monochromeColor: JadeMaterial.cinnabarRed.spec.crown)
-                Text(host.text("app.name"))
-                    .font(JadeTypography.islandCompact.weight(.semibold))
-                    .foregroundStyle(Color.white.opacity(0.94))
-                    .lineLimit(1)
-            }
-        } else {
-            HStack(spacing: 5) {
-                JadeIcon(name: .brand, size: 13, style: .engraved, monochromeColor: optics.crown)
-                if state == .compact {
-                    Text(host.text("app.name"))
-                        .font(JadeTypography.islandCompact.weight(.semibold))
-                        .foregroundStyle(Color.white.opacity(0.92))
-                        .lineLimit(1)
-                }
-            }
+        case .result:
+            resultReadout(availableWidth: availableWidth)
+        case .error:
+            JadeIcon(name: .errorCircle, size: 18, style: .duoJade, material: .cinnabarRed, active: true)
         }
     }
 
     @ViewBuilder
-    private var rightWingContent: some View {
-        if showLiveDormantWings {
-            HStack(spacing: 5) {
-                if host.context.activeTasks > 0 {
-                    Circle()
-                        .fill(optics.crown)
-                        .frame(width: 5, height: 5)
-                    Text("\(host.context.activeTasks)")
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(optics.crown)
-                        .contentTransition(.numericText())
-                } else if host.pasteQueueActive {
-                    JadeIcon(name: .queue, size: 11, style: .engraved, monochromeColor: JadeMaterial.amberHoney.spec.crown)
-                } else if !host.mistEnabled, let wing = host.activeWidgetLiveWing {
-                    let wingAccent = wing.priority >= 20 ? JadeMaterial.amberHoney.spec.crown : optics.crown
-                    if let rightLabel = wing.rightLabel, !rightLabel.isEmpty {
-                        Text(rightLabel)
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(wingAccent)
-                            .lineLimit(1)
-                            .contentTransition(.numericText())
-                    } else {
-                        Circle()
-                            .fill(wingAccent)
-                            .frame(width: 5, height: 5)
-                    }
+    private func resultReadout(availableWidth: CGFloat) -> some View {
+        let destination: String = switch host.latestResultPreview?.destination {
+        case .weft: host.text("island.result.hungToWeft")
+        case .flow: host.text("island.result.flowStarted")
+        case .desk, .none: host.text("island.result.collected")
+        }
+        if host.context.resultPresentation == .expandedActionStrip {
+            if availableWidth >= 120 {
+                HStack(spacing: 5) {
+                    Text(destination)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    IslandResultOpenButton(host: host, optics: optics)
                 }
-            }
-        } else if state == .awake && host.context.isDragMagnetActive {
-            HStack(spacing: 5) {
-                Text(host.text("island.drop.weftZone"))
-                    .font(JadeTypography.islandCompact.weight(.semibold))
-                    .foregroundStyle(
-                        host.context.hoveredDropZone == .weft
-                            ? Color(red: 245.0 / 255.0, green: 214.0 / 255.0, blue: 146.0 / 255.0)
-                            : Color.white.opacity(0.68)
-                    )
-                    .lineLimit(1)
-                JadeIcon(
-                    name: .goldenWeft,
-                    size: 12,
-                    style: .engraved,
-                    monochromeColor: Color(red: 235.0 / 255.0, green: 196.0 / 255.0, blue: 114.0 / 255.0)
-                )
-            }
-        } else if state == .result {
-            if host.context.resultPresentation == .expandedActionStrip {
-                IslandResultOpenButton(host: host, optics: optics)
-            } else if host.context.resultPresentation == .inlineWings {
-                let summary = host.mistEnabled
-                    ? MistShieldMask.fixedPlaceholder
-                    : (host.context.resultSummary ?? host.text("island.result.collected"))
-                Text(summary)
-                    .font(JadeTypography.islandCompact.weight(.medium))
-                    .foregroundStyle(optics.crown)
-                    .lineLimit(1)
+                .fixedSize()
             } else {
-                Circle()
-                    .fill(optics.crown)
-                    .frame(width: 6, height: 6)
+                IslandResultOpenButton(host: host, optics: optics)
             }
-        } else if state == .expanded || state == .compact {
-            HStack(spacing: 5) {
-                if host.context.activeTasks > 0 {
-                    Button {
-                        host.selectCompartment(.activity)
-                    } label: {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(optics.crown)
-                                .frame(width: 5, height: 5)
-                            Text("\(host.context.activeTasks)")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(optics.crown)
-                                .contentTransition(.numericText())
-                        }
-                        .padding(.horizontal, 6)
-                        .frame(height: 20)
-                        .background(optics.body.opacity(0.22), in: Capsule())
-                        .overlay(Capsule().strokeBorder(optics.crown.opacity(0.35), lineWidth: 0.6))
-                    }
-                    .buttonStyle(JadePressableStyle(scale: 0.94))
-                    .focusEffectDisabled()
-                    .jadeTooltip(host.text("island.compartment.activity"), icon: .activityPulse)
-                    .accessibilityLabel("\(host.text("island.compartment.activity")), \(host.context.activeTasks)")
-                }
-
-                if state == .compact {
-                    Button {
-                        host.selectCompartment(.hub)
-                    } label: {
-                        JadeIcon(name: .expand, size: 11, style: .engraved, monochromeColor: Color.white.opacity(0.82))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(JadePressableStyle(scale: 0.94))
-                    .focusEffectDisabled()
-                    .jadeTooltip(host.text("island.compartment.hub"), icon: .expand)
-                    .accessibilityLabel(host.text("island.compartment.hub"))
-                }
-
-                Button {
-                    host.triggerShortcut(.toggleMist)
-                } label: {
-                    JadeIcon(
-                        name: .mistVeil,
-                        size: 11,
-                        style: .engraved,
-                        monochromeColor: host.mistEnabled ? optics.crown : Color.white.opacity(0.72)
-                    )
-                    .frame(width: 20, height: 20)
-                    .background(
-                        host.mistEnabled ? optics.body.opacity(0.28) : Color.white.opacity(0.08),
-                        in: Circle()
-                    )
-                    .overlay(
-                        Circle().strokeBorder(
-                            host.mistEnabled ? optics.crown.opacity(0.45) : Color.white.opacity(0.08),
-                            lineWidth: 0.6
-                        )
-                    )
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.94))
-                .focusEffectDisabled()
-                .jadeTooltip(host.text("island.action.mist"), icon: .mistVeil, shortcut: host.shortcutHint(for: .toggleMist))
-                .accessibilityLabel(host.text("island.action.mist"))
-
-                if state == .expanded {
-                    Button {
-                        host.openSettingsFromIsland()
-                    } label: {
-                        JadeIcon(name: .settings, size: 11, style: .engraved, monochromeColor: Color.white.opacity(0.76))
-                            .frame(width: 20, height: 20)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(JadePressableStyle(scale: 0.94))
-                    .focusEffectDisabled()
-                    .jadeTooltip(host.text("settings.title"), icon: .settings, shortcut: "⌘,")
-                    .accessibilityLabel(host.text("settings.title"))
-                }
-            }
-        } else if let claim = host.wingResult.activeRight, state != .error {
-            HStack(spacing: 5) {
-                Text(claim.label)
-                    .font(JadeTypography.islandCompactDigits)
-                    .foregroundStyle(Color.white.opacity(0.88))
-                    .lineLimit(1)
-                JadeIcon(
-                    name: JadeIconName.resolve(claim.symbolName, fallback: .plugins),
-                    size: 11,
-                    style: .engraved,
-                    monochromeColor: optics.crown
-                )
-            }
-        } else if state == .awake {
-            Circle()
-                .fill(optics.crown)
-                .frame(width: 6, height: 6)
+        } else if host.context.resultPresentation == .inlineWings {
+            Text(host.mistEnabled ? MistShieldMask.fixedPlaceholder : (host.context.resultSummary ?? destination))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(optics.crown)
+                .lineLimit(1)
+        } else {
+            Circle().fill(optics.crown).frame(width: 6.5, height: 6.5)
         }
     }
 }
 
-// MARK: - Matched-Geometry Jade Pearl Compartment Switcher (Pure Icon Beads — Never Crowds Notch Wing)
+// MARK: - Backgroundless Enlarged Sculpted Jade Icon Button (`ADR-030` V4.5)
+
+struct IslandBareJadeIconButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let icon: JadeIconName
+    let title: String
+    var shortcut: String? = nil
+    var iconSize: CGFloat = 19
+    var hitSize: CGFloat = 28
+    var material: JadeMaterial = .obsidianGold
+    var isActive: Bool = false
+    let action: @MainActor () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            ZStack(alignment: .bottom) {
+                JadeIcon(
+                    name: icon,
+                    size: iconSize,
+                    style: .duoJade,
+                    material: material,
+                    active: isActive || isHovered
+                )
+                .scaleEffect(isHovered && !reduceMotion ? 1.09 : 1.0)
+                .opacity(isActive || isHovered ? 1.0 : 0.88)
+                .frame(width: hitSize, height: hitSize)
+
+                if isActive {
+                    Capsule(style: .circular)
+                        .fill(ObsidianGoldPalette.champagne)
+                        .frame(width: 8, height: 2)
+                        .offset(y: 0.5)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(JadePressableStyle(scale: 0.91))
+        .focusEffectDisabled()
+        .onHover { hovering in
+            withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .jadeTooltip(title, icon: icon, shortcut: shortcut)
+        .accessibilityLabel(title)
+    }
+}
+
+// MARK: - Top Collar Backgroundless Utility Cluster
+
+struct IslandTopCollarUtilityCluster: View {
+    @Bindable var host: IslandStageHost
+    let state: IslandDisplayState
+    let optics: IslandAccentOptics
+
+    private static let expandedButtonSize: CGFloat = 26
+    private static let expandedSpacing: CGFloat = 3
+
+    static func requiredWidth(isHubActive: Bool) -> CGFloat {
+        let count: CGFloat = isHubActive ? 2 : 1
+        return count * expandedButtonSize + max(0, count - 1) * expandedSpacing
+    }
+
+    var body: some View {
+        HStack(spacing: state == .expanded ? Self.expandedSpacing : 4) {
+            if state == .compact {
+                IslandBareJadeIconButton(
+                    icon: .expand,
+                    title: host.text("island.compartment.hub"),
+                    iconSize: 19.5,
+                    hitSize: 28,
+                    isActive: false
+                ) {
+                    host.selectCompartment(.hub)
+                }
+            } else if state == .expanded {
+                if host.context.activePluginCompartmentID == nil && host.context.activeCompartment == .hub {
+                    IslandBareJadeIconButton(
+                        icon: .componentBlock,
+                        title: host.text("island.v4.drawer.title"),
+                        iconSize: 18,
+                        hitSize: Self.expandedButtonSize,
+                        isActive: host.isBentoEditing
+                    ) {
+                        host.toggleBentoEditing()
+                    }
+                }
+
+                IslandBareJadeIconButton(
+                    icon: .settings,
+                    title: host.text("settings.title"),
+                    shortcut: "⌘,",
+                    iconSize: 18,
+                    hitSize: Self.expandedButtonSize,
+                    isActive: false
+                ) {
+                    host.openSettingsFromIsland()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Pure-GPU Black-Gold Jade Compartment Switcher (Fixed-Width Icons + Sliding Lozenge + Overflow Popover)
+
+struct IslandCompartmentOverflowPlan: Equatable, Sendable {
+    let compact: Bool
+    let visibleBuiltInCount: Int
+    let visiblePluginCount: Int
+    let showsOverflowButton: Bool
+    let requiredWidth: CGFloat
+}
 
 struct IslandCompartmentSwitcher: View {
     @Bindable var host: IslandStageHost
     let optics: IslandAccentOptics
     let reduceMotion: Bool
-    let namespace: Namespace.ID
+    var availableWidth: CGFloat? = nil
+    var compact = false
+
+    @State private var isOverflowPresented = false
+
+    private static let standardItemWidth: CGFloat = 34
+    private static let standardItemSpacing: CGFloat = 3
+    private static let standardSeparatorWidth: CGFloat = 5
+    private static let compactItemWidth: CGFloat = 26
+    private static let compactItemSpacing: CGFloat = 1
+    private static let compactSeparatorWidth: CGFloat = 4
+
+    static func requiredWidth(
+        builtInCount: Int,
+        pluginCount: Int,
+        compact: Bool,
+        showsOverflowButton: Bool = false
+    ) -> CGFloat {
+        let totalItems = builtInCount + pluginCount
+        let totalSlots = totalItems + (showsOverflowButton ? 1 : 0)
+        guard totalSlots > 0 else { return 0 }
+        if !showsOverflowButton && totalItems <= 1 { return 0 }
+        let width: CGFloat = compact ? compactItemWidth : standardItemWidth
+        let spacing: CGFloat = compact ? compactItemSpacing : standardItemSpacing
+        let sepWidth: CGFloat = compact ? compactSeparatorWidth : standardSeparatorWidth
+        let separatorSpan: CGFloat = (builtInCount > 0 && pluginCount > 0) ? (sepWidth + spacing) : 0
+        return CGFloat(totalSlots) * width + CGFloat(max(0, totalSlots - 1)) * spacing + separatorSpan
+    }
+
+    /// Computes exact non-clipping partition of built-in + plugin compartments for the right top collar.
+    /// Fits standard → compact → compact + trailing `…` overflow dropdown with zero hidden horizontal scroll.
+    static func overflowPlan(
+        builtInCount: Int,
+        pluginCount: Int,
+        availableWidth: CGFloat
+    ) -> IslandCompartmentOverflowPlan {
+        let total = builtInCount + pluginCount
+        guard total > 1 else {
+            return IslandCompartmentOverflowPlan(
+                compact: false,
+                visibleBuiltInCount: builtInCount,
+                visiblePluginCount: pluginCount,
+                showsOverflowButton: false,
+                requiredWidth: 0
+            )
+        }
+
+        let standardWidth = requiredWidth(builtInCount: builtInCount, pluginCount: pluginCount, compact: false)
+        if standardWidth <= availableWidth {
+            return IslandCompartmentOverflowPlan(
+                compact: false,
+                visibleBuiltInCount: builtInCount,
+                visiblePluginCount: pluginCount,
+                showsOverflowButton: false,
+                requiredWidth: standardWidth
+            )
+        }
+
+        let compactWidth = requiredWidth(builtInCount: builtInCount, pluginCount: pluginCount, compact: true)
+        if compactWidth <= availableWidth {
+            return IslandCompartmentOverflowPlan(
+                compact: true,
+                visibleBuiltInCount: builtInCount,
+                visiblePluginCount: pluginCount,
+                showsOverflowButton: false,
+                requiredWidth: compactWidth
+            )
+        }
+
+        // Overflow mode: keep as many built-in compartments as fit first, then leading plugin compartments,
+        // reserving one compact trailing slot for the `…` dropdown button.
+        var bestBuiltIn = 0
+        var bestPlugin = 0
+        var bestWidth = compactItemWidth
+
+        for vBuiltIn in stride(from: builtInCount, through: 0, by: -1) {
+            let maxPlugin = (vBuiltIn == builtInCount) ? max(0, pluginCount - 1) : 0
+            for vPlugin in stride(from: maxPlugin, through: 0, by: -1) {
+                guard vBuiltIn + vPlugin < total else { continue }
+                let width = requiredWidth(
+                    builtInCount: vBuiltIn,
+                    pluginCount: vPlugin,
+                    compact: true,
+                    showsOverflowButton: true
+                )
+                if width <= availableWidth {
+                    bestBuiltIn = vBuiltIn
+                    bestPlugin = vPlugin
+                    bestWidth = width
+                    return IslandCompartmentOverflowPlan(
+                        compact: true,
+                        visibleBuiltInCount: bestBuiltIn,
+                        visiblePluginCount: bestPlugin,
+                        showsOverflowButton: true,
+                        requiredWidth: bestWidth
+                    )
+                }
+            }
+        }
+
+        return IslandCompartmentOverflowPlan(
+            compact: true,
+            visibleBuiltInCount: bestBuiltIn,
+            visiblePluginCount: bestPlugin,
+            showsOverflowButton: true,
+            requiredWidth: bestWidth
+        )
+    }
 
     var body: some View {
         let compartments = host.availableCompartments
         let pluginCompartments = host.activePluginCompartmentDescriptors
         let totalTabs = compartments.count + pluginCompartments.count
-        let activeTabID = host.context.activePluginCompartmentID ?? host.context.activeCompartment.rawValue
+        let plan: IslandCompartmentOverflowPlan = {
+            if let availableWidth {
+                return Self.overflowPlan(
+                    builtInCount: compartments.count,
+                    pluginCount: pluginCompartments.count,
+                    availableWidth: availableWidth
+                )
+            }
+            return IslandCompartmentOverflowPlan(
+                compact: compact,
+                visibleBuiltInCount: compartments.count,
+                visiblePluginCount: pluginCompartments.count,
+                showsOverflowButton: false,
+                requiredWidth: Self.requiredWidth(
+                    builtInCount: compartments.count,
+                    pluginCount: pluginCompartments.count,
+                    compact: compact
+                )
+            )
+        }()
+
+        let effectiveCompact = plan.compact
+        let itemWidth: CGFloat = effectiveCompact ? Self.compactItemWidth : Self.standardItemWidth
+        let itemSpacing: CGFloat = effectiveCompact ? Self.compactItemSpacing : Self.standardItemSpacing
+        let separatorWidth: CGFloat = effectiveCompact ? Self.compactSeparatorWidth : Self.standardSeparatorWidth
+
+        let visibleBuiltIns = Array(compartments.prefix(plan.visibleBuiltInCount))
+        let overflowBuiltIns = Array(compartments.dropFirst(plan.visibleBuiltInCount))
+        let visiblePlugins = Array(pluginCompartments.prefix(plan.visiblePluginCount))
+        let overflowPlugins = Array(pluginCompartments.dropFirst(plan.visiblePluginCount))
+
+        let hasActiveOverflow: Bool = {
+            if let activePluginID = host.context.activePluginCompartmentID {
+                return overflowPlugins.contains(where: { $0.id == activePluginID })
+            }
+            return overflowBuiltIns.contains(host.context.activeCompartment)
+        }()
+
+        let activeOverflowTitle: String? = {
+            if let activePluginID = host.context.activePluginCompartmentID,
+               let desc = overflowPlugins.first(where: { $0.id == activePluginID }) {
+                return host.text(desc.displayNameKey, pluginID: desc.pluginID)
+            }
+            if let builtIn = overflowBuiltIns.first(where: { $0 == host.context.activeCompartment }) {
+                return host.text(builtIn.menuTitleKey)
+            }
+            return nil
+        }()
+
+        let overflowShowsActivityDot = overflowBuiltIns.contains(.activity)
+            && host.shouldShowActivityBadge
+            && !hasActiveOverflow
+
+        let activeOffsetX = resolvedIndicatorOffsetX(
+            visibleBuiltIns: visibleBuiltIns,
+            visiblePlugins: visiblePlugins,
+            showsOverflowButton: plan.showsOverflowButton,
+            hasActiveOverflow: hasActiveOverflow,
+            itemWidth: itemWidth,
+            itemSpacing: itemSpacing,
+            separatorWidth: separatorWidth
+        )
+
         if totalTabs > 1 {
-            HStack(spacing: 3) {
-                ForEach(compartments) { compartment in
+            HStack(spacing: itemSpacing) {
+                ForEach(visibleBuiltIns) { compartment in
                     let active = host.context.activePluginCompartmentID == nil
                         && host.context.activeCompartment == compartment
                     compartmentBeadButton(
-                        title: host.text(titleKey(for: compartment)),
-                        icon: icon(for: compartment),
+                        title: host.text(compartment.menuTitleKey),
+                        icon: compartment.menuIcon,
                         active: active,
-                        showsDot: compartment == .activity && host.shouldShowActivityBadge && !active
+                        showsDot: compartment == .activity && host.shouldShowActivityBadge && !active,
+                        compact: effectiveCompact,
+                        itemWidth: itemWidth
                     ) {
+                        isOverflowPresented = false
                         host.selectCompartment(compartment)
                     }
                 }
 
-                if !pluginCompartments.isEmpty {
+                if !visibleBuiltIns.isEmpty && !visiblePlugins.isEmpty {
                     Circle()
-                        .fill(Color.white.opacity(0.22))
-                        .frame(width: 2.5, height: 2.5)
-                        .padding(.horizontal, 1)
+                        .fill(ObsidianGoldPalette.champagne.opacity(0.32))
+                        .frame(width: 3, height: 3)
+                        .frame(width: separatorWidth, height: 26)
+                }
 
-                    ForEach(pluginCompartments) { desc in
-                        let active = host.context.activePluginCompartmentID == desc.id
-                        let resolvedIcon = JadeIconName.resolve(desc.iconName, fallback: .plugins)
-                        compartmentBeadButton(
-                            title: host.text(desc.displayNameKey, pluginID: desc.pluginID),
-                            icon: resolvedIcon,
-                            active: active,
-                            showsDot: false
-                        ) {
-                            host.selectPluginCompartment(desc.id)
-                        }
+                ForEach(visiblePlugins) { desc in
+                    let active = host.context.activePluginCompartmentID == desc.id
+                    let resolvedIcon = JadeIconName.resolve(desc.iconName, fallback: .plugins)
+                    compartmentBeadButton(
+                        title: host.text(desc.displayNameKey, pluginID: desc.pluginID),
+                        icon: resolvedIcon,
+                        active: active,
+                        showsDot: false,
+                        compact: effectiveCompact,
+                        itemWidth: itemWidth
+                    ) {
+                        isOverflowPresented = false
+                        host.selectPluginCompartment(desc.id)
                     }
                 }
+
+                if plan.showsOverflowButton {
+                    overflowMenuButton(
+                        overflowBuiltIns: overflowBuiltIns,
+                        overflowPlugins: overflowPlugins,
+                        hasActiveOverflow: hasActiveOverflow,
+                        activeOverflowTitle: activeOverflowTitle,
+                        showsActivityDot: overflowShowsActivityDot,
+                        itemWidth: itemWidth
+                    )
+                }
             }
-            .padding(2)
-            .background(Color.white.opacity(0.06), in: Capsule(style: .circular))
-            .overlay(
-                Capsule(style: .circular).strokeBorder(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.14), Color.white.opacity(0.05)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
+            .background(alignment: .leading) {
+                // Single constant-size lozenge translated purely on GPU transform (zero matchedGeometryEffect
+                // layout thrashing and zero PaintShapeLayer redraws).
+                if let activeOffsetX {
+                    JadeSelectionLozenge(
+                        radius: 13,
+                        material: .obsidianGold
+                    )
+                    .frame(width: itemWidth, height: 26)
+                    .offset(x: activeOffsetX)
+                    .animation(
+                        IslandMotion.compartmentSwitch(
+                            reduceMotion: reduceMotion,
+                            style: host.islandPreferences.motionStyle
+                        ),
+                        value: activeOffsetX
+                    )
+                }
+            }
+            .onChange(of: host.context.state) { _, newState in
+                if newState != .expanded && isOverflowPresented {
+                    isOverflowPresented = false
+                }
+            }
+            .onChange(of: plan.showsOverflowButton) { _, shows in
+                if !shows && isOverflowPresented {
+                    isOverflowPresented = false
+                }
+            }
+        }
+    }
+
+    private func resolvedIndicatorOffsetX(
+        visibleBuiltIns: [IslandCompartment],
+        visiblePlugins: [IslandWidgetDescriptor],
+        showsOverflowButton: Bool,
+        hasActiveOverflow: Bool,
+        itemWidth: CGFloat,
+        itemSpacing: CGFloat,
+        separatorWidth: CGFloat
+    ) -> CGFloat? {
+        let stride = itemWidth + itemSpacing
+        let separatorSpan: CGFloat = (!visibleBuiltIns.isEmpty && !visiblePlugins.isEmpty) ? (separatorWidth + itemSpacing) : 0
+
+        if let activePluginID = host.context.activePluginCompartmentID {
+            if let pluginIdx = visiblePlugins.firstIndex(where: { $0.id == activePluginID }) {
+                return CGFloat(visibleBuiltIns.count + pluginIdx) * stride + separatorSpan
+            }
+            if showsOverflowButton && hasActiveOverflow {
+                return CGFloat(visibleBuiltIns.count + visiblePlugins.count) * stride + separatorSpan
+            }
+            return nil
+        }
+
+        if let builtInIdx = visibleBuiltIns.firstIndex(of: host.context.activeCompartment) {
+            return CGFloat(builtInIdx) * stride
+        }
+        if showsOverflowButton && hasActiveOverflow {
+            return CGFloat(visibleBuiltIns.count + visiblePlugins.count) * stride + separatorSpan
+        }
+        return nil
+    }
+
+    private func overflowMenuButton(
+        overflowBuiltIns: [IslandCompartment],
+        overflowPlugins: [IslandWidgetDescriptor],
+        hasActiveOverflow: Bool,
+        activeOverflowTitle: String?,
+        showsActivityDot: Bool,
+        itemWidth: CGFloat
+    ) -> some View {
+        let baseTitle = host.text("island.compartment.more")
+        let tooltipTitle = activeOverflowTitle.map { "\(baseTitle) · \($0)" } ?? baseTitle
+        let isHighlighted = hasActiveOverflow || isOverflowPresented
+
+        return Button {
+            isOverflowPresented.toggle()
+        } label: {
+            JadeIcon(
+                name: .more,
+                size: 16.5,
+                style: .duoJade,
+                material: .obsidianGold,
+                active: isHighlighted
             )
-            .animation(
-                IslandMotion.compartmentSwitch(reduceMotion: reduceMotion, style: host.islandPreferences.motionStyle),
-                value: activeTabID
+            .opacity(isHighlighted ? 1.0 : 0.80)
+            .overlay(alignment: .topTrailing) {
+                if showsActivityDot {
+                    Circle()
+                        .fill(optics.crown)
+                        .frame(width: 5, height: 5)
+                        .offset(x: 4, y: -2)
+                }
+            }
+            .frame(width: itemWidth, height: 26)
+            .contentShape(Rectangle())
+        }
+        // MOTION_STANDARD V3.0: Popover anchor triggers use scale 1.0 so the anchored callout never jumps.
+        .buttonStyle(JadePressableStyle(scale: 1.0))
+        .focusEffectDisabled()
+        .jadeTooltip(tooltipTitle, icon: .more)
+        .accessibilityLabel(tooltipTitle)
+        .accessibilityIdentifier("island.compartment.more")
+        .accessibilityAddTraits(hasActiveOverflow ? .isSelected : [])
+        .jadePopover(isPresented: $isOverflowPresented, edge: .bottom, colorScheme: .dark) {
+            IslandCompartmentOverflowMenuList(
+                host: host,
+                optics: optics,
+                overflowBuiltIns: overflowBuiltIns,
+                overflowPlugins: overflowPlugins,
+                onDismiss: { isOverflowPresented = false }
             )
         }
     }
@@ -365,66 +639,170 @@ struct IslandCompartmentSwitcher: View {
         icon: JadeIconName,
         active: Bool,
         showsDot: Bool,
+        compact: Bool,
+        itemWidth: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 3) {
-                JadeIcon(
-                    name: icon,
-                    size: 11,
-                    style: .engraved,
-                    monochromeColor: active ? optics.crown : Color.white.opacity(0.62)
-                )
+            JadeIcon(
+                name: icon,
+                size: compact ? 17 : 18,
+                style: .duoJade,
+                material: .obsidianGold,
+                active: active
+            )
+            .opacity(active ? 1.0 : 0.78)
+            .overlay(alignment: .topTrailing) {
                 if showsDot {
                     Circle()
                         .fill(optics.crown)
-                        .frame(width: 4.5, height: 4.5)
+                        .frame(width: 5, height: 5)
+                        .offset(x: 4, y: -2)
                 }
             }
-            .padding(.horizontal, active ? 9 : 6.5)
-            .frame(height: 20)
-            .background {
-                if active {
-                    Capsule(style: .circular)
-                        .fill(
-                            LinearGradient(
-                                colors: [optics.crown.opacity(0.32), optics.body.opacity(0.20)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .overlay(
-                            Capsule(style: .circular)
-                                .strokeBorder(
-                                    LinearGradient(
-                                        colors: [optics.crown.opacity(0.66), optics.body.opacity(0.34)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    ),
-                                    lineWidth: 0.8
-                                )
-                        )
-                        .matchedGeometryEffect(id: "island.compartment.bead", in: namespace)
-                }
-            }
+            .frame(width: itemWidth, height: 26)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
+        .buttonStyle(JadePressableStyle(scale: 0.93))
         .focusEffectDisabled()
         .jadeTooltip(title, icon: icon)
         .accessibilityLabel(title)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func icon(for compartment: IslandCompartment) -> JadeIconName {
-        switch compartment {
-        case .hub: .brand
+}
+
+/// Hosted Obsidian Gold dropdown menu inside the Island compartment overflow popover.
+private struct IslandCompartmentOverflowMenuList: View {
+    @Bindable var host: IslandStageHost
+    let optics: IslandAccentOptics
+    let overflowBuiltIns: [IslandCompartment]
+    let overflowPlugins: [IslandWidgetDescriptor]
+    let onDismiss: @MainActor () -> Void
+
+    @State private var hoveredID: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(overflowBuiltIns) { compartment in
+                let isActive = host.context.activePluginCompartmentID == nil
+                    && host.context.activeCompartment == compartment
+                let showsDot = compartment == .activity && host.shouldShowActivityBadge && !isActive
+                menuRow(
+                    id: "builtin.\(compartment.rawValue)",
+                    title: host.text(compartment.menuTitleKey),
+                    icon: compartment.menuIcon,
+                    isActive: isActive,
+                    showsDot: showsDot
+                ) {
+                    onDismiss()
+                    host.selectCompartment(compartment)
+                }
+            }
+
+            if !overflowBuiltIns.isEmpty && !overflowPlugins.isEmpty {
+                JadeDivider()
+                    .padding(.vertical, 2)
+            }
+
+            ForEach(overflowPlugins) { desc in
+                let isActive = host.context.activePluginCompartmentID == desc.id
+                let icon = JadeIconName.resolve(desc.iconName, fallback: .plugins)
+                menuRow(
+                    id: "plugin.\(desc.id)",
+                    title: host.text(desc.displayNameKey, pluginID: desc.pluginID),
+                    icon: icon,
+                    isActive: isActive,
+                    showsDot: false
+                ) {
+                    onDismiss()
+                    host.selectPluginCompartment(desc.id)
+                }
+            }
+        }
+        .padding(6)
+        .frame(minWidth: 168)
+    }
+
+    private func menuRow(
+        id: String,
+        title: String,
+        icon: JadeIconName,
+        isActive: Bool,
+        showsDot: Bool,
+        action: @escaping @MainActor () -> Void
+    ) -> some View {
+        let isHovered = hoveredID == id
+        let rowShape = RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+
+        return Button(action: action) {
+            HStack(spacing: 8) {
+                JadeIcon(
+                    name: icon,
+                    size: 16,
+                    style: .duoJade,
+                    material: .obsidianGold,
+                    active: isActive || isHovered
+                )
+                .frame(width: 20, height: 20)
+
+                Text(title)
+                    .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
+                    .foregroundStyle(isActive ? ObsidianGoldPalette.champagne : ObsidianGoldPalette.primaryText.opacity(0.90))
+                    .lineLimit(1)
+
+                Spacer(minLength: 10)
+
+                if showsDot {
+                    Circle()
+                        .fill(optics.crown)
+                        .frame(width: 5.5, height: 5.5)
+                } else if isActive {
+                    JadeIcon(
+                        name: .check,
+                        size: 12,
+                        style: .engraved,
+                        monochromeColor: ObsidianGoldPalette.champagne
+                    )
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background {
+                if isActive {
+                    JadeSelectionLozenge(radius: 8.5, material: .obsidianGold, hovered: isHovered)
+                } else if isHovered {
+                    rowShape.fill(ObsidianGoldPalette.warmWashHover)
+                }
+            }
+            .contentShape(rowShape)
+        }
+        .buttonStyle(.plain)
+        .focusEffectDisabled()
+        .onHover { hovering in
+            if hovering {
+                guard !JadeScrollActivity.shared.isScrolling else { return }
+                hoveredID = id
+            } else if hoveredID == id {
+                hoveredID = nil
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+extension IslandCompartment {
+    var menuIcon: JadeIconName {
+        switch self {
+        case .hub: .grid
         case .shelf: .islandShelf
         case .activity: .activityPulse
         }
     }
 
-    private func titleKey(for compartment: IslandCompartment) -> String {
-        switch compartment {
+    var menuTitleKey: String {
+        switch self {
         case .hub: "island.compartment.hub"
         case .shelf: "island.compartment.shelf"
         case .activity: "island.compartment.activity"
@@ -444,112 +822,73 @@ struct IslandCompactSearchBarView: View {
     }
 
     var body: some View {
-        HStack(spacing: 7) {
-            HStack(spacing: 7) {
-                JadeIcon(
-                    name: .search,
-                    size: 13,
-                    style: .engraved,
-                    monochromeColor: host.context.holdsKey ? optics.crown : Color.white.opacity(0.56)
-                )
-
-                IslandSearchTextField(
+        HStack(spacing: 8) {
+            JadeSearchCapsule(
+                hasQuery: !host.queryText.isEmpty,
+                focused: host.context.holdsKey,
+                clearLabel: host.text("component.search.clear"),
+                shortcut: "⌘F",
+                clear: { host.queryText = "" }
+            ) {
+                JadeResponderSearchField(
                     placeholder: host.text("island.search.placeholder"),
                     text: $host.queryText,
                     focusToken: host.focusToken,
-                    shouldHoldFocus: host.context.holdsKey && (state == .compact || state == .expanded),
+                    resetToken: host.searchResetToken,
+                    shouldHoldFocus: host.context.holdsKey,
                     accentColor: accentNSColor,
+                    accessibilityID: "island-search-field",
+                    onRequestFocus: { host.focusSearch() },
                     onMoveSelection: { delta in host.moveSearchSelection(delta: delta) },
                     onSubmit: { host.submitCurrentSearchSelection() },
                     onEscape: { _ = host.handleEscape() }
                 )
-                .frame(height: 18)
-
-                if !host.queryText.isEmpty {
-                    Button {
-                        host.queryText = ""
-                    } label: {
-                        JadeIcon(name: .xmark, size: 10, style: .engraved, monochromeColor: Color.white.opacity(0.75))
-                            .frame(width: 17, height: 17)
-                            .background(Color.white.opacity(0.10), in: Circle())
-                    }
-                    .buttonStyle(JadePressableStyle(scale: 0.92))
-                    .focusEffectDisabled()
-                    .accessibilityLabel(host.text("component.search.clear"))
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background {
-                IslandObsidianSlotBackground(
-                    accentColor: optics.body,
-                    accentHighlight: optics.crown,
-                    isHighlighted: host.context.holdsKey && !host.queryText.isEmpty,
-                    isCapsule: true
-                )
+                .frame(height: 20)
             }
 
             if state == .compact {
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [.clear, ObsidianGoldPalette.burnished.opacity(0.45), .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(width: 1, height: 16)
+                    .padding(.horizontal, 1)
+
                 HStack(spacing: 5) {
-                    compactIconButton(
+                    IslandBareJadeIconButton(
                         icon: .clipboard,
                         title: host.text("island.action.clipboard"),
-                        shortcut: host.shortcutHint(for: .showClipboard)
+                        shortcut: host.shortcutHint(for: .showClipboard),
+                        iconSize: 21,
+                        hitSize: 30
                     ) {
                         host.triggerShortcut(.showClipboard)
                     }
-                    compactIconButton(
+                    IslandBareJadeIconButton(
                         icon: .capture,
                         title: host.text("island.action.capture"),
-                        shortcut: host.shortcutHint(for: .captureRegion)
+                        shortcut: host.shortcutHint(for: .captureRegion),
+                        iconSize: 21,
+                        hitSize: 30
                     ) {
                         host.triggerShortcut(.captureRegion)
                     }
-                    compactIconButton(
+                    IslandBareJadeIconButton(
                         icon: .desk,
                         title: host.text("island.action.desk"),
                         shortcut: host.shortcutHint(for: .openHub),
-                        prominent: true
+                        iconSize: 21.5,
+                        hitSize: 30
                     ) {
                         host.triggerShortcut(.openHub)
                     }
                 }
             }
         }
-    }
-
-    private func compactIconButton(
-        icon: JadeIconName,
-        title: String,
-        shortcut: String?,
-        prominent: Bool = false,
-        action: @escaping @MainActor () -> Void
-    ) -> some View {
-        Button(action: action) {
-            JadeIcon(
-                name: icon,
-                size: 13,
-                style: .engraved,
-                monochromeColor: prominent ? optics.buttonForeground : Color.white.opacity(0.90)
-            )
-            .frame(width: 28, height: 28)
-            .background(
-                prominent
-                    ? AnyShapeStyle(LinearGradient(colors: [optics.crown, optics.body], startPoint: .top, endPoint: .bottom))
-                    : AnyShapeStyle(Color.white.opacity(0.08)),
-                in: Circle()
-            )
-            .overlay(
-                Circle().strokeBorder(
-                    prominent ? Color.white.opacity(0.28) : Color.white.opacity(0.11),
-                    lineWidth: 0.75
-                )
-            )
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
-        .jadeTooltip(title, icon: icon, shortcut: shortcut)
-        .accessibilityLabel(title)
     }
 }
 
@@ -569,7 +908,7 @@ struct IslandDropDockView: View {
             if case .flow = host.context.hoveredDropZone { return true }
             return false
         }()
-        let goldAccent = Color(red: 235.0 / 255.0, green: 196.0 / 255.0, blue: 114.0 / 255.0)
+        let goldAccent = JadeObsidianPalette.champagne
         let flowSlots = host.pinnedDropFlows
 
         GeometryReader { geo in
@@ -599,7 +938,7 @@ struct IslandDropDockView: View {
                         title: host.text("island.drop.weftZone"),
                         icon: .goldenWeft,
                         accent: goldAccent,
-                        bodyTint: Color(red: 196.0 / 255.0, green: 140.0 / 255.0, blue: 48.0 / 255.0),
+                        bodyTint: JadeObsidianPalette.burnishedGold,
                         isActive: weftActive,
                         isYielding: anyPoolActive && !weftActive
                     )

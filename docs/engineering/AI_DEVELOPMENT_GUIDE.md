@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — AI 协同研发指南 V2.0 正式定稿
 
-> **文档版本**：V2.1 正式定稿 · **最后更新**：2026-11-29 · **配套主契约**：根目录 [AGENTS.md](../../AGENTS.md)
+> **文档版本**：V2.2 正式定稿 · **最后更新**：2026-12-16 · **配套主契约**：根目录 [AGENTS.md](../../AGENTS.md)
 > **目标**：为参与织枢研发的工程师与 AI 编程代理（Antigravity / Codex / Claude Code 等）提供标准化、可审计、零平台幻觉的实战操作手册。
 
 ---
@@ -9,7 +9,7 @@
 
 每次接手新任务切片前，必须按顺序审阅当前上下文相关的权威文档，严禁凭空猜测或虚构不存在的 API：
 1. 根目录 [AGENTS.md](../../AGENTS.md) 与 [HANDOFF.MD](../../HANDOFF.MD)（了解行为红线与历史踩坑记录）
-2. [DECISIONS.md](../decisions/DECISIONS.md)（掌握已冻结的 ADR-001～021 核心决策）
+2. [DECISIONS.md](../decisions/DECISIONS.md)（掌握已冻结的 ADR-001～038 核心决策）
 3. [PRODUCT_VISION.md](../product/PRODUCT_VISION.md) → [FEATURE_MATRIX.md](../product/FEATURE_MATRIX.md) → [PRD.md](../product/PRD.md)
 4. [DESIGN_SYSTEM.md](../design/DESIGN_SYSTEM.md) → [JADE_UI_STANDARD.md](../design/JADE_UI_STANDARD.md) → [MOTION_STANDARD.md](../design/MOTION_STANDARD.md) → [INTERACTION_SPEC.md](../design/INTERACTION_SPEC.md) → [WEAVE_ISLAND_SPEC.md](../design/WEAVE_ISLAND_SPEC.md) → [ASSET_INVENTORY.md](../design/ASSET_INVENTORY.md)
 5. [ARCHITECTURE.md](ARCHITECTURE.md) → [SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) → [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) → [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) → [TEST_PLAN.md](TEST_PLAN.md) → [TESTING_AND_L10N_STANDARD.md](TESTING_AND_L10N_STANDARD.md)
@@ -42,7 +42,7 @@
 8. **零隐私入日志**：任何 `Logger`、`print`、测试报告或错误信息严禁输出用户剪贴板文本、图像内容、OCR 文本或带个人身份的完整路径。
 9. **零捆绑字体文件**：界面统一使用系统 PingFang SC / SF Pro / SF Mono；品牌字标仅加载已转曲矢量 SVG/PNG。
 10. **测试构建隔离**：普通开发包与测试宿主构建须隔离 `DerivedData`，严禁携带测试注入权限发布。
-11. **全栈工程标准机检红线（31 条规则）**：编写任何 Swift 代码前必查 [JADE_UI_STANDARD.md](../design/JADE_UI_STANDARD.md)、[MOTION_STANDARD.md](../design/MOTION_STANDARD.md)、[SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) 与 [TESTING_AND_L10N_STANDARD.md](TESTING_AND_L10N_STANDARD.md)；交付前必须运行 `python3 scripts/check-engineering-standards.py` 并通过 `xcodebuild test` 内置合规单测（0 违规）。
+11. **全栈工程标准机检红线（49 条规则）**：编写任何 Swift 代码前必查 [JADE_UI_STANDARD.md](../design/JADE_UI_STANDARD.md)、[MOTION_STANDARD.md](../design/MOTION_STANDARD.md)、[SWIFT_BACKEND_STANDARD.md](SWIFT_BACKEND_STANDARD.md) 与 [TESTING_AND_L10N_STANDARD.md](TESTING_AND_L10N_STANDARD.md)；交付前必须运行 `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py` 并通过 `xcodebuild test` 内置合规单测（0 违规）。
 
 ---
 

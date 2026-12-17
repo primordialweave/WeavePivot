@@ -216,6 +216,54 @@ final class GlobalShortcutTests: XCTestCase {
             XCTFail("Expected re-registration after unregister to succeed, got \(reregistered)")
             return
         }
+
+        // Suspending releases the Carbon hotkey temporarily and resuming restores it without losing ownership.
+        registrar.setSuspended(true)
+        registrar.setSuspended(false)
+        XCTAssertEqual(
+            registrar.register(combination: combo) {},
+            .failed(osStatus: OSStatus(eventHotKeyExistsErr))
+        )
         registrar.unregisterAll()
+    }
+
+    func testKeyCodeLabelsCoverPunctuationFunctionAndNavigationKeys() {
+        XCTAssertEqual(KeyCode.label(for: KeyCode.ansiSemicolon), ";")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.ansiSlash), "/")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.ansiGrave), "`")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.ansiLeftBracket), "[")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.ansiRightBracket), "]")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.f1), "F1")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.f12), "F12")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.f20), "F20")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.leftArrow), "←")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.rightArrow), "→")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.upArrow), "↑")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.downArrow), "↓")
+        XCTAssertEqual(KeyCode.label(for: KeyCode.forwardDelete), "⌦")
+        XCTAssertEqual(
+            KeyCombination(keyCode: KeyCode.ansiSemicolon, modifiers: [.command, .shift]).displayString,
+            "⇧⌘;"
+        )
+    }
+
+    @MainActor
+    func testClearedPluginShortcutsStayUnassignedAcrossReSync() {
+        let fake = FakeShortcutRegistrar()
+        let manager = GlobalShortcutManager(registrar: fake)
+        let descriptor = PluginShortcutDescriptor(
+            id: "builtin.capture.customAction",
+            ownerPluginID: "builtin.capture",
+            titleKey: "shortcut.action.captureRegion",
+            defaultCombination: KeyCombination(keyCode: KeyCode.ansi8, modifiers: [.shift, .command])
+        )
+        manager.registerPluginShortcuts(
+            [descriptor],
+            persistedBindings: [:],
+            clearedActionIDs: [descriptor.id],
+            allowDefaults: true
+        )
+        XCTAssertEqual(manager.status(forActionID: descriptor.id), .unassigned)
+        XCTAssertTrue(fake.active.isEmpty)
     }
 }

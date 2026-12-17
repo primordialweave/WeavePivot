@@ -102,6 +102,7 @@ extension SQLiteAssetRepository {
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
                    is_pinned, source_availability, byte_count, created_at, updated_at,
                    custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json,
+                   pinned_scopes_mask,
                    title, search_text, capture_project_json, original_blob_id, original_blob_ext
             FROM assets
             ORDER BY created_at ASC, updated_at ASC, id ASC;
@@ -118,12 +119,13 @@ extension SQLiteAssetRepository {
                         let filtered = asset.scopes.intersection(scopes)
                         guard !filtered.isEmpty else { continue }
                         asset.scopes = filtered
+                        asset.pinnedScopes.formIntersection(filtered)
                     }
-                    let title = Self.columnText(at: 21, in: stmt) ?? asset.defaultDisplayTitle
-                    let searchText = Self.columnText(at: 22, in: stmt) ?? asset.defaultSearchableText
-                    let projectJSON = Self.columnText(at: 23, in: stmt)
-                    let origBlobID = Self.columnText(at: 24, in: stmt).flatMap(UUID.init(uuidString:))
-                    let origBlobExt = Self.columnText(at: 25, in: stmt)
+                    let title = Self.columnText(at: 22, in: stmt) ?? asset.defaultDisplayTitle
+                    let searchText = Self.columnText(at: 23, in: stmt) ?? asset.defaultSearchableText
+                    let projectJSON = Self.columnText(at: 24, in: stmt)
+                    let origBlobID = Self.columnText(at: 25, in: stmt).flatMap(UUID.init(uuidString:))
+                    let origBlobExt = Self.columnText(at: 26, in: stmt)
                     rows.append(RawRow(
                         asset: asset,
                         title: title,
@@ -462,14 +464,14 @@ extension SQLiteAssetRepository {
             merged.scopes.formUnion(asset.scopes)
             merged.updatedAt = max(existing.updatedAt, asset.updatedAt)
             if overrideMutableFields && existing.id == asset.id {
-                merged.isPinned = asset.isPinned
+                merged.pinnedScopes = asset.pinnedScopes.intersection(merged.scopes)
                 merged.customAlias = asset.customAlias
                 merged.tags = WeaveAsset.normalizedTags(asset.tags)
                 merged.boardIDs = WeaveAsset.normalizedBoardIDs(asset.boardIDs)
                 merged.detectedQRPayloads = WeaveAsset.normalizedQRPayloads(asset.detectedQRPayloads)
                 merged.plainText = asset.plainText
             } else {
-                merged.isPinned = merged.isPinned || asset.isPinned
+                merged.pinnedScopes = existing.pinnedScopes.union(asset.pinnedScopes).intersection(merged.scopes)
                 if let incomingPlain = asset.plainText, !incomingPlain.isEmpty {
                     merged.plainText = incomingPlain
                 }
@@ -491,6 +493,7 @@ extension SQLiteAssetRepository {
                 merged.bundledFilePaths = asset.bundledFilePaths
             }
             let mergedMask = Self.encodeScopes(merged.scopes)
+            let mergedPinnedMask = Self.encodeScopes(merged.pinnedScopes)
             let persistedInlineText: String? = {
                 switch merged.payloadLocation {
                 case .inlineText(let text): return text
@@ -510,7 +513,7 @@ extension SQLiteAssetRepository {
 
             let updateSQL = """
                 UPDATE assets
-                SET scopes_mask = ?, source_bundle_id = ?, is_pinned = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?, bundled_file_paths_json = ?, qr_payloads_json = ?, smart_group_mask = ?, pinyin_search = ?, board_ids_json = ?
+                SET scopes_mask = ?, source_bundle_id = ?, is_pinned = ?, pinned_scopes_mask = ?, updated_at = ?, title = ?, search_text = ?, inline_text = ?, custom_alias = ?, tags_json = ?, bundled_file_paths_json = ?, qr_payloads_json = ?, smart_group_mask = ?, pinyin_search = ?, board_ids_json = ?
                 WHERE id = ?;
                 """
             let stmt = try prepare(updateSQL, on: db)
@@ -518,18 +521,19 @@ extension SQLiteAssetRepository {
             bindInt64(Int64(mergedMask), at: 1, in: stmt)
             bindOptionalText(merged.sourceBundleID, at: 2, in: stmt)
             bindInt64(merged.isPinned ? 1 : 0, at: 3, in: stmt)
-            bindDouble(merged.updatedAt.timeIntervalSince1970, at: 4, in: stmt)
-            bindText(effectiveTitle, at: 5, in: stmt)
-            bindText(effectiveSearchText, at: 6, in: stmt)
-            bindOptionalText(persistedInlineText, at: 7, in: stmt)
-            bindOptionalText(merged.customAlias, at: 8, in: stmt)
-            bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 9, in: stmt)
-            bindOptionalText(Self.encodeStringListJSON(merged.bundledFilePaths), at: 10, in: stmt)
-            bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 11, in: stmt)
-            bindInt64(Int64(smartGroupMask), at: 12, in: stmt)
-            bindOptionalText(pinyinSearch, at: 13, in: stmt)
-            bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 14, in: stmt)
-            bindText(merged.id.uuidString, at: 15, in: stmt)
+            bindInt64(Int64(mergedPinnedMask), at: 4, in: stmt)
+            bindDouble(merged.updatedAt.timeIntervalSince1970, at: 5, in: stmt)
+            bindText(effectiveTitle, at: 6, in: stmt)
+            bindText(effectiveSearchText, at: 7, in: stmt)
+            bindOptionalText(persistedInlineText, at: 8, in: stmt)
+            bindOptionalText(merged.customAlias, at: 9, in: stmt)
+            bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 10, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(merged.bundledFilePaths), at: 11, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 12, in: stmt)
+            bindInt64(Int64(smartGroupMask), at: 13, in: stmt)
+            bindOptionalText(pinyinSearch, at: 14, in: stmt)
+            bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 15, in: stmt)
+            bindText(merged.id.uuidString, at: 16, in: stmt)
             try stepDone(stmt, on: db)
 
             try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, pinyinSearch: pinyinSearch, on: db)
@@ -542,16 +546,19 @@ extension SQLiteAssetRepository {
             merged.scopes = existingByID.scopes.union(asset.scopes)
             if !incomingIsNewerOrEqual {
                 if !overrideMutableFields {
-                    merged.isPinned = existingByID.isPinned || asset.isPinned
+                    merged.pinnedScopes = existingByID.pinnedScopes.union(asset.pinnedScopes).intersection(merged.scopes)
                     merged.tags = WeaveAsset.normalizedTags(existingByID.tags + asset.tags)
                     merged.detectedQRPayloads = WeaveAsset.normalizedQRPayloads(existingByID.detectedQRPayloads + asset.detectedQRPayloads)
                     merged.boardIDs = WeaveAsset.normalizedBoardIDs(existingByID.boardIDs + asset.boardIDs)
+                } else {
+                    merged.pinnedScopes = merged.pinnedScopes.intersection(merged.scopes)
                 }
                 let mask = Self.encodeScopes(merged.scopes)
+                let pinnedMask = Self.encodeScopes(merged.pinnedScopes)
                 let stmt = try prepare(
                     """
                     UPDATE assets
-                    SET scopes_mask = ?, is_pinned = ?, tags_json = ?, qr_payloads_json = ?, board_ids_json = ?
+                    SET scopes_mask = ?, is_pinned = ?, pinned_scopes_mask = ?, tags_json = ?, qr_payloads_json = ?, board_ids_json = ?
                     WHERE id = ?;
                     """,
                     on: db
@@ -559,20 +566,23 @@ extension SQLiteAssetRepository {
                 defer { sqlite3_finalize(stmt) }
                 bindInt64(Int64(mask), at: 1, in: stmt)
                 bindInt64(merged.isPinned ? 1 : 0, at: 2, in: stmt)
-                bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 3, in: stmt)
-                bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 4, in: stmt)
-                bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 5, in: stmt)
-                bindText(merged.id.uuidString, at: 6, in: stmt)
+                bindInt64(Int64(pinnedMask), at: 3, in: stmt)
+                bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 4, in: stmt)
+                bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 5, in: stmt)
+                bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 6, in: stmt)
+                bindText(merged.id.uuidString, at: 7, in: stmt)
                 try stepDone(stmt, on: db)
                 return merged
             }
 
             if !overrideMutableFields {
-                merged.isPinned = existingByID.isPinned || asset.isPinned
+                merged.pinnedScopes = existingByID.pinnedScopes.union(asset.pinnedScopes).intersection(merged.scopes)
                 merged.tags = WeaveAsset.normalizedTags(existingByID.tags + asset.tags)
                 merged.detectedQRPayloads = WeaveAsset.normalizedQRPayloads(existingByID.detectedQRPayloads + asset.detectedQRPayloads)
                 merged.boardIDs = WeaveAsset.normalizedBoardIDs(existingByID.boardIDs + asset.boardIDs)
                 if merged.customAlias == nil { merged.customAlias = existingByID.customAlias }
+            } else {
+                merged.pinnedScopes = asset.pinnedScopes.intersection(merged.scopes)
             }
             let (effectiveTitle, effectiveSearchText) = Self.indexedFields(for: merged, fallbackTitle: title, supplementalSearchText: searchText)
             let smartGroupMask = AssetSmartGroupMask.compute(for: merged)
@@ -581,7 +591,7 @@ extension SQLiteAssetRepository {
                 UPDATE assets
                 SET kind = ?, scopes_mask = ?, storage_kind = ?, inline_text = ?, blob_id = ?, blob_ext = ?,
                     bookmark_data = ?, last_known_path = ?, title = ?, search_text = ?, content_fingerprint = ?,
-                    source_bundle_id = ?, is_pinned = ?, source_availability = ?, byte_count = ?, updated_at = ?,
+                    source_bundle_id = ?, is_pinned = ?, pinned_scopes_mask = ?, source_availability = ?, byte_count = ?, updated_at = ?,
                     custom_alias = ?, tags_json = ?, bundled_file_paths_json = ?, qr_payloads_json = ?,
                     smart_group_mask = ?, pinyin_search = ?, board_ids_json = ?
                 WHERE id = ?;
@@ -618,17 +628,18 @@ extension SQLiteAssetRepository {
             bindText(merged.contentFingerprint, at: 11, in: stmt)
             bindOptionalText(merged.sourceBundleID, at: 12, in: stmt)
             bindInt64(merged.isPinned ? 1 : 0, at: 13, in: stmt)
-            bindText(merged.sourceAvailability.rawValue, at: 14, in: stmt)
-            bindInt64(merged.byteCount, at: 15, in: stmt)
-            bindDouble(merged.updatedAt.timeIntervalSince1970, at: 16, in: stmt)
-            bindOptionalText(merged.customAlias, at: 17, in: stmt)
-            bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 18, in: stmt)
-            bindOptionalText(Self.encodeStringListJSON(merged.bundledFilePaths), at: 19, in: stmt)
-            bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 20, in: stmt)
-            bindInt64(Int64(smartGroupMask), at: 21, in: stmt)
-            bindOptionalText(pinyinSearch, at: 22, in: stmt)
-            bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 23, in: stmt)
-            bindText(merged.id.uuidString, at: 24, in: stmt)
+            bindInt64(Int64(Self.encodeScopes(merged.pinnedScopes)), at: 14, in: stmt)
+            bindText(merged.sourceAvailability.rawValue, at: 15, in: stmt)
+            bindInt64(merged.byteCount, at: 16, in: stmt)
+            bindDouble(merged.updatedAt.timeIntervalSince1970, at: 17, in: stmt)
+            bindOptionalText(merged.customAlias, at: 18, in: stmt)
+            bindOptionalText(Self.encodeTagsJSON(merged.tags), at: 19, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(merged.bundledFilePaths), at: 20, in: stmt)
+            bindOptionalText(Self.encodeStringListJSON(merged.detectedQRPayloads), at: 21, in: stmt)
+            bindInt64(Int64(smartGroupMask), at: 22, in: stmt)
+            bindOptionalText(pinyinSearch, at: 23, in: stmt)
+            bindOptionalText(Self.encodeUUIDListJSON(merged.boardIDs), at: 24, in: stmt)
+            bindText(merged.id.uuidString, at: 25, in: stmt)
             try stepDone(stmt, on: db)
             try upsertFTSEntry(id: merged.id, title: effectiveTitle, searchText: effectiveSearchText, pinyinSearch: pinyinSearch, on: db)
             return merged
@@ -636,14 +647,15 @@ extension SQLiteAssetRepository {
 
         let smartGroupMask = AssetSmartGroupMask.compute(for: asset)
         let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
+        let clampedPinnedScopes = asset.pinnedScopes.intersection(asset.scopes)
 
         let insertSQL = """
             INSERT INTO assets (
                 id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                 bookmark_data, last_known_path, title, search_text, content_fingerprint,
-                source_bundle_id, is_pinned, source_availability, byte_count, created_at, updated_at,
+                source_bundle_id, is_pinned, pinned_scopes_mask, source_availability, byte_count, created_at, updated_at,
                 custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, smart_group_mask, pinyin_search, board_ids_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """
         let stmt = try prepare(insertSQL, on: db)
         defer { sqlite3_finalize(stmt) }
@@ -678,21 +690,24 @@ extension SQLiteAssetRepository {
         bindText(searchText, at: 11, in: stmt)
         bindText(asset.contentFingerprint, at: 12, in: stmt)
         bindOptionalText(asset.sourceBundleID, at: 13, in: stmt)
-        bindInt64(asset.isPinned ? 1 : 0, at: 14, in: stmt)
-        bindText(asset.sourceAvailability.rawValue, at: 15, in: stmt)
-        bindInt64(asset.byteCount, at: 16, in: stmt)
-        bindDouble(asset.createdAt.timeIntervalSince1970, at: 17, in: stmt)
-        bindDouble(asset.updatedAt.timeIntervalSince1970, at: 18, in: stmt)
-        bindOptionalText(asset.customAlias, at: 19, in: stmt)
-        bindOptionalText(Self.encodeTagsJSON(asset.tags), at: 20, in: stmt)
-        bindOptionalText(Self.encodeStringListJSON(asset.bundledFilePaths), at: 21, in: stmt)
-        bindOptionalText(Self.encodeStringListJSON(asset.detectedQRPayloads), at: 22, in: stmt)
-        bindInt64(Int64(smartGroupMask), at: 23, in: stmt)
-        bindOptionalText(pinyinSearch, at: 24, in: stmt)
-        bindOptionalText(Self.encodeUUIDListJSON(asset.boardIDs), at: 25, in: stmt)
+        bindInt64(clampedPinnedScopes.isEmpty ? 0 : 1, at: 14, in: stmt)
+        bindInt64(Int64(Self.encodeScopes(clampedPinnedScopes)), at: 15, in: stmt)
+        bindText(asset.sourceAvailability.rawValue, at: 16, in: stmt)
+        bindInt64(asset.byteCount, at: 17, in: stmt)
+        bindDouble(asset.createdAt.timeIntervalSince1970, at: 18, in: stmt)
+        bindDouble(asset.updatedAt.timeIntervalSince1970, at: 19, in: stmt)
+        bindOptionalText(asset.customAlias, at: 20, in: stmt)
+        bindOptionalText(Self.encodeTagsJSON(asset.tags), at: 21, in: stmt)
+        bindOptionalText(Self.encodeStringListJSON(asset.bundledFilePaths), at: 22, in: stmt)
+        bindOptionalText(Self.encodeStringListJSON(asset.detectedQRPayloads), at: 23, in: stmt)
+        bindInt64(Int64(smartGroupMask), at: 24, in: stmt)
+        bindOptionalText(pinyinSearch, at: 25, in: stmt)
+        bindOptionalText(Self.encodeUUIDListJSON(asset.boardIDs), at: 26, in: stmt)
         try stepDone(stmt, on: db)
 
         try upsertFTSEntry(id: asset.id, title: title, searchText: searchText, pinyinSearch: pinyinSearch, on: db)
-        return asset
+        var persisted = asset
+        persisted.pinnedScopes = clampedPinnedScopes
+        return persisted
     }
 }

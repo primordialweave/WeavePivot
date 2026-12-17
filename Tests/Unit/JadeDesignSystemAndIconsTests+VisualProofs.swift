@@ -19,6 +19,52 @@ import XCTest
 @MainActor
 
 extension JadeDesignSystemAndIconsTests {
+    func testStatusMenuKeepsABodyAndAnchorsToTheClickedDisplay() throws {
+        let primaryButton = CGRect(x: 24, y: 876, width: 20, height: 24)
+        let secondary = CGRect(x: 1440, y: -50, width: 1280, height: 800)
+        let pointer = CGPoint(x: 2480, y: 738)
+        let anchor = try XCTUnwrap(JadeMenuPlacement.menuBarAnchor(
+            buttonFrame: primaryButton, pointer: pointer, screenFrame: secondary, thickness: 24
+        ))
+        XCTAssertEqual(anchor.midX, pointer.x)
+        XCTAssertEqual(anchor.maxY, secondary.maxY)
+        let entries: [JadeMenuEntry] = [
+            .divider(), .submenu("Compartments", id: "compartments", items: [.item("Desk") {}]),
+            .item("Open Golden Weft", id: "weft") {}
+        ]
+        let size = JadeMenuPlacement.bodySize(
+            from: .zero, padding: .forElevation(.menu, arrowEdge: .top), arrowEdge: .top,
+            entries: entries, viewportHeight: 62
+        )
+        XCTAssertEqual(size.height, 62)
+        XCTAssertGreaterThanOrEqual(size.width, 168)
+        let layout = JadeMenuPlacement.resolveDropdown(bodySize: size, anchorFrame: anchor, visibleScreenFrame: secondary)
+        XCTAssertLessThanOrEqual(layout.origin.y + layout.totalSize.height, anchor.minY)
+        XCTAssertEqual(JadeMenuPlacement.nextFocusableID(in: entries, current: nil, step: 1), "compartments")
+        XCTAssertEqual(JadeMenuPlacement.nextFocusableID(in: entries, current: "compartments", step: 1), "weft")
+    }
+
+    func testTopStageMenuUsesWarmDarkChromeWithOpaqueAccessibilityFallback() throws {
+        let menu = JadeMenuSurface(
+            entries: [.item("Island", icon: .weaveIsland, shortcut: "⌥Space") {}],
+            highlight: JadeMenuHighlightModel(),
+            onExecute: { _ in }
+        )
+        .padding(16)
+        .environment(\.colorScheme, .light)
+        .environment(\.jadeForceOpaqueFallback, true)
+        let image = try XCTUnwrap(ImageRenderer(content: menu
+            .environment(\.jadeSurfacePalette, .obsidianGold)
+            .environment(\.jadeAccentMaterial, .obsidianGold)
+        ).cgImage)
+        let pixel = try XCTUnwrap(NSBitmapImageRep(cgImage: image)
+            .colorAt(x: 22, y: image.height / 2)?
+            .usingColorSpace(.deviceRGB))
+        XCTAssertGreaterThan(pixel.alphaComponent, 0.98)
+        XCTAssertLessThan(pixel.redComponent, 0.4)
+        XCTAssertGreaterThanOrEqual(pixel.redComponent, pixel.blueComponent)
+    }
+
     func testJadeTooltipPlacementFlipsNearTopEdgeAndClampsInsideScreen() throws {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let size = CGSize(width: 140, height: 32)
@@ -765,7 +811,7 @@ extension JadeDesignSystemAndIconsTests {
 
     /// Enforces `docs/design/JADE_UI_STANDARD.md` across all production SwiftUI views on every test run.
     func testProductionViewsComplyWithJadeUIStandard() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
+        let repoRoot = URL(fileURLWithPath: #filePath).resolvingSymlinksInPath()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -784,8 +830,7 @@ extension JadeDesignSystemAndIconsTests {
                 "WeavePivot/App/GalleryComponentLibrary.swift"
             ],
             "JUI-10": [
-                "WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift",
-                "WeavePivot/App/GalleryFoundationNavigation.swift"
+                "WeavePivot/WeaveKernel/StageHosts/WeaveWeftView.swift"
             ],
             "JUI-15": [
                 "WeavePivot/App/Settings/SettingsShellView.swift"
@@ -1071,7 +1116,7 @@ extension JadeDesignSystemAndIconsTests {
             guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { continue }
             for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
                 filesChecked += 1
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 let source = try String(contentsOf: fileURL, encoding: .utf8)
                     .replacingOccurrences(of: "\r\n", with: "\n")
                     .replacingOccurrences(of: "\r", with: "\n")
@@ -1190,7 +1235,7 @@ extension JadeDesignSystemAndIconsTests {
             guard let enumerator = fm.enumerator(at: dirURL, includingPropertiesForKeys: nil) else { continue }
             for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
                 filesChecked += 1
-                let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
+                let relPath = fileURL.resolvingSymlinksInPath().path.replacingOccurrences(of: repoRoot.path + "/", with: "")
                 let source = try String(contentsOf: fileURL, encoding: .utf8)
                     .replacingOccurrences(of: "\r\n", with: "\n")
                     .replacingOccurrences(of: "\r", with: "\n")

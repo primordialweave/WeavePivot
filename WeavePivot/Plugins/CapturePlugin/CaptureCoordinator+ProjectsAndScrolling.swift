@@ -41,40 +41,35 @@ extension CaptureCoordinator {
 
     func presentSavePanelForOutput(_ output: CaptureOutput, dismissingCardID: UUID?) {
         let generation = lifecycleGeneration
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [output.format.utType]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = captureFilename(
+        let name = captureFilename(
             sourceBundleID: output.sourceBundleID,
             pixelWidth: output.region.pixelWidth,
             pixelHeight: output.region.pixelHeight,
             fileExtension: output.format.fileExtension
         )
-        if panel.runModal() == .OK, isAvailable, lifecycleGeneration == generation, let url = panel.url {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let url = await JadeFileDialog.save(suggestedName: name, types: [output.format.utType]),
+                  self.isAvailable, self.lifecycleGeneration == generation else { return }
             let pngData = output.pngData
-            Task { @MainActor [weak self] in
-                do {
-                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                        DispatchQueue.global(qos: .userInitiated).async {
-                            do {
-                                try pngData.write(to: url, options: .atomic)
-                                continuation.resume()
-                            } catch {
-                                continuation.resume(throwing: error)
-                            }
-                        }
-                    }
-                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
-                    if let cardID = dismissingCardID {
-                        self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
-                        self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
-                    } else {
-                        self.dismissPreviewPanel()
-                    }
-                    self.session.cancelOrDismiss()
-                } catch {
-                    guard let self, self.isAvailable, self.lifecycleGeneration == generation else { return }
-                    self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try pngData.write(to: url, options: .atomic)
+                }.value
+                guard self.isAvailable, self.lifecycleGeneration == generation else { return }
+                if let cardID = dismissingCardID {
+                    self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                    self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                } else {
+                    self.dismissPreviewPanel()
+                }
+                self.session.cancelOrDismiss()
+            } catch {
+                guard self.isAvailable, self.lifecycleGeneration == generation else { return }
+                let redacted = LogRedactor.redact(error.localizedDescription)
+                self.lastErrorMessage = redacted
+                if self.presentsOverlays, NSApp != nil {
+                    JadeToastPresenter.shared.show(redacted, tone: .error)
                 }
             }
         }
@@ -290,11 +285,16 @@ extension CaptureCoordinator {
             )
             guard isAvailable, lifecycleGeneration == generation, !Task.isCancelled else { return nil }
             let rawJSON = record.projectJSON
-            // ImageIO decodes synchronously; keep it off Swift's cooperative pool.
+            // ImageIO decodes synchronously; keep full pixel decompression off Swift's cooperative pool
+            // and off the main thread (`kCGImageSourceShouldCacheImmediately: true`) so first draw never stalls.
             let decodedPair: (CGImage, CaptureAnnotationDocument)? = await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
+                    let decodeOptions: [CFString: Any] = [
+                        kCGImageSourceShouldCache: true,
+                        kCGImageSourceShouldCacheImmediately: true
+                    ]
                     guard let source = CGImageSourceCreateWithData(originalData as CFData, nil),
-                          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+                          let cgImage = CGImageSourceCreateImageAtIndex(source, 0, decodeOptions as CFDictionary) else {
                         continuation.resume(returning: nil)
                         return
                     }
@@ -409,39 +409,46 @@ extension CaptureCoordinator {
         backingScaleFactor: CGFloat = 2.0,
         options: CaptureOutputOptions,
         suggestedBaseName: String? = nil
-    ) -> Bool {
-        let renderedCG = document.render(onto: originalImage) ?? originalImage
-        let region = CaptureRegion(
-            displayID: 0,
-            globalPointsRect: CGRect(x: 0, y: 0, width: CGFloat(renderedCG.width), height: CGFloat(renderedCG.height)),
-            displayLocalSourceRect: CGRect(x: 0, y: 0, width: CGFloat(renderedCG.width), height: CGFloat(renderedCG.height)),
-            pixelWidth: renderedCG.width,
-            pixelHeight: renderedCG.height,
-            backingScaleFactor: backingScaleFactor
-        )
-        guard let output = try? SystemScreenCaptureBroker.finalizeOutput(
-            cgImage: renderedCG,
-            region: region,
-            options: options
-        ) else {
+    ) async -> Bool {
+        let output: CaptureOutput? = await Task.detached(priority: .userInitiated) {
+            let renderedCG = document.render(onto: originalImage) ?? originalImage
+            let region = CaptureRegion(
+                displayID: 0,
+                globalPointsRect: CGRect(x: 0, y: 0, width: CGFloat(renderedCG.width), height: CGFloat(renderedCG.height)),
+                displayLocalSourceRect: CGRect(x: 0, y: 0, width: CGFloat(renderedCG.width), height: CGFloat(renderedCG.height)),
+                pixelWidth: renderedCG.width,
+                pixelHeight: renderedCG.height,
+                backingScaleFactor: backingScaleFactor
+            )
+            return try? SystemScreenCaptureBroker.finalizeOutput(
+                cgImage: renderedCG,
+                region: region,
+                options: options
+            )
+        }.value
+        guard let output else {
             return false
         }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [output.format.utType]
-        panel.canCreateDirectories = true
-        panel.nameFieldStringValue = CaptureFilenameFormatter.format(
+        let name = CaptureFilenameFormatter.format(
             template: filenameTemplate,
             appName: suggestedBaseName,
             pixelWidth: output.region.pixelWidth,
             pixelHeight: output.region.pixelHeight,
             extension: output.format.fileExtension
         )
-        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        guard let url = await JadeFileDialog.save(suggestedName: name, types: [output.format.utType]) else { return false }
+        let pngData = output.pngData
         do {
-            try output.pngData.write(to: url, options: .atomic)
+            try await Task.detached(priority: .userInitiated) {
+                try pngData.write(to: url, options: .atomic)
+            }.value
             return true
         } catch {
-            lastErrorMessage = LogRedactor.redact(error.localizedDescription)
+            let redacted = LogRedactor.redact(error.localizedDescription)
+            lastErrorMessage = redacted
+            if presentsOverlays, NSApp != nil {
+                JadeToastPresenter.shared.show(redacted, tone: .error)
+            }
             return false
         }
     }
@@ -450,7 +457,7 @@ extension CaptureCoordinator {
 
     @discardableResult
     public func extractTextFromLastCapture() async -> UUID? {
-        guard isAvailable, let output = lastOutput else { return nil }
+        guard isAvailable, !isMistActive, let output = lastOutput else { return nil }
         dismissPreviewPanel()
         session.cancelOrDismiss()
         return await runOCRTask(cgImage: output.cgImage, inputAssetIDs: [], generation: lifecycleGeneration)
@@ -459,9 +466,10 @@ extension CaptureCoordinator {
     @discardableResult
     public func extractText(from asset: WeaveAsset) async -> UUID? {
         let generation = lifecycleGeneration
-        guard isAvailable, asset.kind == .image,
+        guard isAvailable, !isMistActive, asset.kind == .image,
               case .managedBlob(let blobID, let ext) = asset.payloadLocation,
               let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              isAvailable, !isMistActive,
               lifecycleGeneration == generation, !Task.isCancelled,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -471,7 +479,7 @@ extension CaptureCoordinator {
     }
 
     public func pinLastCaptureToScreen() {
-        guard let output = lastOutput else { return }
+        guard isAvailable, !isMistActive, let output = lastOutput else { return }
         let image = NSImage(
             cgImage: output.cgImage,
             size: NSSize(width: output.region.pixelWidth, height: output.region.pixelHeight)
@@ -482,6 +490,7 @@ extension CaptureCoordinator {
     }
 
     public func pinAssetToScreen(_ asset: WeaveAsset) async {
+        guard isAvailable, !isMistActive else { return }
         let repository = self.repository
         await pinAssetToScreen(asset) { id, ext in
             try await repository.readManagedBlob(id: id, fileExtension: ext)
@@ -490,9 +499,10 @@ extension CaptureCoordinator {
 
     func pinAssetToScreen(_ asset: WeaveAsset, readBlob: (UUID, String) async throws -> Data) async {
         let generation = pinGeneration
-        guard isAvailable, asset.kind == .image,
+        guard isAvailable, !isMistActive, asset.kind == .image,
               case .managedBlob(let blobID, let ext) = asset.payloadLocation,
               let data = try? await readBlob(blobID, ext),
+              isAvailable, !isMistActive,
               pinGeneration == generation, !Task.isCancelled,
               let image = NSImage(data: data) else {
             return
@@ -594,7 +604,7 @@ extension CaptureCoordinator {
         return await taskEngine.run(TaskSubmission(kind: "capture.ocr", inputAssetIDs: inputAssetIDs, isCancellable: true)) { [weak self] id, report in
             try await MainActor.run { [weak self] in
                 try Task.checkCancellation()
-                guard let self, self.lifecycleGeneration == generation else { throw CancellationError() }
+                guard let self, self.lifecycleGeneration == generation, !self.isMistActive else { throw CancellationError() }
                 self.ocrTaskIDs.insert(id)
             }
             defer {
@@ -607,7 +617,7 @@ extension CaptureCoordinator {
             let text = OCRTextCleaner.clean(rawText)
             try await MainActor.run { [weak self] in
                 try Task.checkCancellation()
-                guard let self, self.lifecycleGeneration == generation else { throw CancellationError() }
+                guard let self, self.lifecycleGeneration == generation, !self.isMistActive else { throw CancellationError() }
                 self.textPasteboardWriter(text)
                 self.onTextExtracted?(text)
             }
@@ -617,12 +627,16 @@ extension CaptureCoordinator {
     }
 
     func presentPinnedWindow(image: NSImage, restoreState: JadePinnedWindowRestoreState? = nil) {
+        guard isAvailable, !isMistActive else { return }
         let pinID = UUID()
         headlessPinCount += 1
         guard presentsOverlays, NSApp != nil else { return }
         let window = JadePinnedWindow(
             image: image,
             localize: localize,
+            filenameTemplateProvider: { [weak self] in
+                self?.filenameTemplate ?? CaptureFilenameFormatter.defaultTemplate
+            },
             onRequestAnnotate: { [weak self] currentImg in
                 self?.openAnnotationForPinnedWindow(pinID: pinID, image: currentImg)
             },
@@ -654,6 +668,7 @@ extension CaptureCoordinator {
     }
 
     func openAnnotationForPinnedWindow(pinID: UUID, image: NSImage) {
+        guard isAvailable, !isMistActive else { return }
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let pngData = try? SystemScreenCaptureBroker.encodePNG(from: cgImage) else {
             return
@@ -706,6 +721,7 @@ extension CaptureCoordinator {
         }
 
         let generation = captureGeneration
+        scrollingStitchGeneration &+= 1
         activeScrollingRegion = region
         activeScrollingStitcher = CaptureScrollStitcher(direction: direction)
         scrollingHUDState.direction = direction
@@ -726,6 +742,7 @@ extension CaptureCoordinator {
                 localize: localize,
                 onToggleDirection: { [weak self] nextDir in
                     guard let self else { return }
+                    self.scrollingStitchGeneration &+= 1
                     self.scrollingHUDState.direction = nextDir
                     self.activeScrollingStitcher = CaptureScrollStitcher(direction: nextDir)
                     self.scrollingHUDState.previewImage = nil
@@ -754,19 +771,37 @@ extension CaptureCoordinator {
                 if let frameOutput = try? await capturer.capture(region: region, includingOwnWindowIDs: ownWindowIDs),
                    !Task.isCancelled,
                    self.captureGeneration == generation,
-                   var stitcher = self.activeScrollingStitcher {
-                    let status = stitcher.appendFrame(frameOutput.cgImage)
+                   let currentStitcher = self.activeScrollingStitcher {
+                    let stitchGen = self.scrollingStitchGeneration
+                    let frameCG = frameOutput.cgImage
+                    let outcome = await Task.detached(priority: .userInitiated) { () -> (CaptureScrollStitcher, CaptureScrollStitchStatus, CGImage?) in
+                        var worker = currentStitcher
+                        let status = worker.appendFrame(frameCG)
+                        let preview: CGImage?
+                        if case .stitched = status {
+                            preview = worker.makePreviewThumbnail(maxDimension: 360)
+                        } else if status == .seeded {
+                            preview = worker.makePreviewThumbnail(maxDimension: 360)
+                        } else {
+                            preview = nil
+                        }
+                        return (worker, status, preview)
+                    }.value
+                    guard !Task.isCancelled,
+                          self.captureGeneration == generation,
+                          self.scrollingStitchGeneration == stitchGen else {
+                        continue
+                    }
+                    let (updatedStitcher, status, preview) = outcome
                     if status == .seeded {
                         self.activeScrollingSourceBundleID = frameOutput.sourceBundleID
                     }
-                    self.activeScrollingStitcher = stitcher
-                    if case .stitched = status {
-                        self.scrollingHUDState.previewImage = stitcher.makePreviewThumbnail(maxDimension: 360)
-                    } else if status == .seeded {
-                        self.scrollingHUDState.previewImage = stitcher.makePreviewThumbnail(maxDimension: 360)
+                    self.activeScrollingStitcher = updatedStitcher
+                    if let preview {
+                        self.scrollingHUDState.previewImage = preview
                     }
-                    self.scrollingHUDState.pixelWidth = Int(stitcher.currentPixelSize.width)
-                    self.scrollingHUDState.pixelHeight = Int(stitcher.currentPixelSize.height)
+                    self.scrollingHUDState.pixelWidth = Int(updatedStitcher.currentPixelSize.width)
+                    self.scrollingHUDState.pixelHeight = Int(updatedStitcher.currentPixelSize.height)
                     switch status {
                     case .scrollingTooFast:
                         self.scrollingHUDState.isScrollingTooFast = true
@@ -793,42 +828,69 @@ extension CaptureCoordinator {
         scrollingTask = nil
         defer { endLiveCapturePresentation() }
         guard let stitcher = activeScrollingStitcher,
-              let finalImage = stitcher.finalTrimmedImage(),
               let baseRegion = activeScrollingRegion else {
             dismissScrollingHUD()
             session.cancelOrDismiss()
             return
         }
         let sourceBundleID = activeScrollingSourceBundleID
+        let options = outputOptions
+        let generation = lifecycleGeneration
+        let repository = repository
+        let scopes = copyCaptureScopes()
         dismissScrollingHUD()
-        let region = CaptureRegion(
-            displayID: baseRegion.displayID,
-            globalPointsRect: baseRegion.globalPointsRect,
-            displayLocalSourceRect: baseRegion.displayLocalSourceRect,
-            pixelWidth: finalImage.width,
-            pixelHeight: finalImage.height,
-            backingScaleFactor: baseRegion.backingScaleFactor
-        )
-        guard let output = try? SystemScreenCaptureBroker.finalizeOutput(
-            cgImage: finalImage,
-            region: region,
-            options: outputOptions,
-            sourceBundleID: sourceBundleID
-        ) else {
-            session.cancelOrDismiss()
-            return
-        }
-        playShutterFeedbackIfEnabled()
-        lastOutput = output
-        lastOriginalOutput = output
-        lastAnnotationDocument = CaptureAnnotationDocument()
-        session.finishCapture(output.region)
-        copyCompletedCapture(output)
-        presentQuickAccessCard(output: output, originalOutput: output, document: CaptureAnnotationDocument())
-        collectionTask = queueCompletedCapture(
-            output, originalOutput: output, document: CaptureAnnotationDocument(), tracksCollection: true
-        )
 
+        let id = UUID()
+        completedCollectionID = id
+        let task = Task { @MainActor [weak self] () -> WeaveAsset? in
+            guard let self else { return nil }
+            defer {
+                self.completedCaptureTasks.removeValue(forKey: id)
+                if self.completedCollectionID == id {
+                    self.completedCollectionID = nil
+                    self.collectionTask = nil
+                }
+            }
+            let output: CaptureOutput? = await Task.detached(priority: .userInitiated) {
+                guard let finalImage = stitcher.finalTrimmedImage() else { return nil }
+                let region = CaptureRegion(
+                    displayID: baseRegion.displayID,
+                    globalPointsRect: baseRegion.globalPointsRect,
+                    displayLocalSourceRect: baseRegion.displayLocalSourceRect,
+                    pixelWidth: finalImage.width,
+                    pixelHeight: finalImage.height,
+                    backingScaleFactor: baseRegion.backingScaleFactor
+                )
+                return try? SystemScreenCaptureBroker.finalizeOutput(
+                    cgImage: finalImage,
+                    region: region,
+                    options: options,
+                    sourceBundleID: sourceBundleID
+                )
+            }.value
+            guard self.isAvailable, self.lifecycleGeneration == generation, !Task.isCancelled else { return nil }
+            guard let output else {
+                self.session.cancelOrDismiss()
+                return nil
+            }
+            self.playShutterFeedbackIfEnabled()
+            self.lastOutput = output
+            self.lastOriginalOutput = output
+            self.lastAnnotationDocument = CaptureAnnotationDocument()
+            self.session.finishCapture(output.region)
+            self.copyCompletedCapture(output)
+            self.presentQuickAccessCard(output: output, originalOutput: output, document: CaptureAnnotationDocument())
+            return await self.persistCompletedCapture(
+                output,
+                originalOutput: output,
+                document: CaptureAnnotationDocument(),
+                scopes: scopes,
+                repository: repository,
+                generation: generation
+            )
+        }
+        completedCaptureTasks[id] = task
+        collectionTask = task
     }
 
     func dismissScrollingHUD() {
@@ -856,7 +918,7 @@ extension CaptureCoordinator {
     }
 
     func playShutterFeedbackIfEnabled() {
-        guard shutterSoundEnabled, presentsOverlays, NSApp != nil else { return }
+        guard isShutterFeedbackEffective, presentsOverlays, NSApp != nil else { return }
         NSSound(named: NSSound.Name("Pop"))?.play()
     }
 

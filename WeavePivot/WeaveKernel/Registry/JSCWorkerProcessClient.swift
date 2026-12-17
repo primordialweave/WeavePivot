@@ -25,6 +25,7 @@ struct JSCWorkerEvent: Codable, Sendable {
 }
 
 private struct JSCWorkerWireMessage: Decodable {
+    let ready: Bool?
     let id: String?
     let event: String?
     let hostCall: String?
@@ -98,7 +99,14 @@ actor JSCWorkerProcessClient {
         let timeoutTask: Task<Void, Never>
     }
 
+    private struct ReadyWaiter {
+        let continuation: CheckedContinuation<Void, any Error>
+        let timeoutTask: Task<Void, Never>
+    }
+
     typealias HostCallHandler = @Sendable (String, String?) async -> Result<String?, any Error>
+
+    static let defaultBootstrapTimeoutSeconds: TimeInterval = 10
 
     private static let ignoreSIGPIPEOnce: Void = {
         _ = Darwin.signal(SIGPIPE, SIG_IGN)
@@ -114,6 +122,8 @@ actor JSCWorkerProcessClient {
     private var process: Process?
     private var inputHandle: FileHandle?
     private var workerID: UUID?
+    private var isWorkerReady = false
+    private var readyWaiters: [UUID: ReadyWaiter] = [:]
     private var pending: [String: PendingRequest] = [:]
     private var outputBuffer = Data()
     private var stderrRingBuffer = Data()
@@ -151,7 +161,12 @@ actor JSCWorkerProcessClient {
         String(decoding: stderrRingBuffer, as: UTF8.self)
     }
 
-    func request(command: String, payload: Data, timeoutSeconds: TimeInterval) async throws -> String? {
+    func request(
+        command: String,
+        payload: Data,
+        timeoutSeconds: TimeInterval,
+        bootstrapTimeoutSeconds: TimeInterval = JSCWorkerProcessClient.defaultBootstrapTimeoutSeconds
+    ) async throws -> String? {
         try Task.checkCancellation()
         let requestID = UUID().uuidString
         var message = try JSONSerialization.jsonObject(with: payload) as? [String: Any] ?? [:]
@@ -161,6 +176,7 @@ actor JSCWorkerProcessClient {
         encoded.append(0x0A)
 
         try ensureWorkerIsRunning()
+        try await waitForWorkerReady(timeoutSeconds: bootstrapTimeoutSeconds)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -198,6 +214,62 @@ actor JSCWorkerProcessClient {
         }
     }
 
+    private func waitForWorkerReady(timeoutSeconds: TimeInterval) async throws {
+        if isWorkerReady { return }
+        guard process != nil else {
+            throw JSCWorkerProcessError.workerExited
+        }
+        let waiterID = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if isWorkerReady {
+                    continuation.resume()
+                    return
+                }
+                guard process != nil else {
+                    continuation.resume(throwing: JSCWorkerProcessError.workerExited)
+                    return
+                }
+                let timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: .seconds(timeoutSeconds))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    await self?.expireReadyWaiter(waiterID, timeoutSeconds: timeoutSeconds)
+                }
+                readyWaiters[waiterID] = ReadyWaiter(continuation: continuation, timeoutTask: timeoutTask)
+            }
+        } onCancel: {
+            Task { await self.cancelReadyWaiter(waiterID) }
+        }
+    }
+
+    private func markWorkerReady() {
+        isWorkerReady = true
+        let waiters = readyWaiters.values
+        readyWaiters.removeAll()
+        for waiter in waiters {
+            waiter.timeoutTask.cancel()
+            waiter.continuation.resume()
+        }
+    }
+
+    private func expireReadyWaiter(_ id: UUID, timeoutSeconds: TimeInterval) {
+        guard readyWaiters[id] != nil else { return }
+        terminateWorker(error: JSCWorkerRequestTimeoutError(seconds: timeoutSeconds))
+    }
+
+    private func cancelReadyWaiter(_ id: UUID) {
+        guard let removed = readyWaiters.removeValue(forKey: id) else { return }
+        removed.timeoutTask.cancel()
+        removed.continuation.resume(throwing: CancellationError())
+        if readyWaiters.isEmpty && pending.isEmpty && !isWorkerReady {
+            terminateWorker(error: CancellationError())
+        }
+    }
+
     func terminate() {
         terminateWorker(error: JSCWorkerProcessError.workerExited)
     }
@@ -218,6 +290,7 @@ actor JSCWorkerProcessClient {
         let worker = Process()
         worker.executableURL = executableURL
         worker.arguments = []
+        worker.environment = [:]
         worker.standardInput = inputPipe
         worker.standardOutput = outputPipe
         worker.standardError = stderrPipe
@@ -241,6 +314,7 @@ actor JSCWorkerProcessClient {
         process = worker
         let workerID = UUID()
         self.workerID = workerID
+        self.isWorkerReady = false
         inputHandle = inputPipe.fileHandleForWriting
 
         let stdout = Self.readOutput(outputPipe.fileHandleForReading, name: "stdout")
@@ -308,6 +382,11 @@ actor JSCWorkerProcessClient {
                 operation: "worker.decodeWireMessage",
                 { try JSONDecoder().decode(JSCWorkerWireMessage.self, from: line) }
             ) else { continue }
+
+            if message.ready == true {
+                markWorkerReady()
+                continue
+            }
 
             if let hostCall = message.hostCall, let callID = message.callID {
                 guard activeHostCalls < Self.maxConcurrentHostCalls else {
@@ -392,6 +471,14 @@ actor JSCWorkerProcessClient {
     }
 
     private func terminateWorker(error: any Error) {
+        let waiters = readyWaiters.values
+        readyWaiters.removeAll()
+        isWorkerReady = false
+        for waiter in waiters {
+            waiter.timeoutTask.cancel()
+            waiter.continuation.resume(throwing: error)
+        }
+
         let outstanding = pending.values
         pending.removeAll()
         for request in outstanding {

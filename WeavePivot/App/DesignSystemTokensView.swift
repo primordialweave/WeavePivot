@@ -1,5 +1,6 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeavePluginKit
 import WeaveDesignSystem
 
 /// The Jade namespace exposes named constants to its callers. These lists reference the same
@@ -48,10 +49,25 @@ struct DesignSystemTokensView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.fontResolutionContext) private var fontContext
+    @Environment(\.jadeLanguage) private var language
     @State private var appearance: WeaveAppearance = .light
     @State private var previewsIncreasedContrast = false
     @State private var query = ""
     @State private var filter = ""
+    @State private var catalogCache = TokenCatalogCache()
+
+    private struct CatalogCacheKey: Equatable {
+        let appearance: WeaveAppearance
+        let highContrast: Bool
+        let reduceTransparency: Bool
+        let language: ShellLanguage
+    }
+
+    @MainActor
+    private final class TokenCatalogCache {
+        var key: CatalogCacheKey?
+        var groups: [TokenGroup] = []
+    }
 
     private struct Entry: Identifiable {
         enum Sample {
@@ -91,7 +107,7 @@ struct DesignSystemTokensView: View {
 
     var body: some View {
         let groups = matchingGroups
-        LazyVStack(alignment: .leading, spacing: WeaveSpacing.lg.rawValue) {
+        VStack(alignment: .leading, spacing: WeaveSpacing.lg.rawValue) {
             WeaveSearchField(
                 query: $query,
                 placeholder: text("design.tokens.search"),
@@ -109,9 +125,26 @@ struct DesignSystemTokensView: View {
         .accessibilityIdentifier("designSystem.tokens")
     }
 
+    private var cachedGroups: [TokenGroup] {
+        let key = CatalogCacheKey(
+            appearance: appearance,
+            highContrast: contrast == .increased || previewsIncreasedContrast,
+            reduceTransparency: reduceTransparency,
+            language: language
+        )
+        if catalogCache.key == key {
+            return catalogCache.groups
+        }
+        let built = buildGroups()
+        catalogCache.key = key
+        catalogCache.groups = built
+        return built
+    }
+
     private var matchingGroups: [TokenGroup] {
-        guard !filter.isEmpty else { return groups }
-        return groups.compactMap { group in
+        let baseGroups = cachedGroups
+        guard !filter.isEmpty else { return baseGroups }
+        return baseGroups.compactMap { group in
             if text("design.tokens.\(group.id)").localizedStandardContains(filter) { return group }
             let entries = group.entries.filter { entry in
                 entry.id.localizedStandardContains(filter) || entry.value.localizedStandardContains(filter)
@@ -120,7 +153,7 @@ struct DesignSystemTokensView: View {
         }
     }
 
-    private var groups: [TokenGroup] {
+    private func buildGroups() -> [TokenGroup] {
         let palette = DesignSystemTokenCatalog.palette.map { name, color in
             Entry("JadePalette.\(name)", name: name, value: color.designSystemHex(in: EnvironmentValues()),
                   sample: .swatch(color, border: nil, backdrop: .clear))
@@ -207,23 +240,24 @@ struct DesignSystemTokensView: View {
             let title = JadeSectionHeader(text("design.tokens.\(group.id)"), showsRule: true)
                 .accessibilityAddTraits(.isHeader)
             if group.id == "colors" {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 14) {
-                        title
-                        colorOptions
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        title
-                        colorOptions
-                    }
+                JadeAdaptiveTwoColumnLayout(
+                    breakpoint: 520,
+                    horizontalSpacing: 14,
+                    verticalSpacing: 8,
+                    verticalAlignment: .center,
+                    trailingAlignedWhenSideBySide: true
+                ) {
+                    title
+                    colorOptions
                 }
             } else {
                 title
             }
 
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: group.minimumWidth), spacing: 16, alignment: .topLeading)],
-                alignment: .leading, spacing: 18
+            JadeUniformGridLayout(
+                .adaptive(minWidth: group.minimumWidth),
+                columnSpacing: 16,
+                rowSpacing: 18
             ) {
                 ForEach(group.entries) { entry in
                     specimen(entry)

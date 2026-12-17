@@ -6,8 +6,7 @@ import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
 
-/// Core General application-level settings across 5 domains (`ADR-022`, `ADR-027`):
-/// Language & Region, Startup & Presence, Window & Displays, Sensory Feedback, and Local Storage & Preferences.
+/// Visual picker cards and the read-only live preview column for Appearance settings (`ADR-022`).
 
 // MARK: - Visual Picker Cards
 
@@ -53,7 +52,7 @@ struct ThemeStyleCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.985))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.theme.\(mode.rawValue)")
@@ -132,7 +131,7 @@ struct BackdropStyleCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.backdrop.\(style.rawValue)")
@@ -173,7 +172,7 @@ struct AppIconStyleCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("settings.appearance.icon.\(style.rawValue)")
@@ -263,11 +262,16 @@ struct AppearancePreviewColumn: View {
             .scrollIndicators(.hidden)
             .scrollClipDisabled(false)
             .clipped()
+            .padding(.bottom, 8)
         }
         .padding(.horizontal, 14)
         .padding(.top, 16)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(appearanceState.text("settings.appearance.preview"))
@@ -299,7 +303,7 @@ struct AppearancePreviewColumn: View {
             JadeWallpaper(isThumbnail: true)
 
             VStack(spacing: 4) {
-                // Mini Weave Island + Golden Weft preview
+                // Mini Weave Island (with left resident Wukong visor) + Ruyi Jingu Bang Golden Weft preview
                 VStack(spacing: 0) {
                     HStack {
                         UnevenRoundedRectangle(
@@ -310,7 +314,22 @@ struct AppearancePreviewColumn: View {
                             style: .continuous
                         )
                         .fill(Color.black)
-                        .frame(width: 68, height: 13)
+                        .frame(width: 78, height: 13)
+                        .overlay(alignment: .leading) {
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0),
+                                            Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .frame(width: 9, height: 4.5)
+                                .padding(.leading, 5)
+                        }
                         .overlay {
                             if goldRimActive {
                                 UnevenRoundedRectangle(
@@ -339,20 +358,43 @@ struct AppearancePreviewColumn: View {
                     }
                     .frame(maxWidth: .infinity, alignment: islandTrailing ? .trailing : .center)
 
-                    // Mini Golden Weft cord + hanging artifact/classic charms
+                    // Mini Ruyi Jingu Bang Golden Weft cord + dual golden end-hoops + hanging obsidian-gold charms
                     ZStack(alignment: .topLeading) {
                         Path { p in
-                            p.move(to: CGPoint(x: 10, y: 2))
+                            p.move(to: CGPoint(x: 10, y: 2.5))
                             if flatWeft {
-                                p.addLine(to: CGPoint(x: 196, y: 2))
+                                p.addLine(to: CGPoint(x: 196, y: 2.5))
                             } else {
-                                p.addQuadCurve(to: CGPoint(x: 196, y: 2), control: CGPoint(x: 103, y: 11))
+                                p.addQuadCurve(to: CGPoint(x: 196, y: 2.5), control: CGPoint(x: 103, y: 11.5))
                             }
                         }
                         .stroke(
-                            Color(red: 223.0 / 255.0, green: 190.0 / 255.0, blue: 122.0 / 255.0).opacity(0.85),
-                            lineWidth: 1.0
+                            Color(red: 36.0 / 255.0, green: 30.0 / 255.0, blue: 24.0 / 255.0),
+                            style: StrokeStyle(lineWidth: 2.4, lineCap: .round)
                         )
+
+                        Path { p in
+                            p.move(to: CGPoint(x: 10, y: 2.5))
+                            if flatWeft {
+                                p.addLine(to: CGPoint(x: 196, y: 2.5))
+                            } else {
+                                p.addQuadCurve(to: CGPoint(x: 196, y: 2.5), control: CGPoint(x: 103, y: 11.5))
+                            }
+                        }
+                        .stroke(
+                            Color(red: 232.0 / 255.0, green: 196.0 / 255.0, blue: 124.0 / 255.0).opacity(0.92),
+                            style: StrokeStyle(lineWidth: 1.1, lineCap: .round)
+                        )
+
+                        // Dual Ruyi Jingu Bang golden end-hoop sleeves
+                        Capsule(style: .continuous)
+                            .fill(Color(red: 242.0 / 255.0, green: 210.0 / 255.0, blue: 138.0 / 255.0))
+                            .frame(width: 9, height: 3.6)
+                            .position(x: 14, y: 2.7)
+                        Capsule(style: .continuous)
+                            .fill(Color(red: 242.0 / 255.0, green: 210.0 / 255.0, blue: 138.0 / 255.0))
+                            .frame(width: 9, height: 3.6)
+                            .position(x: 192, y: 2.7)
 
                         miniWeftCharms(
                             artifactStyle: appearance.weftCardStyle == .artifact,
@@ -468,67 +510,81 @@ struct AppearancePreviewColumn: View {
         tint: Color
     ) -> some View {
         let positions: [CGFloat] = [38, 82, 124, 168]
-        let gold = Color(red: 218.0 / 255.0, green: 182.0 / 255.0, blue: 108.0 / 255.0)
+        let gold = Color(red: 232.0 / 255.0, green: 196.0 / 255.0, blue: 124.0 / 255.0)
+        let obsidian = Color(red: 19.0 / 255.0, green: 19.0 / 255.0, blue: 24.0 / 255.0)
+        let obsidianWell = Color(red: 12.0 / 255.0, green: 12.0 / 255.0, blue: 16.0 / 255.0)
         ForEach(Array(positions.enumerated()), id: \.offset) { idx, x in
             let t = (x - 10) / 186
-            let cordY: CGFloat = flatWeft ? 2 : (2 + 18 * t * (1 - t))
+            let cordY: CGFloat = flatWeft ? 2.5 : (2.5 + 18 * t * (1 - t))
             let centerY = cordY + 8.5
 
             if !artifactStyle {
-                RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                    .fill(isDark ? Color(red: 0.14, green: 0.24, blue: 0.21) : Color.white.opacity(0.92))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                            .strokeBorder(tint.opacity(0.45), lineWidth: 0.7)
-                    }
-                    .frame(width: 18, height: 13)
-                    .position(x: x, y: centerY)
+                // Obsidian-Gold Classic Plaque (`玄金经典笺`)
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                        .fill(obsidian)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                                .fill(obsidianWell)
+                                .padding(2)
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .strokeBorder(gold.opacity(idx == 0 ? 0.90 : 0.45), lineWidth: 0.75)
+                        }
+                        .frame(width: 18, height: 13)
+                    Capsule(style: .continuous)
+                        .fill(gold)
+                        .frame(width: 4, height: 2.5)
+                        .offset(y: -1.5)
+                }
+                .position(x: x, y: centerY)
             } else {
                 Group {
                     switch idx {
                     case 0:
-                        // Mini Song scroll painting with top/bottom gold dowels
+                        // Mini Obsidian-Gold scroll painting with top/bottom gold dowels
                         VStack(spacing: 0) {
                             Capsule().fill(gold).frame(width: 21, height: 2)
                             Rectangle()
-                                .fill(isDark ? Color(red: 0.13, green: 0.22, blue: 0.19) : Color(red: 0.96, green: 0.94, blue: 0.89))
+                                .fill(obsidian)
                                 .overlay {
-                                    Rectangle().fill(tint.opacity(0.50)).padding(2)
+                                    Rectangle().fill(gold.opacity(0.28)).padding(2)
                                 }
                                 .frame(width: 17, height: 10)
                             Capsule().fill(gold).frame(width: 21, height: 2)
                         }
                     case 1:
-                        // Mini Xuan paper folded note with hairline rules
+                        // Mini Obsidian-Gold folded note
                         WeftFoldedXuanShape(foldSize: 4.5, cornerRadius: 2)
-                            .fill(isDark ? Color(red: 0.10, green: 0.16, blue: 0.22) : Color(red: 0.985, green: 0.965, blue: 0.915))
+                            .fill(obsidian)
                             .overlay {
                                 WeftFoldedXuanShape(foldSize: 4.5, cornerRadius: 2)
-                                    .strokeBorder(gold.opacity(0.65), lineWidth: 0.7)
+                                    .strokeBorder(gold.opacity(0.68), lineWidth: 0.7)
                             }
                             .frame(width: 18, height: 13)
                     case 2:
-                        // Mini notched blue-water jade link plaque
+                        // Mini notched Ruyi black-gold link plaque
                         WeftNotchedPlaqueShape()
-                            .fill(isDark ? Color(red: 0.08, green: 0.25, blue: 0.30) : Color(red: 0.84, green: 0.95, blue: 0.98))
+                            .fill(obsidian)
                             .overlay {
                                 WeftNotchedPlaqueShape()
-                                    .strokeBorder(Color(red: 0.28, green: 0.68, blue: 0.78).opacity(0.8), lineWidth: 0.7)
+                                    .strokeBorder(gold.opacity(0.75), lineWidth: 0.7)
                             }
                             .frame(width: 18, height: 14)
                     default:
-                        // Mini thread-bound folio with dark left spine
+                        // Mini obsidian-brocade folio with antique bronze-gold spine
                         HStack(spacing: 0) {
                             Rectangle()
-                                .fill(isDark ? Color(red: 0.08, green: 0.18, blue: 0.15) : Color(red: 0.22, green: 0.42, blue: 0.36))
+                                .fill(Color(red: 42.0 / 255.0, green: 34.0 / 255.0, blue: 22.0 / 255.0))
                                 .frame(width: 4)
                             Rectangle()
-                                .fill(isDark ? Color(red: 0.13, green: 0.23, blue: 0.20) : Color(red: 0.91, green: 0.96, blue: 0.94))
+                                .fill(obsidian)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 2.5, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                                .strokeBorder(gold.opacity(0.45), lineWidth: 0.6)
+                                .strokeBorder(gold.opacity(0.50), lineWidth: 0.6)
                         }
                         .frame(width: 18, height: 13)
                     }
@@ -549,8 +605,8 @@ struct AppearancePreviewColumn: View {
         }
         let backdropName: String = switch appearance.backdropStyle {
         case .landscape: appearanceState.text("settings.appearance.backdrop.landscape")
-        case .bamboo: appearanceState.text("settings.appearance.backdrop.bamboo")
-        case .celadonGlaze: appearanceState.text("settings.appearance.backdrop.glaze")
+        case .silkVeil: appearanceState.text("settings.appearance.backdrop.silkVeil")
+        case .jadeRipples: appearanceState.text("settings.appearance.backdrop.jadeRipples")
         case .pureGradient: appearanceState.text("settings.appearance.backdrop.gradient")
         }
 

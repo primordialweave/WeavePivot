@@ -141,7 +141,7 @@ struct GalleryAssetScenesView: View {
             JadeAssetPreview(item: item, masked: masked, text: text,
                              relocate: item.kind == .file ? { choosingReplacement = true } : nil)
         }
-        .sheet(isPresented: $choosingReplacement) {
+        .jadeModal(isPresented: $choosingReplacement) {
             JadeEditSheet(title: text("component.asset.relocate"), cancelTitle: text("component.action.cancel"),
                           saveTitle: text("gallery.present.useSelection"), canSave: true,
                           cancel: { choosingReplacement = false }, save: {

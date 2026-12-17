@@ -214,6 +214,10 @@ extension CaptureCoordinator {
                     guard let self, self.captureGeneration == generation, self.isSelectionOverlayActive else { return }
                     self.handleInlineSelectionAdjusted(globalRect, displays: geometries)
                 },
+                onResetToSelecting: { [weak self] in
+                    guard let self, self.captureGeneration == generation, self.isSelectionOverlayActive else { return }
+                    self.dismissInlineAnnotationStage()
+                },
                 onCopyColorHex: { [weak self] hex in
                     guard let self else { return }
                     self.textPasteboardWriter(hex)
@@ -339,6 +343,7 @@ extension CaptureCoordinator {
         originalOutput: CaptureOutput,
         document: CaptureAnnotationDocument
     ) {
+        guard isAvailable, !isMistActive else { return }
         let appName = output.sourceBundleID.flatMap { id in
             NSRunningApplication.runningApplications(withBundleIdentifier: id).first?.localizedName
                 ?? id.split(separator: ".").last.map(String.init)
@@ -361,7 +366,7 @@ extension CaptureCoordinator {
     }
 
     public func presentAnnotationEditorForLastCapture() {
-        guard let currentOutput = lastOutput else { return }
+        guard isAvailable, !isMistActive, let currentOutput = lastOutput else { return }
         let baseOutput = lastOriginalOutput ?? currentOutput
         let cardID = editingQuickAccessCardID
         dismissAnnotationWindow()
@@ -432,7 +437,6 @@ extension CaptureCoordinator {
         countdownTask?.cancel()
         countdownTask = nil
         countdownPanel?.orderOut(nil)
-        countdownPanel?.close()
         countdownPanel = nil
     }
 
@@ -456,14 +460,10 @@ extension CaptureCoordinator {
         restore?()
     }
 
-    func dismissSelectionOverlays() {
-        isSelectionOverlayActive = false
-        freezeTask?.cancel()
-        freezeTask = nil
-        frozenSnapshot = nil
+    /// Tears down only the inline annotation canvas and floating toolbar while keeping the frozen selection overlay active.
+    func dismissInlineAnnotationStage() {
         activeInlineSelectionRect = nil
         activeInlineWindowID = nil
-        activeSelectionGeometries = []
         inlineAnnotationState.reset()
         inlineToolbarPanel?.orderOut(nil)
         inlineToolbarPanel?.close()
@@ -471,6 +471,15 @@ extension CaptureCoordinator {
         inlineCanvasPanel?.orderOut(nil)
         inlineCanvasPanel?.close()
         inlineCanvasPanel = nil
+    }
+
+    func dismissSelectionOverlays() {
+        isSelectionOverlayActive = false
+        freezeTask?.cancel()
+        freezeTask = nil
+        frozenSnapshot = nil
+        activeSelectionGeometries = []
+        dismissInlineAnnotationStage()
         selectionSharedState?.reset()
         selectionSharedState = nil
         if let escapeMonitor {

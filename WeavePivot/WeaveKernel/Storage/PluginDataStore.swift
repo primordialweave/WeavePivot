@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 #if canImport(WeavePluginKit)
@@ -22,6 +23,8 @@ public actor PluginDataStore {
     }
 
     public static let maxSingleFileBytes = 4 * 1024 * 1024
+    public static let maxFilesPerPlugin = 64
+    public static let maxTotalBytesPerPlugin = 32 * 1024 * 1024
 
     public nonisolated let mode: Mode
     private var memoryFiles: [String: [String: Data]] = [:]
@@ -39,10 +42,20 @@ public actor PluginDataStore {
     }
 
     public static func sanitizedDirectoryName(for pluginID: String) -> String {
-        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
-        let cleaned = String(pluginID.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz0123456789.-_")
+        let lowered = pluginID.lowercased()
+        let cleaned = String(lowered.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
         let trimmed = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        return trimmed.isEmpty ? "plugin" : trimmed
+        let base = trimmed.isEmpty ? "plugin" : trimmed
+        // Preserve canonical lowercase IDs verbatim for 100% backward compatibility with existing
+        // PluginData, Keychain services, installed bundles, and catalog files; append a deterministic
+        // SHA-256 suffix whenever lossy sanitization or case folding occurred to prevent APFS collisions.
+        if base == pluginID {
+            return base
+        }
+        let digest = SHA256.hash(data: Data(pluginID.utf8))
+        let suffix = digest.prefix(4).map { String(format: "%02x", $0) }.joined()
+        return "\(base)-\(suffix)"
     }
 
     public static func validatedRelativeFilename(_ relativePath: String) throws -> String {
@@ -97,7 +110,18 @@ public actor PluginDataStore {
         }
         switch mode {
         case .ephemeral:
-            memoryFiles[pluginID, default: [:]][filename] = data
+            var existing = memoryFiles[pluginID] ?? [:]
+            let isNewFile = existing[filename] == nil
+            if isNewFile && existing.count >= Self.maxFilesPerPlugin {
+                throw PluginDataStoreError.fileTooLarge(existing.count + 1)
+            }
+            let currentBytes = existing.values.reduce(0) { $0 + $1.count } - (existing[filename]?.count ?? 0)
+            let projectedBytes = currentBytes + data.count
+            guard projectedBytes <= Self.maxTotalBytesPerPlugin else {
+                throw PluginDataStoreError.fileTooLarge(projectedBytes)
+            }
+            existing[filename] = data
+            memoryFiles[pluginID] = existing
 
         case .persistent(let rootURL):
             try FileManager.default.createDirectory(
@@ -106,6 +130,32 @@ public actor PluginDataStore {
                 attributes: [.posixPermissions: 0o700]
             )
             let pluginDir = rootURL.appendingPathComponent(Self.sanitizedDirectoryName(for: pluginID), isDirectory: true)
+            if FileManager.default.fileExists(atPath: pluginDir.path),
+               let entries = try? FileManager.default.contentsOfDirectory(
+                at: pluginDir,
+                includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+               ) {
+                var fileCount = 0
+                var totalBytes = 0
+                var replacingExisting = false
+                for entry in entries {
+                    let values = try? entry.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+                    guard values?.isRegularFile == true else { continue }
+                    if entry.lastPathComponent == filename {
+                        replacingExisting = true
+                    } else {
+                        fileCount += 1
+                        totalBytes += values?.fileSize ?? 0
+                    }
+                }
+                if !replacingExisting && fileCount >= Self.maxFilesPerPlugin {
+                    throw PluginDataStoreError.fileTooLarge(fileCount + 1)
+                }
+                if totalBytes + data.count > Self.maxTotalBytesPerPlugin {
+                    throw PluginDataStoreError.fileTooLarge(totalBytes + data.count)
+                }
+            }
             do {
                 try POSIXAtomicFileStore.writeAtomic(data, fileName: filename, inDirectory: pluginDir)
             } catch POSIXAtomicFileStoreError.symlinkOrNonRegularFile {

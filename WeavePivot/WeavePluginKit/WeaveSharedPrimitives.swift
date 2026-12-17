@@ -209,6 +209,8 @@ public enum GeneralDefaultHubTab: String, CaseIterable, Codable, Sendable, Ident
     case desk
     case clipboard
     case flow
+    case captures
+    case toolbox
 
     public var id: String { rawValue }
 }
@@ -261,6 +263,8 @@ public struct GeneralPreferences: Codable, Sendable, Equatable {
     public var autoHideHubOnFocusLoss: Bool
     public var hapticFeedbackStyle: GeneralHapticStyle
     public var soundEffectsEnabled: Bool
+    public var automaticallyChecksForUpdates: Bool
+    public var confirmBeforeQuit: Bool
 
     enum CodingKeys: String, CodingKey {
         case defaultHubTab
@@ -273,6 +277,8 @@ public struct GeneralPreferences: Codable, Sendable, Equatable {
         case autoHideHubOnFocusLoss
         case hapticFeedbackStyle
         case soundEffectsEnabled
+        case automaticallyChecksForUpdates
+        case confirmBeforeQuit
     }
 
     public init(
@@ -285,7 +291,9 @@ public struct GeneralPreferences: Codable, Sendable, Equatable {
         autoYieldHubOnExternalDrag: Bool = false,
         autoHideHubOnFocusLoss: Bool = false,
         hapticFeedbackStyle: GeneralHapticStyle = .gentle,
-        soundEffectsEnabled: Bool = true
+        soundEffectsEnabled: Bool = true,
+        automaticallyChecksForUpdates: Bool = false,
+        confirmBeforeQuit: Bool = false
     ) {
         self.defaultHubTab = defaultHubTab
         self.appPresenceMode = appPresenceMode
@@ -297,6 +305,8 @@ public struct GeneralPreferences: Codable, Sendable, Equatable {
         self.autoHideHubOnFocusLoss = autoHideHubOnFocusLoss
         self.hapticFeedbackStyle = hapticFeedbackStyle
         self.soundEffectsEnabled = soundEffectsEnabled
+        self.automaticallyChecksForUpdates = automaticallyChecksForUpdates
+        self.confirmBeforeQuit = confirmBeforeQuit
     }
 
     public init(from decoder: Decoder) throws {
@@ -311,6 +321,8 @@ public struct GeneralPreferences: Codable, Sendable, Equatable {
         self.autoHideHubOnFocusLoss = try container.decodeIfPresent(Bool.self, forKey: .autoHideHubOnFocusLoss) ?? false
         self.hapticFeedbackStyle = try container.decodeIfPresent(GeneralHapticStyle.self, forKey: .hapticFeedbackStyle) ?? .gentle
         self.soundEffectsEnabled = try container.decodeIfPresent(Bool.self, forKey: .soundEffectsEnabled) ?? true
+        self.automaticallyChecksForUpdates = try container.decodeIfPresent(Bool.self, forKey: .automaticallyChecksForUpdates) ?? false
+        self.confirmBeforeQuit = try container.decodeIfPresent(Bool.self, forKey: .confirmBeforeQuit) ?? false
     }
 
     public static let defaults = GeneralPreferences()

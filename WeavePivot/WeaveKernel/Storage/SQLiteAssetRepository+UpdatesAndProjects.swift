@@ -27,16 +27,47 @@ extension SQLiteAssetRepository {
         }
     }
 
-    public func setPinned(id: UUID, pinned: Bool) async throws -> WeaveAsset? {
+    public func setPinned(
+        id: UUID,
+        pinned: Bool,
+        in scope: RetentionScope? = nil
+    ) async throws -> WeaveAsset? {
         try await withTrackedWrite {
             let db = try await openHandle()
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
-                let stmt = try prepare("UPDATE assets SET is_pinned = ? WHERE id = ?;", on: db)
-                defer { sqlite3_finalize(stmt) }
-                bindInt64(pinned ? 1 : 0, at: 1, in: stmt)
-                bindText(id.uuidString, at: 2, in: stmt)
-                try stepDone(stmt, on: db)
+                if let scope {
+                    let bit = Int64(Self.scopeBit(for: scope))
+                    let sql: String
+                    if pinned {
+                        sql = """
+                            UPDATE assets
+                            SET pinned_scopes_mask = ((pinned_scopes_mask | ?1) & scopes_mask),
+                                is_pinned = CASE WHEN ((pinned_scopes_mask | ?1) & scopes_mask) != 0 THEN 1 ELSE 0 END
+                            WHERE id = ?2;
+                            """
+                    } else {
+                        sql = """
+                            UPDATE assets
+                            SET pinned_scopes_mask = (pinned_scopes_mask & ?1),
+                                is_pinned = CASE WHEN (pinned_scopes_mask & ?1) != 0 THEN 1 ELSE 0 END
+                            WHERE id = ?2;
+                            """
+                    }
+                    let stmt = try prepare(sql, on: db)
+                    defer { sqlite3_finalize(stmt) }
+                    bindInt64(pinned ? bit : ~bit, at: 1, in: stmt)
+                    bindText(id.uuidString, at: 2, in: stmt)
+                    try stepDone(stmt, on: db)
+                } else {
+                    let sql = pinned
+                        ? "UPDATE assets SET pinned_scopes_mask = scopes_mask, is_pinned = CASE WHEN scopes_mask != 0 THEN 1 ELSE 0 END WHERE id = ?;"
+                        : "UPDATE assets SET pinned_scopes_mask = 0, is_pinned = 0 WHERE id = ?;"
+                    let stmt = try prepare(sql, on: db)
+                    defer { sqlite3_finalize(stmt) }
+                    bindText(id.uuidString, at: 1, in: stmt)
+                    try stepDone(stmt, on: db)
+                }
                 let updated = try fetchByID(id, on: db)
                 try execute("COMMIT;", on: db)
                 return updated
@@ -104,13 +135,17 @@ extension SQLiteAssetRepository {
         id: UUID,
         bookmarkData: Data,
         lastKnownPath: String,
-        availability: SourceAvailability = .available
+        availability: SourceAvailability = .available,
+        replacing reference: PayloadStorageLocation? = nil,
+        in scope: RetentionScope? = nil
     ) async throws -> WeaveAsset? {
         try await withTrackedWrite {
             let db = try await openHandle()
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
-                guard var existing = try fetchByID(id, on: db) else {
+                guard var existing = try fetchByID(id, on: db),
+                      scope.map(existing.scopes.contains) ?? true,
+                      reference.map({ $0 == existing.payloadLocation }) ?? true else {
                     try execute("COMMIT;", on: db)
                     return nil
                 }
@@ -254,11 +289,12 @@ extension SQLiteAssetRepository {
                 // If another record already holds the exact target fingerprint, bump & merge into it cleanly.
                 if var collision = try fetchByFingerprint(newFingerprint, on: db), collision.id != id {
                     collision.scopes = collision.scopes.union(existing.scopes)
-                    collision.isPinned = collision.isPinned || existing.isPinned
+                    collision.pinnedScopes = collision.pinnedScopes.union(existing.pinnedScopes).intersection(collision.scopes)
                     if (collision.customAlias?.isEmpty ?? true), let alias = existing.customAlias, !alias.isEmpty {
                         collision.customAlias = alias
                     }
                     collision.tags = WeaveAsset.normalizedTags(collision.tags + existing.tags)
+                    collision.boardIDs = WeaveAsset.normalizedBoardIDs(collision.boardIDs + existing.boardIDs)
                     collision.updatedAt = now
                     let (mergedTitle, mergedSearchText) = Self.indexedFields(for: collision)
                     let mergedSmartMask = AssetSmartGroupMask.compute(for: collision)
@@ -268,9 +304,9 @@ extension SQLiteAssetRepository {
                         let stmt = try prepare(
                             """
                             UPDATE assets
-                            SET scopes_mask = ?, is_pinned = ?, updated_at = ?,
+                            SET scopes_mask = ?, is_pinned = ?, pinned_scopes_mask = ?, updated_at = ?,
                                 custom_alias = ?, tags_json = ?, title = ?, search_text = ?,
-                                smart_group_mask = ?, pinyin_search = ?
+                                smart_group_mask = ?, pinyin_search = ?, board_ids_json = ?
                             WHERE id = ?;
                             """,
                             on: db
@@ -278,23 +314,38 @@ extension SQLiteAssetRepository {
                         defer { sqlite3_finalize(stmt) }
                         bindInt64(Int64(Self.encodeScopes(collision.scopes)), at: 1, in: stmt)
                         bindInt64(collision.isPinned ? 1 : 0, at: 2, in: stmt)
-                        bindDouble(now.timeIntervalSince1970, at: 3, in: stmt)
-                        bindOptionalText(collision.customAlias, at: 4, in: stmt)
-                        bindOptionalText(Self.encodeTagsJSON(collision.tags), at: 5, in: stmt)
-                        bindText(mergedTitle, at: 6, in: stmt)
-                        bindText(mergedSearchText, at: 7, in: stmt)
-                        bindInt64(Int64(mergedSmartMask), at: 8, in: stmt)
-                        bindOptionalText(mergedPinyin, at: 9, in: stmt)
-                        bindText(collision.id.uuidString, at: 10, in: stmt)
+                        bindInt64(Int64(Self.encodeScopes(collision.pinnedScopes)), at: 3, in: stmt)
+                        bindDouble(now.timeIntervalSince1970, at: 4, in: stmt)
+                        bindOptionalText(collision.customAlias, at: 5, in: stmt)
+                        bindOptionalText(Self.encodeTagsJSON(collision.tags), at: 6, in: stmt)
+                        bindText(mergedTitle, at: 7, in: stmt)
+                        bindText(mergedSearchText, at: 8, in: stmt)
+                        bindInt64(Int64(mergedSmartMask), at: 9, in: stmt)
+                        bindOptionalText(mergedPinyin, at: 10, in: stmt)
+                        bindOptionalText(Self.encodeUUIDListJSON(collision.boardIDs), at: 11, in: stmt)
+                        bindText(collision.id.uuidString, at: 12, in: stmt)
                         try stepDone(stmt, on: db)
                     }
                     try upsertFTSEntry(id: collision.id, title: mergedTitle, searchText: mergedSearchText, pinyinSearch: mergedPinyin, on: db)
+
+                    // Editing a shared text into a duplicate merges its identity. Preserve membership
+                    // in every workset, retaining the existing position when both copies were members.
+                    let memberships = try prepare(
+                        "UPDATE OR IGNORE desk_workset_members SET asset_id = ? WHERE asset_id = ?;", on: db
+                    )
+                    defer { sqlite3_finalize(memberships) }
+                    bindText(collision.id.uuidString, at: 1, in: memberships)
+                    bindText(id.uuidString, at: 2, in: memberships)
+                    try stepDone(memberships, on: db)
 
                     if case .managedBlob(let blobID, let ext) = existing.payloadLocation {
                         oldBlobToDelete = (blobID, ext)
                     }
                     do {
-                        let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
+                        let delFTS = try prepare(
+                            "DELETE FROM assets_fts WHERE rowid = (SELECT rowid FROM assets WHERE id = ?);",
+                            on: db
+                        )
                         defer { sqlite3_finalize(delFTS) }
                         bindText(id.uuidString, at: 1, in: delFTS)
                         try stepDone(delFTS, on: db)
@@ -331,7 +382,7 @@ extension SQLiteAssetRepository {
                     plainText: nil,
                     contentFingerprint: newFingerprint,
                     sourceBundleID: existing.sourceBundleID,
-                    isPinned: existing.isPinned,
+                    pinnedScopes: existing.pinnedScopes,
                     sourceAvailability: .available,
                     byteCount: Int64(newText.utf8.count),
                     createdAt: existing.createdAt,
@@ -398,18 +449,31 @@ extension SQLiteAssetRepository {
     public func updateMetadata(
         id: UUID,
         customAlias: String?,
-        tags: [String]
+        tags: [String],
+        in scope: RetentionScope? = nil,
+        ifUnchangedSince snapshot: WeaveAsset? = nil
     ) async throws -> WeaveAsset? {
         try await withTrackedWrite {
             let db = try await openHandle()
             try execute("BEGIN IMMEDIATE;", on: db)
             do {
-                guard var existing = try fetchByID(id, on: db) else {
+                guard var existing = try fetchByID(id, on: db),
+                      scope.map(existing.scopes.contains) ?? true else {
                     try execute("ROLLBACK;", on: db)
                     return nil
                 }
-                let storedTitle = try fetchStoredTitle(id: id, on: db)
-                let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: storedTitle, asset: existing)
+                if let snapshot, snapshot.customAlias != existing.customAlias || snapshot.tags != existing.tags {
+                    try execute("ROLLBACK;", on: db)
+                    return nil
+                }
+                let indexed = try fetchIndexedFields(id: id, on: db)
+                let preservedTitle = Self.preservedDescriptiveTitle(storedTitle: indexed?.title, asset: existing)
+                // Keep any importer-provided filename/OCR after the generated search fields.
+                // Discard the old generated fields so cleared aliases and tags stop matching.
+                let oldBase = existing.defaultSearchableText
+                let previous = indexed?.search ?? ""
+                let supplemental = previous.hasPrefix(oldBase)
+                    ? String(previous.dropFirst(oldBase.count)) : previous
                 let trimmedAlias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines)
                 existing.customAlias = (trimmedAlias?.isEmpty == false) ? trimmedAlias : nil
                 existing.tags = WeaveAsset.normalizedTags(tags)
@@ -417,7 +481,7 @@ extension SQLiteAssetRepository {
                 let (title, searchText) = Self.indexedFields(
                     for: existing,
                     fallbackTitle: preservedTitle,
-                    supplementalSearchText: preservedTitle
+                    supplementalSearchText: [preservedTitle, supplemental].compactMap { $0 }.joined(separator: "\n")
                 )
                 let pinyinSearch = Self.computePinyinSearch(title: title, searchText: searchText)
                 let stmt = try prepare(

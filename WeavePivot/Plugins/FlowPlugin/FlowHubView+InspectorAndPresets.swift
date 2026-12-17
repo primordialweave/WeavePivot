@@ -11,8 +11,8 @@ import WeaveMediaUI
 extension FlowHubView {
     // MARK: - Trailing Inspector (`26.4%`): Parameters / Live Outputs & Trace
 
-    var inspectorColumn: some View {
-        VStack(spacing: 12) {
+    func inspectorColumn(availableHeight: CGFloat) -> some View {
+        VStack(spacing: 10) {
             JadeSegmentedControl(
                 titles: [localize("flow.tab.steps"), localize("flow.studio.outputsAndHistory")],
                 jadeIcons: [.sliders, .runHistory],
@@ -33,14 +33,22 @@ extension FlowHubView {
                 .padding(14)
             }
             .scrollIndicators(.hidden)
+            .scrollClipDisabled(false)
+            .clipped()
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .jadeSurface(.card, radius: 18)
             .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectorTab)
             .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: orchestrator.selectedStep?.id)
+
+            automationDockPanel(availableHeight: availableHeight)
         }
-        .padding(12)
+        .padding(10)
         .frame(maxHeight: .infinity, alignment: .top)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder
@@ -84,11 +92,10 @@ extension FlowHubView {
                 )
             }
 
-            HStack {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(localize("flow.studio.inspector.failurePolicy"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                Spacer()
                 JadeDropdown(
                     label: localize("flow.studio.inspector.failurePolicy"),
                     value: Binding(
@@ -102,16 +109,14 @@ extension FlowHubView {
                     options: WorkflowFailurePolicy.allCases.map { localize($0.localizationKey) },
                     height: 32,
                     radius: 16,
-                    fontSize: 12.5,
-                    fixedWidth: 172
+                    fontSize: 12.5
                 )
             }
 
-            HStack {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(localize("flow.studio.inspector.itemErrorPolicy"))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                Spacer()
                 JadeDropdown(
                     label: localize("flow.studio.inspector.itemErrorPolicy"),
                     value: Binding(
@@ -125,9 +130,13 @@ extension FlowHubView {
                     options: WorkflowItemErrorPolicy.allCases.map { localize($0.localizationKey) },
                     height: 32,
                     radius: 16,
-                    fontSize: 12.5,
-                    fixedWidth: 172
+                    fontSize: 12.5
                 )
+            }
+
+            if !workspaceProfileOptions.isEmpty {
+                JadeDivider(opacity: 0.14)
+                workspaceProfileBindingSection(workflow: workflow)
             }
 
             if let onOpenShortcutSettings {
@@ -152,6 +161,15 @@ extension FlowHubView {
 
     @ViewBuilder
     var outputsAndHistoryBody: some View {
+        if orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive() {
+            Text(MistShieldMask.fixedPlaceholder)
+        } else {
+            visibleOutputsAndHistory
+        }
+    }
+
+    @ViewBuilder
+    private var visibleOutputsAndHistory: some View {
         if !orchestrator.lastRunOutputs.isEmpty {
             JadeSectionHeader(localize("flow.outputs.latestTitle"), showsRule: true)
             VStack(spacing: 8) {
@@ -170,7 +188,7 @@ extension FlowHubView {
                 .frame(maxWidth: .infinity, minHeight: 72)
         } else {
             VStack(spacing: 8) {
-                ForEach(Array(orchestrator.runHistory.prefix(10))) { record in
+                ForEach(orchestrator.runHistory) { record in
                     historyRow(record)
                 }
             }
@@ -257,7 +275,7 @@ extension FlowHubView {
     }
 
     func makeDragItemProvider(for item: WorkflowOutputPreviewItem) -> NSItemProvider {
-        guard !orchestrator.isMistShieldActive() else { return NSItemProvider() }
+        guard !(orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()) else { return NSItemProvider() }
         if let raw = item.rawData {
             let utType = UTType(filenameExtension: item.fileExtension) ?? .data
             let filename = item.title
@@ -331,7 +349,26 @@ extension FlowHubView {
                     ),
                     height: 32
                 )
+                expressionTokenStrip { token in
+                    updateStepKind(step, to: .filterItems(allowedKinds: allowedKinds, minKB: minKB, maxKB: maxKB, nameContains: nameContains + token))
+                }
             }
+
+        case .conditionalBranch(let condition, let thenSteps, let elseSteps, let elsePassthrough):
+            conditionalBranchInspector(
+                step: step,
+                condition: condition,
+                thenSteps: thenSteps,
+                elseSteps: elseSteps,
+                elsePassthrough: elsePassthrough
+            )
+
+        case .splitTee(let primarySteps, let secondarySteps):
+            splitTeeInspector(
+                step: step,
+                primarySteps: primarySteps,
+                secondarySteps: secondarySteps
+            )
 
         case .ocrExtract(let languages, let cleanWraps):
             VStack(alignment: .leading, spacing: 8) {
@@ -384,6 +421,9 @@ extension FlowHubView {
                 .font(JadeTypography.label)
             }
 
+        case .onDeviceAI(let task, let instruction, let outputFormat):
+            onDeviceAIInspector(step: step, task: task, instruction: instruction, outputFormat: outputFormat)
+
         case .convertImage(let format, let quality, let maxDim, let stripMeta):
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
@@ -410,12 +450,12 @@ extension FlowHubView {
                 }
 
                 HStack {
-                    Text(localize("toolbox.image.originalSize"))
+                    Text(localize("flow.image.maxDimension"))
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.secondaryInk)
                     Spacer()
                     JadeDropdown(
-                        label: localize("toolbox.image.originalSize"),
+                        label: localize("flow.image.maxDimension"),
                         value: Binding(
                             get: { dimensionLabel(maxDim) },
                             set: { label in
@@ -561,14 +601,19 @@ extension FlowHubView {
             }
 
         case .captureExportPDF(let documentBaseName):
-            JadeTextField(
-                placeholder: "WeavePivot-Captures",
-                text: Binding(
-                    get: { documentBaseName },
-                    set: { updateStepKind(step, to: .captureExportPDF(documentBaseName: $0)) }
-                ),
-                height: 32
-            )
+            VStack(alignment: .leading, spacing: 6) {
+                JadeTextField(
+                    placeholder: "WeavePivot-Captures",
+                    text: Binding(
+                        get: { documentBaseName },
+                        set: { updateStepKind(step, to: .captureExportPDF(documentBaseName: $0)) }
+                    ),
+                    height: 32
+                )
+                expressionTokenStrip { token in
+                    updateStepKind(step, to: .captureExportPDF(documentBaseName: documentBaseName + token))
+                }
+            }
 
         case .renamePattern(let template):
             VStack(alignment: .leading, spacing: 8) {
@@ -589,6 +634,8 @@ extension FlowHubView {
                             }
                         }
                     }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
                 }
                 .scrollIndicators(.hidden)
                 Text(WorkflowFilenameFormatter.format(template: template, originalStem: "asset", fileExtension: "png", sourceApp: "Figma", oneBasedIndex: 1) + ".png")
@@ -597,14 +644,19 @@ extension FlowHubView {
             }
 
         case .bundleZip(let archiveBaseName):
-            JadeTextField(
-                placeholder: "WeavePivot-Workflow",
-                text: Binding(
-                    get: { archiveBaseName },
-                    set: { updateStepKind(step, to: .bundleZip(archiveBaseName: $0)) }
-                ),
-                height: 32
-            )
+            VStack(alignment: .leading, spacing: 6) {
+                JadeTextField(
+                    placeholder: "WeavePivot-Workflow",
+                    text: Binding(
+                        get: { archiveBaseName },
+                        set: { updateStepKind(step, to: .bundleZip(archiveBaseName: $0)) }
+                    ),
+                    height: 32
+                )
+                expressionTokenStrip { token in
+                    updateStepKind(step, to: .bundleZip(archiveBaseName: archiveBaseName + token))
+                }
+            }
 
         case .deliverOutput(let copyText, let saveDesk, let exportDir):
             VStack(alignment: .leading, spacing: 8) {
@@ -639,6 +691,9 @@ extension FlowHubView {
                     }
                 }
             }
+
+        case .externalTool(let commandID, let toolName, let arguments):
+            externalToolInspector(step: step, commandID: commandID, toolName: toolName, arguments: arguments)
 
         case .pluginStep(let pluginID, let stepID, let title, let params):
             let descriptor = orchestrator.pluginStepDescriptor(pluginID: pluginID, stepID: stepID)
@@ -786,7 +841,7 @@ extension FlowHubView {
                 Text(localize(field.titleKey))
                     .font(JadeTypography.caption)
                     .foregroundStyle(JadePalette.secondaryInk)
-                HStack(spacing: 6) {
+                FlowLayoutChips(spacing: 6) {
                     ForEach(options) { opt in
                         let active = selectedSet.contains(opt.id)
                         JadePill(localize(opt.titleKey), selected: active, height: 26, horizontalPadding: 9) {
@@ -848,6 +903,8 @@ extension FlowHubView {
                                 }
                             }
                         }
+                        .padding(.vertical, 4)
+                        .padding(.horizontal, 2)
                     }
                     .scrollIndicators(.hidden)
                 }
@@ -883,6 +940,12 @@ extension FlowHubView {
                     JadePill(localize("flow.studio.action.retry"), icon: .refresh, emphasis: .soft, height: 26, horizontalPadding: 10) {
                         Task { @MainActor in _ = await orchestrator.retryRun(runID: record.id) }
                     }
+                }
+            }
+            if let onOpenDeskRun {
+                JadePill(localize("desk.run.open"), icon: .runHistory, emphasis: .soft, height: 26, horizontalPadding: 10) {
+                    guard !(orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()) else { return }
+                    onOpenDeskRun(record.id)
                 }
             }
         }

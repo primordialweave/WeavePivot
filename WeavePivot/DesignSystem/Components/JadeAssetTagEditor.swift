@@ -100,7 +100,10 @@ public struct JadeAssetTagEditor: View {
         }
     }
 
+    @State private var isTagInputFocused: Bool = false
+
     public var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         VStack(alignment: .leading, spacing: 9) {
             TagLineLayout {
                 ForEach(tags, id: \.self) { tag in
@@ -110,12 +113,19 @@ public struct JadeAssetTagEditor: View {
                                 .accessibilityAddTraits(draft.selectedTag == tag ? .isSelected : [])
                         }
                 }
-                TagInput(value: Binding(get: { draft.input }, set: { draft.changeInput($0) }),
-                         label: text("gallery.asset.tag.input"), handle: handleCommand)
+                TagInput(
+                    value: Binding(get: { draft.input }, set: { draft.changeInput($0) }),
+                    isFocused: $isTagInputFocused,
+                    label: text("gallery.asset.tag.input"),
+                    handle: handleCommand
+                )
                     .frame(width: 125, height: 28)
             }
             .padding(8)
-            .jadeSurface(.inset, radius: 11)
+            .background(JadeTextFocusTracker(isFocused: $isTagInputFocused))
+            .jadeSurface(.inset, radius: 11, selected: isTagInputFocused)
+            .jadeFocusRing(isTagInputFocused, in: shape, outset: 0)
+            .jadeCursor(.text)
 
             if !draft.suggestionsDismissed, !matching.isEmpty {
                 TagLineLayout {
@@ -161,6 +171,7 @@ public struct JadeAssetTagEditor: View {
 
     private struct TagInput: NSViewRepresentable {
         @Binding var value: String
+        @Binding var isFocused: Bool
         let label: String
         let handle: (Selector) -> Bool
 
@@ -186,6 +197,12 @@ public struct JadeAssetTagEditor: View {
         @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
             var input: TagInput
             init(_ input: TagInput) { self.input = input }
+            func controlTextDidBeginEditing(_ note: Notification) {
+                input.isFocused = true
+            }
+            func controlTextDidEndEditing(_ note: Notification) {
+                input.isFocused = false
+            }
             func controlTextDidChange(_ note: Notification) {
                 if let field = note.object as? NSTextField { input.value = field.stringValue }
             }

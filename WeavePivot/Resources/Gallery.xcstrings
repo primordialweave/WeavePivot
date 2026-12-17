@@ -761,7 +761,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "雾隐遮罩"
+            "value": "雾隐护盾"
           }
         }
       }
@@ -3141,7 +3141,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出目录"
+            "value": "导出文件夹"
           }
         }
       }

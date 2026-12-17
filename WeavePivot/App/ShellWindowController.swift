@@ -101,19 +101,6 @@ struct ScreenPlacementCandidate: Equatable, Sendable {
 }
 
 @MainActor
-extension NSWindow {
-    func applyJadeTitlebar(toolbarIdentifier: NSToolbar.Identifier? = nil) {
-        styleMask.insert(.fullSizeContentView)
-        if let toolbarIdentifier {
-            toolbar = NSToolbar(identifier: toolbarIdentifier)
-            toolbarStyle = .unified
-        }
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-    }
-}
-
-@MainActor
 final class ShellWindow: NSWindow {
     enum Kind: Equatable { case hub, settings }
     let kind: Kind
@@ -126,11 +113,20 @@ final class ShellWindow: NSWindow {
             defer: false
         )
         isReleasedWhenClosed = false
-        isOpaque = false
-        backgroundColor = .clear
     }
     override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { performClose(nil) } else { super.keyDown(with: event) }
+        if event.keyCode == 53 {
+            if kind == .hub,
+               QLPreviewPanel.sharedPreviewPanelExists(),
+               let previewPanel = QLPreviewPanel.shared(),
+               previewPanel.isVisible {
+                previewPanel.orderOut(nil)
+                return
+            }
+            performClose(nil)
+        } else {
+            super.keyDown(with: event)
+        }
     }
 
     /// Bypasses AppKit's synchronous 100 ms red-button highlight spin-loop inside `NSWindow.performClose:`
@@ -170,11 +166,101 @@ final class ShellWindow: NSWindow {
     }
 }
 
+struct ExternalAppCandidate: Equatable, Sendable {
+    let pid: pid_t
+    let isRegularActivationPolicy: Bool
+    let isTerminated: Bool
+    let isHidden: Bool
+}
+
+struct ForegroundWindowSnapshot: Equatable, Sendable {
+    let isVisible: Bool
+    let isMiniaturized: Bool
+    let isNonActivatingPanel: Bool
+    let canBecomeKey: Bool
+    let isExcludedFromWindowsMenu: Bool
+    let isStatusBarWindow: Bool
+    let isInteractiveOwnedWindow: Bool
+    let isModalOrSheet: Bool
+}
+
+enum ForegroundActivationYieldPolicy {
+    static func isForegroundInteractiveWindow(_ snapshot: ForegroundWindowSnapshot) -> Bool {
+        guard snapshot.isVisible, !snapshot.isMiniaturized else { return false }
+        if snapshot.isInteractiveOwnedWindow || snapshot.isModalOrSheet { return true }
+        if snapshot.isNonActivatingPanel || snapshot.isStatusBarWindow || snapshot.isExcludedFromWindowsMenu {
+            return false
+        }
+        return snapshot.canBecomeKey
+    }
+
+    static func resolveYieldTargetPID(
+        selfPID: pid_t,
+        lastExternal: ExternalAppCandidate?,
+        frontmostOnScreenWindowPIDs: [pid_t],
+        runningAppsByPID: [pid_t: ExternalAppCandidate],
+        finderPID: pid_t?
+    ) -> pid_t? {
+        if let lastExternal,
+           lastExternal.pid != selfPID,
+           lastExternal.isRegularActivationPolicy,
+           !lastExternal.isTerminated,
+           !lastExternal.isHidden {
+            return lastExternal.pid
+        }
+        for pid in frontmostOnScreenWindowPIDs where pid != selfPID {
+            if let app = runningAppsByPID[pid],
+               app.isRegularActivationPolicy,
+               !app.isTerminated,
+               !app.isHidden {
+                return pid
+            }
+        }
+        if let finderPID,
+           finderPID != selfPID,
+           let finder = runningAppsByPID[finderPID],
+           finder.isRegularActivationPolicy,
+           !finder.isTerminated {
+            return finderPID
+        }
+        return nil
+    }
+}
+
+@MainActor
+private final class QuitConfirmHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+}
+
+@MainActor
+private final class QuitConfirmPanel: JadeUtilityPanel {
+    var onCancel: (@MainActor () -> Void)?
+
+    override init(title: String, size: CGSize, minimumSize: CGSize? = nil) {
+        super.init(title: title, size: size, minimumSize: minimumSize)
+        level = .modalPanel
+        hidesOnDeactivate = false
+        worksWhenModal = true
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
+
+    override func performClose(_ sender: Any?) {
+        onCancel?()
+    }
+}
+
 @MainActor
 final class ShellWindowController: NSObject, NSWindowDelegate {
     private weak var controller: ApplicationController?
     private(set) var hub: ShellWindow?
     private(set) var settings: ShellWindow?
+    private var quitConfirmPanel: QuitConfirmPanel?
     private var appDidResignActiveObserver: NSObjectProtocol?
     private var localDragMonitor: Any?
     private var globalDragMonitor: Any?
@@ -205,6 +291,12 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
 
     isolated deinit {
         tearDownFocusAndDragMonitors()
+        if let quitConfirmPanel {
+            quitConfirmPanel.onCancel = nil
+            quitConfirmPanel.contentView = nil
+            quitConfirmPanel.orderOut(nil)
+            self.quitConfirmPanel = nil
+        }
         let windowsToClose = [hub, settings].compactMap { $0 }
         hub = nil
         settings = nil
@@ -246,58 +338,72 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    private static func rectsApproximatelyEqual(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat = 0.5) -> Bool {
+        abs(lhs.origin.x - rhs.origin.x) <= tolerance
+            && abs(lhs.origin.y - rhs.origin.y) <= tolerance
+            && abs(lhs.size.width - rhs.size.width) <= tolerance
+            && abs(lhs.size.height - rhs.size.height) <= tolerance
+    }
+
+    private func makeHubWindow(targetFrame: CGRect, controller: ApplicationController) -> ShellWindow {
+        let window = ShellWindow(kind: .hub, frame: targetFrame)
+        window.animationBehavior = .none
+        window.minSize = NSSize(
+            width: min(JadeLayout.windowMinWidth, targetFrame.width),
+            height: min(JadeLayout.windowMinHeight, targetFrame.height)
+        )
+        if let contentViewControllerFactory {
+            window.contentViewController = contentViewControllerFactory(.hub)
+        } else {
+            window.contentViewController = JadePortalHostingContainerController(
+                rootView: ShellHubView(controller: controller, chromeWindow: window)
+            )
+        }
+        window.setFrame(targetFrame, display: false)
+        window.applyJadeTitlebar()
+        window.initialFirstResponder = nil
+        window.delegate = self
+        window.ignoresMouseEvents = controller.automated
+        return window
+    }
+
+    /// Lazily builds and lays out the hidden Hub window once after launch so the very first user
+    /// open incurs 0 ms SwiftUI hierarchy construction and starts its 120 Hz GPU spring on Frame 0.
+    func prewarmHubIfNeeded() {
+        guard let controller,
+              !controller.automated,
+              hub == nil,
+              contentViewControllerFactory == nil else { return }
+        let general = controller.currentUserSettings.general
+        let targetFrame = hubFrame(for: general.hubTargetScreen)
+        let window = makeHubWindow(targetFrame: targetFrame, controller: controller)
+        hub = window
+        applyGeneralWindowPreferences(general, syncMonitors: false)
+        relabel()
+        window.layoutIfNeeded()
+    }
+
     func showHub(activate: Bool, source: WindowLaunchSource? = nil) {
         guard let controller else { return }
+        controller.cancelPendingForegroundYield()
         let general = controller.currentUserSettings.general
         let targetFrame = hubFrame(for: general.hubTargetScreen)
         let wasIdleVisible = hub.map {
             $0.isVisible && !controller.windowPortalCoordinator.isFlightActive(for: $0)
         } ?? false
         if hub == nil {
-            let window = ShellWindow(kind: .hub, frame: targetFrame)
-            window.animationBehavior = .none
-            window.minSize = NSSize(
-                width: min(JadeLayout.windowMinWidth, targetFrame.width),
-                height: min(JadeLayout.windowMinHeight, targetFrame.height)
-            )
-            // Attach an empty unified NSToolbar (0 items) so macOS 26 positions the traffic lights
-            // at the modern inset (19, 19) concentrically inside the floatingGlass sidebar rail,
-            // while keeping the top bar 100% custom Jade controls with zero system toolbar chrome.
-            window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotHubTitlebar")
-            if let contentViewControllerFactory {
-                window.contentViewController = contentViewControllerFactory(.hub)
-            } else {
-                window.contentViewController = JadePortalHostingContainerController(
-                    rootView: ShellHubView(controller: controller)
-                )
-            }
-            window.setFrame(targetFrame, display: false)
-            window.initialFirstResponder = nil
-            window.delegate = self
-            window.ignoresMouseEvents = controller.automated
-            hub = window
+            hub = makeHubWindow(targetFrame: targetFrame, controller: controller)
         } else if let existing = hub, !existing.isVisible,
                   !controller.windowPortalCoordinator.isFlightActive(for: existing) {
-            let preservedSize = CGSize(
-                width: min(existing.frame.size.width, targetFrame.size.width),
-                height: min(existing.frame.size.height, targetFrame.size.height)
-            )
-            if let area = targetVisibleArea(for: general.hubTargetScreen) {
-                let repositioned = CGRect(
-                    x: area.midX - preservedSize.width / 2,
-                    y: area.midY - preservedSize.height / 2,
-                    width: preservedSize.width,
-                    height: preservedSize.height
-                )
-                existing.setFrame(repositioned, display: false)
-            }
+            repositionHiddenWindow(existing, policy: general.hubTargetScreen)
         }
-        applyGeneralWindowPreferences(general)
+        applyGeneralWindowPreferences(general, syncMonitors: wasIdleVisible)
         restoreHubFromDragYieldIfNeeded()
         relabel()
         if let hubWindow = hub {
             if wasIdleVisible {
                 show(hubWindow, activate: activate)
+                syncWindowMonitors(general: general)
             } else {
                 let launchSource = source ?? controller.makeIslandLaunchSource()
                 let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -315,34 +421,38 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
                 }
             }
         }
-        syncWindowMonitors(general: general)
-        if activate {
-            hub?.makeFirstResponder(nil)
+        if activate, let hubWindow = hub, hubWindow.firstResponder !== hubWindow {
+            hubWindow.makeFirstResponder(nil)
         }
     }
 
     func showSettings(activate: Bool, source: WindowLaunchSource? = nil) {
         guard let controller else { return }
+        controller.cancelPendingForegroundYield()
         let wasIdleVisible = settings.map {
             $0.isVisible && !controller.windowPortalCoordinator.isFlightActive(for: $0)
         } ?? false
+        let targetPolicy = controller.currentUserSettings.general.hubTargetScreen
         if settings == nil {
-            let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: controller.currentUserSettings.general.hubTargetScreen))
+            let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: targetPolicy))
             let window = ShellWindow(kind: .settings, frame: settingsFrame)
             window.animationBehavior = .none
             window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
-            window.applyJadeTitlebar()
             if let contentViewControllerFactory {
                 window.contentViewController = contentViewControllerFactory(.settings)
             } else {
                 window.contentViewController = JadePortalHostingContainerController(
-                    rootView: ShellSettingsView(controller: controller, standaloneWindow: true)
+                    rootView: ShellSettingsView(controller: controller, standaloneWindow: true, chromeWindow: window)
                 )
             }
             window.setFrame(settingsFrame, display: false)
+            window.applyJadeTitlebar()
             window.delegate = self
             window.ignoresMouseEvents = controller.automated
             settings = window
+        } else if let existing = settings, !existing.isVisible,
+                  !controller.windowPortalCoordinator.isFlightActive(for: existing) {
+            repositionHiddenWindow(existing, policy: targetPolicy)
         }
         relabel()
         if let settingsWindow = settings {
@@ -362,16 +472,21 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         }
     }
 
-    func applyGeneralWindowPreferences(_ general: GeneralPreferences) {
+    func applyGeneralWindowPreferences(_ general: GeneralPreferences, syncMonitors: Bool = true) {
         if let hub {
-            switch general.hubSpacesBehavior {
+            let desiredBehavior: NSWindow.CollectionBehavior = switch general.hubSpacesBehavior {
             case .moveToActiveSpace:
-                hub.collectionBehavior = [.moveToActiveSpace]
+                [.moveToActiveSpace]
             case .stayOnAssignedSpace:
-                hub.collectionBehavior = []
+                []
+            }
+            if hub.collectionBehavior != desiredBehavior {
+                hub.collectionBehavior = desiredBehavior
             }
         }
-        syncWindowMonitors(general: general)
+        if syncMonitors {
+            syncWindowMonitors(general: general)
+        }
     }
 
     private func syncWindowMonitors(general: GeneralPreferences) {
@@ -389,6 +504,23 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     private func show(_ window: NSWindow?, activate: Bool) {
         if activate { NSApp?.activate(); window?.makeKeyAndOrderFront(nil) }
         else { window?.orderFrontRegardless() }
+    }
+
+    private func repositionHiddenWindow(_ window: NSWindow, policy: HubWindowTargetScreen) {
+        guard let area = targetVisibleArea(for: policy) else { return }
+        let preservedSize = CGSize(
+            width: min(window.frame.size.width, area.width),
+            height: min(window.frame.size.height, area.height)
+        )
+        let repositioned = CGRect(
+            x: area.midX - preservedSize.width / 2,
+            y: area.midY - preservedSize.height / 2,
+            width: preservedSize.width,
+            height: preservedSize.height
+        )
+        if !Self.rectsApproximatelyEqual(window.frame, repositioned) {
+            window.setFrame(repositioned, display: false)
+        }
     }
 
     private func hubFrame(for policy: HubWindowTargetScreen) -> CGRect {
@@ -562,9 +694,16 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
 
     func relabel() {
         guard let controller else { return }
-        hub?.title = controller.text("app.name"); settings?.title = controller.text("settings.title")
-        hub?.setAccessibilityLabel(controller.text("app.name"))
-        settings?.setAccessibilityLabel(controller.text("settings.title"))
+        if let hub {
+            let hubTitle = controller.text("app.name")
+            if hub.title != hubTitle { hub.title = hubTitle }
+            if hub.accessibilityLabel() != hubTitle { hub.setAccessibilityLabel(hubTitle) }
+        }
+        if let settings {
+            let settingsTitle = controller.text("settings.title").replacingOccurrences(of: "…", with: "")
+            if settings.title != settingsTitle { settings.title = settingsTitle }
+            if settings.accessibilityLabel() != settingsTitle { settings.setAccessibilityLabel(settingsTitle) }
+        }
     }
     func closeHub(immediate: Bool = false) {
         restoreHubFromDragYieldIfNeeded()
@@ -578,7 +717,9 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
                 hub.close()
             }
         }
-        if let general = controller?.currentUserSettings.general {
+        // Only sync monitors synchronously here when the window already closed (immediate/automated);
+        // animated portal closes tear down monitors cleanly in `windowWillClose` after landing.
+        if hub?.isVisible != true, let general = controller?.currentUserSettings.general {
             syncWindowMonitors(general: general)
         }
     }
@@ -616,9 +757,132 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         if window.kind == .hub, let general = controller?.currentUserSettings.general {
             syncWindowMonitors(general: general)
         }
+        controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: window)
+    }
+
+    var activeQuitConfirmationPanel: NSPanel? {
+        quitConfirmPanel
+    }
+
+    func presentQuitConfirmation(
+        onConfirm: @escaping @MainActor () -> Void,
+        onCancel: @escaping @MainActor () -> Void
+    ) {
+        guard let controller else {
+            onConfirm()
+            return
+        }
+        controller.cancelPendingForegroundYield()
+        if let existing = quitConfirmPanel, existing.isVisible {
+            if !controller.automated {
+                NSApp?.activate()
+                existing.orderFrontRegardless()
+                existing.makeKeyAndOrderFront(nil)
+            } else {
+                existing.orderFrontRegardless()
+            }
+            return
+        }
+        dismissQuitConfirmation()
+
+        let appearanceState = controller.appearanceState
+        let accent = appearanceState.accentMaterial
+        let appearance = appearanceState.appearancePreferences
+        let resolvedScheme = appearanceState.resolvedColorScheme
+        let title = controller.text("settings.general.quitConfirm.title")
+
+        let panel = QuitConfirmPanel(title: title, size: CGSize(width: 400, height: 210))
+        panel.appearance = NSAppearance(named: resolvedScheme == .dark ? .darkAqua : .aqua)
+
+        var resolved = false
+        let finish: @MainActor (Bool) -> Void = { [weak self] confirmed in
+            guard !resolved else { return }
+            resolved = true
+            self?.dismissQuitConfirmation()
+            if confirmed {
+                onConfirm()
+            } else {
+                onCancel()
+            }
+        }
+        panel.onCancel = { finish(false) }
+
+        let dialog = JadeAlertDialog(
+            tone: .warning,
+            title: title,
+            message: controller.text("settings.general.quitConfirm.message"),
+            confirmTitle: controller.text("settings.general.quitConfirm.confirm"),
+            cancelTitle: controller.text("component.action.cancel"),
+            destructive: true,
+            onCancel: { finish(false) },
+            onConfirm: { finish(true) }
+        )
+        .jadeSurface(.shell, radius: 21)
+        .foregroundStyle(JadePalette.ink)
+        .tint(accent.resolvedSpec(for: resolvedScheme).body)
+        .environment(\.jadeAccentMaterial, accent)
+        .environment(\.jadeAppearance, appearance)
+        .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+        .environment(\.jadeLanguage, appearanceState.language)
+        .environment(\.colorScheme, resolvedScheme)
+
+        let hosting: NSView = controller.automated
+            ? QuitConfirmHostingView(rootView: dialog.environment(\.accessibilityEnabled, true))
+            : QuitConfirmHostingView(rootView: dialog)
+        let fitting = hosting.fittingSize
+        let size = CGSize(
+            width: max(360, ceil(fitting.width)),
+            height: max(168, ceil(fitting.height))
+        )
+        let area = targetVisibleArea(for: controller.currentUserSettings.general.hubTargetScreen)
+            ?? NSScreen.main?.visibleFrame
+        if let area {
+            panel.setFrame(
+                CGRect(
+                    x: area.midX - size.width / 2,
+                    y: area.midY - size.height / 2,
+                    width: size.width,
+                    height: size.height
+                ),
+                display: false
+            )
+        }
+        hosting.frame = CGRect(origin: .zero, size: size)
+        panel.contentView = hosting
+        quitConfirmPanel = panel
+        if !controller.automated {
+            NSApp?.activate()
+            panel.orderFrontRegardless()
+            panel.makeKeyAndOrderFront(nil)
+        } else {
+            panel.orderFrontRegardless()
+        }
+    }
+
+    func bringQuitConfirmationToFrontIfPresent() -> Bool {
+        guard let existing = quitConfirmPanel else { return false }
+        controller?.cancelPendingForegroundYield()
+        if controller?.automated == true {
+            existing.orderFrontRegardless()
+        } else {
+            NSApp?.activate()
+            existing.orderFrontRegardless()
+            existing.makeKeyAndOrderFront(nil)
+        }
+        return true
+    }
+
+    func dismissQuitConfirmation() {
+        guard let panel = quitConfirmPanel else { return }
+        quitConfirmPanel = nil
+        panel.onCancel = nil
+        panel.orderOut(nil)
+        panel.contentView = nil
+        controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: panel)
     }
 
     func shutDown() {
+        dismissQuitConfirmation()
         tearDownFocusAndDragMonitors()
         controller?.windowPortalCoordinator.cancelAllImmediately()
         if let hub {

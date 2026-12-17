@@ -142,6 +142,33 @@ extension StorageAndClipboardTests {
     }
 
     @MainActor
+    func testClipboardMergeBackupAndUndoRespectOnlyCurrentOwnership() async throws {
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+        let first = UUID(), second = UUID()
+        let a = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory, .deskResident],
+            payloadLocation: .inlineText("alpha"), contentFingerprint: "a", boardIDs: [first]))
+        let b = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("beta"), contentFingerprint: "b", boardIDs: [second]))
+        let merged = try await repo.updateTextContent(id: a.id, newText: "beta", newFingerprint: "b")
+        XCTAssertEqual(merged?.boardIDs, [second, first])
+        _ = try await repo.upsert(WeaveAsset(kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("newer"), contentFingerprint: "c"))
+        let candidates = try await repo.clipboardBackupCandidates(pinnedOrBoardedOnly: true, limit: 1)
+        XCTAssertEqual(candidates.map(\.id), [b.id])
+        XCTAssertEqual(candidates.first?.boardIDs, [second, first])
+        await store.remove(try XCTUnwrap(merged))
+        _ = try await repo.remove(ids: [b.id], from: .deskResident)
+        let count = await store.undoLastDelete()
+        XCTAssertEqual(count, 1)
+        let restored = try await repo.asset(contentFingerprint: "b")
+        XCTAssertEqual(restored?.scopes, [.clipboardHistory])
+        await repo.close()
+    }
+
+    @MainActor
     func testMultiStepTextUndoDeleteUndoAndQueueReorder() async throws {
         let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
         let board = NSPasteboard.withUniqueName()
@@ -865,6 +892,16 @@ extension StorageAndClipboardTests {
             XCTAssertEqual(error, .symlinkRejected)
         }
 
+        // Mist Shield must also block encrypted backup import.
+        destStore.setMistEnabled(true)
+        do {
+            _ = try await destStore.importEncryptedBackup(from: archiveURL, password: "correct-horse-battery")
+            XCTFail("Expected Mist Shield to block import")
+        } catch let error as ClipboardBackupError {
+            XCTAssertEqual(error, .blockedByMistShield)
+        }
+        destStore.setMistEnabled(false)
+
         // Pre-seed one duplicate snippet (without board membership) in destination store.
         _ = try await destRepo.upsert(WeaveAsset(
             kind: .text,
@@ -1058,6 +1095,151 @@ extension StorageAndClipboardTests {
         XCTAssertNil(store.effectiveSourceBundleID)
         await store.reload()
         XCTAssertEqual(Set(store.items.map(\.id)), Set([xcodeAsset.id, safariAsset.id]))
+        await repo.close()
+    }
+
+    @MainActor
+    func testClipboardTextPreviewSnippetsMatchDeskAndRespectMistShield() {
+        let multilineText = "Header Title\nSecond line of notes\nThird line detail"
+        let textAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText(multilineText),
+            plainText: multilineText,
+            contentFingerprint: "preview-multiline",
+            byteCount: Int64(multilineText.utf8.count)
+        )
+        let longText = String(repeating: "a", count: 500)
+        let longAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText(longText),
+            plainText: longText,
+            contentFingerprint: "preview-long",
+            byteCount: Int64(longText.utf8.count)
+        )
+        let singleLine = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Just one line"),
+            plainText: "Just one line",
+            contentFingerprint: "preview-single",
+            byteCount: 13
+        )
+        let fileAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/demo.pdf"),
+            contentFingerprint: "preview-file",
+            byteCount: 128
+        )
+
+        // Grid text preview matches Desk style, caps length to 360 chars, skips non-text, and hides under Mist Shield.
+        XCTAssertEqual(
+            ClipboardHubView.gridTextPreviewSnippet(for: textAsset, isMasked: false),
+            multilineText
+        )
+        XCTAssertNil(
+            ClipboardHubView.gridTextPreviewSnippet(for: textAsset, isMasked: true),
+            "Mist Shield must suppress grid text preview completely"
+        )
+        XCTAssertEqual(
+            ClipboardHubView.gridTextPreviewSnippet(for: longAsset, isMasked: false)?.count,
+            360
+        )
+        XCTAssertNil(ClipboardHubView.gridTextPreviewSnippet(for: fileAsset, isMasked: false))
+
+        // List continuation snippet shows text after the title line and collapses newlines cleanly.
+        XCTAssertEqual(
+            ClipboardHubView.listTextBodySnippet(for: textAsset, title: textAsset.preferredDisplayTitle),
+            "Second line of notes Third line detail"
+        )
+        XCTAssertNil(
+            ClipboardHubView.listTextBodySnippet(for: singleLine, title: singleLine.preferredDisplayTitle)
+        )
+    }
+
+    @MainActor
+    func testClipboardScanAndCleanMissingExternalReferencesPreservesDeskScopeUndoAndMistShield() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clip-cleanup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let liveFile = directory.appendingPathComponent("live.pdf")
+        let deletedSharedFile = directory.appendingPathComponent("deleted-shared.pdf")
+        let deletedClipOnlyFile = directory.appendingPathComponent("deleted-clip.pdf")
+        for file in [liveFile, deletedSharedFile, deletedClipOnlyFile] {
+            try Data("pdf-bytes".utf8).write(to: file)
+        }
+
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board, frontmostBundleIDProvider: { nil }),
+            settings: UserSettings.defaults
+        )
+
+        let baseTime = Date(timeIntervalSince1970: 1_780_100_000)
+        let liveAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: liveFile.path),
+            contentFingerprint: "clip-clean-live",
+            updatedAt: baseTime
+        ))
+        let sharedDeletedAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory, .deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: deletedSharedFile.path),
+            contentFingerprint: "clip-clean-shared",
+            updatedAt: baseTime.addingTimeInterval(10)
+        ))
+        let clipOnlyDeletedAsset = try await repo.upsert(WeaveAsset(
+            kind: .file, scopes: [.clipboardHistory],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: deletedClipOnlyFile.path),
+            contentFingerprint: "clip-clean-only",
+            updatedAt: baseTime.addingTimeInterval(20)
+        ))
+        let textAsset = try await repo.upsert(WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("keep clipboard note"),
+            plainText: "keep clipboard note",
+            contentFingerprint: "clip-clean-text",
+            updatedAt: baseTime.addingTimeInterval(30)
+        ))
+        await store.reload()
+
+        try FileManager.default.removeItem(at: deletedSharedFile)
+        try FileManager.default.removeItem(at: deletedClipOnlyFile)
+
+        let detected = await store.scanMissingExternalReferences(force: true)
+        XCTAssertEqual(detected, Set([sharedDeletedAsset.id, clipOnlyDeletedAsset.id]))
+        XCTAssertEqual(store.missingExternalCount, 2)
+        let refreshedShared = try XCTUnwrap(store.items.first(where: { $0.id == sharedDeletedAsset.id }))
+        XCTAssertEqual(refreshedShared.sourceAvailability, .missingExternalFile)
+        XCTAssertEqual(refreshedShared.updatedAt, sharedDeletedAsset.updatedAt, "Probing must not disturb sort order")
+
+        // Mist Shield hides missing counts and blocks cleanup.
+        store.setMistEnabled(true)
+        XCTAssertEqual(store.missingExternalCount, 0)
+        let blocked = await store.cleanMissingExternalReferences()
+        XCTAssertEqual(blocked, 0)
+        store.setMistEnabled(false)
+
+        // One-click cleanup removes only missing Clipboard records, keeps Desk scope intact, and supports Undo Delete.
+        let cleaned = await store.cleanMissingExternalReferences()
+        XCTAssertEqual(cleaned, 2)
+        XCTAssertEqual(store.missingExternalCount, 0)
+        XCTAssertEqual(Set(store.items.map(\.id)), Set([liveAsset.id, textAsset.id]))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: liveFile.path))
+        let deskSurvivor = try await repo.asset(id: sharedDeletedAsset.id, in: .deskResident)
+        XCTAssertNotNil(deskSurvivor, "Cleaning Clipboard must never remove the Desk resident scope")
+
+        XCTAssertTrue(store.canUndoLastDelete)
+        let restored = await store.undoLastDelete()
+        XCTAssertEqual(restored, 2)
+        XCTAssertEqual(store.items.count, 4)
         await repo.close()
     }
 }

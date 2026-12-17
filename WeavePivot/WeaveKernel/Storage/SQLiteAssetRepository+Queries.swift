@@ -23,13 +23,39 @@ extension SQLiteAssetRepository {
         try await query(filter, excludingPinned: false)
     }
 
+    public func clipboardBackupCandidates(pinnedOrBoardedOnly: Bool, limit: Int) async throws -> [WeaveAsset] {
+        try await query(
+            AssetQuery(scope: .clipboardHistory, limit: limit), excludingPinned: false,
+            pinnedOrBoardedOnly: pinnedOrBoardedOnly
+        )
+    }
+
     public func overlayInventory(in scope: RetentionScope, limit: Int) async throws -> [WeaveAsset] {
         let loose = try await query(AssetQuery(scope: scope, limit: limit), excludingPinned: true)
         let pinned = try await query(AssetQuery(scope: scope, pinnedOnly: true, limit: limit), excludingPinned: false)
         return loose + pinned
     }
 
-    func query(_ filter: AssetQuery, excludingPinned: Bool) async throws -> [WeaveAsset] {
+    /// Pages use the last row's stable sort keys, so inserting a newer item cannot shift the next page.
+    public func queryPage(
+        _ filter: AssetQuery,
+        after cursor: WeaveAsset? = nil,
+        reversed: Bool = false,
+        externalReferencesOnly: Bool = false,
+        sourceAvailability: SourceAvailability? = nil,
+        includingSubstrings: Bool = false
+    ) async throws -> [WeaveAsset] {
+        try await query(filter, excludingPinned: false, after: cursor, reversed: reversed,
+                        externalReferencesOnly: externalReferencesOnly, sourceAvailability: sourceAvailability,
+                        includingSubstrings: includingSubstrings)
+    }
+
+    func query(
+        _ filter: AssetQuery, excludingPinned: Bool, after cursor: WeaveAsset? = nil,
+        reversed: Bool = false, externalReferencesOnly: Bool = false,
+        sourceAvailability: SourceAvailability? = nil, includingSubstrings: Bool = false,
+        pinnedOrBoardedOnly: Bool = false
+    ) async throws -> [WeaveAsset] {
         let db = try await openHandle()
         var clauses: [String] = []
         enum BindValue {
@@ -39,6 +65,34 @@ extension SQLiteAssetRepository {
         }
         var bindings: [BindValue] = []
 
+        let pinExpr: String
+        let cursorPinned: Bool?
+        if let scope = filter.scope {
+            let bit = Self.scopeBit(for: scope)
+            pinExpr = "((a.pinned_scopes_mask & \(bit)) != 0)"
+            cursorPinned = cursor?.isPinned(in: scope)
+        } else {
+            pinExpr = "(a.pinned_scopes_mask != 0)"
+            cursorPinned = cursor?.isPinned
+        }
+
+        if externalReferencesOnly { clauses.append("a.storage_kind = 'external'") }
+        if let sourceAvailability {
+            clauses.append("a.source_availability = ?")
+            bindings.append(.text(sourceAvailability.rawValue))
+        }
+        if let cursor, let cursorPinned {
+            // The UUID tiebreaker has the opposite direction to pin and time.
+            let next = reversed ? ">" : "<"
+            let nextID = reversed ? "<" : ">"
+            clauses.append("""
+                (\(pinExpr) \(next) ? OR (\(pinExpr) = ? AND
+                 (a.updated_at \(next) ? OR (a.updated_at = ? AND a.id \(nextID) ?))))
+                """)
+            let pinned: BindValue = .int(cursorPinned ? 1 : 0)
+            let time: BindValue = .double(cursor.updatedAt.timeIntervalSince1970)
+            bindings += [pinned, pinned, time, time, .text(cursor.id.uuidString)]
+        }
         if let scope = filter.scope {
             let bit = Self.scopeBit(for: scope)
             clauses.append("(a.scopes_mask & ?) != 0")
@@ -52,10 +106,13 @@ extension SQLiteAssetRepository {
             clauses.append("a.source_bundle_id = ?")
             bindings.append(.text(sourceBundleID))
         }
+        if pinnedOrBoardedOnly {
+            clauses.append("(\(pinExpr) OR (a.board_ids_json IS NOT NULL AND a.board_ids_json != '[]'))")
+        }
         if filter.pinnedOnly {
-            clauses.append("a.is_pinned = 1")
+            clauses.append(pinExpr)
         } else if excludingPinned {
-            clauses.append("a.is_pinned = 0")
+            clauses.append("NOT \(pinExpr)")
         }
         if let prefix = filter.contentFingerprintPrefix {
             clauses.append("instr(a.content_fingerprint, ?) = 1")
@@ -81,15 +138,15 @@ extension SQLiteAssetRepository {
         let trimmedQuery = filter.searchText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedQuery.isEmpty {
             let escapedLike = "%" + Self.escapeLike(trimmedQuery) + "%"
-            if Self.isPureASCIITokenQuery(trimmedQuery),
+            if !includingSubstrings, Self.isPureASCIITokenQuery(trimmedQuery),
                let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
-                clauses.append("a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)")
+                clauses.append("a.rowid IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ?)")
                 bindings.append(.text(ftsQuery))
             } else if Self.isPureTokenOrWhitespaceQuery(trimmedQuery),
                       let ftsQuery = Self.buildFTSMatchExpression(for: trimmedQuery) {
                 clauses.append(
                     """
-                    (a.id IN (SELECT asset_id FROM assets_fts WHERE assets_fts MATCH ?)
+                    (a.rowid IN (SELECT rowid FROM assets_fts WHERE assets_fts MATCH ?)
                      OR LOWER(a.title) LIKE LOWER(?) ESCAPE '\\'
                      OR LOWER(a.search_text) LIKE LOWER(?) ESCAPE '\\')
                     """
@@ -115,14 +172,18 @@ extension SQLiteAssetRepository {
 
         let whereClause = clauses.isEmpty ? "" : "WHERE " + clauses.joined(separator: " AND ")
         let limitClause = filter.limit.map { _ in "LIMIT ?" } ?? ""
+        let order = reversed
+            ? "\(pinExpr) ASC, a.updated_at ASC, a.id DESC"
+            : "\(pinExpr) DESC, a.updated_at DESC, a.id ASC"
         let sql = """
             SELECT a.id, a.kind, a.scopes_mask, a.storage_kind, a.inline_text, a.blob_id, a.blob_ext,
                    a.bookmark_data, a.last_known_path, a.content_fingerprint, a.source_bundle_id,
                    a.is_pinned, a.source_availability, a.byte_count, a.created_at, a.updated_at,
-                   a.custom_alias, a.tags_json, a.bundled_file_paths_json, a.qr_payloads_json, a.board_ids_json
+                   a.custom_alias, a.tags_json, a.bundled_file_paths_json, a.qr_payloads_json, a.board_ids_json,
+                   a.pinned_scopes_mask
             FROM assets a
             \(whereClause)
-            ORDER BY a.is_pinned DESC, a.updated_at DESC, a.id
+            ORDER BY \(order)
             \(limitClause);
             """
 
@@ -269,7 +330,12 @@ extension SQLiteAssetRepository {
     /// Aggregates per-kind and pinned counts via SQL `GROUP BY` without decoding payloads.
     public func summaryCounts(scope: RetentionScope) async throws -> AssetScopeSummary {
         let db = try await openHandle()
-        let sql = "SELECT kind, is_pinned, COUNT(*) FROM assets WHERE (scopes_mask & ?) != 0 GROUP BY kind, is_pinned;"
+        let sql = """
+            SELECT kind, ((pinned_scopes_mask & ?1) != 0) AS scope_pinned, COUNT(*)
+            FROM assets
+            WHERE (scopes_mask & ?1) != 0
+            GROUP BY kind, scope_pinned;
+            """
         let stmt = try prepare(sql, on: db)
         defer { sqlite3_finalize(stmt) }
         bindInt64(Int64(Self.scopeBit(for: scope)), at: 1, in: stmt)
@@ -381,12 +447,17 @@ extension SQLiteAssetRepository {
     }
 
     func fetchStoredTitle(id: UUID, on db: OpaquePointer) throws -> String? {
-        let stmt = try prepare("SELECT title FROM assets WHERE id = ? LIMIT 1;", on: db)
+        try fetchIndexedFields(id: id, includingSearch: false, on: db)?.title
+    }
+
+    func fetchIndexedFields(id: UUID, includingSearch: Bool = true, on db: OpaquePointer) throws -> (title: String, search: String)? {
+        let columns = includingSearch ? "title, search_text" : "title, NULL"
+        let stmt = try prepare("SELECT \(columns) FROM assets WHERE id = ? LIMIT 1;", on: db)
         defer { sqlite3_finalize(stmt) }
         bindText(id.uuidString, at: 1, in: stmt)
         let rc = sqlite3_step(stmt)
         if rc == SQLITE_ROW {
-            return Self.columnText(at: 0, in: stmt)
+            return (Self.columnText(at: 0, in: stmt) ?? "", Self.columnText(at: 1, in: stmt) ?? "")
         } else if rc == SQLITE_DONE {
             return nil
         } else {
@@ -455,9 +526,19 @@ extension SQLiteAssetRepository {
         pinyinSearch: String? = nil,
         on db: OpaquePointer
     ) throws {
-        let del = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
+        let rowidStmt = try prepare("SELECT rowid FROM assets WHERE id = ? LIMIT 1;", on: db)
+        defer { sqlite3_finalize(rowidStmt) }
+        bindText(id.uuidString, at: 1, in: rowidStmt)
+        let rowidRC = sqlite3_step(rowidStmt)
+        guard rowidRC == SQLITE_ROW else {
+            if rowidRC == SQLITE_DONE { return }
+            throw SQLiteRepositoryError.executionFailed(rowidRC, Self.lastErrorMessage(db))
+        }
+        let assetRowID = sqlite3_column_int64(rowidStmt, 0)
+
+        let del = try prepare("DELETE FROM assets_fts WHERE rowid = ?;", on: db)
         defer { sqlite3_finalize(del) }
-        bindText(id.uuidString, at: 1, in: del)
+        bindInt64(assetRowID, at: 1, in: del)
         try stepDone(del, on: db)
 
         let ftsBody: String
@@ -467,11 +548,12 @@ extension SQLiteAssetRepository {
             ftsBody = searchText
         }
 
-        let ins = try prepare("INSERT INTO assets_fts (asset_id, title, search_text) VALUES (?, ?, ?);", on: db)
+        let ins = try prepare("INSERT INTO assets_fts (rowid, asset_id, title, search_text) VALUES (?, ?, ?, ?);", on: db)
         defer { sqlite3_finalize(ins) }
-        bindText(id.uuidString, at: 1, in: ins)
-        bindText(title, at: 2, in: ins)
-        bindText(ftsBody, at: 3, in: ins)
+        bindInt64(assetRowID, at: 1, in: ins)
+        bindText(id.uuidString, at: 2, in: ins)
+        bindText(title, at: 3, in: ins)
+        bindText(ftsBody, at: 4, in: ins)
         try stepDone(ins, on: db)
     }
 
@@ -480,7 +562,8 @@ extension SQLiteAssetRepository {
             SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
                    is_pinned, source_availability, byte_count, created_at, updated_at,
-                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json,
+                   pinned_scopes_mask
             FROM assets WHERE id = ? LIMIT 1;
             """
         let stmt = try prepare(sql, on: db)
@@ -501,7 +584,8 @@ extension SQLiteAssetRepository {
             SELECT id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
                    is_pinned, source_availability, byte_count, created_at, updated_at,
-                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json,
+                   pinned_scopes_mask
             FROM assets WHERE content_fingerprint = ? LIMIT 1;
             """
         let stmt = try prepare(sql, on: db)
@@ -517,7 +601,10 @@ extension SQLiteAssetRepository {
         }
     }
 
-    static func decodeAsset(from stmt: OpaquePointer) throws -> WeaveAsset {
+    static func decodeAsset(
+        from stmt: OpaquePointer,
+        pinnedScopesColumnIndex: Int32? = 21
+    ) throws -> WeaveAsset {
         guard let idStr = columnText(at: 0, in: stmt),
               let id = UUID(uuidString: idStr),
               let kindRaw = columnText(at: 1, in: stmt),
@@ -557,6 +644,14 @@ extension SQLiteAssetRepository {
         let bundledFilePaths = decodeStringListJSON(columnText(at: 18, in: stmt))
         let detectedQRPayloads = decodeStringListJSON(columnText(at: 19, in: stmt))
         let boardIDs = decodeUUIDListJSON(columnText(at: 20, in: stmt))
+        let legacyPinned = sqlite3_column_int64(stmt, 11) != 0
+        let pinnedScopes: Set<RetentionScope>
+        if let pinnedCol = pinnedScopesColumnIndex {
+            let pinnedMask = Int(sqlite3_column_int64(stmt, pinnedCol))
+            pinnedScopes = decodeScopes(pinnedMask).intersection(scopes)
+        } else {
+            pinnedScopes = legacyPinned ? scopes : []
+        }
 
         return WeaveAsset(
             id: id,
@@ -566,7 +661,8 @@ extension SQLiteAssetRepository {
             plainText: companionPlainText,
             contentFingerprint: fingerprint,
             sourceBundleID: columnText(at: 10, in: stmt),
-            isPinned: sqlite3_column_int64(stmt, 11) != 0,
+            isPinned: legacyPinned,
+            pinnedScopes: pinnedScopes,
             sourceAvailability: availability,
             byteCount: sqlite3_column_int64(stmt, 13),
             createdAt: Date(timeIntervalSince1970: sqlite3_column_double(stmt, 14)),

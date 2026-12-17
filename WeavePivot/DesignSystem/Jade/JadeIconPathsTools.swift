@@ -1232,6 +1232,197 @@ extension JadeIconScene {
                 .stroke(g.polyline([(12.2, 19.2), (18.8, 19.2)]), width: 1.8, role: .deepMark)
             ])
 
+        case .flowBranch:
+            // 玉岐分脉 · Rounded jade decision plaque with centered frosted diamond seal routing twin branch arrows outward
+            let settle = g.springSettle(t)
+            let dx = g.lerp(0, 0.75, settle)
+            let dy = g.lerp(0, 1.15, settle)
+            let plaque = g.rect(4.8, 2.2, 21.4, 20.6, r: kr)
+            let plate = g.rect(7.0, 4.4, 17.0, 16.2, r: cr)
+            let diamond = g.poly([
+                (15.5, 5.6),
+                (19.3, 9.4),
+                (15.5, 13.2),
+                (11.7, 9.4)
+            ], r: 0.9)
+            let leftArr = g.arrow(
+                from: (12.4, 12.1),
+                to: (9.7 - dx, 17.5 + dy),
+                headLength: 2.7,
+                headHalfWidth: 1.95
+            )
+            let rightArr = g.arrow(
+                from: (18.6, 12.1),
+                to: (21.3 + dx, 17.5 + dy),
+                headLength: 2.7,
+                headHalfWidth: 1.95
+            )
+            return JadeIconScene(layers: [
+                .backJade(plaque),
+                .ivory(plate),
+                .stroke(leftArr.shaft, width: 2.0, role: .deepMark),
+                .fill(leftArr.head, role: .deepMark),
+                .stroke(rightArr.shaft, width: 2.0, role: .accent),
+                .fill(rightArr.head, role: .accent),
+                .frontGlass(diamond, shadow: true),
+                .fill(g.circle(15.5, 9.4, 1.25), role: .cinnabarSeal)
+            ])
+
+        case .flowFork:
+            // 玉杈并行 · Upper jade junction bar splitting into twin frosted parallel channel cards fanning cleanly apart
+            let settle = g.springSettle(t)
+            let spread = g.lerp(0, 0.95, settle)
+            let drop = g.lerp(0, 0.75, settle)
+            let topBar = g.rect(4.4, 2.6, 22.2, 6.2, r: kr)
+            let nodeSlot = g.rect(11.6, 4.5, 7.8, 2.4, r: 1.1)
+            let leftCard = g.rect(4.8 - spread * 0.5, 10.4 + drop, 9.6, 12.0, r: kr)
+            let rightCard = g.rect(16.6 + spread * 0.5, 10.4 + drop, 9.6, 12.0, r: kr)
+            let leftStem = g.polyline([(9.6 - spread * 0.5, 7.8), (9.6 - spread * 0.5, 11.4 + drop)])
+            let rightStem = g.polyline([(21.4 + spread * 0.5, 7.8), (21.4 + spread * 0.5, 11.4 + drop)])
+            let leftArr = g.arrow(
+                from: (9.6 - spread * 0.5, 13.0 + drop),
+                to: (9.6 - spread * 0.5, 19.6 + drop),
+                headLength: 2.6,
+                headHalfWidth: 1.9
+            )
+            let rightArr = g.arrow(
+                from: (21.4 + spread * 0.5, 13.0 + drop),
+                to: (21.4 + spread * 0.5, 19.6 + drop),
+                headLength: 2.6,
+                headHalfWidth: 1.9
+            )
+            return JadeIconScene(layers: [
+                .backJade(topBar),
+                .ivory(nodeSlot),
+                .stroke(leftStem, width: 2.0, role: .deepMark),
+                .stroke(rightStem, width: 2.0, role: .deepMark),
+                .frontGlass(leftCard, shadow: true),
+                .frontGlass(rightCard, shadow: true),
+                .stroke(leftArr.shaft, width: 2.0, role: .deepMark),
+                .fill(leftArr.head, role: .deepMark),
+                .stroke(rightArr.shaft, width: 2.0, role: .deepMark),
+                .fill(rightArr.head, role: .deepMark)
+            ])
+
+        case .folderWatch:
+            // 玉匣守望 · Ruyi-eared jade folio whose translucent front flap lowers to reveal a carved sentinel eye beacon
+            let back = g.ruyiFolderBack(
+                x: 4.2,
+                y: g.lerp(2.2, 2.9, t),
+                w: 22.6,
+                h: g.lerp(20.6, 19.9, t),
+                tabW: 8.2,
+                tabH: 3.0,
+                tiltX: g.lerp(0, 0.45, t)
+            )
+            let slipY = g.lerp(8.2, 5.8, t)
+            let slip = g.rect(7.2, slipY, 16.6, 10.2, r: cr)
+            let eyeCenterY = slipY + 4.4
+            let eyeArch = Path { p in
+                p.move(to: CGPoint(x: 10.5, y: eyeCenterY))
+                p.addQuadCurve(to: CGPoint(x: 20.5, y: eyeCenterY), control: CGPoint(x: 15.5, y: eyeCenterY - 4.0))
+                p.addQuadCurve(to: CGPoint(x: 10.5, y: eyeCenterY), control: CGPoint(x: 15.5, y: eyeCenterY + 4.0))
+                p.closeSubpath()
+            }
+            let front = g.poly([
+                (g.lerp(4.2, 6.2, t), g.lerp(8.6, 13.0, t)),
+                (g.lerp(26.8, 28.4, t), g.lerp(8.6, 13.0, t)),
+                (g.lerp(26.8, 27.3, t), 22.8),
+                (g.lerp(4.2, 5.1, t), 22.8)
+            ], radii: [g.lerp(1.9, 1.7, t), g.lerp(1.9, 1.7, t), kr, kr])
+            return JadeIconScene(layers: [
+                .backJade(back, bandHeight: 19.8),
+                .ivory(slip),
+                .stroke(eyeArch, width: 1.8, role: .deepMark),
+                .fill(g.circle(15.5, eyeCenterY, 1.35), role: .cinnabarSeal),
+                .frontGlass(front, bandHeight: g.lerp(14.2, 9.8, t), shadow: true)
+            ])
+
+        case .aiSpark:
+            // 灵犀玉星 · Lavender jade bi medallion framing a four-point compass star & orbiting beads pulsing to rest
+            let w1 = g.dampedWaveLinear(g.span(t, from: 0.00, to: 0.85), cycles: 1.0)
+            let w2 = g.dampedWaveLinear(g.span(t, from: 0.16, to: 1.00), cycles: 1.0)
+            let halo = g.circle(15.5, 12.5, 10.1 + w1 * 0.75)
+            let dial = g.circle(15.5, 12.5, 7.6 + w2 * 0.45)
+            let star = g.transformed(
+                g.star(cx: 15.5, cy: 12.5, points: 4, rOut: 6.2 + w1 * 0.85, rIn: 2.3 + w1 * 0.35, corner: 0.55),
+                rotateDeg: w1 * 24,
+                pivot: CGPoint(x: 15.5, y: 12.5)
+            )
+            let orbitAngle = (w2 * 45 - 45) * .pi / 180.0
+            let satX = 15.5 + 8.6 * CGFloat(cos(orbitAngle))
+            let satY = 12.5 + 8.6 * CGFloat(sin(orbitAngle))
+            return JadeIconScene(layers: [
+                .backJade(halo),
+                .frontGlass(dial, shadow: true),
+                .ivory(star),
+                .fill(g.circle(15.5, 12.5, 1.45 + w1 * 0.35), role: .cinnabarSeal),
+                .fill(g.circle(satX, satY, 1.35 + w2 * 0.25), role: .cinnabarSeal)
+            ])
+
+        case .promptFlow:
+            // 玉言织脉 · Carved jade speech plaque feeding into a sweeping frosted flow ribbon with gliding cinnabar bead
+            let speechCard = g.rect(4.2, 2.4, 15.8, 11.4, r: kr)
+            let speechBody = g.rect(6.2, 4.2, 11.8, 7.8, r: cr)
+            let ribbon = g.rect(9.0, 14.4, 17.6, 7.8, r: 3.9)
+            let sweepOffset = g.lerp(0, 2.8, t)
+            let arr = g.arrow(
+                from: (12.0 + sweepOffset * 0.4, 18.3),
+                to: (23.6, 18.3),
+                headLength: 2.8,
+                headHalfWidth: 2.0
+            )
+            return JadeIconScene(layers: [
+                .backJade(speechCard),
+                .ivory(speechBody),
+                .stroke(
+                    g.lines(x: 8.0, y: 6.6, widths: [g.lerp(6.8, 8.2, t), g.lerp(4.4, 6.2, t)], spacing: 2.9),
+                    width: 1.65,
+                    role: .deepMark
+                ),
+                .frontGlass(ribbon, shadow: true),
+                .stroke(arr.shaft, width: 1.9, role: .deepMark),
+                .fill(arr.head, role: .deepMark),
+                .fill(g.circle(12.2 + sweepOffset * 1.4, 18.3, 1.45), role: .cinnabarSeal)
+            ])
+
+        case .recipeAudit:
+            // 玉印审契 · Amber jade recipe tablet inspected by a converging frosted circular verification seal
+            let conv = g.lerp(1.2, 0.0, t)
+            let tablet = g.rect(4.8, 2.2, 17.8, 20.2, r: kr)
+            let sheet = g.rect(7.0, 4.4, 13.4, 15.8, r: cr)
+            let badgeCenter = (20.8 + conv, 16.4 + conv)
+            let seal = g.circle(badgeCenter.0, badgeCenter.1, 5.2)
+            let check = g.polyline([
+                (badgeCenter.0 - 2.3, badgeCenter.1 + 0.1),
+                (badgeCenter.0 - 0.6, badgeCenter.1 + 1.8),
+                (badgeCenter.0 + 2.5, badgeCenter.1 - 1.6)
+            ])
+            return JadeIconScene(layers: [
+                .backJade(tablet),
+                .ivory(sheet),
+                .stroke(g.lines(x: 9.2, y: 7.4, widths: [8.8, 7.0, 5.2], spacing: 3.1), width: 1.65, role: .deepMark),
+                .fill(g.circle(10.0, 17.6, 1.15), role: .cinnabarSeal),
+                .frontGlass(seal, shadow: true),
+                .stroke(check, width: 1.9, role: .deepMark)
+            ])
+
+        case .terminalBridge:
+            // 玉符通契 · Blue-water jade terminal plaque with top bezel dot, bold `>_` prompt chevron & sliding cursor
+            let frame = g.rect(4.2, 2.8, 22.6, 19.4, r: kr)
+            let screen = g.rect(6.4, 6.4, 18.2, 13.6, r: cr)
+            let chevron = g.polyline([(9.2, 10.2), (12.8, 13.2), (9.2, 16.2)])
+            let cursorShift = g.lerp(0, 2.6, t)
+            let cursorLine = g.polyline([(14.6 + cursorShift, 16.0), (19.6 + cursorShift, 16.0)])
+            return JadeIconScene(layers: [
+                .backJade(frame),
+                .fill(g.circle(7.8, 4.6, 0.95), role: .cinnabarSeal),
+                .stroke(g.polyline([(10.6, 4.6), (16.4, 4.6)]), width: 1.4, role: .whiteMark, opacity: 0.72),
+                .ivory(screen),
+                .stroke(chevron, width: 2.0, role: .deepMark),
+                .stroke(cursorLine, width: 2.0, role: .cinnabarSeal)
+            ])
+
         case .runHistory:
             // 溯录玉笺 · Stepped execution-log card paired with a knockout-separated counter-clockwise history arc seal
             let card = g.rect(4.6, 2.4, 19.2, 19.2, r: kr)

@@ -1,3 +1,0 @@
-command: codesign -d --entitlements - <POC_APP>
-exit: 0
-Executable=<REPO>/poc/notch-window/output/NotchWindowPoC.app/Contents/MacOS/NotchWindowPoC

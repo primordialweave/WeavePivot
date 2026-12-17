@@ -7,5 +7,7 @@ xcuserdata/
 # Intermediate file of the prototype generator; holds absolute local paths.
 design/sources/prototypes/render-jobs.json
 __pycache__/
-
+# Local prototypes and session handoff notes (kept locally, not tracked in remote)
+poc/
 HANDOFF.MD
+

@@ -45,7 +45,7 @@ extension JadeDesignSystemAndIconsTests {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let prefs = AppearancePreferences(
                 themeMode: scheme == .dark ? .obsidianDark : .celadonLight,
-                backdropStyle: scheme == .dark ? .celadonGlaze : .landscape,
+                backdropStyle: scheme == .dark ? .jadeRipples : .landscape,
                 surfaceTranslucency: scheme == .dark ? .solid : .warm,
                 density: scheme == .dark ? .compact : .standard,
                 cornerSoftness: scheme == .dark ? .crisp : .plush,
@@ -133,135 +133,104 @@ extension JadeDesignSystemAndIconsTests {
     }
 
     func testIslandShellContextMenuEntriesUseNativeSelectionAndUniqueSemanticIcons() throws {
-        // 1. Verify IslandStageHost.islandShellContextMenuEntries() source contract directly
-        //    (IslandStageHost.swift belongs to the app target rather than the standalone test bundle).
-        let hostURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("WeavePivot/WeaveKernel/StageHosts/IslandStageHost.swift")
-        let source = try String(contentsOf: hostURL, encoding: .utf8)
-
-        let fnAnchor = try XCTUnwrap(
-            source.range(of: "func islandShellContextMenuEntries() -> [JadeMenuEntry]"),
-            "IslandStageHost.swift must declare func islandShellContextMenuEntries() -> [JadeMenuEntry]"
+        let board = NSPasteboard(name: .init("test.island.menu.\(UUID().uuidString)"))
+        var hubOpenCount = 0
+        var shortcuts: [GlobalShortcutAction] = []
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: { hubOpenCount += 1 },
+            onOpenSettings: {},
+            onShortcutAction: { shortcuts.append($0) },
+            dragPasteboard: board
         )
-        let afterAnchor = source[fnAnchor.upperBound...]
-        let openBrace = try XCTUnwrap(afterAnchor.firstIndex(of: "{"))
-        var depth = 0
-        var closeBrace: String.Index?
-        for idx in source[openBrace...].indices {
-            let ch = source[idx]
-            if ch == "{" { depth += 1 }
-            else if ch == "}" {
-                depth -= 1
-                if depth == 0 {
-                    closeBrace = idx
-                    break
-                }
+        defer {
+            host.shutDown()
+            board.releaseGlobally()
+        }
+        host.reduceMotion = true
+
+        let availableSurfaces: [(IslandSurfaceStyle, String)] = [
+            (.obsidianGlass, "settings.island.surface.obsidianGlass"),
+            (.pureObsidian, "settings.island.surface.pureObsidian"),
+            (.celadonLustre, "settings.island.surface.celadonLustre")
+        ]
+        let expectedIcons: [String: JadeIconName] = [
+            "island-compartments": .columns,
+            "open-hub": .desk,
+            "show-weft": .goldenWeft,
+            "settings.island.surface.obsidianGlass": .overlayLayers,
+            "settings.island.surface.pureObsidian": .weaveIsland,
+            "settings.island.surface.celadonLustre": .jadeMaterial,
+            "island.action.mist": .mistVeil,
+            "settings.island.hideInCapture": .eyeSlash,
+            "settings.island.openSettings": .settings
+        ]
+        XCTAssertFalse(host.islandShellContextMenuEntries().contains { $0.id == "show-weft" })
+        host.onWeftRevealRequested = { _, _ in }
+
+        let visibleEntries = host.islandShellContextMenuEntries().compactMap { entry -> (String, JadeIconName)? in
+            switch entry.kind {
+            case let .action(_, icon, _, _, _, _, _), let .submenu(_, icon, _, _):
+                guard let icon else { return nil }
+                return (entry.id, icon)
+            default:
+                return nil
             }
         }
-        let bodyEnd = try XCTUnwrap(closeBrace, "Unclosed islandShellContextMenuEntries() body")
-        let methodBody = String(source[openBrace...bodyEnd])
-
-        // Must never swap leading icons to .check / .checkCircle anywhere in the menu builder.
-        XCTAssertFalse(methodBody.contains("icon: .check"), "islandShellContextMenuEntries() must never use .check as a leading icon")
-        XCTAssertFalse(methodBody.contains("icon: .checkCircle"), "islandShellContextMenuEntries() must never use .checkCircle as a leading icon")
-        XCTAssertFalse(methodBody.contains("? .check"), "islandShellContextMenuEntries() must never conditionally swap leading icons to .check/.checkCircle")
-
-        // Verify native selected: bindings for all 3 surface styles + mistEnabled + hideInScreenCaptureAndSharing.
-        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .obsidianGlass"))
-        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .pureObsidian"))
-        XCTAssertTrue(methodBody.contains("selected: surfaceStyle == .celadonLustre"))
-        XCTAssertTrue(methodBody.contains("selected: mistEnabled"))
-        XCTAssertTrue(methodBody.contains("selected: islandPreferences.hideInScreenCaptureAndSharing"))
-
-        // Parse every `icon: .<rawValue>` declared in islandShellContextMenuEntries() and verify canonical uniqueness.
-        let iconRegex = try NSRegularExpression(pattern: #"icon:\s*\.([A-Za-z0-9_]+)"#)
-        let nsBody = methodBody as NSString
-        let matches = iconRegex.matches(in: methodBody, range: NSRange(location: 0, length: nsBody.length))
-        XCTAssertEqual(matches.count, 6, "Expected 6 visible action entries with icons in islandShellContextMenuEntries()")
-
-        var parsedIcons: [JadeIconName] = []
-        for match in matches {
-            let raw = nsBody.substring(with: match.range(at: 1))
-            let icon = try XCTUnwrap(
-                JadeIconName(rawValue: raw),
-                "islandShellContextMenuEntries() references non-canonical JadeIconName '.\(raw)'"
-            )
+        XCTAssertEqual(visibleEntries.count, expectedIcons.count)
+        XCTAssertEqual(Set(visibleEntries.map(\.0)).count, expectedIcons.count)
+        XCTAssertEqual(Set(visibleEntries.map(\.1)).count, expectedIcons.count)
+        for (id, icon) in visibleEntries {
+            XCTAssertEqual(icon, expectedIcons[id])
             XCTAssertNotEqual(icon, .check)
             XCTAssertNotEqual(icon, .checkCircle)
-            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0.0).hasGeometry)
-            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1.0).hasGeometry)
-            parsedIcons.append(icon)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 0).hasGeometry)
+            XCTAssertTrue(JadeIconScene.forIcon(icon, progress: 1).hasGeometry)
         }
-        XCTAssertEqual(
-            Set(parsedIcons).count,
-            parsedIcons.count,
-            "All visible entries in islandShellContextMenuEntries() must have unique JadeIconName values"
-        )
 
-        // 2. Exercise JadeMenuEntry native isSelectedAction semantics across all 3×2×2 state combinations.
-        let surfaceSpecs: [(IslandSurfaceStyle, String, JadeIconName)] = [
-            (.obsidianGlass, "settings.island.surface.obsidianGlass", .overlayLayers),
-            (.pureObsidian, "settings.island.surface.pureObsidian", .weaveIsland),
-            (.celadonLustre, "settings.island.surface.celadonLustre", .jadeMaterial)
-        ]
-
-        for (activeStyle, _, _) in surfaceSpecs {
+        for (activeStyle, selectedSurfaceID) in availableSurfaces {
             for mist in [false, true] {
                 for hideInCapture in [false, true] {
-                    let entries: [JadeMenuEntry] = [
-                        JadeMenuEntry.item("settings.island.surface.obsidianGlass", icon: .overlayLayers, selected: activeStyle == .obsidianGlass) {},
-                        JadeMenuEntry.item("settings.island.surface.pureObsidian", icon: .weaveIsland, selected: activeStyle == .pureObsidian) {},
-                        JadeMenuEntry.item("settings.island.surface.celadonLustre", icon: .jadeMaterial, selected: activeStyle == .celadonLustre) {},
-                        JadeMenuEntry.divider(id: "island.shell.ctx.1"),
-                        JadeMenuEntry.item("island.action.mist", icon: .mistVeil, selected: mist) {},
-                        JadeMenuEntry.item("settings.island.hideInCapture", icon: .eyeSlash, selected: hideInCapture) {},
-                        JadeMenuEntry.divider(id: "island.shell.ctx.2"),
-                        JadeMenuEntry.item("settings.island.openSettings", icon: .settings) {}
-                    ]
-
-                    var actionByTitle: [String: (entry: JadeMenuEntry, icon: JadeIconName)] = [:]
-                    var visibleIcons: [JadeIconName] = []
-                    for entry in entries {
-                        if case let .action(title, icon, _, _, _, _, _) = entry.kind {
-                            let resolvedIcon = try XCTUnwrap(icon)
-                            XCTAssertNotEqual(resolvedIcon, .check)
-                            XCTAssertNotEqual(resolvedIcon, .checkCircle)
-                            visibleIcons.append(resolvedIcon)
-                            actionByTitle[title] = (entry, resolvedIcon)
-                        }
-                    }
-
-                    XCTAssertEqual(visibleIcons.count, 6)
-                    XCTAssertEqual(Set(visibleIcons).count, visibleIcons.count)
-
-                    var selectedSurfaceCount = 0
-                    for (style, key, expectedIcon) in surfaceSpecs {
-                        let item = try XCTUnwrap(actionByTitle[key])
-                        XCTAssertEqual(item.icon, expectedIcon)
-                        XCTAssertEqual(item.entry.isSelectedAction, style == activeStyle)
-                        if item.entry.isSelectedAction {
-                            selectedSurfaceCount += 1
-                        }
-                    }
-                    XCTAssertEqual(selectedSurfaceCount, 1, "Surface style selection must be mutually exclusive")
-
-                    let mistItem = try XCTUnwrap(actionByTitle["island.action.mist"])
-                    XCTAssertEqual(mistItem.icon, .mistVeil)
-                    XCTAssertEqual(mistItem.entry.isSelectedAction, mist)
-
-                    let hideItem = try XCTUnwrap(actionByTitle["settings.island.hideInCapture"])
-                    XCTAssertEqual(hideItem.icon, .eyeSlash)
-                    XCTAssertEqual(hideItem.entry.isSelectedAction, hideInCapture)
-
-                    let settingsItem = try XCTUnwrap(actionByTitle["settings.island.openSettings"])
-                    XCTAssertEqual(settingsItem.icon, .settings)
-                    XCTAssertFalse(settingsItem.entry.isSelectedAction)
+                    host.surfaceStyle = activeStyle
+                    host.mistEnabled = mist
+                    host.islandPreferences.hideInScreenCaptureAndSharing = hideInCapture
+                    let selected = Set(host.islandShellContextMenuEntries()
+                        .filter(\.isSelectedAction).map(\.id))
+                    var expected: Set<String> = [selectedSurfaceID]
+                    if mist { expected.insert("island.action.mist") }
+                    if hideInCapture { expected.insert("settings.island.hideInCapture") }
+                    XCTAssertEqual(selected, expected)
                 }
             }
         }
+
+        host.mistEnabled = false
+        let menu = host.islandShellContextMenuEntries()
+        let compartments = try XCTUnwrap(menu.first { $0.id == "island-compartments" })
+        guard case .submenu(_, .columns, true, let children) = compartments.kind else {
+            return XCTFail("Island compartments must be an enabled navigation submenu")
+        }
+        XCTAssertEqual(children.map(\.id), host.availableCompartments.map { "island.compartment.\($0.rawValue)" })
+        XCTAssertTrue(children.allSatisfy { $0.isFocusable && !$0.isSelectedAction })
+
+        let shelf = try XCTUnwrap(children.first { $0.id == "island.compartment.shelf" })
+        guard case .action(_, .islandShelf, _, _, false, true, let selectShelf) = shelf.kind else {
+            return XCTFail("Shelf must be selectable from the submenu")
+        }
+        selectShelf()
+        XCTAssertEqual(host.context.activeCompartment, .shelf)
+        XCTAssertEqual(host.islandCompartmentMenuEntries().filter(\.isSelectedAction).map(\.id), [shelf.id])
+
+        let openHub = try XCTUnwrap(menu.first { $0.id == "open-hub" })
+        let showWeft = try XCTUnwrap(menu.first { $0.id == "show-weft" })
+        guard case .action(_, .desk, _, _, false, true, let openHubAction) = openHub.kind,
+              case .action(_, .goldenWeft, _, _, false, true, let showWeftAction) = showWeft.kind else {
+            return XCTFail("Window and Weft commands must be actionable without a selected state")
+        }
+        openHubAction()
+        showWeftAction()
+        XCTAssertEqual(hubOpenCount, 1)
+        XCTAssertEqual(shortcuts, [.showClipboard])
     }
 
     func testFlowOperatorCatalogHasZeroDuplicateIconsWithinEveryCategory() throws {
@@ -448,6 +417,7 @@ extension JadeDesignSystemAndIconsTests {
         let legacyPrefs = try JSONDecoder().decode(PersistedPreferences.self, from: Data("{}".utf8))
         XCTAssertEqual(legacyPrefs.userSettings.general, .defaults)
         XCTAssertFalse(legacyPrefs.userSettings.general.launchAtLoginEnabled)
+        XCTAssertFalse(legacyPrefs.userSettings.general.confirmBeforeQuit)
         XCTAssertEqual(legacyPrefs.userSettings.general.appPresenceMode, .islandAndMenuBar)
         XCTAssertEqual(legacyPrefs.lastActiveHubTabRawValue, "desk")
 
@@ -518,9 +488,21 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertEqual(controller.resolvedPreferredHubTab(), .clipboard)
 
         controller.updateGeneralPreferences { general in
+            general.defaultHubTab = .captures
+        }
+        XCTAssertEqual(controller.resolvedPreferredHubTab(), .captures)
+        controller.updateGeneralPreferences { general in
+            general.defaultHubTab = .toolbox
+        }
+        XCTAssertEqual(controller.resolvedPreferredHubTab(), .toolbox)
+        XCTAssertTrue(controller.availableDefaultHubTabs().contains(.captures))
+        XCTAssertTrue(controller.availableDefaultHubTabs().contains(.toolbox))
+
+        controller.updateGeneralPreferences { general in
             general.defaultHubTab = .flow
             general.appPresenceMode = .dockAndMenuBar
             general.openHubWindowOnLaunch = true
+            general.confirmBeforeQuit = true
             general.hubTargetScreen = .activeWindow
             general.hubSpacesBehavior = .stayOnAssignedSpace
             general.autoYieldHubOnExternalDrag = true
@@ -528,6 +510,37 @@ extension JadeDesignSystemAndIconsTests {
             general.hapticFeedbackStyle = .crisp
             general.soundEffectsEnabled = false
         }
+        XCTAssertTrue(controller.shouldConfirmBeforeQuit(appleEvent: nil, allowWhenAutomated: true))
+        let logoutEvent = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass),
+            eventID: AEEventID(kAEQuitApplication),
+            targetDescriptor: nil,
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        logoutEvent.setAttribute(
+            NSAppleEventDescriptor(typeCode: OSType(kAELogOut)),
+            forKeyword: AEKeyword(kAEQuitReason)
+        )
+        XCTAssertFalse(controller.shouldConfirmBeforeQuit(appleEvent: logoutEvent, allowWhenAutomated: true))
+
+        // Cancelling quit confirmation must leave ShellState running so Hub/Settings can close and reopen cleanly.
+        controller.apply(.openHub)
+        XCTAssertTrue(controller.state.isRunning)
+        XCTAssertTrue(controller.state.hubOpen)
+        var quitCancelled = false
+        controller.windows.presentQuitConfirmation(
+            onConfirm: { XCTFail("Cancel path must not confirm quit.") },
+            onCancel: { quitCancelled = true }
+        )
+        controller.windows.dismissQuitConfirmation()
+        XCTAssertFalse(quitCancelled)
+        XCTAssertTrue(controller.state.isRunning)
+        controller.apply(.closeHub)
+        XCTAssertFalse(controller.state.hubOpen)
+        controller.apply(.openHub)
+        XCTAssertTrue(controller.state.hubOpen, "Hub must reopen normally after cancelling quit confirmation")
+        controller.apply(.closeHub)
         var updatedLimits = controller.currentUserSettings
         updatedLimits.clipboardManagedBlobSoftLimitBytes = 1024 * 1024 * 1024
         controller.updateClipboardSettings(updatedLimits)
@@ -543,6 +556,7 @@ extension JadeDesignSystemAndIconsTests {
         // Reset to factory defaults, then import portable JSON back.
         await controller.resetGeneralAndWorkspacePreferencesToDefaults()
         XCTAssertEqual(controller.currentUserSettings.general, .defaults)
+        XCTAssertFalse(controller.currentUserSettings.general.confirmBeforeQuit)
         XCTAssertEqual(controller.launchAtLoginState, .disabled)
         XCTAssertEqual(controller.currentUserSettings.clipboardManagedBlobSoftLimitBytes, UserSettings.defaultManagedBlobSoftLimitBytes)
 
@@ -551,6 +565,7 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertEqual(controller.currentUserSettings.general.defaultHubTab, .flow)
         XCTAssertEqual(controller.currentUserSettings.general.appPresenceMode, .dockAndMenuBar)
         XCTAssertTrue(controller.currentUserSettings.general.openHubWindowOnLaunch)
+        XCTAssertTrue(controller.currentUserSettings.general.confirmBeforeQuit)
         XCTAssertFalse(controller.currentUserSettings.general.launchAtLoginEnabled, "Importing preferences must never silently enable Launch at Login")
         XCTAssertEqual(controller.currentUserSettings.general.hubTargetScreen, .activeWindow)
         XCTAssertEqual(controller.currentUserSettings.general.hubSpacesBehavior, .stayOnAssignedSpace)
@@ -571,6 +586,426 @@ extension JadeDesignSystemAndIconsTests {
         let cgImage = try XCTUnwrap(rendered)
         XCTAssertGreaterThan(cgImage.width, 800)
         XCTAssertGreaterThan(cgImage.height, 900)
+    }
+
+    func testQuitConfirmationPanelHardeningFirstMouseAndNonBlockingMenuClickFlow() throws {
+        _ = NSApplication.shared
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+        controller.apply(.chooseLanguage(.zhHans))
+
+        func clickPoint(_ windowPoint: NSPoint, in panel: NSPanel) throws {
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: timestamp,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                eventNumber: 101,
+                clickCount: 1,
+                pressure: 1
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: windowPoint,
+                modifierFlags: [],
+                timestamp: timestamp + 0.01,
+                windowNumber: panel.windowNumber,
+                context: nil,
+                eventNumber: 102,
+                clickCount: 1,
+                pressure: 0
+            ))
+            panel.sendEvent(down)
+            panel.sendEvent(up)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+        }
+
+        func clickButton(titled expectedTitle: String, in panel: NSPanel) throws {
+            let contentView = try XCTUnwrap(panel.contentView)
+            contentView.layoutSubtreeIfNeeded()
+            panel.displayIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let allElements = elements(in: contentView)
+            let button = try XCTUnwrap(
+                allElements.first(where: { element in
+                    guard element.accessibilityRole?() == .button else { return false }
+                    let label = element.accessibilityLabel?() ?? ""
+                    let title = element.accessibilityTitle?() ?? ""
+                    if label == expectedTitle || title == expectedTitle {
+                        return true
+                    }
+                    return elements(in: element).contains { child in
+                        if (child.accessibilityLabel?() ?? "") == expectedTitle
+                            || (child.accessibilityTitle?() ?? "") == expectedTitle {
+                            return true
+                        }
+                        let selector = #selector(NSAccessibilityProtocol.accessibilityValue)
+                        guard let node = child as? NSObject, node.responds(to: selector) else { return false }
+                        return (node.perform(selector)?.takeUnretainedValue() as? String) == expectedTitle
+                    }
+                }),
+                "Expected button titled '\(expectedTitle)' in panel; saw: " + allElements.map {
+                    let role = $0.accessibilityRole?()?.rawValue ?? "nil"
+                    let label = $0.accessibilityLabel?() ?? ""
+                    let title = $0.accessibilityTitle?() ?? ""
+                    return "\(role)[label=\(label),title=\(title)]"
+                }.joined(separator: ", ")
+            )
+            let screenRect = try XCTUnwrap(button.accessibilityFrame?())
+            let centerScreen = NSPoint(x: screenRect.midX, y: screenRect.midY)
+            let windowPoint = panel.convertPoint(fromScreen: centerScreen)
+            try clickPoint(windowPoint, in: panel)
+        }
+
+        // Simulate clicking "退出织枢" from a non-activating menu-bar dropdown SwiftUI button.
+        let menuPanel = NSPanel(
+            contentRect: NSRect(x: 100, y: 200, width: 200, height: 48),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        menuPanel.isReleasedWhenClosed = false
+        menuPanel.level = .popUpMenu
+        defer { menuPanel.orderOut(nil) }
+
+        var cancelCount = 0
+        var confirmCount = 0
+
+        let menuHost = NSHostingView(
+            rootView: Button {
+                menuPanel.orderOut(nil)
+                controller.windows.presentQuitConfirmation(
+                    onConfirm: { confirmCount += 1 },
+                    onCancel: { cancelCount += 1 }
+                )
+            } label: {
+                Text("退出织枢")
+                    .frame(width: 200, height: 48)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .environment(\.accessibilityEnabled, true)
+        )
+        menuHost.frame = NSRect(x: 0, y: 0, width: 200, height: 48)
+        menuPanel.contentView = menuHost
+        menuPanel.orderFrontRegardless()
+        menuHost.layoutSubtreeIfNeeded()
+        menuPanel.displayIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+
+        // 1. Trigger via menu button -> verify panel hardening -> click Cancel.
+        try clickPoint(NSPoint(x: 100, y: 24), in: menuPanel)
+        let cancelPanel = try XCTUnwrap(controller.windows.activeQuitConfirmationPanel)
+        XCTAssertEqual(cancelPanel.level, .modalPanel)
+        XCTAssertFalse(cancelPanel.hidesOnDeactivate)
+        XCTAssertTrue(cancelPanel.worksWhenModal)
+        XCTAssertTrue(cancelPanel.collectionBehavior.contains(.moveToActiveSpace))
+        XCTAssertTrue(cancelPanel.collectionBehavior.contains(.fullScreenAuxiliary))
+        XCTAssertTrue(try XCTUnwrap(cancelPanel.contentView).acceptsFirstMouse(for: nil))
+
+        try clickButton(titled: controller.text("component.action.cancel"), in: cancelPanel)
+        XCTAssertEqual(cancelCount, 1)
+        XCTAssertEqual(confirmCount, 0)
+        XCTAssertNil(controller.windows.activeQuitConfirmationPanel)
+
+        // 2. Trigger again via menu button -> click Confirm.
+        menuPanel.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        try clickPoint(NSPoint(x: 100, y: 24), in: menuPanel)
+        let confirmPanel = try XCTUnwrap(controller.windows.activeQuitConfirmationPanel)
+        try clickButton(titled: controller.text("settings.general.quitConfirm.confirm"), in: confirmPanel)
+        XCTAssertEqual(cancelCount, 1)
+        XCTAssertEqual(confirmCount, 1)
+        XCTAssertNil(controller.windows.activeQuitConfirmationPanel)
+
+        // 3. Guard architectural invariants: quit confirmation returns `.terminateCancel`
+        //    (never `.terminateLater` while waiting on UI) and `quit(_:)` defers termination.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/WeavePivotApp.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(appSource.contains("self.controller.quitSkippingConfirmation()"))
+        XCTAssertTrue(appSource.contains("return .terminateCancel"))
+    }
+
+    func testAppearanceAndIslandResetBoundariesAndPreviewRender() async throws {
+        let controller = ApplicationController(automated: true)
+        controller.launch()
+        defer { controller.cleanUp() }
+
+        // Configure both Appearance and Island/Weft settings away from defaults.
+        controller.setAccentMaterial(.amberHoney)
+        controller.updateAppearance { prefs in
+            prefs.themeMode = .obsidianDark
+            prefs.backdropStyle = .silkVeil
+            prefs.surfaceTranslucency = .solid
+            prefs.density = .compact
+            prefs.cornerSoftness = .plush
+            prefs.showsFiligree = false
+            prefs.sidebarStyle = .compactIcons
+            prefs.motionRhythm = .snappy
+            prefs.fontStyle = .serif
+            prefs.fontScale = .large
+            prefs.codeFontScale = .large
+            prefs.appIconStyle = .obsidian
+            prefs.menuBarIconStyle = .celadonTinted
+            prefs.menuBarShowsStatusDot = false
+            prefs.weftLayoutStyle = .flat
+            prefs.weftCardStyle = .classic
+            prefs.detachedCapsulePosition = .trailing
+        }
+        controller.updateIslandPreferences { island in
+            island.hoverAction = .peekIsland
+            island.rimStyle = .hidden
+        }
+        var weftSettings = controller.currentUserSettings
+        weftSettings.weftHoverZoomEnabled = true
+        weftSettings.weftSize = .large
+        controller.updateClipboardSettings(weftSettings)
+
+        // Resetting Appearance must reset Appearance fields while preserving Island & Weft settings.
+        controller.resetAppearanceToDefaults()
+        XCTAssertEqual(controller.appearanceState.accentMaterial, .imperialEmerald)
+        XCTAssertEqual(controller.appearancePreferences.themeMode, .celadonLight)
+        XCTAssertEqual(controller.appearancePreferences.backdropStyle, .landscape)
+        XCTAssertEqual(controller.appearancePreferences.surfaceTranslucency, .warm)
+        XCTAssertEqual(controller.appearancePreferences.density, .standard)
+        XCTAssertEqual(controller.appearancePreferences.cornerSoftness, .warm)
+        XCTAssertTrue(controller.appearancePreferences.showsFiligree)
+        XCTAssertEqual(controller.appearancePreferences.sidebarStyle, .expanded)
+        XCTAssertEqual(controller.appearancePreferences.motionRhythm, .spring)
+        XCTAssertEqual(controller.appearancePreferences.fontStyle, .system)
+        XCTAssertEqual(controller.appearancePreferences.fontScale, .standard)
+        XCTAssertEqual(controller.appearancePreferences.codeFontScale, .standard)
+        XCTAssertEqual(controller.appearancePreferences.appIconStyle, .followTheme)
+        XCTAssertEqual(controller.appearancePreferences.menuBarIconStyle, .monochromeTemplate)
+        XCTAssertTrue(controller.appearancePreferences.menuBarShowsStatusDot)
+        // Island & Weft must be untouched by Appearance reset.
+        XCTAssertEqual(controller.appearancePreferences.weftLayoutStyle, .flat)
+        XCTAssertEqual(controller.appearancePreferences.weftCardStyle, .classic)
+        XCTAssertEqual(controller.appearancePreferences.detachedCapsulePosition, .trailing)
+        XCTAssertEqual(controller.currentUserSettings.island.hoverAction, .peekIsland)
+        XCTAssertEqual(controller.currentUserSettings.island.rimStyle, .hidden)
+        XCTAssertTrue(controller.currentUserSettings.weftHoverZoomEnabled)
+        XCTAssertEqual(controller.currentUserSettings.weftSize, .large)
+
+        // Mutate Appearance again, then reset Island — Appearance must remain untouched.
+        controller.updateAppearance { $0.themeMode = .obsidianDark }
+        controller.resetIslandPreferencesToDefaults()
+        XCTAssertEqual(controller.appearancePreferences.themeMode, .obsidianDark)
+        XCTAssertEqual(controller.appearancePreferences.weftLayoutStyle, .catenary)
+        XCTAssertEqual(controller.appearancePreferences.weftCardStyle, .artifact)
+        XCTAssertEqual(controller.appearancePreferences.detachedCapsulePosition, .center)
+        XCTAssertEqual(controller.currentUserSettings.island, .defaults)
+        XCTAssertEqual(controller.currentUserSettings.weftHoverZoomEnabled, UserSettings.defaults.weftHoverZoomEnabled)
+        XCTAssertEqual(controller.currentUserSettings.weftSize, UserSettings.defaults.weftSize)
+
+        // Verify AppearanceSettingsView excludes duplicated Golden Weft controls (moved to IslandSettingsView).
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let appearanceSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/AppearanceSettingsView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(appearanceSource.contains("settings.weft."))
+        XCTAssertFalse(appearanceSource.contains("weftLayoutStyle"))
+        XCTAssertFalse(appearanceSource.contains("weftCardStyle"))
+        let islandSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/IslandSettingsView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(islandSource.contains("settings.weft.hoverZoom"))
+
+        // Render AppearanceSettingsView + AppearancePreviewColumn together.
+        let rendered = renderInteractiveViewCGImage(
+            HStack(alignment: .top, spacing: 12) {
+                SettingsPanelShell(icon: .palette, title: controller.text("settings.tab.appearance")) {
+                    AppearanceSettingsView(controller: controller)
+                }
+                AppearancePreviewColumn(controller: controller)
+                    .frame(width: 260)
+            }
+            .frame(width: 980, height: 860),
+            size: CGSize(width: 980, height: 860)
+        )
+        let previewImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(previewImage.width, 900)
+        XCTAssertGreaterThan(previewImage.height, 800)
+    }
+
+    func testIslandSettingsCleanupResetLabelHapticsGateAndRender() async throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let islandSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/IslandSettingsView.swift"),
+            encoding: .utf8
+        )
+        // Dedicated Island reset key (never Appearance reset key) and dead quickActionIDs UI removed.
+        XCTAssertTrue(islandSource.contains("settings.island.resetDefaults"))
+        XCTAssertFalse(islandSource.contains("settings.appearance.resetDefaults"))
+        XCTAssertFalse(islandSource.contains("settings.island.quickActions"))
+        XCTAssertFalse(islandSource.contains("quickActionIDs"))
+        // Haptics toggle respects global haptic feedback master switch, and persona card resolves accentMaterial.
+        XCTAssertTrue(islandSource.contains("globalHapticsOff"))
+        XCTAssertTrue(islandSource.contains("IslandAccentOptics.resolve(for: accentMaterial)"))
+        // Dedicated top-tab editor replaces Hub card/size controls, and right-side Hair Clone toggle is present.
+        XCTAssertTrue(islandSource.contains("settings.island.trailingHairClone"))
+        XCTAssertTrue(islandSource.contains("maxDedicatedCompartments"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.modeHub"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.modeCompartment"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.hubOverflow"))
+        XCTAssertFalse(islandSource.contains("settings.island.widgets.capacityFormat"))
+
+        // Verify bilingual strings in Settings.xcstrings for dedicated Island reset, truthful rim palette, Hair Clone, top tabs, and removed dead keys.
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        let resetLocs = strings["settings.island.resetDefaults"]?["localizations"] as? [String: [String: [String: String]]]
+        let followAccentLocs = strings["settings.island.rimPalette.followAccent"]?["localizations"] as? [String: [String: [String: String]]]
+        let hairCloneLocs = strings["settings.island.trailingHairClone"]?["localizations"] as? [String: [String: [String: String]]]
+        let widgetsTitleLocs = strings["settings.island.widgets.title"]?["localizations"] as? [String: [String: [String: String]]]
+        XCTAssertEqual(resetLocs?["zh-Hans"]?["stringUnit"]?["value"], "恢复织岛默认设置")
+        XCTAssertEqual(resetLocs?["en"]?["stringUnit"]?["value"], "Reset Island Defaults")
+        XCTAssertEqual(followAccentLocs?["zh-Hans"]?["stringUnit"]?["value"], "跟随强调色")
+        XCTAssertEqual(followAccentLocs?["en"]?["stringUnit"]?["value"], "Follow Accent")
+        XCTAssertEqual(hairCloneLocs?["zh-Hans"]?["stringUnit"]?["value"], "显示右侧猴毛分身")
+        XCTAssertEqual(hairCloneLocs?["en"]?["stringUnit"]?["value"], "Show Right-Side Hair Clone")
+        XCTAssertEqual(widgetsTitleLocs?["zh-Hans"]?["stringUnit"]?["value"], "顶部独立舱室")
+        XCTAssertEqual(widgetsTitleLocs?["en"]?["stringUnit"]?["value"], "Dedicated Top Tabs")
+        XCTAssertNil(strings["settings.island.quickActions"])
+        XCTAssertNil(strings["settings.island.quickAction.moveLeft"])
+        XCTAssertNil(strings["settings.island.quickAction.moveRight"])
+        XCTAssertNil(strings["settings.island.widgets.capacityFormat"])
+        XCTAssertNil(strings["settings.island.widgets.hubOverflow"])
+        XCTAssertNil(strings["settings.island.widgets.modeCompartment"])
+        XCTAssertNil(strings["settings.island.widgets.modeHub"])
+
+        // Verify showsTrailingHairClone persistence default & live satellite gating.
+        let emptyDecoded = try JSONDecoder().decode(IslandPreferences.self, from: Data("{}".utf8))
+        XCTAssertTrue(emptyDecoded.showsTrailingHairClone)
+        var disabledClone = IslandPreferences()
+        disabledClone.showsTrailingHairClone = false
+        let roundTripped = try JSONDecoder().decode(IslandPreferences.self, from: JSONEncoder().encode(disabledClone))
+        XCTAssertFalse(roundTripped.showsTrailingHairClone)
+
+        controller.islandHost.setActiveTaskCount(1)
+        XCTAssertEqual(controller.islandHost.activeSatelliteBadge, .activeTask(count: 1))
+        controller.updateIslandPreferences { $0.showsTrailingHairClone = false }
+        XCTAssertNil(controller.islandHost.activeSatelliteBadge)
+        XCTAssertNil(controller.islandHost.activeSatelliteCanvasRect)
+        controller.updateIslandPreferences { $0.showsTrailingHairClone = true }
+        XCTAssertEqual(controller.islandHost.activeSatelliteBadge, .activeTask(count: 1))
+        controller.islandHost.setActiveTaskCount(0)
+
+        // Render IslandSettingsView with follow-accent rim palette and global haptics disabled.
+        controller.updateGeneralPreferences { $0.hapticFeedbackStyle = .off }
+        controller.updateIslandPreferences { $0.rimPalette = .followAccent }
+        let rendered = renderInteractiveViewCGImage(
+            SettingsPanelShell(icon: .weaveIsland, title: controller.text("settings.tab.island")) {
+                IslandSettingsView(controller: controller)
+            }
+            .frame(width: 820, height: 1180),
+            size: CGSize(width: 820, height: 1180)
+        )
+        let islandImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(islandImage.width, 800)
+        XCTAssertGreaterThan(islandImage.height, 1100)
+    }
+
+    func testPluginsSettingsFixesCustomProfileLifecycleL10nAndRender() async throws {
+        let controller = ApplicationController(automated: true)
+        defer { controller.cleanUp() }
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let pluginsViewSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("WeavePivot/App/Settings/PluginsAndMarketplaceSettingsView.swift"),
+            encoding: .utf8
+        )
+        XCTAssertFalse(pluginsViewSource.contains("manifest.tier.rawValue"))
+        XCTAssertFalse(pluginsViewSource.contains("settings.plugin.network.status.offline"))
+        XCTAssertFalse(pluginsViewSource.contains("trustedKeyLabelDraft"))
+        XCTAssertTrue(pluginsViewSource.contains("plugin.capability.networkOutbound"))
+        XCTAssertTrue(pluginsViewSource.contains("pendingUninstallPluginID"))
+        XCTAssertTrue(pluginsViewSource.contains("settings.plugins.confirmUninstall"))
+        XCTAssertTrue(pluginsViewSource.contains("customProfileEditorExpanded"))
+        XCTAssertTrue(pluginsViewSource.contains("trustedKeysExpanded"))
+
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        func localizedValue(_ key: String, locale: String) -> String? {
+            let locs = strings[key]?["localizations"] as? [String: [String: [String: String]]]
+            return locs?[locale]?["stringUnit"]?["value"]
+        }
+        XCTAssertNil(strings["settings.plugins.tier.builtInCore"])
+        XCTAssertEqual(localizedValue("settings.plugins.confirmUninstall", locale: "zh-Hans"), "确认卸载")
+        XCTAssertEqual(localizedValue("settings.plugins.confirmUninstall", locale: "en"), "Confirm Uninstall")
+        XCTAssertEqual(localizedValue("settings.plugins.profilesSection", locale: "zh-Hans"), "工作场景")
+        XCTAssertEqual(localizedValue("profile.coding", locale: "zh-Hans"), "编码模式")
+        XCTAssertEqual(localizedValue("profile.visualCapture", locale: "zh-Hans"), "截图采集")
+        XCTAssertEqual(localizedValue("profile.focusPresentation", locale: "zh-Hans"), "专注演示")
+
+        // Built-in profile name collision must be rejected.
+        controller.apply(.chooseLanguage(.zhHans))
+        let builtInName = controller.text(WorkspaceProfile.coding.localizationKey)
+        XCTAssertNil(controller.saveCurrentAsCustomWorkspaceProfile(name: builtInName))
+
+        // Saving the same custom profile name updates in place rather than duplicating.
+        controller.updateIslandPreferences { $0.hideInScreenCaptureAndSharing = false }
+        let saved = try XCTUnwrap(
+            controller.saveCurrentAsCustomWorkspaceProfile(
+                name: "Daily Focus",
+                islandScenario: .minimalFocus,
+                hidesIslandInScreenCapture: true
+            )
+        )
+        let updated = try XCTUnwrap(
+            controller.saveCurrentAsCustomWorkspaceProfile(
+                name: "daily focus",
+                islandScenario: .minimalFocus,
+                hidesIslandInScreenCapture: true
+            )
+        )
+        XCTAssertEqual(updated.id, saved.id)
+        XCTAssertEqual(controller.pluginState.customWorkspaceProfiles.filter { $0.id == saved.id }.count, 1)
+
+        // Applying then deleting an active custom profile restores Island linkage overrides.
+        await controller.applyCustomWorkspaceProfile(updated)
+        XCTAssertEqual(controller.pluginState.activeCustomProfileID, saved.id)
+        XCTAssertTrue(controller.appearanceState.islandPreferences.hideInScreenCaptureAndSharing)
+
+        controller.deleteCustomWorkspaceProfile(id: saved.id)
+        XCTAssertNil(controller.pluginState.activeCustomProfileID)
+        XCTAssertFalse(controller.appearanceState.islandPreferences.hideInScreenCaptureAndSharing)
+
+        let rendered = renderInteractiveViewCGImage(
+            SettingsPanelShell(icon: .plugins, title: controller.text("settings.tab.plugins")) {
+                PluginsAndMarketplaceSettingsView(
+                    controller: controller,
+                    onOpenPluginSettings: { _ in }
+                )
+            }
+            .frame(width: 820, height: 960),
+            size: CGSize(width: 820, height: 960)
+        )
+        let pluginsImage = try XCTUnwrap(rendered)
+        XCTAssertGreaterThan(pluginsImage.width, 800)
+        XCTAssertGreaterThan(pluginsImage.height, 900)
     }
 
     func testAboutSettingsRedesignedCardsAndNavigationCallbacks() async throws {
@@ -727,19 +1162,23 @@ extension JadeDesignSystemAndIconsTests {
     }
 
     func testBuiltInPluginIDsSingleSourceOfTruthIncludesAllEightBuiltIns() async throws {
-        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 8)
-        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 8)
+        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 10)
+        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 10)
         XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(MediaControlPlugin.pluginID))
-        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 7)
+        XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.menuBar))
+        XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.zhiwei))
+        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 9)
         XCTAssertFalse(ApplicationController.builtInOptionalPluginIDs.contains(DeskPlugin.pluginID))
         XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(MediaControlPlugin.pluginID))
+        XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.menuBar))
+        XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.zhiwei))
 
         let controller = ApplicationController(automated: true)
         controller.launch()
         defer { controller.cleanUp() }
         for _ in 0..<100 {
             await controller.refreshPluginRegistryState()
-            if controller.pluginSnapshots.count == 8 { break }
+            if controller.pluginSnapshots.count == 10 { break }
             try await Task.sleep(for: .milliseconds(20))
         }
 
@@ -749,6 +1188,60 @@ extension JadeDesignSystemAndIconsTests {
             ApplicationController.builtInPluginIDs.filter { controller.isPluginEnabled($0) }.count,
             controller.pluginSnapshots.filter { controller.isPluginEnabled($0.id) }.count
         )
+    }
+
+    func testIslandGalleryShowsSystemWidgetNamesInBothLanguages() throws {
+        _ = NSApplication.shared
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        for language in ["zh-Hans", "en"] {
+            let table = try TestResourceCatalogLoader.loadLanguageTable(language, repoRoot: repoRoot)
+            let host = IslandStageHost(
+                haptics: IslandStageTests.SilentTestHaptics(),
+                localize: { table[$0] ?? $0 },
+                onOpenHub: {}, onOpenSettings: {}, dragPasteboard: board
+            )
+            defer { host.shutDown() }
+            for widget in IslandSystemWidgetID.allCases {
+                host.selectGalleryShowcase(widgetID: widget.rawValue, size: .small1x1)
+                let item = try XCTUnwrap(host.activeGalleryShowcaseItem)
+                XCTAssertEqual(item.widget.id, widget.rawValue)
+                let key = item.widget.displayNameKey
+                let name = try XCTUnwrap(table[key], "\(language): \(key)")
+                XCTAssertNotEqual(name, key)
+
+                let gallery = IslandBelowWidgetGalleryCard(host: host, optics: .obsidianGold, reduceMotion: true)
+                    .environment(\.colorScheme, .dark)
+                    .environment(\.jadeSurfacePalette, .obsidianGold)
+                    .environment(\.jadeAccentMaterial, .obsidianGold)
+                    .environment(\.jadeLanguage, language == "en" ? .en : .zhHans)
+                    .environment(\.jadeForceOpaqueFallback, language == "en")
+                let window = makeHostWindow(
+                    content: gallery,
+                    size: NSSize(width: 650, height: IslandExpandedContentMetrics.widgetDrawerHeight)
+                )
+                defer { window.orderOut(nil) }
+                let view = try XCTUnwrap(window.contentView)
+                // Check the footer itself, independently of the preview card's accessibility label.
+                let labels = elements(in: view).compactMap { element -> String? in
+                    guard element.accessibilityRole?() == .staticText else { return nil }
+                    if let label = element.accessibilityLabel?(), !label.isEmpty { return label }
+                    let selector = #selector(NSAccessibilityProtocol.accessibilityValue)
+                    guard let node = element as? NSObject, node.responds(to: selector) else { return nil }
+                    return node.perform(selector)?.takeUnretainedValue() as? String
+                }
+                XCTAssertTrue(labels.contains(name), "\(language): \(labels)")
+                XCTAssertFalse(labels.contains(key))
+                if let directory = ProcessInfo.processInfo.environment["WEAVE_ISLAND_PROOF_DIR"],
+                   let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let file = URL(fileURLWithPath: directory).appendingPathComponent("\(widget.rawValue)-\(language).png")
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+                }
+            }
+        }
     }
 
     func testAboutCopyrightAndSloganInBothLanguages() throws {
@@ -794,6 +1287,45 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertTrue(openedURLs.isEmpty)
         XCTAssertEqual(button.accessibilityPerformPress?(), true)
         XCTAssertEqual(openedURLs.map(\.absoluteString), ["https://github.com/primordialweave/WeavePivot"])
+    }
+
+    func testBundleDisplayNameFollowsSystemLanguageViaInfoPlistCatalog() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let infoPlistURL = repoRoot.appendingPathComponent("WeavePivot/Resources/Info.plist")
+        let plistData = try Data(contentsOf: infoPlistURL)
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(plist["LSHasLocalizedDisplayName"] as? Bool, true)
+        XCTAssertEqual(plist["CFBundleDisplayName"] as? String, "$(PRODUCT_NAME)")
+
+        let infoCatalogURL = repoRoot.appendingPathComponent("WeavePivot/Resources/InfoPlist.xcstrings")
+        let catalogData = try Data(contentsOf: infoCatalogURL)
+        let catalog = try XCTUnwrap(JSONSerialization.jsonObject(with: catalogData) as? [String: Any])
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: [String: Any]])
+
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            let locs = try XCTUnwrap(strings[key]?["localizations"] as? [String: [String: [String: String]]])
+            XCTAssertEqual(locs["zh-Hans"]?["stringUnit"]?["value"], "织枢", "zh-Hans \(key) must be 织枢")
+            XCTAssertEqual(locs["en"]?["stringUnit"]?["value"], "WeavePivot", "en \(key) must be WeavePivot")
+        }
+
+        for usageKey in [
+            "NSCalendarsUsageDescription",
+            "NSCalendarsFullAccessUsageDescription",
+            "NSAppleEventsUsageDescription",
+            "NSHumanReadableCopyright",
+        ] {
+            let locs = try XCTUnwrap(strings[usageKey]?["localizations"] as? [String: [String: [String: String]]])
+            let zhValue = try XCTUnwrap(locs["zh-Hans"]?["stringUnit"]?["value"])
+            let enValue = try XCTUnwrap(locs["en"]?["stringUnit"]?["value"])
+            XCTAssertTrue(zhValue.contains("织枢") || zhValue.contains("原初织界"), "zh-Hans \(usageKey) should be localized")
+            XCTAssertFalse(enValue.isEmpty)
+        }
     }
 
     // MARK: - Helpers
@@ -878,298 +1410,5 @@ extension JadeDesignSystemAndIconsTests {
     func elements(in parent: AnyObject) -> [AnyObject] {
         let children = (parent.accessibilityChildren?() ?? []).map { $0 as AnyObject }
         return children + children.flatMap { elements(in: $0) }
-    }
-
-    func testSourceSyntaxHighlighterLinearTimeOnAdversarialEscapedQuotesAndCancellation() async throws {
-        // 1. 16 KiB+ adversarial unclosed escaped-quote payload (previously O(N^2) / ~700ms).
-        let payload = "let s = \"" + String(repeating: "\\\"", count: 8_192) + "\nlet ok = true\n"
-        let start = CFAbsoluteTimeGetCurrent()
-        let tokens = SourceSyntaxHighlighter.tokens(in: payload, language: .typescript)
-        let elapsed = CFAbsoluteTimeGetCurrent() - start
-        XCTAssertLessThan(elapsed, 0.5, "Adversarial escaped-quote highlighting must stay linear O(N), took \(elapsed)s")
-        XCTAssertTrue(tokens.contains {
-            $0.kind == .keyword && (payload as NSString).substring(with: $0.range) == "let"
-        })
-
-        // 2. Unclosed backtick & malformed HTML tag must complete in linear time as well.
-        let unclosedBacktick = "const raw = `" + String(repeating: "\\`", count: 8_192)
-        let backtickStart = CFAbsoluteTimeGetCurrent()
-        _ = SourceSyntaxHighlighter.tokens(in: unclosedBacktick, language: .javascript)
-        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - backtickStart, 0.5)
-
-        let unclosedHTML = String(repeating: "<div data-a=\"x", count: 2_048)
-        let htmlStart = CFAbsoluteTimeGetCurrent()
-        _ = SourceSyntaxHighlighter.tokens(in: unclosedHTML, language: .html)
-        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - htmlStart, 0.5)
-
-        // 3. Cooperative task cancellation inside large source (> 4,096 UTF-16 code units).
-        let largeSource = String(repeating: "const value = 42;\n", count: 1_024)
-        let cancelledTask = Task { () -> [SourceSyntaxHighlighter.Token] in
-            try? await Task.sleep(for: .milliseconds(10))
-            return SourceSyntaxHighlighter.tokens(in: largeSource, language: .javascript)
-        }
-        cancelledTask.cancel()
-        let cancelledTokens = await cancelledTask.value
-        XCTAssertTrue(cancelledTokens.isEmpty)
-
-        // 4. Out-of-bounds token ranges are safely ignored by buildAttributedString.
-        let built = SourceSyntaxHighlighter.buildAttributedString(
-            text: "let x = 1",
-            tokens: [
-                SourceSyntaxHighlighter.Token(range: NSRange(location: 0, length: 3), kind: .keyword),
-                SourceSyntaxHighlighter.Token(range: NSRange(location: 50, length: 10), kind: .string)
-            ],
-            fontSize: 13,
-            isDark: false,
-            highContrast: true
-        )
-        XCTAssertEqual(built.string, "let x = 1")
-    }
-
-    func testAssetWindowRevalidateCancelsOldRepoOpeningPreservesLatestBreaksCycleAndLRU() async throws {
-        let directory = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("weavepivot-assetwin-tests-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-
-        // 1. decodeExternalImage / loadImage(at:) rejects FIFO and directory URLs cleanly.
-        let fifoURL = directory.appendingPathComponent("image-pipe.png")
-        XCTAssertEqual(mkfifo(fifoURL.path, 0o600), 0)
-        let fifoLoaded = await AssetWindowController.loadImage(at: fifoURL)
-        XCTAssertNil(fifoLoaded)
-        let dirURL = directory.appendingPathComponent("fake.png", isDirectory: true)
-        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        let dirLoaded = await AssetWindowController.loadImage(at: dirURL)
-        XCTAssertNil(dirLoaded)
-
-        // 2. WeakApplicationControllerBox breaks AssetWindowContent <-> ApplicationController retain cycle.
-        let retained = autoreleasepool { () -> (content: AssetWindowContent, box: WeakApplicationControllerBox) in
-            let ephemeralController = ApplicationController(automated: true)
-            let box = WeakApplicationControllerBox(ephemeralController)
-            let cycleAsset = WeaveAsset(
-                kind: .text,
-                scopes: [.clipboardHistory],
-                payloadLocation: .inlineText("weak cycle"),
-                contentFingerprint: "weak-cycle"
-            )
-            let content = AssetWindowContent(
-                asset: cycleAsset,
-                image: nil,
-                fileURL: nil,
-                bundle: nil,
-                scope: .clipboardHistory,
-                thumbnailService: ephemeralController.thumbnailService,
-                controllerBox: box
-            )
-            XCTAssertTrue(box.value === ephemeralController)
-            return (content, box)
-        }
-        withExtendedLifetime(retained.content) {
-            XCTAssertNil(retained.box.value, "AssetWindowContent must not strongly retain ApplicationController")
-        }
-
-        // 3. BoundedAnnotationDocumentCache enforces 16-entry LRU eviction.
-        var cache = BoundedAnnotationDocumentCache()
-        XCTAssertEqual(BoundedAnnotationDocumentCache.defaultLimit, 16)
-        let urls = (0..<17).map { directory.appendingPathComponent("img-\($0).png") }
-        var sampleDoc = CaptureAnnotationDocument()
-        sampleDoc.rotateClockwise90()
-        for idx in 0..<16 {
-            cache.set(sampleDoc, for: urls[idx])
-        }
-        XCTAssertEqual(cache.count, 16)
-        cache.touch(urls[0])
-        cache.set(sampleDoc, for: urls[16])
-        XCTAssertEqual(cache.count, 16)
-        XCTAssertNotNil(cache.document(for: urls[0]), "Most recently touched entry should stay cached")
-        XCTAssertNil(cache.document(for: urls[1]), "Least recently used entry should be evicted")
-
-        // 4. revalidate cancels stale-repo opening tasks even when windows dictionary is still empty.
-        let repoA = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
-        let repoB = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
-        let board = NSPasteboard.withUniqueName()
-        defer { board.releaseGlobally() }
-        let controller = ApplicationController(automated: true)
-        controller.clipboardStore = ClipboardStore(repository: repoA, broker: PasteboardBroker(board: board))
-        defer { controller.assetWindows.closeAll() }
-
-        let titleA = "StaleRepoWindow-\(UUID().uuidString)"
-        let assetA = WeaveAsset(
-            kind: .text,
-            scopes: [.clipboardHistory],
-            payloadLocation: .inlineText("from repo A"),
-            contentFingerprint: titleA,
-            customAlias: titleA
-        )
-        try await repoA.upsert(assetA)
-        controller.assetWindows.show(assetA, scope: .clipboardHistory, repository: repoA, controller: controller)
-        controller.clipboardStore = ClipboardStore(repository: repoB, broker: PasteboardBroker(board: board))
-        controller.assetWindows.revalidate(scope: .clipboardHistory, repository: repoB)
-        try await Task.sleep(for: .milliseconds(120))
-        XCTAssertFalse(
-            (NSApp?.windows ?? []).contains { $0 is AssetImageWindow && $0.isVisible && $0.title == titleA },
-            "Stale repository opening task must be cancelled on revalidate"
-        )
-        await repoA.close()
-        await repoB.close()
-    }
-
-    func testAssetBundleNavigationOverviewMoveAndQLPreviewEventPassThrough() throws {
-        // 1. Overview navigation moves overview slice without jumping into detail selection.
-        let paths = (0..<5).map { "/tmp/bundle-\($0).txt" }
-        let nav = AssetBundleNavigation(paths: paths)
-        XCTAssertNil(nav.selection)
-        XCTAssertEqual(nav.visibleIndices, 0..<3)
-        XCTAssertFalse(nav.canMovePrevious)
-        XCTAssertTrue(nav.canMoveNext)
-
-        nav.move(by: 1)
-        XCTAssertNil(nav.selection)
-        XCTAssertEqual(nav.visibleIndices, 1..<4)
-        XCTAssertTrue(nav.canMovePrevious)
-        XCTAssertTrue(nav.canMoveNext)
-
-        nav.move(by: 1)
-        XCTAssertNil(nav.selection)
-        XCTAssertEqual(nav.visibleIndices, 2..<5)
-        XCTAssertFalse(nav.canMoveNext)
-
-        nav.select(3)
-        XCTAssertEqual(nav.selection, 3)
-        nav.move(by: -1)
-        XCTAssertEqual(nav.selection, 2)
-        nav.showOverview()
-        XCTAssertNil(nav.selection)
-
-        // 2. AssetImageWindow does not hijack arrow keys or horizontal scroll from QLPreviewView.
-        let window = AssetImageWindow(
-            contentRect: CGRect(x: -9000, y: -9000, width: 320, height: 240),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        defer { window.orderOut(nil) }
-
-        var navigatedSteps: [Int] = []
-        window.onBundleNavigate = { navigatedSteps.append($0) }
-
-        let qlView = try XCTUnwrap(QLPreviewView(frame: CGRect(x: 0, y: 0, width: 320, height: 240), style: .normal))
-        qlView.shouldCloseWithWindow = false
-        defer { qlView.close() }
-        window.contentView = qlView
-        window.makeFirstResponder(qlView)
-
-        let rightArrow = try XCTUnwrap(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "\u{F703}",
-            charactersIgnoringModifiers: "\u{F703}",
-            isARepeat: false,
-            keyCode: 124
-        ))
-        window.sendEvent(rightArrow)
-        XCTAssertTrue(navigatedSteps.isEmpty, "QLPreviewView focused responder must retain arrow keys")
-
-        let screenHeight = NSScreen.screens.first?.frame.height ?? 900
-        let qlGlobalPoint = CGPoint(x: 160, y: screenHeight - 120)
-
-        let scrollBegan = try XCTUnwrap(CGEvent(
-            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -24, wheel3: 0
-        ))
-        scrollBegan.location = qlGlobalPoint
-        scrollBegan.setIntegerValueField(.scrollWheelEventScrollPhase, value: 1) // .began
-        window.sendEvent(try XCTUnwrap(NSEvent(cgEvent: scrollBegan)))
-
-        let scrollChanged = try XCTUnwrap(CGEvent(
-            scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: -60, wheel3: 0
-        ))
-        scrollChanged.location = qlGlobalPoint
-        scrollChanged.setIntegerValueField(.scrollWheelEventScrollPhase, value: 2) // .changed
-        window.sendEvent(try XCTUnwrap(NSEvent(cgEvent: scrollChanged)))
-        XCTAssertTrue(navigatedSteps.isEmpty, "Horizontal scroll over QLPreviewView must not trigger bundle swipe")
-
-        // When focus is outside QLPreviewView on regular contentView, arrow key navigates.
-        let plainContent = NSView(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
-        window.contentView = plainContent
-        window.makeFirstResponder(window)
-        window.sendEvent(rightArrow)
-        XCTAssertEqual(navigatedSteps, [1])
-
-        // 3. AssetViewportZoomModel tracks zoom percentage cleanly in isolation.
-        let zoomModel = AssetViewportZoomModel()
-        XCTAssertEqual(zoomModel.percent, 100)
-        zoomModel.percent = 150
-        XCTAssertEqual(zoomModel.percent, 150)
-    }
-
-    func testSourceSyntaxHighlighterNestedSwiftCommentsRawStringsGoBackticksAndDigitBoundary() {
-        // 1. Swift nested block comments & raw strings (#"..."#, #"""..."""#).
-        let swiftNested = "/* outer /* inner */ still comment */ let x = 1"
-        let nestedTokens = SourceSyntaxHighlighter.tokens(in: swiftNested, language: .swift)
-        XCTAssertEqual(nestedTokens.first?.kind, .comment)
-        XCTAssertEqual((swiftNested as NSString).substring(with: nestedTokens[0].range), "/* outer /* inner */ still comment */")
-        XCTAssertTrue(nestedTokens.contains { $0.kind == .keyword && (swiftNested as NSString).substring(with: $0.range) == "let" })
-
-        let swiftRaw = "let s = #\"a\\\"b\\#\"c\"# + #\"\"\"\n\"quoted\"\n\"\"\"#"
-        let rawTokens = SourceSyntaxHighlighter.tokens(in: swiftRaw, language: .swift)
-        let rawStrings = rawTokens.filter { $0.kind == .string }.map { (swiftRaw as NSString).substring(with: $0.range) }
-        XCTAssertEqual(rawStrings, ["#\"a\\\"b\\#\"c\"#", "#\"\"\"\n\"quoted\"\n\"\"\"#"])
-
-        // 2. Go backtick raw literal does not treat `\` as an escape.
-        let goCode = "var p = `C:\\` return"
-        let goTokens = SourceSyntaxHighlighter.tokens(in: goCode, language: .go)
-        XCTAssertTrue(goTokens.contains { $0.kind == .string && (goCode as NSString).substring(with: $0.range) == "`C:\\`" })
-        XCTAssertTrue(goTokens.contains { $0.kind == .keyword && (goCode as NSString).substring(with: $0.range) == "return" })
-
-        // 3. Digit immediately preceding identifier (`123return`) must not highlight `return` or `123`.
-        let malformed = "123return"
-        let malformedTokens = SourceSyntaxHighlighter.tokens(in: malformed, language: .swift)
-        XCTAssertTrue(malformedTokens.isEmpty)
-    }
-
-    func testSourceSyntaxHighlighterMultilineRawStringConsecutiveQuotesBoundary() {
-        let cases: [(source: String, expectedString: String, expectedKeyword: String)] = [
-            ("#\"\"\"\n\"\"\"\"# let after = 1", "#\"\"\"\n\"\"\"\"#", "let"),
-            ("#\"\"\"\n\"\"\"\"\"# return", "#\"\"\"\n\"\"\"\"\"#", "return"),
-            ("##\"\"\"\n\"\"\"\"#\"\"\"## func f()", "##\"\"\"\n\"\"\"\"#\"\"\"##", "func"),
-            ("#\"\"\"\n\\#\"\"\"\"\"# var x = 0", "#\"\"\"\n\\#\"\"\"\"\"#", "var")
-        ]
-
-        for testCase in cases {
-            let nsSource = testCase.source as NSString
-            let tokens = SourceSyntaxHighlighter.tokens(in: testCase.source, language: .swift)
-            let stringTokens = tokens
-                .filter { $0.kind == .string }
-                .map { nsSource.substring(with: $0.range) }
-            XCTAssertEqual(stringTokens, [testCase.expectedString], "Source: \(testCase.source)")
-
-            let keywordTokens = tokens
-                .filter { $0.kind == .keyword }
-                .map { nsSource.substring(with: $0.range) }
-            XCTAssertTrue(
-                keywordTokens.contains(testCase.expectedKeyword),
-                "Expected keyword '\(testCase.expectedKeyword)' after closing raw string in: \(testCase.source)"
-            )
-        }
-    }
-
-    func testJadeLanguagePropagatesThroughAppearanceRuntimeAndIslandHost() {
-        let originalRuntimeLang = JadeAppearanceRuntime.shared.language
-        defer { JadeAppearanceRuntime.shared.syncLanguage(originalRuntimeLang) }
-
-        let controller = ApplicationController(automated: true)
-        defer { controller.cleanUp() }
-        controller.apply(.chooseLanguage(.en))
-        XCTAssertEqual(JadeAppearanceRuntime.shared.language, .en)
-        XCTAssertEqual(controller.islandHost.language, .en)
-
-        controller.apply(.chooseLanguage(.zhHans))
-        XCTAssertEqual(JadeAppearanceRuntime.shared.language, .zhHans)
-        XCTAssertEqual(controller.islandHost.language, .zhHans)
     }
 }

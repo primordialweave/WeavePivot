@@ -12,10 +12,7 @@ public struct PluginStringCatalog: Sendable, Equatable {
     }
 
     public static func load(from xcstringsURL: URL) -> PluginStringCatalog {
-        guard let values = try? xcstringsURL.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey]),
-              values.isSymbolicLink != true,
-              (values.fileSize ?? 0) <= 512 * 1024,
-              let data = try? Data(contentsOf: xcstringsURL),
+        guard let data = try? POSIXAtomicFileStore.readRegularFile(at: xcstringsURL, maxBytes: 512 * 1024),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let strings = root["strings"] as? [String: Any] else {
             return PluginStringCatalog()

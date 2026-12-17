@@ -120,7 +120,14 @@ final class PluginKernelTests: XCTestCase {
         XCTAssertEqual(settings.clipboardMaxSinglePayloadBytes, 10 * 1024 * 1024)
         XCTAssertEqual(settings.clipboardManagedBlobSoftLimitBytes, 512 * 1024 * 1024)
         XCTAssertFalse(settings.deskCopyExternalFilesOnImport)
+        XCTAssertEqual(settings.deskDoubleClickAction, .quickLook)
+        XCTAssertFalse(settings.deskRemoveUnpinnedAfterDragOut)
         XCTAssertNil(settings.deskUnpinnedCleanupReminderDays)
+
+        // Backward-compatible decoding of legacy payloads missing newer Desk keys.
+        let decodedLegacy = try? JSONDecoder().decode(UserSettings.self, from: Data("{}".utf8))
+        XCTAssertEqual(decodedLegacy?.deskDoubleClickAction, .quickLook)
+        XCTAssertEqual(decodedLegacy?.deskRemoveUnpinnedAfterDragOut, false)
         XCTAssertEqual(settings.excludedClipboardBundleIDs, UserSettings.defaultExcludedClipboardBundleIDs)
         XCTAssertTrue(settings.excludedClipboardBundleIDs.contains("com.apple.Passwords"))
         XCTAssertTrue(settings.excludedClipboardBundleIDs.contains("com.1password.1password"))
@@ -421,5 +428,106 @@ final class PluginKernelTests: XCTestCase {
         XCTAssertEqual(state, .active)
         XCTAssertTrue(running)
         XCTAssertEqual(activationCount, 2)
+    }
+
+    func testDeactivateAllRunsPluginTeardownsConcurrently() async throws {
+        actor ConcurrencyRecorder {
+            private var inFlight = 0
+            private(set) var maxInFlight = 0
+            private(set) var completed = 0
+            func enter() {
+                inFlight += 1
+                if inFlight > maxInFlight { maxInFlight = inFlight }
+            }
+            func leave() {
+                inFlight -= 1
+                completed += 1
+            }
+        }
+
+        final class SlowTeardownPlugin: WeavePlugin, @unchecked Sendable {
+            let manifest: PluginManifest
+            let recorder: ConcurrencyRecorder
+            let delayNanoseconds: UInt64
+
+            init(id: String, recorder: ConcurrencyRecorder, delayNanoseconds: UInt64) {
+                self.manifest = PluginManifest(
+                    id: id,
+                    displayNameKey: id,
+                    version: "1.0.0",
+                    minKernelVersion: "0.1.0",
+                    tier: .builtInCore,
+                    requiredCapabilities: [],
+                    optionalCapabilities: [],
+                    canDisable: true
+                )
+                self.recorder = recorder
+                self.delayNanoseconds = delayNanoseconds
+            }
+
+            func activate(context: PluginContext) async throws {}
+
+            func deactivate() async {
+                await recorder.enter()
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+                await recorder.leave()
+            }
+        }
+
+        let registry = PluginRegistry()
+        let recorder = ConcurrencyRecorder()
+        let plugins = (1...3).map { idx in
+            SlowTeardownPlugin(id: "builtin.slow-teardown.\(idx)", recorder: recorder, delayNanoseconds: 160_000_000)
+        }
+        for plugin in plugins {
+            try await registry.register(plugin)
+            try await registry.activate(id: plugin.manifest.id)
+        }
+
+        let start = Date()
+        await registry.deactivateAll()
+        let elapsed = Date().timeIntervalSince(start)
+
+        let completed = await recorder.completed
+        let maxInFlight = await recorder.maxInFlight
+        XCTAssertEqual(completed, 3)
+        XCTAssertGreaterThanOrEqual(maxInFlight, 2, "deactivateAll() must overlap plugin teardowns concurrently")
+        XCTAssertLessThan(elapsed, 0.42, "Concurrent deactivation should finish well below serial 0.48s duration")
+    }
+
+    func testPluginPackageValidatorRejectsDSStoreSymlinkAndManifestSymlink() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("wp-plugin-dsstore-\(UUID().uuidString)", isDirectory: true)
+        let bundle = root.appendingPathComponent("demo.weaveplugin", isDirectory: true)
+        try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let manifestJSON = """
+        {
+          "id": "com.example.dsstore",
+          "displayNameKey": "demo.title",
+          "version": "1.0.0",
+          "minKernelVersion": "0.1.0",
+          "tier": "jscScript",
+          "requiredCapabilities": [],
+          "optionalCapabilities": [],
+          "canDisable": true
+        }
+        """
+        try Data(manifestJSON.utf8).write(to: bundle.appendingPathComponent("manifest.json"))
+        try Data("export default {};".utf8).write(to: bundle.appendingPathComponent("index.js"))
+
+        // A symlink named `.DS_Store` must NOT bypass recursive symlink validation.
+        let outside = root.appendingPathComponent("outside.txt")
+        try Data("secret".utf8).write(to: outside)
+        try fm.createSymbolicLink(at: bundle.appendingPathComponent(".DS_Store"), withDestinationURL: outside)
+
+        let report = PluginPackageValidator.validate(
+            bundleURL: bundle,
+            currentKernelVersion: SemanticVersion(major: 0, minor: 2, patch: 0),
+            allowedCapabilitiesByTier: [.jscScript: []]
+        )
+        XCTAssertFalse(report.isValid)
+        XCTAssertTrue(report.issues.contains(.symlinkRejected(".DS_Store")))
     }
 }

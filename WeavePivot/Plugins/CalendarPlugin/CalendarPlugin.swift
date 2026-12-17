@@ -1,21 +1,27 @@
+import CoreGraphics
 import EventKit
 import Foundation
 import WeavePluginKit
 import WeaveKernelCore
 import WeaveServices
-import WeaveMediaUI
 
 /// Decoupled host hooks for `CalendarPlugin` so it stays zero-UI and zero-sibling-coupling (`BKD-01`, `BKD-03`).
 public struct CalendarPluginHostActions: Sendable {
     public var isMistEnabled: @Sendable () -> Bool
     public var localize: @Sendable (String) -> String
+    public var openURL: @Sendable (URL) -> Void
+    public var openCalendarApp: @Sendable () -> Void
 
     public init(
         isMistEnabled: @escaping @Sendable () -> Bool = { false },
-        localize: @escaping @Sendable (String) -> String = { $0 }
+        localize: @escaping @Sendable (String) -> String = { $0 },
+        openURL: @escaping @Sendable (URL) -> Void = { _ in },
+        openCalendarApp: @escaping @Sendable () -> Void = {}
     ) {
         self.isMistEnabled = isMistEnabled
         self.localize = localize
+        self.openURL = openURL
+        self.openCalendarApp = openCalendarApp
     }
 }
 
@@ -37,6 +43,7 @@ public struct CalendarAgendaItem: Codable, Sendable, Equatable, Identifiable {
     public let calendarTitle: String
     public let location: String?
     public let meetingURLString: String?
+    public let calendarColorHex: String?
 
     public init(
         id: String,
@@ -46,7 +53,8 @@ public struct CalendarAgendaItem: Codable, Sendable, Equatable, Identifiable {
         isAllDay: Bool = false,
         calendarTitle: String = "",
         location: String? = nil,
-        meetingURLString: String? = nil
+        meetingURLString: String? = nil,
+        calendarColorHex: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -56,22 +64,23 @@ public struct CalendarAgendaItem: Codable, Sendable, Equatable, Identifiable {
         self.calendarTitle = calendarTitle
         self.location = location
         self.meetingURLString = meetingURLString
+        self.calendarColorHex = calendarColorHex
     }
 }
 
-/// Protocol abstraction isolating `EventKit` for 100% offline deterministic unit tests & `--smoke` (`BKD-01`, `TST-01`).
+/// Protocol boundary for local `EventKit` reads so unit tests & `--smoke` never touch system TCC prompts.
 public protocol CalendarEventProviding: Sendable {
     func authorizationState() async -> CalendarAuthorizationState
-    /// Must ONLY be called inside an explicit user-initiated action (never on launch or render).
     func requestAccess() async -> CalendarAuthorizationState
     func fetchEvents(from startDate: Date, to endDate: Date, includeAllDay: Bool) async -> [CalendarAgendaItem]
 }
 
-/// Production on-device `EventKit` calendar reader.
-/// Zero background timers, zero network calls, zero unsolicited permission dialogs (`ADR-006`, `MOT-01..05`).
+/// Live local-only Apple `EventKit` provider (`ADR-006`).
+/// Lazily constructs `EKEventStore` only after authorization check or explicit user request.
 public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEventProviding {
     private let lock = NSLock()
     private var cachedStore: EKEventStore?
+    private var cachedStoreAuthorized = false
 
     public init() {}
 
@@ -80,16 +89,24 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
     }
 
     public func requestAccess() async -> CalendarAuthorizationState {
-        let store = ensureStore()
+        let store = ensureStore(isAuthorized: false)
         _ = try? await store.requestFullAccessToEvents()
-        return Self.mapStatus(EKEventStore.authorizationStatus(for: .event))
+        let next = Self.mapStatus(EKEventStore.authorizationStatus(for: .event))
+        if next == .authorized {
+            lock.withLock {
+                store.reset()
+                cachedStore = store
+                cachedStoreAuthorized = true
+            }
+        }
+        return next
     }
 
     public func fetchEvents(from startDate: Date, to endDate: Date, includeAllDay: Bool) async -> [CalendarAgendaItem] {
         guard Self.mapStatus(EKEventStore.authorizationStatus(for: .event)) == .authorized else {
             return []
         }
-        let store = ensureStore()
+        let store = ensureStore(isAuthorized: true)
         let predicate = store.predicateForEvents(withStart: startDate, end: endDate, calendars: nil)
         let rawEvents = store.events(matching: predicate)
         return rawEvents
@@ -105,6 +122,7 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
                     location: trimmedLocation,
                     notes: event.notes
                 )
+                let colorHex = event.calendar?.cgColor.flatMap { Self.hexString(from: $0) }
                 return CalendarAgendaItem(
                     id: event.eventIdentifier ?? "\(event.startDate.timeIntervalSince1970)-\(event.title ?? "")",
                     title: (event.title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "Untitled",
@@ -113,16 +131,24 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
                     isAllDay: event.isAllDay,
                     calendarTitle: event.calendar?.title ?? "",
                     location: (trimmedLocation?.isEmpty == false) ? trimmedLocation : nil,
-                    meetingURLString: meetingURL
+                    meetingURLString: meetingURL,
+                    calendarColorHex: colorHex
                 )
             }
     }
 
-    private func ensureStore() -> EKEventStore {
+    private func ensureStore(isAuthorized: Bool) -> EKEventStore {
         lock.withLock {
-            if let cachedStore { return cachedStore }
+            if let cachedStore {
+                if isAuthorized && !cachedStoreAuthorized {
+                    cachedStore.reset()
+                    cachedStoreAuthorized = true
+                }
+                return cachedStore
+            }
             let created = EKEventStore()
             cachedStore = created
+            cachedStoreAuthorized = isAuthorized
             return created
         }
     }
@@ -140,6 +166,19 @@ public final class LiveEventKitCalendarProvider: @unchecked Sendable, CalendarEv
         @unknown default:
             return .notDetermined
         }
+    }
+
+    private static func hexString(from cgColor: CGColor) -> String? {
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let converted = cgColor.converted(to: sRGB, intent: .defaultIntent, options: nil),
+              let comps = converted.components,
+              comps.count >= 3 else {
+            return nil
+        }
+        let r = Int(round(max(0, min(1, comps[0])) * 255))
+        let g = Int(round(max(0, min(1, comps[1])) * 255))
+        let b = Int(round(max(0, min(1, comps[2])) * 255))
+        return String(format: "#%02X%02X%02X", r, g, b)
     }
 
     private static let linkDetector: NSDataDetector? = try? NSDataDetector(
@@ -202,19 +241,36 @@ public actor MockCalendarEventProvider: CalendarEventProviding {
         guard state == .authorized else { return [] }
         return events
             .filter { item in
-                (includeAllDay || !item.isAllDay) && item.endDate >= startDate && item.startDate <= endDate
+                guard includeAllDay || !item.isAllDay else { return false }
+                return item.endDate >= startDate && item.startDate <= endDate
             }
-            .sorted { $0.startDate < $1.startDate }
+            .sorted { lhs, rhs in
+                if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
+                return lhs.endDate < rhs.endDate
+            }
     }
 }
 
 private actor CalendarPluginStateActor {
     var includeAllDay: Bool = true
     var lookaheadHours: Int = 24
-    var revision: UInt64 = 1
+    var showLunarDate: Bool = true
+    var displayedMonthAnchor: Date?
+    var selectedDayKey: String?
     var lastAuthorizationState: CalendarAuthorizationState = .notDetermined
     var lastEventCount: Int = 0
     var lastNextMeetingURL: String?
+    var meetingURLsByEventID: [String: String] = [:]
+    var revision: UInt64 = 1
+
+    struct ConfigSnapshot: Sendable {
+        let includeAllDay: Bool
+        let lookaheadHours: Int
+        let showLunarDate: Bool
+        let displayedMonthAnchor: Date?
+        let selectedDayKey: String?
+        let revision: UInt64
+    }
 
     func setIncludeAllDay(_ value: Bool) {
         includeAllDay = value
@@ -222,7 +278,57 @@ private actor CalendarPluginStateActor {
     }
 
     func setLookaheadHours(_ value: Int) {
-        lookaheadHours = min(72, max(6, value))
+        lookaheadHours = max(1, min(72, value))
+        revision &+= 1
+    }
+
+    func setShowLunarDate(_ value: Bool) {
+        showLunarDate = value
+        revision &+= 1
+    }
+
+    func shiftDisplayedMonth(by offset: Int, today: Date, calendar: Calendar) {
+        let base = displayedMonthAnchor ?? CalendarAlmanac.startOfMonth(for: today, calendar: calendar)
+        let shifted = CalendarAlmanac.shiftMonth(base, by: offset, calendar: calendar)
+        let currentMonth = CalendarAlmanac.startOfMonth(for: today, calendar: calendar)
+        if calendar.isDate(shifted, equalTo: currentMonth, toGranularity: .month) {
+            displayedMonthAnchor = nil
+            selectedDayKey = nil
+        } else {
+            displayedMonthAnchor = shifted
+            selectedDayKey = CalendarAlmanac.dayKey(for: shifted, calendar: calendar)
+        }
+        revision &+= 1
+    }
+
+    func selectDay(key: String, today: Date, calendar: Calendar) {
+        guard let target = CalendarAlmanac.date(fromDayKey: key, calendar: calendar) else { return }
+        let targetMonth = CalendarAlmanac.startOfMonth(for: target, calendar: calendar)
+        let currentMonth = CalendarAlmanac.startOfMonth(for: today, calendar: calendar)
+        if calendar.isDate(target, inSameDayAs: today) {
+            displayedMonthAnchor = nil
+            selectedDayKey = nil
+        } else {
+            displayedMonthAnchor = calendar.isDate(targetMonth, equalTo: currentMonth, toGranularity: .month)
+                ? nil
+                : targetMonth
+            selectedDayKey = key
+        }
+        revision &+= 1
+    }
+
+    func goToday() {
+        displayedMonthAnchor = nil
+        selectedDayKey = nil
+        revision &+= 1
+    }
+
+    func resetTransientState() {
+        displayedMonthAnchor = nil
+        selectedDayKey = nil
+        lastEventCount = 0
+        lastNextMeetingURL = nil
+        meetingURLsByEventID = [:]
         revision &+= 1
     }
 
@@ -234,27 +340,50 @@ private actor CalendarPluginStateActor {
     func recordRender(
         authState: CalendarAuthorizationState,
         eventCount: Int,
-        nextMeetingURL: String?
+        nextMeetingURL: String?,
+        meetingURLs: [String: String],
+        replaceMeetingURLs: Bool = true
     ) {
         lastAuthorizationState = authState
         lastEventCount = eventCount
         lastNextMeetingURL = nextMeetingURL
+        if replaceMeetingURLs {
+            meetingURLsByEventID = meetingURLs
+        } else {
+            for (eventID, url) in meetingURLs {
+                meetingURLsByEventID[eventID] = url
+            }
+            if meetingURLsByEventID.count > 512 {
+                meetingURLsByEventID = meetingURLs
+            }
+        }
     }
 
-    func config() -> (includeAllDay: Bool, lookaheadHours: Int, revision: UInt64) {
-        (includeAllDay, lookaheadHours, revision)
+    func config() -> ConfigSnapshot {
+        ConfigSnapshot(
+            includeAllDay: includeAllDay,
+            lookaheadHours: lookaheadHours,
+            showLunarDate: showLunarDate,
+            displayedMonthAnchor: displayedMonthAnchor,
+            selectedDayKey: selectedDayKey,
+            revision: revision
+        )
     }
 
-    func diagnostics() -> (auth: CalendarAuthorizationState, count: Int, includeAllDay: Bool, lookaheadHours: Int) {
-        (lastAuthorizationState, lastEventCount, includeAllDay, lookaheadHours)
+    func diagnostics() -> (auth: CalendarAuthorizationState, count: Int, includeAllDay: Bool, lookaheadHours: Int, showLunarDate: Bool) {
+        (lastAuthorizationState, lastEventCount, includeAllDay, lookaheadHours, showLunarDate)
     }
 
     func currentNextMeetingURL() -> String? {
         lastNextMeetingURL
     }
+
+    func meetingURL(forEventID eventID: String) -> String? {
+        meetingURLsByEventID[eventID]
+    }
 }
 
-/// 100% local offline Apple `EventKit` Calendar & Countdown built-in plugin for Weave Island 3.0 (`ADR-025` Step 2).
+/// 100% local offline Apple `EventKit` Calendar & Almanac built-in plugin — **月令 (Yueling)** (`ADR-025`).
 /// Passive TCC check on render, explicit user-initiated authorization, zero polling timers, Mist Shield redacted.
 public final class CalendarPlugin: @unchecked Sendable,
     WeavePlugin,
@@ -278,8 +407,8 @@ public final class CalendarPlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: true,
-            preferredCompartmentWidth: 468,
-            preferredCompartmentHeight: 210,
+            preferredCompartmentWidth: 596,
+            preferredCompartmentHeight: 256,
             order: 20
         )
     ]
@@ -303,6 +432,11 @@ public final class CalendarPlugin: @unchecked Sendable,
                                 control: .toggle(defaultValue: true)
                             ),
                             PluginSettingField(
+                                id: "showLunarDate",
+                                titleKey: "calendar.settings.showLunarDate",
+                                control: .toggle(defaultValue: true)
+                            ),
+                            PluginSettingField(
                                 id: "lookaheadHours",
                                 titleKey: "calendar.settings.lookahead",
                                 control: .segmented(
@@ -313,12 +447,6 @@ public final class CalendarPlugin: @unchecked Sendable,
                                     ],
                                     defaultOptionID: "24"
                                 )
-                            ),
-                            PluginSettingField(
-                                id: "calendarPermissionLink",
-                                titleKey: "privacy.permission.calendars.title",
-                                control: .permissionLink(permission: .calendars),
-                                requiresCapability: .calendarRead
                             )
                         ]
                     )
@@ -330,6 +458,7 @@ public final class CalendarPlugin: @unchecked Sendable,
     private let provider: any CalendarEventProviding
     private let hostActions: CalendarPluginHostActions
     private let nowProvider: @Sendable () -> Date
+    private let calendarProvider: @Sendable () -> Calendar
     private let stateActor = CalendarPluginStateActor()
     private let contextLock = NSLock()
     private var activeContext: PluginContext?
@@ -337,11 +466,13 @@ public final class CalendarPlugin: @unchecked Sendable,
     public init(
         provider: any CalendarEventProviding = LiveEventKitCalendarProvider(),
         hostActions: CalendarPluginHostActions = CalendarPluginHostActions(),
-        nowProvider: @escaping @Sendable () -> Date = { Date() }
+        nowProvider: @escaping @Sendable () -> Date = { Date() },
+        calendarProvider: @escaping @Sendable () -> Calendar = { CalendarAlmanac.gregorianCalendar() }
     ) {
         self.provider = provider
         self.hostActions = hostActions
         self.nowProvider = nowProvider
+        self.calendarProvider = calendarProvider
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "calendar.plugin.title",
@@ -350,7 +481,7 @@ public final class CalendarPlugin: @unchecked Sendable,
             author: "Primordial Weave",
             category: .productivity,
             license: "Proprietary",
-            version: "1.0.0",
+            version: "1.1.0",
             minKernelVersion: "0.1.0",
             minMacOSVersion: "26.0.0",
             tier: .builtInCore,
@@ -367,8 +498,10 @@ public final class CalendarPlugin: @unchecked Sendable,
             activeContext = context
         }
         let includeAllDay = await context.services?.settings?.value(forKey: "includeAllDayEvents")?.boolValue ?? true
+        let showLunarDate = await context.services?.settings?.value(forKey: "showLunarDate")?.boolValue ?? true
         let lookaheadRaw = await context.services?.settings?.value(forKey: "lookaheadHours")?.stringValue ?? "24"
         await stateActor.setIncludeAllDay(includeAllDay)
+        await stateActor.setShowLunarDate(showLunarDate)
         await stateActor.setLookaheadHours(Int(lookaheadRaw) ?? 24)
     }
 
@@ -376,16 +509,18 @@ public final class CalendarPlugin: @unchecked Sendable,
         contextLock.withLock {
             activeContext = nil
         }
+        await stateActor.resetTransientState()
     }
 
     public func handleSettingChanged(key: String, value: PluginSettingValue?) async {
         switch key {
         case "includeAllDayEvents":
             await stateActor.setIncludeAllDay(value?.boolValue ?? true)
+        case "showLunarDate":
+            await stateActor.setShowLunarDate(value?.boolValue ?? true)
         case "lookaheadHours":
-            if let raw = value?.stringValue, let hours = Int(raw) {
-                await stateActor.setLookaheadHours(hours)
-            }
+            let hours = value?.stringValue.flatMap(Int.init) ?? 24
+            await stateActor.setLookaheadHours(hours)
         default:
             break
         }
@@ -397,251 +532,184 @@ public final class CalendarPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
-        let cfg = await stateActor.config()
-        let auth = await provider.authorizationState()
+        await renderIslandWidget(
+            widgetID: widgetID,
+            size: size,
+            mode: .live,
+            isCompartment: isCompartment,
+            fieldValues: fieldValues
+        )
+    }
 
-        switch auth {
-        case .notDetermined:
-            await stateActor.recordRender(authState: auth, eventCount: 0, nextMeetingURL: nil)
+    public func renderIslandWidget(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
+        let cfg = await stateActor.config()
+        let layout = deckLayout(for: size, isCompartment: isCompartment)
+        let now = nowProvider()
+        let calendar = CalendarAlmanac.gregorianCalendar(from: calendarProvider())
+        let isChinese = prefersChineseLocale()
+
+        if mode == .preview {
+            let previewEvents = buildPreviewEvents(now: now, calendar: calendar, isChinese: isChinese)
+                .filter { cfg.includeAllDay || !$0.isAllDay }
+            let model = buildDeckModel(
+                layout: layout,
+                status: .authorized,
+                now: now,
+                calendar: calendar,
+                isChinese: isChinese,
+                cfg: cfg,
+                allFetchedEvents: previewEvents,
+                mistCountdownLabel: nil,
+                isPreviewMode: true
+            )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
-                subtitle: nil,
+                subtitle: model.monthTitle,
                 iconName: "calendar",
-                nodes: [
-                    .vstack(id: "calendar.auth.prompt", spacing: 8, children: [
-                        .text(id: "calendar.auth.title", content: "calendar.permission.prompt", style: .caption),
-                        .actionButton(
-                            id: "calendar.btn.authorize",
-                            title: "calendar.permission.authorize",
-                            iconName: "calendar",
-                            actionID: "calendar.authorize",
-                            emphasis: .primary
-                        )
-                    ])
-                ],
+                nodes: [.calendarDeck(id: "calendar.deck", model: model)],
+                revision: cfg.revision
+            )
+        }
+
+        let auth = await provider.authorizationState()
+        switch auth {
+        case .notDetermined:
+            await stateActor.recordRender(authState: auth, eventCount: 0, nextMeetingURL: nil, meetingURLs: [:])
+            let model = buildDeckModel(
+                layout: layout,
+                status: .notDetermined,
+                now: now,
+                calendar: calendar,
+                isChinese: isChinese,
+                cfg: cfg,
+                allFetchedEvents: [],
+                mistCountdownLabel: nil,
+                isPreviewMode: false
+            )
+            return JadeDeclarativeViewSnapshot(
+                title: "calendar.widget.title",
+                subtitle: "calendar.status.needsAccess",
+                iconName: "calendar",
+                nodes: [.calendarDeck(id: "calendar.deck", model: model)],
                 revision: cfg.revision
             )
 
         case .denied, .restricted:
-            await stateActor.recordRender(authState: auth, eventCount: 0, nextMeetingURL: nil)
+            await stateActor.recordRender(authState: auth, eventCount: 0, nextMeetingURL: nil, meetingURLs: [:])
+            let model = buildDeckModel(
+                layout: layout,
+                status: .denied,
+                now: now,
+                calendar: calendar,
+                isChinese: isChinese,
+                cfg: cfg,
+                allFetchedEvents: [],
+                mistCountdownLabel: nil,
+                isPreviewMode: false
+            )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
-                subtitle: nil,
+                subtitle: "calendar.status.denied",
                 iconName: "calendar",
-                nodes: [
-                    .vstack(id: "calendar.auth.denied", spacing: 8, children: [
-                        .badge(id: "calendar.denied.badge", title: "settings.privacy.status.restricted", iconName: "warning", tone: .amber),
-                        .actionButton(
-                            id: "calendar.btn.openSettings",
-                            title: "clipboard.access.openSettings",
-                            iconName: "settings",
-                            actionID: "calendar.openSettings",
-                            emphasis: .soft
-                        )
-                    ])
-                ],
+                nodes: [.calendarDeck(id: "calendar.deck", model: model)],
                 revision: cfg.revision
             )
 
         case .authorized:
-            let now = nowProvider()
-            let windowEnd = now.addingTimeInterval(TimeInterval(cfg.lookaheadHours) * 3600)
+            let needsMonthGrid = (layout == .tall1x2 || layout == .canvas2x2 || layout == .compartment)
+            let monthAnchor = cfg.displayedMonthAnchor ?? CalendarAlmanac.startOfMonth(for: now, calendar: calendar)
+            let todayStart = calendar.startOfDay(for: now)
+            let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart.addingTimeInterval(86_400)
+            let lookaheadEnd = now.addingTimeInterval(Double(cfg.lookaheadHours) * 3600)
+
+            let fetchStart: Date
+            let fetchEnd: Date
+            if needsMonthGrid {
+                let grid = CalendarAlmanac.monthGrid(containing: monthAnchor, calendar: calendar)
+                fetchStart = min(grid.gridStart, todayStart)
+                fetchEnd = max(grid.gridEnd, lookaheadEnd)
+            } else {
+                fetchStart = todayStart
+                fetchEnd = max(todayEnd, lookaheadEnd)
+            }
+
             let fetched = await provider.fetchEvents(
-                from: now,
-                to: windowEnd,
+                from: fetchStart,
+                to: fetchEnd,
                 includeAllDay: cfg.includeAllDay
             )
-            // Prioritize timed meetings ahead of all-day banners so a holiday/sprint banner never buries an imminent meeting countdown.
-            let upcoming = fetched.sorted { lhs, rhs in
-                if lhs.isAllDay != rhs.isAllDay { return !lhs.isAllDay }
-                if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
-                return lhs.endDate < rhs.endDate
-            }
-            let nextEvent = upcoming.first
-            await stateActor.recordRender(
-                authState: auth,
-                eventCount: upcoming.count,
-                nextMeetingURL: nextEvent?.meetingURLString
-            )
-            let subtitle = upcoming.isEmpty ? nil : "\(upcoming.count)"
+
+            let upcomingWindow = fetched.filter { $0.endDate > now && $0.startDate <= lookaheadEnd }
 
             if hostActions.isMistEnabled() {
-                var mistChildren: [JadeDeclarativeNode] = [
-                    .badge(id: "calendar.mist.badge", title: "island.action.mist", iconName: "mistVeil", tone: .muted)
-                ]
-                if let nextEvent {
-                    let countdown = formatCountdown(for: nextEvent, now: now)
-                    mistChildren.append(
-                        .badge(id: "calendar.mist.eta", title: countdown.label, iconName: "clock", tone: countdown.tone)
-                    )
-                }
+                await stateActor.recordRender(
+                    authState: auth,
+                    eventCount: upcomingWindow.count,
+                    nextMeetingURL: nil,
+                    meetingURLs: [:],
+                    replaceMeetingURLs: true
+                )
+                let nextTimed = upcomingWindow.first(where: { !$0.isAllDay })
+                let safeETA = nextTimed.map { formatCountdown(for: $0, now: now, compact: false) }
+                let model = buildDeckModel(
+                    layout: layout,
+                    status: .mistRedacted,
+                    now: now,
+                    calendar: calendar,
+                    isChinese: isChinese,
+                    cfg: cfg,
+                    allFetchedEvents: [],
+                    mistCountdownLabel: safeETA,
+                    isPreviewMode: false
+                )
                 return JadeDeclarativeViewSnapshot(
                     title: "calendar.widget.title",
-                    subtitle: subtitle,
+                    subtitle: "calendar.mist.badge",
                     iconName: "calendar",
-                    nodes: [
-                        .hstack(id: "calendar.mist.row", spacing: 8, children: mistChildren)
-                    ],
+                    nodes: [.calendarDeck(id: "calendar.deck", model: model)],
                     revision: cfg.revision
                 )
             }
 
-            guard let nextEvent else {
-                var emptyNodes: [JadeDeclarativeNode] = [
-                    .emptyState(
-                        id: "calendar.empty",
-                        iconName: "calendar",
-                        title: "calendar.empty.title",
-                        subtitle: nil
-                    )
-                ]
-                if isCompartment {
-                    emptyNodes.append(
-                        .actionButton(
-                            id: "calendar.btn.refreshEmpty",
-                            title: "calendar.action.refresh",
-                            iconName: "refresh",
-                            actionID: "calendar.refresh",
-                            emphasis: .soft
-                        )
-                    )
+            let nextMeeting = upcomingWindow.first(where: { !$0.isAllDay && $0.meetingURLString != nil })
+                ?? fetched.first(where: { $0.endDate > now && $0.meetingURLString != nil })
+            var urlMap: [String: String] = [:]
+            for item in fetched {
+                if let url = item.meetingURLString {
+                    urlMap[item.id] = url
                 }
-                return JadeDeclarativeViewSnapshot(
-                    title: "calendar.widget.title",
-                    subtitle: nil,
-                    iconName: "calendar",
-                    nodes: emptyNodes,
-                    revision: cfg.revision
-                )
             }
 
-            let countdown = formatCountdown(for: nextEvent, now: now)
-            let timeRange = formatTimeRange(for: nextEvent)
-
-            if !isCompartment && size == .small1x1 {
-                return JadeDeclarativeViewSnapshot(
-                    title: "calendar.widget.title",
-                    subtitle: subtitle,
-                    iconName: "calendar",
-                    nodes: [
-                        .vstack(id: "calendar.small", spacing: 5, children: [
-                            .badge(id: "calendar.small.badge", title: countdown.label, iconName: "clock", tone: countdown.tone),
-                            .text(id: "calendar.small.title", content: nextEvent.title, style: .title),
-                            .text(id: "calendar.small.time", content: timeRange, style: .code)
-                        ])
-                    ],
-                    revision: cfg.revision
-                )
-            }
-
-            if !isCompartment && size == .wide2x1 {
-                var wideNodes: [JadeDeclarativeNode] = [
-                    .hstack(id: "calendar.wide.hero", spacing: 8, children: [
-                        .badge(id: "calendar.wide.badge", title: countdown.label, iconName: "clock", tone: countdown.tone),
-                        .text(id: "calendar.wide.title", content: nextEvent.title, style: .title)
-                    ])
-                ]
-                if nextEvent.meetingURLString != nil {
-                    wideNodes.append(
-                        .hstack(id: "calendar.wide.meta", spacing: 8, children: [
-                            .keyValue(id: "calendar.wide.time", label: nextEvent.calendarTitle.isEmpty ? "calendar.widget.title" : nextEvent.calendarTitle, value: timeRange, monospaced: true),
-                            .actionButton(
-                                id: "calendar.wide.copyLink",
-                                title: "calendar.action.copyMeetingLink",
-                                iconName: "link",
-                                actionID: "calendar.copyMeetingLink",
-                                emphasis: .soft
-                            )
-                        ])
-                    )
-                } else if upcoming.count > 1 {
-                    let second = upcoming[1]
-                    wideNodes.append(
-                        .keyValue(
-                            id: "calendar.wide.second",
-                            label: second.title,
-                            value: formatTimeRange(for: second),
-                            monospaced: true
-                        )
-                    )
-                } else {
-                    wideNodes.append(
-                        .keyValue(
-                            id: "calendar.wide.timeOnly",
-                            label: nextEvent.location ?? (nextEvent.calendarTitle.isEmpty ? "calendar.widget.title" : nextEvent.calendarTitle),
-                            value: timeRange,
-                            monospaced: true
-                        )
-                    )
-                }
-                return JadeDeclarativeViewSnapshot(
-                    title: "calendar.widget.title",
-                    subtitle: subtitle,
-                    iconName: "calendar",
-                    nodes: wideNodes,
-                    revision: cfg.revision
-                )
-            }
-
-            // Studio 1x2 / 2x2 / Dedicated Top-Wing Compartment
-            var nodes: [JadeDeclarativeNode] = [
-                .card(
-                    id: "calendar.hero.card",
-                    title: nextEvent.title,
-                    subtitle: timeRange,
-                    iconName: "calendar",
-                    children: [
-                        .hstack(id: "calendar.hero.badges", spacing: 6, children: [
-                            .badge(id: "calendar.hero.countdown", title: countdown.label, iconName: "clock", tone: countdown.tone)
-                        ] + (nextEvent.location.map { loc in
-                            [.text(id: "calendar.hero.loc", content: loc, style: .caption)]
-                        } ?? []))
-                    ]
-                )
-            ]
-
-            let restLimit = isCompartment ? 3 : 2
-            let rest = Array(upcoming.dropFirst().prefix(restLimit))
-            if !rest.isEmpty {
-                let rows: [JadeDeclarativeNode] = rest.map { item in
-                    .keyValue(
-                        id: "calendar.row.\(item.id)",
-                        label: item.title,
-                        value: formatTimeRange(for: item),
-                        monospaced: true
-                    )
-                }
-                nodes.append(.vstack(id: "calendar.upcoming.rows", spacing: 5, children: rows))
-            }
-
-            var footer: [JadeDeclarativeNode] = []
-            if nextEvent.meetingURLString != nil {
-                footer.append(
-                    .actionButton(
-                        id: "calendar.btn.copyMeeting",
-                        title: "calendar.action.copyMeetingLink",
-                        iconName: "link",
-                        actionID: "calendar.copyMeetingLink",
-                        emphasis: .primary
-                    )
-                )
-            }
-            footer.append(
-                .actionButton(
-                    id: "calendar.btn.refresh",
-                    title: "calendar.action.refresh",
-                    iconName: "refresh",
-                    actionID: "calendar.refresh",
-                    emphasis: footer.isEmpty ? .primary : .soft
-                )
+            await stateActor.recordRender(
+                authState: auth,
+                eventCount: upcomingWindow.count,
+                nextMeetingURL: nextMeeting?.meetingURLString,
+                meetingURLs: urlMap,
+                replaceMeetingURLs: needsMonthGrid
             )
-            nodes.append(.hstack(id: "calendar.footer", spacing: 6, children: footer))
 
+            let model = buildDeckModel(
+                layout: layout,
+                status: .authorized,
+                now: now,
+                calendar: calendar,
+                isChinese: isChinese,
+                cfg: cfg,
+                allFetchedEvents: fetched,
+                mistCountdownLabel: nil,
+                isPreviewMode: false
+            )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
-                subtitle: subtitle,
+                subtitle: model.monthTitle,
                 iconName: "calendar",
-                nodes: nodes,
+                nodes: [.calendarDeck(id: "calendar.deck", model: model)],
                 revision: cfg.revision
             )
         }
@@ -654,12 +722,19 @@ public final class CalendarPlugin: @unchecked Sendable,
         isCompartment: Bool
     ) async -> JadeDeclarativeViewSnapshot? {
         let context = contextLock.withLock { activeContext }
-        switch event.actionID {
-        case "calendar.authorize":
+        let now = nowProvider()
+        let calendar = CalendarAlmanac.gregorianCalendar(from: calendarProvider())
+        let actionID = event.actionID
+
+        if actionID == "calendar.authorize" {
             let nextAuth = await provider.requestAccess()
             _ = await stateActor.bumpRevision()
             if nextAuth == .authorized {
                 await context?.services?.feedback?.performHaptic(.confirmation)
+            } else if nextAuth == .notDetermined {
+                // If macOS TCC could not present the native consent prompt (e.g. suppressed or stale registration),
+                // open Permission Center / System Settings -> Privacy -> Calendars instead of staying silent.
+                await context?.services?.permissions?.openSystemSettings(for: .calendars)
             }
             return await renderIslandWidget(
                 widgetID: widgetID,
@@ -667,8 +742,9 @@ public final class CalendarPlugin: @unchecked Sendable,
                 isCompartment: isCompartment,
                 fieldValues: event.fieldValues
             )
+        }
 
-        case "calendar.openSettings":
+        if actionID == "calendar.openSettings" {
             await context?.services?.permissions?.openSystemSettings(for: .calendars)
             return await renderIslandWidget(
                 widgetID: widgetID,
@@ -676,9 +752,22 @@ public final class CalendarPlugin: @unchecked Sendable,
                 isCompartment: isCompartment,
                 fieldValues: event.fieldValues
             )
+        }
 
-        case "calendar.copyMeetingLink":
-            if let url = await stateActor.currentNextMeetingURL() {
+        if actionID == "calendar.openCalendarApp" {
+            hostActions.openCalendarApp()
+            await context?.services?.feedback?.performHaptic(.alignment)
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID == "calendar.copyMeetingLink" {
+            if !hostActions.isMistEnabled(),
+               let url = await stateActor.currentNextMeetingURL() {
                 _ = await context?.services?.pasteboard?.writeText(url, currentHostOnly: false)
                 await context?.services?.feedback?.showToast(
                     message: hostActions.localize("calendar.toast.linkCopied"),
@@ -691,8 +780,97 @@ public final class CalendarPlugin: @unchecked Sendable,
                 isCompartment: isCompartment,
                 fieldValues: event.fieldValues
             )
+        }
 
-        case "calendar.refresh":
+        if actionID.hasPrefix("calendar.copyMeetingLink.") {
+            if !hostActions.isMistEnabled() {
+                let eventID = String(actionID.dropFirst("calendar.copyMeetingLink.".count))
+                if let url = await stateActor.meetingURL(forEventID: eventID) {
+                    _ = await context?.services?.pasteboard?.writeText(url, currentHostOnly: false)
+                    await context?.services?.feedback?.showToast(
+                        message: hostActions.localize("calendar.toast.linkCopied"),
+                        tone: .success
+                    )
+                }
+            }
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID == "calendar.joinMeeting" || actionID.hasPrefix("calendar.joinMeeting.") {
+            if !hostActions.isMistEnabled() {
+                let targetString: String?
+                if actionID.hasPrefix("calendar.joinMeeting.") {
+                    let eventID = String(actionID.dropFirst("calendar.joinMeeting.".count))
+                    targetString = await stateActor.meetingURL(forEventID: eventID)
+                } else {
+                    targetString = await stateActor.currentNextMeetingURL()
+                }
+                if let raw = targetString,
+                   let url = URL(string: raw),
+                   url.scheme?.lowercased() == "https" {
+                    hostActions.openURL(url)
+                    await context?.services?.feedback?.performHaptic(.confirmation)
+                }
+            }
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID == "calendar.prevMonth" {
+            await stateActor.shiftDisplayedMonth(by: -1, today: now, calendar: calendar)
+            await context?.services?.feedback?.performHaptic(.alignment)
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID == "calendar.nextMonth" {
+            await stateActor.shiftDisplayedMonth(by: 1, today: now, calendar: calendar)
+            await context?.services?.feedback?.performHaptic(.alignment)
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID == "calendar.goToday" {
+            await stateActor.goToday()
+            await context?.services?.feedback?.performHaptic(.alignment)
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID.hasPrefix("calendar.selectDay.") {
+            let dayKey = String(actionID.dropFirst("calendar.selectDay.".count))
+            await stateActor.selectDay(key: dayKey, today: now, calendar: calendar)
+            await context?.services?.feedback?.performHaptic(.alignment)
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if actionID == "calendar.refresh" {
             _ = await stateActor.bumpRevision()
             await context?.services?.feedback?.performHaptic(.alignment)
             return await renderIslandWidget(
@@ -701,10 +879,9 @@ public final class CalendarPlugin: @unchecked Sendable,
                 isCompartment: isCompartment,
                 fieldValues: event.fieldValues
             )
-
-        default:
-            return nil
         }
+
+        return nil
     }
 
     public func islandLiveWingSnapshot(widgetID: String) async -> IslandWidgetLiveWingSnapshot? {
@@ -745,41 +922,418 @@ public final class CalendarPlugin: @unchecked Sendable,
             "authorizationState": diag.auth.rawValue,
             "upcomingEventCount": "\(diag.count)",
             "includeAllDayEvents": diag.includeAllDay ? "true" : "false",
+            "showLunarDate": diag.showLunarDate ? "true" : "false",
             "lookaheadHours": "\(diag.lookaheadHours)"
         ]
     }
 
-    private func formatTimeRange(for item: CalendarAgendaItem) -> String {
-        if item.isAllDay {
-            return hostActions.localize("calendar.allDay")
+    // MARK: - Deck Model Builder
+
+    private func deckLayout(for size: IslandWidgetSize, isCompartment: Bool) -> JadeCalendarDeckLayout {
+        if isCompartment { return .compartment }
+        switch size {
+        case .small1x1: return .compact1x1
+        case .wide2x1: return .wide2x1
+        case .tall1x2: return .tall1x2
+        case .canvas2x2: return .canvas2x2
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm"
-        return "\(formatter.string(from: item.startDate))–\(formatter.string(from: item.endDate))"
     }
 
-    private func formatCountdown(for item: CalendarAgendaItem, now: Date) -> (label: String, tone: JadeDeclarativeTone) {
-        if item.isAllDay {
-            return (hostActions.localize("calendar.allDay"), .blue)
+    private func buildDeckModel(
+        layout: JadeCalendarDeckLayout,
+        status: JadeCalendarDeckStatus,
+        now: Date,
+        calendar: Calendar,
+        isChinese: Bool,
+        cfg: CalendarPluginStateActor.ConfigSnapshot,
+        allFetchedEvents: [CalendarAgendaItem],
+        mistCountdownLabel: String?,
+        isPreviewMode: Bool
+    ) -> JadeCalendarDeckModel {
+        let todayStart = calendar.startOfDay(for: now)
+        let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart.addingTimeInterval(86_400)
+        let todayKey = CalendarAlmanac.dayKey(for: todayStart, calendar: calendar)
+        let lookaheadEnd = now.addingTimeInterval(Double(cfg.lookaheadHours) * 3600)
+
+        let selectedDate: Date = {
+            if let key = cfg.selectedDayKey,
+               let parsed = CalendarAlmanac.date(fromDayKey: key, calendar: calendar) {
+                return parsed
+            }
+            return todayStart
+        }()
+        let selectedKey = CalendarAlmanac.dayKey(for: selectedDate, calendar: calendar)
+        let isViewingToday = (selectedKey == todayKey)
+        let monthAnchor = cfg.displayedMonthAnchor ?? CalendarAlmanac.startOfMonth(for: selectedDate, calendar: calendar)
+        let showLunar = cfg.showLunarDate
+
+        let monthTitle = CalendarAlmanac.monthTitle(
+            for: monthAnchor,
+            calendar: calendar,
+            isChinese: isChinese,
+            compact: layout == .tall1x2
+        )
+        let lunarSubtitle: String? = showLunar
+            ? CalendarAlmanac.lunarMonthDay(for: selectedDate, timeZone: calendar.timeZone, includeGanZhiYear: layout == .compartment)
+            : nil
+        let todayWeekday = CalendarAlmanac.weekdayLabel(for: now, calendar: calendar, isChinese: isChinese)
+        let todayDayNumber = "\(calendar.component(.day, from: now))"
+        let todayMonthShort = CalendarAlmanac.monthShortLabel(for: now, calendar: calendar, isChinese: isChinese)
+        let todayLunarShort: String? = showLunar
+            ? CalendarAlmanac.lunarDayShort(for: now, timeZone: calendar.timeZone)
+            : nil
+        let todayWord = localizedOrFallback("calendar.action.today", fallback: isChinese ? "今天" : "Today")
+        let selectedDayTitle = CalendarAlmanac.selectedDayTitle(
+            for: selectedDate,
+            today: todayStart,
+            calendar: calendar,
+            isChinese: isChinese,
+            todayLabel: todayWord
+        )
+        let selectedDayLunar: String? = showLunar
+            ? CalendarAlmanac.lunarMonthDay(for: selectedDate, timeZone: calendar.timeZone, includeGanZhiYear: false)
+            : nil
+        let weekOfYearLabel = CalendarAlmanac.weekOfYearLabel(for: selectedDate, calendar: calendar, isChinese: isChinese)
+        let weekdaySymbols = CalendarAlmanac.weekdayHeaders(isChinese: isChinese)
+
+        let visibleEvents: [CalendarAgendaItem]
+        let dayCells: [JadeCalendarDeckDayCell]
+        let spotlightItem: CalendarAgendaItem?
+        let todayDotHexes: [String]
+        let todayTotalCount: Int
+        let todayRemainingCount: Int
+
+        if status == .authorized {
+            let todayEvents = allFetchedEvents.filter {
+                CalendarAlmanac.eventIntersectsDay($0, dayStart: todayStart, dayEnd: todayEnd)
+            }
+            let upcomingLookahead = allFetchedEvents.filter { $0.endDate > now && $0.startDate <= lookaheadEnd }
+
+            todayTotalCount = todayEvents.count
+            todayRemainingCount = todayEvents.filter { $0.endDate > now }.count
+            todayDotHexes = distinctAccentHexes(for: todayEvents, limit: 4)
+
+            spotlightItem = upcomingLookahead.first(where: { !$0.isAllDay })
+                ?? todayEvents.first(where: { !$0.isAllDay && $0.endDate > now })
+                ?? upcomingLookahead.first
+
+            if layout == .compact1x1 || layout == .wide2x1 {
+                visibleEvents = mergedChronological(primary: upcomingLookahead, fallback: todayEvents)
+                dayCells = []
+            } else {
+                let selectedEnd = calendar.date(byAdding: .day, value: 1, to: selectedDate)
+                    ?? selectedDate.addingTimeInterval(86_400)
+                let dayOnlyEvents = allFetchedEvents.filter {
+                    CalendarAlmanac.eventIntersectsDay($0, dayStart: selectedDate, dayEnd: selectedEnd)
+                }
+                if isViewingToday {
+                    visibleEvents = mergedChronological(primary: dayOnlyEvents, fallback: upcomingLookahead)
+                } else {
+                    visibleEvents = dayOnlyEvents
+                }
+                dayCells = buildDayCells(
+                    monthAnchor: monthAnchor,
+                    todayKey: todayKey,
+                    selectedKey: selectedKey,
+                    calendar: calendar,
+                    events: allFetchedEvents,
+                    includeLunar: showLunar && layout == .compartment
+                )
+            }
+        } else {
+            visibleEvents = []
+            spotlightItem = nil
+            todayDotHexes = []
+            todayTotalCount = 0
+            todayRemainingCount = 0
+            if layout == .tall1x2 || layout == .canvas2x2 || layout == .compartment {
+                dayCells = buildDayCells(
+                    monthAnchor: monthAnchor,
+                    todayKey: todayKey,
+                    selectedKey: selectedKey,
+                    calendar: calendar,
+                    events: [],
+                    includeLunar: showLunar && layout == .compartment
+                )
+            } else {
+                dayCells = []
+            }
         }
+
+        let deckEvents = visibleEvents.map { mapEvent($0, now: now, compactCountdown: layout == .compact1x1 || layout == .tall1x2) }
+        let spotlightDeck = spotlightItem.map { mapEvent($0, now: now, compactCountdown: layout == .compact1x1) }
+
+        return JadeCalendarDeckModel(
+            layout: layout,
+            status: status,
+            title: "calendar.widget.title",
+            monthTitle: monthTitle,
+            lunarSubtitle: lunarSubtitle,
+            todayWeekday: todayWeekday,
+            todayDayNumber: todayDayNumber,
+            todayMonthShort: todayMonthShort,
+            todayLunarShort: todayLunarShort,
+            selectedDayTitle: selectedDayTitle,
+            selectedDayLunar: selectedDayLunar,
+            weekOfYearLabel: weekOfYearLabel,
+            weekdaySymbols: weekdaySymbols,
+            dayCells: dayCells,
+            events: deckEvents,
+            spotlightEvent: spotlightDeck,
+            mistCountdownLabel: mistCountdownLabel,
+            todayDotHexes: todayDotHexes,
+            todayTotalCount: todayTotalCount,
+            todayRemainingCount: todayRemainingCount,
+            isViewingToday: isViewingToday,
+            isPreviewMode: isPreviewMode
+        )
+    }
+
+    private func buildDayCells(
+        monthAnchor: Date,
+        todayKey: String,
+        selectedKey: String,
+        calendar: Calendar,
+        events: [CalendarAgendaItem],
+        includeLunar: Bool
+    ) -> [JadeCalendarDeckDayCell] {
+        let grid = CalendarAlmanac.monthGrid(containing: monthAnchor, calendar: calendar)
+        let anchorMonth = calendar.component(.month, from: grid.monthStart)
+        let anchorYear = calendar.component(.year, from: grid.monthStart)
+
+        return grid.dayStarts.map { dayStart in
+            let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart.addingTimeInterval(86_400)
+            let key = CalendarAlmanac.dayKey(for: dayStart, calendar: calendar)
+            let comps = calendar.dateComponents([.year, .month, .day], from: dayStart)
+            let inCurrentMonth = (comps.month == anchorMonth && comps.year == anchorYear)
+            let matching = events.filter { CalendarAlmanac.eventIntersectsDay($0, dayStart: dayStart, dayEnd: dayEnd) }
+            let dots = distinctAccentHexes(for: matching, limit: 3)
+            let lunar: String? = includeLunar
+                ? CalendarAlmanac.lunarDayShort(for: dayStart, timeZone: calendar.timeZone)
+                : nil
+
+            return JadeCalendarDeckDayCell(
+                id: key,
+                dayNumber: comps.day ?? 1,
+                lunarShort: lunar,
+                isCurrentMonth: inCurrentMonth,
+                isToday: key == todayKey,
+                isSelected: key == selectedKey,
+                isWeekend: CalendarAlmanac.isWeekend(dayStart, calendar: calendar),
+                dotHexes: dots
+            )
+        }
+    }
+
+    private func mapEvent(_ item: CalendarAgendaItem, now: Date, compactCountdown: Bool) -> JadeCalendarDeckEvent {
+        let isOngoing = !item.isAllDay && item.startDate <= now && item.endDate > now
+        let isPast = !item.isAllDay && item.endDate <= now
+        let progress: Double? = {
+            guard isOngoing else { return nil }
+            let total = item.endDate.timeIntervalSince(item.startDate)
+            guard total > 1 else { return nil }
+            let elapsed = now.timeIntervalSince(item.startDate)
+            return max(0.03, min(1.0, elapsed / total))
+        }()
+        let timeLabel: String
+        let endTimeLabel: String?
+        if item.isAllDay {
+            timeLabel = hostActions.localize("calendar.allDay")
+            endTimeLabel = nil
+        } else {
+            timeLabel = formatClockTime(item.startDate)
+            endTimeLabel = formatClockTime(item.endDate)
+        }
+        let countdown: String? = (isPast || item.isAllDay)
+            ? nil
+            : formatCountdown(for: item, now: now, compact: compactCountdown)
+
+        return JadeCalendarDeckEvent(
+            id: item.id,
+            title: item.title,
+            calendarTitle: item.calendarTitle,
+            accentHex: item.calendarColorHex ?? fallbackHex(forCalendarTitle: item.calendarTitle),
+            timeLabel: timeLabel,
+            endTimeLabel: endTimeLabel,
+            countdownLabel: countdown,
+            location: item.location,
+            meetingURL: item.meetingURLString,
+            isAllDay: item.isAllDay,
+            isOngoing: isOngoing,
+            isPast: isPast,
+            progress: progress
+        )
+    }
+
+    private func mergedChronological(
+        primary: [CalendarAgendaItem],
+        fallback: [CalendarAgendaItem]
+    ) -> [CalendarAgendaItem] {
+        var seen: Set<String> = []
+        var merged: [CalendarAgendaItem] = []
+        for item in primary + fallback {
+            if seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+        }
+        return merged.sorted { lhs, rhs in
+            if lhs.isAllDay != rhs.isAllDay { return lhs.isAllDay }
+            if lhs.startDate != rhs.startDate { return lhs.startDate < rhs.startDate }
+            return lhs.endDate < rhs.endDate
+        }
+    }
+
+    private func distinctAccentHexes(for events: [CalendarAgendaItem], limit: Int) -> [String] {
+        var result: [String] = []
+        for event in events {
+            let hex = event.calendarColorHex ?? fallbackHex(forCalendarTitle: event.calendarTitle)
+            if !result.contains(hex) {
+                result.append(hex)
+                if result.count >= limit { break }
+            }
+        }
+        return result
+    }
+
+    private func fallbackHex(forCalendarTitle title: String) -> String {
+        let palette = ["#57B89A", "#E2BC72", "#6FA3D8", "#D97B72", "#9D88D6"]
+        guard !title.isEmpty else { return palette[0] }
+        let hash = title.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
+        return palette[abs(hash) % palette.count]
+    }
+
+    private func buildPreviewEvents(now: Date, calendar: Calendar, isChinese: Bool) -> [CalendarAgendaItem] {
+        let todayStart = calendar.startOfDay(for: now)
+        let plus2Days = calendar.date(byAdding: .day, value: 2, to: todayStart) ?? todayStart
+        let plus4Days = calendar.date(byAdding: .day, value: 4, to: todayStart) ?? todayStart
+        let minus2Days = calendar.date(byAdding: .day, value: -2, to: todayStart) ?? todayStart
+
+        return [
+            CalendarAgendaItem(
+                id: "preview-all-day",
+                title: isChinese ? "玉琢季发布周" : "Jade Release Week",
+                startDate: todayStart,
+                endDate: todayStart.addingTimeInterval(24 * 3600),
+                isAllDay: true,
+                calendarTitle: isChinese ? "里程碑" : "Milestone",
+                calendarColorHex: "#E2BC72"
+            ),
+            CalendarAgendaItem(
+                id: "preview-1",
+                title: isChinese ? "设计系统评审" : "Design System Review",
+                startDate: now.addingTimeInterval(15 * 60),
+                endDate: now.addingTimeInterval(60 * 60),
+                isAllDay: false,
+                calendarTitle: isChinese ? "工作" : "Studio",
+                location: isChinese ? "青玉工坊 A" : "Jade Studio A",
+                meetingURLString: "https://meet.example.com/yueling-design",
+                calendarColorHex: "#57B89A"
+            ),
+            CalendarAgendaItem(
+                id: "preview-2",
+                title: isChinese ? "产品迭代同步" : "Sprint Sync",
+                startDate: now.addingTimeInterval(135 * 60),
+                endDate: now.addingTimeInterval(180 * 60),
+                isAllDay: false,
+                calendarTitle: isChinese ? "团队" : "Team",
+                meetingURLString: "https://meet.example.com/yueling-sprint",
+                calendarColorHex: "#6FA3D8"
+            ),
+            CalendarAgendaItem(
+                id: "preview-3",
+                title: isChinese ? "动效体验走查" : "Motion QA Walkthrough",
+                startDate: now.addingTimeInterval(240 * 60),
+                endDate: now.addingTimeInterval(285 * 60),
+                isAllDay: false,
+                calendarTitle: isChinese ? "个人" : "Personal",
+                calendarColorHex: "#D97B72"
+            ),
+            CalendarAgendaItem(
+                id: "preview-other-1",
+                title: isChinese ? "架构例会" : "Architecture Sync",
+                startDate: plus2Days.addingTimeInterval(10 * 3600),
+                endDate: plus2Days.addingTimeInterval(11 * 3600),
+                isAllDay: false,
+                calendarTitle: isChinese ? "工作" : "Studio",
+                calendarColorHex: "#57B89A"
+            ),
+            CalendarAgendaItem(
+                id: "preview-other-2",
+                title: isChinese ? "用户访谈" : "User Interview",
+                startDate: plus4Days.addingTimeInterval(15 * 3600),
+                endDate: plus4Days.addingTimeInterval(16 * 3600),
+                isAllDay: false,
+                calendarTitle: isChinese ? "团队" : "Team",
+                calendarColorHex: "#6FA3D8"
+            ),
+            CalendarAgendaItem(
+                id: "preview-other-3",
+                title: isChinese ? "周度复盘" : "Weekly Retro",
+                startDate: minus2Days.addingTimeInterval(16 * 3600),
+                endDate: minus2Days.addingTimeInterval(17 * 3600),
+                isAllDay: false,
+                calendarTitle: isChinese ? "个人" : "Personal",
+                calendarColorHex: "#E2BC72"
+            )
+        ]
+    }
+
+    private func prefersChineseLocale() -> Bool {
+        let probe = hostActions.localize("calendar.widget.title")
+        if probe != "calendar.widget.title" {
+            return probe.unicodeScalars.contains { scalar in
+                (0x4E00...0x9FFF).contains(scalar.value)
+            }
+        }
+        return Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? true
+    }
+
+    private func localizedOrFallback(_ key: String, fallback: String) -> String {
+        let resolved = hostActions.localize(key)
+        return resolved == key ? fallback : resolved
+    }
+
+    private func formatClockTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = calendarProvider().timeZone
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    private func formatCountdown(for item: CalendarAgendaItem, now: Date, compact: Bool) -> String {
         if item.startDate <= now && item.endDate > now {
-            return (hostActions.localize("calendar.badge.now"), .emerald)
+            if compact {
+                return localizedOrFallback("calendar.badge.now", fallback: "Live")
+            }
+            let remaining = max(1, Int(ceil(item.endDate.timeIntervalSince(now) / 60.0)))
+            let nowText = localizedOrFallback("calendar.badge.now", fallback: "Live")
+            return "\(nowText) · \(remaining)m"
         }
         let deltaSeconds = max(0, item.startDate.timeIntervalSince(now))
         let minutes = Int(ceil(deltaSeconds / 60.0))
         if minutes < 60 {
-            let formatted = String(format: hostActions.localize("calendar.badge.inMinutes"), max(1, minutes))
-            return (formatted, minutes <= 15 ? .amber : .jade)
+            if compact {
+                return "\(max(1, minutes))m"
+            }
+            let template = hostActions.localize("calendar.badge.inMinutes")
+            if template == "calendar.badge.inMinutes" {
+                return "\(max(1, minutes))m"
+            }
+            return String(format: template, max(1, minutes))
         }
         let hours = Int(round(deltaSeconds / 3600.0))
         if hours < 24 {
-            let formatted = String(format: hostActions.localize("calendar.badge.inHours"), max(1, hours))
-            return (formatted, .blue)
+            if compact {
+                return "\(max(1, hours))h"
+            }
+            let template = hostActions.localize("calendar.badge.inHours")
+            if template == "calendar.badge.inHours" {
+                return "\(max(1, hours))h"
+            }
+            return String(format: template, max(1, hours))
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "MM-dd HH:mm"
-        return (formatter.string(from: item.startDate), .muted)
+        let days = max(1, Int(round(deltaSeconds / 86_400.0)))
+        return "\(days)d"
     }
 }

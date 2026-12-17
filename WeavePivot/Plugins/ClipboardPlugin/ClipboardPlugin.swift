@@ -405,7 +405,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
         guard !trimmed.isEmpty else { return [] }
         let lower = trimmed.lowercased()
         let snapshot = await MainActor.run { store.items }
-        var hits: [PluginSearchResult] = []
+        var matched: [(asset: WeaveAsset, title: String, directMatch: Bool)] = []
         for asset in snapshot {
             let title = asset.defaultDisplayTitle
             let text = asset.readableText ?? ""
@@ -418,27 +418,37 @@ public final class ClipboardPlugin: @unchecked Sendable,
                     || ClipboardPinyinHelper.matchesPinyin(query: trimmed, in: text)
             )
             guard directMatch || pinyinMatch else { continue }
-            hits.append(
-                PluginSearchResult(
-                    id: "clipboard.asset.\(asset.id.uuidString)",
-                    pluginID: Self.pluginID,
-                    title: title,
-                    subtitle: asset.sourceBundleID,
-                    iconName: asset.isPinned ? "pinFilled" : "clipboard",
-                    categoryLabel: hostActions.localize("island.action.clipboard"),
-                    score: directMatch ? 0.88 : 0.74
-                )
-            )
-            if hits.count >= 8 { break }
+            matched.append((asset: asset, title: title, directMatch: directMatch))
+            if matched.count >= 8 { break }
         }
-        return hits
+        return await MainActor.run {
+            matched.map { entry in
+                let subtitle = entry.asset.sourceBundleID.map { bundleID in
+                    SourceAppMetadataResolver.shared.resolve(
+                        bundleID: bundleID,
+                        fallbackName: bundleID
+                    ).displayName
+                }
+                return PluginSearchResult(
+                    id: "clipboard.asset.\(entry.asset.id.uuidString)",
+                    pluginID: Self.pluginID,
+                    title: entry.title,
+                    subtitle: subtitle,
+                    iconName: entry.asset.isPinnedInClipboard ? "pinFilled" : "clipboard",
+                    categoryLabel: hostActions.localize("island.action.clipboard"),
+                    score: entry.directMatch ? 0.88 : 0.74
+                )
+            }
+        }
     }
 
     public func openSearchResult(_ result: PluginSearchResult) async {
+        let mistEnabled = await MainActor.run { store.mistEnabled }
+        guard !mistEnabled else { return }
         let assetID = UUID(uuidString: String(result.id.dropFirst("clipboard.asset.".count)))
         await hostActions.openClipboardHub(assetID)
-        if let assetID {
-            _ = await store.copyBackByID(assetID.uuidString, plainTextOnly: false)
+        if let assetID, let asset = await store.lookupAsset(id: assetID) {
+            _ = await store.pasteOrCopy(asset, plainTextOnly: nil, allowDirectPaste: false)
         }
     }
 

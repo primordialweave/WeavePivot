@@ -33,7 +33,11 @@ extension FlowHubView {
         }
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .top)
-        .jadeSurface(.shell, radius: 21)
+        .background {
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     var studioBar: some View {
@@ -110,7 +114,7 @@ extension FlowHubView {
                 JadePill(
                     localize("flow.action.run"),
                     icon: .play,
-                    selected: true,
+                    emphasis: .prominent,
                     height: 36,
                     horizontalPadding: 15
                 ) {
@@ -303,22 +307,23 @@ extension FlowHubView {
     }
 
     func stagedInputChip(_ preview: FlowStagedInputPreview) -> some View {
-        HStack(spacing: 6) {
-            if let thumbData = preview.thumbnailData, let nsImage = Self.cachedPreviewThumbnail(keyID: preview.id, data: thumbData) {
+        let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
+        return HStack(spacing: 6) {
+            if !mist, let thumbData = preview.thumbnailData, let nsImage = Self.cachedPreviewThumbnail(keyID: preview.id, data: thumbData) {
                 Image(nsImage: nsImage)
                     .resizable()
                     .scaledToFill()
                     .frame(width: 24, height: 24)
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
-                JadeIcon(name: icon(for: preview.assetKind), size: 16, style: .duoJade, useSemanticMaterial: true)
+                JadeIcon(name: mist ? .mistVeil : icon(for: preview.assetKind), size: 16, style: .duoJade, useSemanticMaterial: true)
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(preview.title)
+                Text(mist ? MistShieldMask.fixedPlaceholder : preview.title)
                     .font(JadeTypography.captionMedium)
                     .lineLimit(1)
                     .frame(maxWidth: 112, alignment: .leading)
-                if preview.byteCount > 0 {
+                if !mist, preview.byteCount > 0 {
                     Text(ToolboxByteFormatter.format(Int64(preview.byteCount)))
                         .font(JadeTypography.micro.monospacedDigit())
                         .foregroundStyle(JadePalette.muted)
@@ -334,7 +339,7 @@ extension FlowHubView {
     }
 
     var deskAssetPickerPopover: some View {
-        let mist = orchestrator.isMistShieldActive()
+        let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
         let assets = mist ? [] : (onPickDeskAssets?() ?? [])
         return VStack(alignment: .leading, spacing: 8) {
             JadeSectionHeader(localize("flow.input.fromDesk"))
@@ -344,32 +349,32 @@ extension FlowHubView {
                     .foregroundStyle(JadePalette.muted)
                     .frame(maxWidth: .infinity, minHeight: 54)
             } else {
-                ScrollView {
+                JadeScrollViewport {
                     VStack(spacing: 4) {
                         ForEach(assets.prefix(24)) { asset in
                             let alreadyAdded = orchestrator.stagedAssetIDs.contains(asset.id)
-                            Button {
-                                var next = orchestrator.stagedAssetIDs
-                                if alreadyAdded { next.remove(asset.id) } else { next.insert(asset.id) }
-                                orchestrator.stageAssets(next, from: .deskResident)
-                            } label: {
-                                HStack(spacing: 8) {
+                            JadeSelectableRow(
+                                mist ? MistShieldMask.fixedPlaceholder : asset.defaultDisplayTitle,
+                                selected: alreadyAdded,
+                                height: 30,
+                                radius: 10,
+                                fontSize: 12.5,
+                                horizontalPadding: 8,
+                                spacing: 8,
+                                action: {
+                                    var next = orchestrator.stagedAssetIDs
+                                    if alreadyAdded { next.remove(asset.id) } else { next.insert(asset.id) }
+                                    orchestrator.stageAssets(next, from: .deskResident)
+                                },
+                                leading: {
                                     JadeIcon(name: icon(for: asset.kind), size: 16, style: .duoJade, useSemanticMaterial: true)
-                                    Text(mist ? MistShieldMask.fixedPlaceholder : asset.defaultDisplayTitle)
-                                        .font(JadeTypography.caption)
-                                        .foregroundStyle(JadePalette.ink)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
+                                },
+                                trailing: {
                                     if alreadyAdded {
                                         JadeIcon(name: .checkCircle, size: 15, style: .relief, material: .imperialEmerald)
                                     }
                                 }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .jadeSurface(.inset, radius: 10)
-                            }
-                            .buttonStyle(.plain)
+                            )
                         }
                     }
                 }
@@ -390,87 +395,97 @@ extension FlowHubView {
     ) -> some View {
         let isSelected = orchestrator.selectedStep?.id == step.id
         let stepTitle = displayTitle(for: step.kind)
+        let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
 
-        return HStack(spacing: 10) {
-            Toggle("", isOn: Binding(
-                get: { step.isEnabled },
-                set: { enabled in
-                    orchestrator.mutateSelectedWorkflow { wf in
-                        var copy = step
-                        copy.isEnabled = enabled
-                        wf.updateStep(copy)
-                    }
-                }
-            ))
-            .toggleStyle(.jadeCheckbox)
-            .accessibilityLabel(stepTitle)
-
-            Button {
-                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                    orchestrator.selectedStepID = step.id
-                    inspectorTab = 0
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    JadeGlyph(icon(for: step.kind), size: 42)
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("\(index + 1). \(stepTitle)")
-                                .font(JadeTypography.sectionHeader)
-                                .foregroundStyle(step.isEnabled ? JadePalette.ink : JadePalette.muted)
-                                .lineLimit(1)
-                            if let stepRun {
-                                StatusBadge(kind: statusBadgeKind(for: stepRun.state), text: localize(taskStatusKey(for: stepRun.state)))
-                            }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Toggle("", isOn: Binding(
+                    get: { step.isEnabled },
+                    set: { enabled in
+                        orchestrator.mutateSelectedWorkflow { wf in
+                            var copy = step
+                            copy.isEnabled = enabled
+                            wf.updateStep(copy)
                         }
-                        HStack(spacing: 6) {
-                            if let summary = stepSummary(for: step) {
-                                Text(summary)
-                                    .font(JadeTypography.caption.monospacedDigit())
-                                    .foregroundStyle(JadePalette.muted)
+                    }
+                ))
+                .toggleStyle(.jadeCheckbox)
+                .accessibilityLabel(stepTitle)
+
+                Button {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        orchestrator.selectedStepID = step.id
+                        inspectorTab = 0
+                    }
+                } label: {
+                    HStack(spacing: 12) {
+                        JadeGlyph(icon(for: step.kind), size: 42)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text("\(index + 1). \(stepTitle)")
+                                    .font(JadeTypography.sectionHeader)
+                                    .foregroundStyle(step.isEnabled ? JadePalette.ink : JadePalette.muted)
                                     .lineLimit(1)
-                                    .truncationMode(.middle)
+                                if let stepRun {
+                                    StatusBadge(kind: statusBadgeKind(for: stepRun.state), text: localize(taskStatusKey(for: stepRun.state)))
+                                }
                             }
-                            if let delta = byteDeltaLabel(for: stepRun) {
-                                JadeTagPill(title: delta, material: .celadonJade, emphasis: .soft)
+                            HStack(spacing: 6) {
+                                if let summary = stepSummary(for: step) {
+                                    Text(summary)
+                                        .font(JadeTypography.caption.monospacedDigit())
+                                        .foregroundStyle(JadePalette.muted)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                if !mist, let branchSummary = stepRun?.branchSummary, !branchSummary.isEmpty {
+                                    JadeTagPill(title: branchSummary, material: .blueWater, emphasis: .soft)
+                                }
+                                if !mist, let delta = byteDeltaLabel(for: stepRun) {
+                                    JadeTagPill(title: delta, material: .celadonJade, emphasis: .soft)
+                                }
                             }
                         }
+                        Spacer(minLength: 4)
                     }
-                    Spacer(minLength: 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+
+                JadeIconGroup {
+                    JadeIconButton(icon: .copy, title: localize("flow.action.duplicate"), size: 26, standAlone: false) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            orchestrator.duplicateStep(id: step.id)
+                        }
+                    }
+
+                    JadeIconButton(icon: .arrowUp, title: localize("a11y.step.moveUp"), size: 26, standAlone: false) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
+                        }
+                    }
+                    .disabled(index == 0)
+
+                    JadeIconButton(icon: .arrowDown, title: localize("a11y.step.moveDown"), size: 26, standAlone: false) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            orchestrator.mutateSelectedWorkflow { _ = $0.moveStepDown(id: step.id) }
+                        }
+                    }
+                    .disabled(index + 1 >= totalCount)
+
+                    JadeIconButton(icon: .trash, title: localize("a11y.step.remove"), size: 26, standAlone: false) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            orchestrator.mutateSelectedWorkflow { _ = $0.removeStep(id: step.id) }
+                        }
+                    }
+                    .disabled(totalCount <= 1)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
 
-            JadeIconGroup {
-                JadeIconButton(icon: .copy, title: localize("flow.action.duplicate"), size: 26, standAlone: false) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        orchestrator.duplicateStep(id: step.id)
-                    }
-                }
-
-                JadeIconButton(icon: .arrowUp, title: localize("a11y.step.moveUp"), size: 26, standAlone: false) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        orchestrator.mutateSelectedWorkflow { _ = $0.moveStepUp(id: step.id) }
-                    }
-                }
-                .disabled(index == 0)
-
-                JadeIconButton(icon: .arrowDown, title: localize("a11y.step.moveDown"), size: 26, standAlone: false) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        orchestrator.mutateSelectedWorkflow { _ = $0.moveStepDown(id: step.id) }
-                    }
-                }
-                .disabled(index + 1 >= totalCount)
-
-                JadeIconButton(icon: .trash, title: localize("a11y.step.remove"), size: 26, standAlone: false) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        orchestrator.mutateSelectedWorkflow { _ = $0.removeStep(id: step.id) }
-                    }
-                }
-                .disabled(totalCount <= 1)
+            if step.kind.isControlFlow {
+                controlFlowBranchLanes(for: step)
             }
         }
         .padding(.horizontal, 14)
@@ -499,10 +514,12 @@ extension FlowHubView {
     }
 
     func stepConnector(insertIndex: Int, stepRun: WorkflowStepRunRecord?) -> some View {
-        HStack(spacing: 8) {
+        let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
+        return HStack(spacing: 8) {
             VStack(spacing: 0) {
                 Rectangle().fill(JadePalette.gemMid.opacity(0.65)).frame(width: 1.8, height: 10)
                 Button {
+                    branchInsertTarget = nil
                     operatorInsertIndex = insertIndex
                     operatorSearch = ""
                     operatorCategoryFilter = nil
@@ -516,7 +533,7 @@ extension FlowHubView {
                 .jadeTooltip(localize("flow.studio.action.insertStep"))
                 Rectangle().fill(JadePalette.gemMid.opacity(0.65)).frame(width: 1.8, height: 10)
             }
-            if let count = stepRun?.outputCount, let bytes = stepRun?.outputBytes {
+            if !mist, let count = stepRun?.outputCount, let bytes = stepRun?.outputBytes {
                 Text("\(count) · \(ToolboxByteFormatter.format(bytes))")
                     .font(JadeTypography.micro.monospacedDigit())
                     .foregroundStyle(JadePalette.muted)
@@ -529,18 +546,19 @@ extension FlowHubView {
 
     func addStepTriggerButton(insertAt index: Int?) -> some View {
         JadePill(localize("flow.studio.action.addStep"), icon: .plus, emphasis: .soft, height: 36, horizontalPadding: 14) {
+            branchInsertTarget = nil
             operatorInsertIndex = index
             operatorSearch = ""
             operatorCategoryFilter = nil
             showingOperatorPicker = true
         }
-        .jadePopover(isPresented: $showingOperatorPicker, edge: .top) {
-            operatorPickerPopover
-        }
     }
 
     private var allCatalogOperators: [FlowOperatorCatalogEntry] {
-        var entries: [FlowOperatorCatalogEntry] = WorkflowStepTemplate.builtInTemplates.map { template in
+        let templates = branchInsertTarget != nil
+            ? WorkflowStepTemplate.nestedEligibleTemplates
+            : WorkflowStepTemplate.builtInTemplates
+        var entries: [FlowOperatorCatalogEntry] = templates.map { template in
             FlowOperatorCatalogEntry(
                 id: "core.\(template.id)",
                 title: localize(template.localizationKey),
@@ -568,7 +586,7 @@ extension FlowHubView {
         return entries
     }
 
-    var operatorPickerPopover: some View {
+    var operatorPickerModal: some View {
         let upstreamKinds: Set<AssetKind> = {
             guard let wf = orchestrator.selectedWorkflow else { return Set(AssetKind.allCases) }
             let idx = operatorInsertIndex ?? max(0, wf.steps.count - (wf.steps.last?.kind.isDeliveryStep == true ? 1 : 0))
@@ -587,86 +605,124 @@ extension FlowHubView {
             return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
         }
 
-        return VStack(alignment: .leading, spacing: 10) {
-            JadeTextField(
-                placeholder: localize("flow.picker.searchPlaceholder"),
-                text: $operatorSearch,
-                height: 32,
-                radius: 10,
-                autoFocusOnAppear: true
-            )
+        let modalTitle = (branchInsertTarget != nil || operatorInsertIndex != nil)
+            ? localize("flow.studio.action.insertStep")
+            : localize("flow.studio.action.addStep")
 
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    JadePill(
-                        localize("clipboard.filter.all"),
-                        selected: operatorCategoryFilter == nil,
-                        height: 26,
-                        horizontalPadding: 10
-                    ) {
-                        operatorCategoryFilter = nil
-                    }
-                    ForEach(FlowOperatorCategory.allCases) { cat in
+        return JadeSheetContainer(
+            title: modalTitle,
+            icon: .plus,
+            minWidth: 400,
+            idealWidth: 440
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                JadeTextField(
+                    placeholder: localize("flow.picker.searchPlaceholder"),
+                    text: $operatorSearch,
+                    height: 32,
+                    radius: 10,
+                    clearLabel: localize("component.search.clear"),
+                    autoFocusOnAppear: true
+                )
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
                         JadePill(
-                            localize(cat.localizationKey),
-                            icon: icon(for: cat),
-                            selected: operatorCategoryFilter == cat,
+                            localize("clipboard.filter.all"),
+                            selected: operatorCategoryFilter == nil,
                             height: 26,
-                            horizontalPadding: 9
+                            horizontalPadding: 10
                         ) {
-                            operatorCategoryFilter = cat
+                            operatorCategoryFilter = nil
                         }
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
-
-            ScrollView {
-                LazyVStack(spacing: 4) {
-                    if filtered.isEmpty {
-                        Text(localize("component.results.none"))
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.muted)
-                            .frame(maxWidth: .infinity, minHeight: 56)
-                    } else {
-                        ForEach(filtered) { entry in
-                            let compatible = !entry.acceptedKinds.isDisjoint(with: upstreamKinds)
-                            Button {
-                                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                                    switch entry.source {
-                                    case .builtIn(let template):
-                                        orchestrator.appendStep(template: template, at: operatorInsertIndex)
-                                    case .plugin(let reg):
-                                        orchestrator.appendPluginStep(reg, resolvedTitle: entry.title, at: operatorInsertIndex)
-                                    }
-                                    showingOperatorPicker = false
-                                    inspectorTab = 0
-                                }
-                            } label: {
-                                HStack(spacing: 9) {
-                                    JadeGlyph(entry.icon, size: 28)
-                                    Text(entry.title)
-                                        .font(JadeTypography.label)
-                                        .foregroundStyle(compatible ? JadePalette.ink : JadePalette.muted)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 4)
-                                    if compatible {
-                                        JadeTagPill(title: localize("flow.picker.compatible"), material: .imperialEmerald, emphasis: .soft)
-                                    }
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .jadeSurface(.inset, radius: 11)
+                        ForEach(FlowOperatorCategory.allCases) { cat in
+                            JadePill(
+                                localize(cat.localizationKey),
+                                icon: icon(for: cat),
+                                selected: operatorCategoryFilter == cat,
+                                height: 26,
+                                horizontalPadding: 9
+                            ) {
+                                operatorCategoryFilter = cat
                             }
-                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 2)
+                }
+                .scrollIndicators(.hidden)
+
+                JadeScrollViewport {
+                    VStack(spacing: 4) {
+                        if filtered.isEmpty {
+                            Text(localize("component.results.none"))
+                                .font(JadeTypography.caption)
+                                .foregroundStyle(JadePalette.muted)
+                                .frame(maxWidth: .infinity, minHeight: 56)
+                        } else {
+                            ForEach(filtered) { entry in
+                                let compatible = !entry.acceptedKinds.isDisjoint(with: upstreamKinds)
+                                Button {
+                                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                                        if let branchTarget = branchInsertTarget {
+                                            switch entry.source {
+                                            case .builtIn(let template):
+                                                orchestrator.appendSubStep(
+                                                    template: template,
+                                                    intoParentID: branchTarget.parentStepID,
+                                                    lane: branchTarget.lane
+                                                )
+                                            case .plugin(let reg):
+                                                orchestrator.appendPluginSubStep(
+                                                    reg,
+                                                    resolvedTitle: entry.title,
+                                                    intoParentID: branchTarget.parentStepID,
+                                                    lane: branchTarget.lane
+                                                )
+                                            }
+                                        } else {
+                                            switch entry.source {
+                                            case .builtIn(let template):
+                                                orchestrator.appendStep(template: template, at: operatorInsertIndex)
+                                            case .plugin(let reg):
+                                                orchestrator.appendPluginStep(reg, resolvedTitle: entry.title, at: operatorInsertIndex)
+                                            }
+                                        }
+                                        branchInsertTarget = nil
+                                        operatorInsertIndex = nil
+                                        showingOperatorPicker = false
+                                        inspectorTab = 0
+                                    }
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        JadeGlyph(entry.icon, size: 28)
+                                        Text(entry.title)
+                                            .font(JadeTypography.label)
+                                            .foregroundStyle(compatible ? JadePalette.ink : JadePalette.muted)
+                                            .lineLimit(1)
+                                        Spacer(minLength: 4)
+                                        if compatible {
+                                            JadeTagPill(title: localize("flow.picker.compatible"), material: .imperialEmerald, emphasis: .soft)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .jadeSurface(.inset, radius: 11)
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
                 }
+                .frame(maxHeight: 320)
             }
-            .frame(maxHeight: 280)
+        } footer: {
+            Spacer()
+            JadePill(localize("component.action.close"), height: 32) {
+                showingOperatorPicker = false
+            }
+            .keyboardShortcut(.cancelAction)
         }
-        .padding(12)
-        .frame(width: 360)
     }
 }

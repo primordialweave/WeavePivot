@@ -1,4 +1,4 @@
-# 架构决策记录索引（ADR Index · ADR-001 ～ ADR-028）
+# 架构决策记录索引（ADR Index · ADR-001 ～ ADR-038）
 
 > **单一真源说明**：按照 `AGENTS.md §2/§7` 权威层级规定，织枢全部架构与产品决策统一维护于 [docs/decisions/DECISIONS.md](../../decisions/DECISIONS.md)，本目录作为 `docs/architecture/` 导航入口提供完整速查表，避免双份文件产生状态漂移。
 
@@ -32,3 +32,13 @@
 | **ADR-026** | 逐插件手动授权联网、域名白名单代理与独立 Keychain 密钥库 | 已批准 | 默认零联网、`PluginNetworkGateway`、Keychain `{{secret:...}}`、Ed25519 离线目录 |
 | **ADR-027** | 全栈架构硬化、五模块编译期 DAG、并发/安全纵深与 Release 瘦身 | 已批准 | `Package.swift` 5 模块 DAG、DNS IP 钉扎、离池 `VACUUM` 重入门控、`JadePalette` 四象限高对比、Release 净减 `-11.24 MiB` |
 | **ADR-028** | 通用应用级五维设置体系与用户显式可选开机自启（`SMAppService.mainApp`） | 已批准 | 通用页五维职责收口、默认关闭且仅限 `ShellWindowController.swift` 的 `SMAppService.mainApp`、纯偏好包零隐私迁移 |
+| **ADR-029** | 织岛「灵枢大圣」交互体系与金箍棒/九齿钉耙动效原型 | 已演进（→ ADR-030） | 常驻灵枢大圣伴侣角色、120 Hz 空转零开销物理与九齿钉耙收宝飞线 |
+| **ADR-030** | 织岛 V4.2「玄曜黑金 · 插件灵枢 & 十态微骨骼悟空」 | 已批准 | 织岛/织台色系正式切割、`4×2` Smart Stack 智能叠放、画内十态微骨骼悟空与顶领左悟空右实况分工 |
+| **ADR-031** | 清音（`builtin.media`）可选在线封面与同步歌词补全 | 已批准 | 严格默认纯离线、复用 `ADR-026` 网关（`lrclib.net` / `api.deezer.com` / `cdn-images.dzcdn.net`）与 64 曲受管缓存 |
+| **ADR-032** | 清音直发版隔离 MediaRemote 桥接器与多层级公开 API 回退 | 已批准 | 仅限独立直发 DMG 与 `builtin.media`；独立 Objective-C `.dylib` 经 `/usr/bin/perl` 按需事件驱动读写/播控/进度跳转，空闲 0% CPU / 0 MB RAM，自动回退纯公开 API |
+| **ADR-033** | 敛星（`builtin.menubar`）双引擎菜单栏管理内置插件 | 已批准 | 公开 AX 织岛收纳舱与直发版隔离 `WeaveMenuBarAssessmentBridge` 隐藏引擎，严格零屏幕录制静默索权 |
+| **ADR-034** | 知微（`builtin.zhiwei`）系统实时活动与专注脉搏内置插件 | 已批准 | Phase 1 纯公开 API 观察模式，覆盖电池、音量、专注番茄钟、磁盘挂载与下载状态脉动 |
+| **ADR-035** | 知微直发版隔离亮度 / 键盘背光桥接与全功能硬件 HUD 接管 | 已批准 | 独立 `WeaveDisplayBrightnessBridge` 桥接，实现 Volume + Brightness + Backlight 织岛玄曜 HUD 接管并保留公开降级路径 |
+| **ADR-036** | 知微蓝牙耳机型号精准识别、分耳/盒电量与充电织岛玄曜浮卡 | 已批准 | 独立 `WeaveBluetoothHeadsetBridge` 桥接，事件驱动展示耳机型号、左/右耳与充电盒实时电量及充电态 |
+| **ADR-037** | 敛星 macOS 27+ 纯公开原生逐应用菜单栏开关引擎 | 已批准 | 基于 `group.com.apple.controlcenter` 原生偏好开关实现逐应用菜单栏显隐治理与自动恢复 |
+| **ADR-038** | 知微 AI Coding Agent 双向交互架构与环境光亮度误弹根治 | 已批准 | 本地 `AF_UNIX` 审批协议 + 一键托管 Hook + 四重防乱弹 + ALS 环境光自动调光误弹过滤 |

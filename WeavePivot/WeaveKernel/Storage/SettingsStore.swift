@@ -66,6 +66,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     public var userSettings: UserSettings
     public var customShortcuts: [GlobalShortcutAction: KeyCombination]
     public var shortcutBindings: [String: KeyCombination]
+    public var clearedShortcutActionIDs: Set<String>
     public var disabledPluginIDs: Set<String>
     public var pinnedMenuBarPluginIDs: Set<String>
     public var activeProfileRawValue: String?
@@ -92,6 +93,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         case userSettings
         case customShortcuts
         case shortcutBindings
+        case clearedShortcutActionIDs
         case disabledPluginIDs
         case pinnedMenuBarPluginIDs
         case activeProfileRawValue
@@ -115,6 +117,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         userSettings: UserSettings = .defaults,
         customShortcuts: [GlobalShortcutAction: KeyCombination] = [:],
         shortcutBindings: [String: KeyCombination] = [:],
+        clearedShortcutActionIDs: Set<String> = [],
         disabledPluginIDs: Set<String> = [],
         pinnedMenuBarPluginIDs: Set<String> = [],
         activeProfile: WorkspaceProfile? = nil,
@@ -146,6 +149,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         }
         self.customShortcuts = mergedLegacy
         self.shortcutBindings = mergedBindings
+        self.clearedShortcutActionIDs = clearedShortcutActionIDs.subtracting(mergedBindings.keys)
         self.disabledPluginIDs = disabledPluginIDs
         self.pinnedMenuBarPluginIDs = pinnedMenuBarPluginIDs
         self.activeProfileRawValue = activeProfile?.rawValue
@@ -183,6 +187,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         }
         self.customShortcuts = syncedLegacy
         self.shortcutBindings = decodedBindings
+        let decodedCleared = try container.decodeIfPresent(Set<String>.self, forKey: .clearedShortcutActionIDs) ?? []
+        self.clearedShortcutActionIDs = decodedCleared.subtracting(decodedBindings.keys)
         self.disabledPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .disabledPluginIDs) ?? []
         self.pinnedMenuBarPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .pinnedMenuBarPluginIDs) ?? []
         self.activeProfileRawValue = try container.decodeIfPresent(String.self, forKey: .activeProfileRawValue)
@@ -209,22 +215,37 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     }
 
     public mutating func setShortcutBinding(_ combination: KeyCombination?, forActionID actionID: String) {
+        let builtIn = GlobalShortcutAction(namespacedID: actionID)
+        let canonicalID = builtIn?.namespacedID ?? actionID
         if let combination {
-            shortcutBindings[actionID] = combination
-            if let builtIn = GlobalShortcutAction(namespacedID: actionID) {
+            shortcutBindings[canonicalID] = combination
+            clearedShortcutActionIDs.remove(canonicalID)
+            if let builtIn {
                 customShortcuts[builtIn] = combination
             }
         } else {
-            shortcutBindings.removeValue(forKey: actionID)
-            if let builtIn = GlobalShortcutAction(namespacedID: actionID) {
+            shortcutBindings.removeValue(forKey: canonicalID)
+            clearedShortcutActionIDs.insert(canonicalID)
+            if let builtIn {
                 customShortcuts.removeValue(forKey: builtIn)
             }
+        }
+    }
+
+    public mutating func restoreDefaultShortcutBinding(forActionID actionID: String) {
+        let builtIn = GlobalShortcutAction(namespacedID: actionID)
+        let canonicalID = builtIn?.namespacedID ?? actionID
+        shortcutBindings.removeValue(forKey: canonicalID)
+        clearedShortcutActionIDs.remove(canonicalID)
+        if let builtIn {
+            customShortcuts.removeValue(forKey: builtIn)
         }
     }
 
     public mutating func clearAllShortcutBindings() {
         shortcutBindings.removeAll()
         customShortcuts.removeAll()
+        clearedShortcutActionIDs.removeAll()
     }
 
     static func normalizedCollectionViewModeRawValue(_ raw: String) -> String {
@@ -286,6 +307,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
             weftSize: userSettings.weftSize,
             managedBlobSoftLimitBytes: userSettings.clipboardManagedBlobSoftLimitBytes,
             shortcutBindings: shortcutBindings,
+            clearedShortcutActionIDs: clearedShortcutActionIDs.isEmpty ? nil : clearedShortcutActionIDs,
             disabledPluginIDs: disabledPluginIDs.subtracting(["builtin.desk"]),
             pinnedMenuBarPluginIDs: pinnedMenuBarPluginIDs,
             activeProfileRawValue: activeProfileRawValue,
@@ -320,6 +342,9 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         for (actionID, combo) in bundle.shortcutBindings {
             setShortcutBinding(combo, forActionID: actionID)
         }
+        for clearedID in bundle.clearedShortcutActionIDs ?? [] where bundle.shortcutBindings[clearedID] == nil {
+            setShortcutBinding(nil, forActionID: clearedID)
+        }
         disabledPluginIDs = bundle.disabledPluginIDs.subtracting(["builtin.desk"])
         pinnedMenuBarPluginIDs = bundle.pinnedMenuBarPluginIDs
         activeProfileRawValue = bundle.activeProfileRawValue
@@ -349,6 +374,7 @@ public struct PortablePreferencesBundle: Codable, Sendable, Equatable {
     public var weftSize: WeaveWeftSize
     public var managedBlobSoftLimitBytes: Int64
     public var shortcutBindings: [String: KeyCombination]
+    public var clearedShortcutActionIDs: Set<String>?
     public var disabledPluginIDs: Set<String>
     public var pinnedMenuBarPluginIDs: Set<String>
     public var activeProfileRawValue: String?

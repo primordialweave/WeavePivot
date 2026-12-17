@@ -10,8 +10,22 @@ final class JadeContextMenuRegistry {
     private struct Registration {
         let token: UUID
         let accent: JadeMaterial
-        let windowNumber: Int
+        let palette: JadeSurfacePalette
+        let depth: Int
+        weak var warmTabActivity: JadeWarmTabSlotActivity?
+        weak var anchorView: NSView?
+        weak var targetWindow: NSWindow?
         let provider: @MainActor () -> [JadeMenuEntry]
+
+        @MainActor
+        var isActive: Bool {
+            warmTabActivity.isActive
+        }
+
+        @MainActor
+        var resolvedWindow: NSWindow? {
+            anchorView?.window ?? targetWindow
+        }
     }
 
     private var hoveredStack: [Registration] = []
@@ -27,15 +41,28 @@ final class JadeContextMenuRegistry {
     func enter(
         token: UUID,
         accent: JadeMaterial,
+        palette: JadeSurfacePalette,
+        depth: Int,
+        warmTabActivity: JadeWarmTabSlotActivity? = nil,
+        anchorView: NSView? = nil,
+        targetWindow: NSWindow? = nil,
         provider: @escaping @MainActor () -> [JadeMenuEntry]
     ) {
-        let hoveredWindowNumber = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        let resolvedWindow = anchorView?.window ?? targetWindow
+        guard resolvedWindow != nil else {
+            leave(token: token)
+            return
+        }
         hoveredStack.removeAll { $0.token == token }
         hoveredStack.append(
             Registration(
                 token: token,
                 accent: accent,
-                windowNumber: hoveredWindowNumber,
+                palette: palette,
+                depth: depth,
+                warmTabActivity: warmTabActivity,
+                anchorView: anchorView,
+                targetWindow: resolvedWindow,
                 provider: provider
             )
         )
@@ -44,9 +71,64 @@ final class JadeContextMenuRegistry {
 
     func leave(token: UUID) {
         hoveredStack.removeAll { $0.token == token }
-        if hoveredStack.isEmpty {
-            tearDownMonitors()
+    }
+
+    func resolveMenu(
+        for eventWindow: NSWindow,
+        locationInWindow: CGPoint? = nil
+    ) -> (accent: JadeMaterial, palette: JadeSurfacePalette, entries: [JadeMenuEntry])? {
+        guard eventWindow.isVisible,
+              !eventWindow.ignoresMouseEvents,
+              eventWindow.alphaValue > 0.01 else {
+            return nil
         }
+
+        // Prune inactive, detached, or hidden/click-through window registrations so a floating panel
+        // that flipped `ignoresMouseEvents = true` or closed mid-hover can never linger in the stack.
+        hoveredStack.removeAll { reg in
+            guard reg.isActive, let owner = reg.resolvedWindow else { return true }
+            return !owner.isVisible || owner.ignoresMouseEvents || owner.alphaValue <= 0.01
+        }
+        guard !hoveredStack.isEmpty else { return nil }
+
+        let matchingWindow = hoveredStack.reversed().filter { reg in
+            guard reg.resolvedWindow === eventWindow else { return false }
+            guard let anchorView = reg.anchorView else { return true }
+            guard anchorView.jadeIsEffectivelyVisibleInHierarchy else { return false }
+
+            let clippedVisible = anchorView.bounds.intersection(anchorView.visibleRect)
+            guard !clippedVisible.isNull, !clippedVisible.isEmpty else { return false }
+
+            if let locationInWindow {
+                let localPoint = anchorView.convert(locationInWindow, from: nil)
+                guard clippedVisible.contains(localPoint) else { return false }
+
+                if let myStage = anchorView.jadeEnclosingWarmTabStage {
+                    guard !myStage.isRestingHidden else { return false }
+                    if let contentView = eventWindow.contentView {
+                        let pointInContent = contentView.convert(locationInWindow, from: nil)
+                        if let hitView = contentView.hitTest(pointInContent),
+                           let hitStage = hitView.jadeEnclosingWarmTabStage,
+                           hitStage !== myStage {
+                            return false
+                        }
+                    }
+                }
+            } else if let myStage = anchorView.jadeEnclosingWarmTabStage, myStage.isRestingHidden {
+                return false
+            }
+
+            return true
+        }
+
+        let ordered = matchingWindow.sorted { $0.depth > $1.depth }
+        for candidate in ordered {
+            let entries = candidate.provider()
+            if !entries.isEmpty {
+                return (candidate.accent, candidate.palette, entries)
+            }
+        }
+        return nil
     }
 
     private func clearAllHovered() {
@@ -84,50 +166,151 @@ final class JadeContextMenuRegistry {
             let isControlClick = event.type == .leftMouseDown && event.modifierFlags.contains(.control)
             guard isRightClick || isControlClick else { return event }
             guard let eventWindow = event.window else { return event }
-            guard let top = self.hoveredStack.last(where: {
-                $0.windowNumber == 0 || $0.windowNumber == eventWindow.windowNumber
-            }) else {
-                return event
-            }
-            let entries = top.provider()
-            guard !entries.isEmpty else { return event }
+            guard let resolved = self.resolveMenu(
+                for: eventWindow,
+                locationInWindow: event.locationInWindow
+            ) else { return event }
             JadeMenuPresenter.shared.presentContextMenu(
                 at: NSEvent.mouseLocation,
                 in: eventWindow,
-                entries: entries,
-                accentMaterial: top.accent
+                entries: resolved.entries,
+                accentMaterial: resolved.accent,
+                surfacePalette: resolved.palette
             )
             return nil
         }
     }
 }
 
+/// Click-through, zero-drawing geometry/window anchor mounted ONLY while the target view is hovered
+/// (0 idle `NSView`s across large card grids at rest). Binds each registration to its exact owning
+/// `NSWindow` and clipped visible frame so stale hovers can never leak across windows or empty space.
+@MainActor
+private final class JadeContextMenuAnchorNSView: NSView {
+    var registeredToken: UUID?
+    var onAttachmentChanged: ((JadeContextMenuAnchorNSView) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        clipsToBounds = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onAttachmentChanged?(self)
+    }
+}
+
+private struct JadeContextMenuAnchorProbe: NSViewRepresentable {
+    let token: UUID
+    let accent: JadeMaterial
+    let palette: JadeSurfacePalette
+    let depth: Int
+    let warmTabActivity: JadeWarmTabSlotActivity?
+    let entriesProvider: @MainActor () -> [JadeMenuEntry]
+
+    func makeNSView(context: Context) -> JadeContextMenuAnchorNSView {
+        let view = JadeContextMenuAnchorNSView(frame: .zero)
+        bind(view)
+        return view
+    }
+
+    func updateNSView(_ nsView: JadeContextMenuAnchorNSView, context: Context) {
+        bind(nsView)
+    }
+
+    static func dismantleNSView(_ nsView: JadeContextMenuAnchorNSView, coordinator: ()) {
+        nsView.onAttachmentChanged = nil
+        if let token = nsView.registeredToken {
+            JadeContextMenuRegistry.shared.leave(token: token)
+            nsView.registeredToken = nil
+        }
+    }
+
+    @MainActor
+    private func bind(_ view: JadeContextMenuAnchorNSView) {
+        let token = token
+        let accent = accent
+        let palette = palette
+        let depth = depth
+        let warmTabActivity = warmTabActivity
+        let entriesProvider = entriesProvider
+
+        view.registeredToken = token
+        let sync: @MainActor (JadeContextMenuAnchorNSView) -> Void = { anchor in
+            if anchor.window != nil && warmTabActivity.isActive {
+                JadeContextMenuRegistry.shared.enter(
+                    token: token,
+                    accent: accent,
+                    palette: palette,
+                    depth: depth,
+                    warmTabActivity: warmTabActivity,
+                    anchorView: anchor,
+                    provider: entriesProvider
+                )
+            } else {
+                JadeContextMenuRegistry.shared.leave(token: token)
+            }
+        }
+        view.onAttachmentChanged = sync
+        sync(view)
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var jadeContextMenuDepth = 0
+}
+
 private struct JadeContextMenuModifier: ViewModifier {
     let entriesProvider: @MainActor () -> [JadeMenuEntry]
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeContextMenuDepth) private var depth
     @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     @State private var token = UUID()
+    @State private var isHovered = false
 
     func body(content: Content) -> some View {
         content
-            .onHover { hovering in
-                if hovering && warmTabActivity.isActive {
-                    JadeContextMenuRegistry.shared.enter(
+            .environment(\.jadeContextMenuDepth, depth + 1)
+            .background {
+                if isHovered && warmTabActivity.isActive {
+                    JadeContextMenuAnchorProbe(
                         token: token,
                         accent: accentMaterial,
-                        provider: entriesProvider
+                        palette: surfacePalette,
+                        depth: depth,
+                        warmTabActivity: warmTabActivity,
+                        entriesProvider: entriesProvider
                     )
-                } else {
+                    .allowsHitTesting(false)
+                }
+            }
+            .onHover { hovering in
+                let activeHover = hovering && warmTabActivity.isActive
+                isHovered = activeHover
+                if !activeHover {
                     JadeContextMenuRegistry.shared.leave(token: token)
                 }
             }
             .onJadeWarmTabActiveChange { active in
                 if !active {
+                    isHovered = false
                     JadeContextMenuRegistry.shared.leave(token: token)
                 }
             }
             .onDisappear {
+                isHovered = false
                 JadeContextMenuRegistry.shared.leave(token: token)
             }
     }

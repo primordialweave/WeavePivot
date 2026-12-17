@@ -5,7 +5,8 @@ Subcommands:
   check        Run the 40-rule engineering standards gate (optional --self-test / --strict)
   verify       Tiered verification runner (--quick incremental | --full clean | --release)
   build-local  Build Release WeavePivot.app into .build/WeavePivot.app with stable signing & LS sync
-  package      Build Universal Release & package Community/Developer-ID .dmg/.zip + SHA256SUMS + latest.json
+  package      Build once, package universal, Apple silicon, and Intel DMGs, and write release indexes
+  homebrew     Render and validate the Homebrew Cask definition (Casks/weavepivot.rb)
   version      Inspect, bump, or tag-validate MARKETING_VERSION / CURRENT_PROJECT_VERSION
   hooks        Install or remove the managed Git pre-commit hook
   icons        Run Jade dynamic icon verification (forwards args to verify_jade_icons.py)
@@ -34,18 +35,28 @@ from wp_lib.bundle_verify import (
     assert_no_swift_warnings,
     extract_swift_version_flags,
     find_swift_warnings,
+    read_localized_info,
     run_streaming,
     sanitize_text,
 )
 from wp_lib.clean import clean_artifacts, collect_clean_targets
+from wp_lib.homebrew import (
+    extract_cask_inputs_from_manifest,
+    generate_cask_from_manifest,
+    render_homebrew_cask,
+    validate_cask_file,
+    write_cask_atomic,
+)
 from wp_lib.hooks import install_hooks, remove_hooks
 from wp_lib.local_build import build_local_app
 from wp_lib.packaging import (
+    DMG_ARCHITECTURES,
     DISTRIBUTION_LEGAL_FILES,
     build_latest_manifest,
     package_release,
     render_release_notes_appendix,
     stage_legal_notices,
+    stage_release_asset_indexes,
 )
 from wp_lib.size_audit import format_size_audit_report, run_size_audit
 from wp_lib.versioning import (
@@ -98,7 +109,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
             else (("Debug", [], spm_scratch), ("Release", ["-c", "release"], spm_release_scratch))
         )
         label = "Clean Debug" if args.debug_only else "Clean Debug & Release"
-        print(f"==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) {label} (0 Warnings)...", flush=True)
+        print(f"==> [Stage 2] SwiftPM module DAG {label} (0 Warnings)...", flush=True)
         for cfg_label, extra, scratch_path in configs:
             if scratch_path.exists():
                 shutil.rmtree(scratch_path)
@@ -112,7 +123,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
                 raise VerificationError(f"SwiftPM {cfg_label} build failed (exit {code})")
             assert_no_swift_warnings(f"SwiftPM {cfg_label}", out, allow_warnings=args.allow_swift_warnings)
     else:
-        print("==> [Stage 2] SwiftPM 14-Module Architectural DAG (6 Core + 8 Plugins) Incremental Debug (0 Warnings)...", flush=True)
+        print("==> [Stage 2] SwiftPM module DAG Incremental Debug (0 Warnings)...", flush=True)
         log_path = log_dir / "spm-debug-incremental.log"
         code, out = run_streaming(
             ["swift", "build", "--scratch-path", str(spm_scratch)],
@@ -203,6 +214,42 @@ def cmd_package(args: argparse.Namespace) -> int:
         github_repo=args.github_repo,
         notes_out=args.notes_out,
     )
+    return 0
+
+
+def cmd_homebrew(args: argparse.Namespace) -> int:
+    if args.manifest is not None:
+        cask_text, inputs = generate_cask_from_manifest(args.manifest, output_path=args.output)
+        summary = f"version={inputs['version']} mode={inputs['mode']} signing={inputs['signingMode']}"
+    else:
+        if not args.version:
+            raise VerificationError("Pass either --manifest <latest.json> or --version with SHA-256 checksum(s).")
+        cask_text = render_homebrew_cask(
+            version=args.version,
+            arm64_sha256=args.arm64_sha256,
+            x86_64_sha256=args.x86_64_sha256,
+            universal_sha256=args.universal_sha256,
+            signing_mode=args.signing_mode,
+            repo=args.github_repo,
+        )
+        if args.output is not None:
+            write_cask_atomic(cask_text, args.output)
+        mode = "arch-specific" if args.arm64_sha256 else "universal"
+        summary = f"version={args.version.lstrip('v')} mode={mode} signing={args.signing_mode}"
+
+    if args.validate:
+        if args.output is not None:
+            validate_cask_file(args.output, require_brew=args.require_brew)
+        else:
+            with tempfile.TemporaryDirectory(prefix="weavepivot-cask-validate-") as tmp_dir:
+                tmp_cask = Path(tmp_dir) / "Casks" / "weavepivot.rb"
+                write_cask_atomic(cask_text, tmp_cask)
+                validate_cask_file(tmp_cask, require_brew=args.require_brew)
+
+    if args.output is not None:
+        print(f"Wrote Homebrew Cask ({summary}) -> {args.output}", flush=True)
+    else:
+        print(cask_text, end="", flush=True)
     return 0
 
 
@@ -323,6 +370,43 @@ def run_self_tests() -> int:
     assert manifest["schemaVersion"] == 1
     assert manifest["minMacOS"] == "26.0"
     assert manifest["signingMode"] == "adhoc-hardened"
+    with tempfile.TemporaryDirectory() as tmp_str:
+        staging = Path(tmp_str)
+        images = []
+        for architecture in DMG_ARCHITECTURES:
+            image = staging / f"WeavePivot-{architecture}.dmg"
+            image.write_bytes(architecture.encode())
+            images.append((image, architecture))
+        zip_archive = staging / "WeavePivot-v0.1.0-universal.zip"
+        zip_archive.write_bytes(b"zip")
+        archives = [*images, (zip_archive, "universal")]
+        canonical_names = {path.name for path, _ in archives}
+        no_alias, _, _ = stage_release_asset_indexes(
+            archives, staging=staging, tag="v0.1.0", repo="primordialweave/WeavePivot", stable_alias=False
+        )
+        assert {path.name for path in no_alias} == canonical_names
+        public_files, indexes, metadata = stage_release_asset_indexes(
+            archives, staging=staging, tag="v0.1.0", repo="primordialweave/WeavePivot", stable_alias=True
+        )
+        zip_alias = staging / "WeavePivot-universal.zip"
+        expected_names = canonical_names | {zip_alias.name}
+        assert len(public_files) == len(expected_names)
+        assert {path.name for path in public_files} == expected_names
+        assert {item["name"] for item in metadata} == canonical_names
+        assert {item["architecture"] for item in metadata if item["kind"] == "dmg"} == set(DMG_ARCHITECTURES)
+        assert len({item["sha256"] for item in metadata}) == len(canonical_names)
+        digest_by_name = {item["name"]: item["sha256"] for item in metadata}
+        digest_by_name[zip_alias.name] = digest_by_name[zip_archive.name]
+        assert zip_alias.read_bytes() == zip_archive.read_bytes()
+        checksums = (staging / "SHA256SUMS.txt").read_text().splitlines()
+        assert checksums == [f"{digest_by_name[path.name]}  {path.name}" for path in public_files]
+        assert len(indexes) == len(expected_names) + 1
+        for path in public_files:
+            assert (staging / f"{path.name}.sha256").read_text() == f"{digest_by_name[path.name]}  {path.name}\n"
+        for item in metadata:
+            assert item["downloadUrl"] == (
+                f"https://github.com/primordialweave/WeavePivot/releases/download/v0.1.0/{item['name']}"
+            )
 
     # 4. Safe clean target discovery preserves .build/WeavePivot.app unless --all
     with tempfile.TemporaryDirectory() as tmp_str:
@@ -392,11 +476,12 @@ def run_self_tests() -> int:
     # 9. Release notes appendix rendering (Community Ad-hoc vs Developer ID Notarized)
     sample_artifacts = [
         {
-            "name": "WeavePivot-v1.0.0-universal.dmg",
+            "name": "WeavePivot-universal.dmg",
             "kind": "dmg",
+            "architecture": "universal",
             "sizeBytes": 12 * 1024 * 1024,
             "sha256": "0" * 64,
-            "downloadUrl": "https://github.com/primordialweave/WeavePivot/releases/download/v1.0.0/WeavePivot-v1.0.0-universal.dmg",
+            "downloadUrl": "https://github.com/primordialweave/WeavePivot/releases/download/v1.0.0/WeavePivot-universal.dmg",
         }
     ]
     adhoc_notes = render_release_notes_appendix(
@@ -407,6 +492,7 @@ def run_self_tests() -> int:
         artifacts=sample_artifacts,
     )
     assert "xattr -dr com.apple.quarantine" in adhoc_notes and "SHA256SUMS.txt" in adhoc_notes
+    assert "brew tap primordialweave/tap" in adhoc_notes and "brew install --cask weavepivot" in adhoc_notes
     assert "GPL-3.0-only" in adhoc_notes and "/tree/v1.0.0" in adhoc_notes
     notarized_notes = render_release_notes_appendix(
         version="1.0.0",
@@ -463,7 +549,93 @@ sys.exit(9)
         assert "observed live sanitized log" in log_path.read_text(), raw
         assert str(ROOT) in raw and str(ROOT) not in log_path.read_text()
 
-    print("wp.py --self-test PASSED (11 deterministic suites).", flush=True)
+    # 12. Homebrew Cask extraction & rendering (arch-specific, universal fallback, notarized, validation)
+    arch_manifest = {
+        "schemaVersion": 1,
+        "product": "WeavePivot",
+        "version": "0.2.0",
+        "tag": "v0.2.0",
+        "signingMode": "adhoc-hardened",
+        "releaseUrl": "https://github.com/primordialweave/WeavePivot/releases/tag/v0.2.0",
+        "artifacts": [
+            {"name": "WeavePivot-universal.dmg", "kind": "dmg", "architecture": "universal", "sha256": "1" * 64},
+            {"name": "WeavePivot-arm64.dmg", "kind": "dmg", "architecture": "arm64", "sha256": "a" * 64},
+            {"name": "WeavePivot-x86_64.dmg", "kind": "dmg", "architecture": "x86_64", "sha256": "b" * 64},
+        ],
+    }
+    arch_inputs = extract_cask_inputs_from_manifest(arch_manifest)
+    assert arch_inputs["mode"] == "arch-specific" and arch_inputs["arm64Sha256"] == "a" * 64
+    arch_cask = render_homebrew_cask(
+        version=arch_inputs["version"],
+        arm64_sha256=arch_inputs["arm64Sha256"],
+        x86_64_sha256=arch_inputs["x86_64Sha256"],
+        signing_mode=arch_inputs["signingMode"],
+        repo=arch_inputs["repo"],
+    )
+    assert 'arch arm: "arm64", intel: "x86_64"' in arch_cask
+    assert 'WeavePivot-#{arch}.dmg' in arch_cask
+    assert 'depends_on macos: ">= :tahoe"' in arch_cask
+    assert 'uninstall quit: "com.willxue.pw.weavepivot"' in arch_cask
+    assert "xattr -dr com.apple.quarantine" in arch_cask
+
+    legacy_manifest = {
+        "version": "0.1.1",
+        "tag": "v0.1.1",
+        "signingMode": "adhoc-hardened",
+        "releaseUrl": "https://github.com/primordialweave/WeavePivot/releases/tag/v0.1.1",
+        "artifacts": [
+            {"name": "WeavePivot-v0.1.1-universal.dmg", "kind": "dmg", "sha256": "f" * 64},
+        ],
+    }
+    legacy_inputs = extract_cask_inputs_from_manifest(legacy_manifest)
+    assert legacy_inputs["mode"] == "universal" and legacy_inputs["universalSha256"] == "f" * 64
+    universal_cask = render_homebrew_cask(
+        version=legacy_inputs["version"],
+        universal_sha256=legacy_inputs["universalSha256"],
+        signing_mode=legacy_inputs["signingMode"],
+    )
+    assert "arch arm:" not in universal_cask and "WeavePivot-universal.dmg" in universal_cask
+
+    notarized_cask = render_homebrew_cask(
+        version="1.0.0",
+        arm64_sha256="c" * 64,
+        x86_64_sha256="d" * 64,
+        signing_mode="developer-id-notarized",
+    )
+    assert "caveats" not in notarized_cask and "com.apple.quarantine" not in notarized_cask
+
+    try:
+        render_homebrew_cask(version="0.1.1", universal_sha256="not-a-sha")
+        raise AssertionError("Expected invalid SHA-256 to raise VerificationError")
+    except VerificationError:
+        pass
+    try:
+        extract_cask_inputs_from_manifest({**arch_manifest, "tag": "v0.2.0-rc.1"})
+        raise AssertionError("Expected prerelease manifest to raise VerificationError")
+    except VerificationError:
+        pass
+    parsed_brew = parser.parse_args(["homebrew", "--manifest", "latest.json", "--validate"])
+    assert parsed_brew.command == "homebrew" and parsed_brew.validate is True
+
+    # On macOS exercise actual Xcode strings encodings with the same reader used by packaging.
+    if sys.platform == "darwin":
+        import plistlib
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "InfoPlist.strings"
+            sample_info = {"CFBundleDisplayName": "织枢"}
+            xml = plistlib.dumps(sample_info)
+            for raw in (xml, xml.decode().encode("utf-16"), plistlib.dumps(sample_info, fmt=plistlib.FMT_BINARY)):
+                target.write_bytes(raw)
+                assert read_localized_info(target) == sample_info
+                assert target.read_bytes() == raw
+            target.write_bytes(b"<broken")
+            try:
+                read_localized_info(target)
+            except VerificationError:
+                pass
+            else:
+                raise AssertionError("Broken InfoPlist.strings accepted")
+    print("wp.py --self-test PASSED.", flush=True)
     return 0
 
 
@@ -482,8 +654,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_verify = sub.add_parser("verify", help="Run tiered verification (--quick | --full | --release).")
     tier = p_verify.add_mutually_exclusive_group()
-    tier.add_argument("--quick", action="store_true", help="Static gates + incremental 14-module SwiftPM Debug build & swift test (default).")
-    tier.add_argument("--full", action="store_true", help="Clean 14-module SwiftPM Debug/Release + swift test + verify-app.py (XCTest + smoke).")
+    tier.add_argument("--quick", action="store_true", help="Static gates + incremental SwiftPM Debug build & swift test (default).")
+    tier.add_argument("--full", action="store_true", help="Clean SwiftPM Debug/Release + swift test + verify-app.py (XCTest + smoke).")
     tier.add_argument("--release", action="store_true", help="--full + Universal Release Hardened Runtime verification.")
     p_verify.add_argument("--clean", action="store_true", help="Force clean SwiftPM Debug & Release even in --quick mode.")
     p_verify.add_argument("--debug-only", action="store_true", help="Skip SwiftPM Release compilation during clean SwiftPM checks.")
@@ -509,14 +681,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_local.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_local.set_defaults(func=cmd_build_local)
 
-    p_pkg = sub.add_parser("package", help="Build Universal Release and package .dmg/.zip + SHA256SUMS + latest.json.")
+    p_pkg = sub.add_parser("package", help="Build once, package three DMG architectures, and write release indexes.")
     p_pkg.add_argument("--zip", action="store_true", help="Create verified WeavePivot-<tag>-universal.zip.")
-    p_pkg.add_argument("--dmg", action="store_true", help="Create verified WeavePivot-<tag>-universal.dmg with /Applications link.")
-    p_pkg.add_argument("--stable-alias", action="store_true", help="Also emit unversioned WeavePivot-universal.{dmg,zip} aliases.")
+    p_pkg.add_argument("--dmg", action="store_true", help="Create verified universal, arm64, and x86_64 DMGs with /Applications links.")
+    p_pkg.add_argument("--stable-alias", action="store_true", help="Also emit the unversioned ZIP alias when building a ZIP.")
     p_pkg.add_argument("--output-dir", type=Path, default=None, help="Output directory for release artifacts (default: .build/release).")
     p_pkg.add_argument("--derived-data", type=Path, default=None, help="DerivedData directory (default: .build/m0/ReleaseDerivedData).")
     p_pkg.add_argument("--expected-version", default=None, help="Require Info.plist CFBundleShortVersionString to match.")
-    p_pkg.add_argument("--tag", default=None, help="Release tag name used in filenames and latest.json (default: v<version>).")
+    p_pkg.add_argument("--tag", default=None, help="Release tag used in the ZIP filename and release metadata (default: v<version>).")
     p_pkg.add_argument("--incremental", action="store_true", help="Reuse DerivedData instead of clean build.")
     p_pkg.add_argument("--distribution", action="store_true", help="Require Developer ID + Apple Notarization.")
     p_pkg.add_argument("--sign-identity", default=None, help="Developer ID identity (or DEVELOPER_ID_SIGNING_IDENTITY env var).")
@@ -525,6 +697,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg.add_argument("--notes-out", type=Path, default=None, help="Optional path for generated release notes appendix Markdown.")
     p_pkg.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_pkg.set_defaults(func=cmd_package)
+
+    p_brew = sub.add_parser("homebrew", help="Render and validate the Homebrew Cask definition (Casks/weavepivot.rb).")
+    p_brew.add_argument("--manifest", type=Path, default=None, help="Path to release latest.json manifest.")
+    p_brew.add_argument("--version", default=None, help="Stable SemVer version (X.Y.Z) when not using --manifest.")
+    p_brew.add_argument("--arm64-sha256", dest="arm64_sha256", default=None, help="SHA-256 for WeavePivot-arm64.dmg.")
+    p_brew.add_argument("--x86-64-sha256", dest="x86_64_sha256", default=None, help="SHA-256 for WeavePivot-x86_64.dmg.")
+    p_brew.add_argument("--universal-sha256", dest="universal_sha256", default=None, help="SHA-256 for WeavePivot-universal.dmg.")
+    p_brew.add_argument(
+        "--signing-mode",
+        choices=("adhoc-hardened", "developer-id-notarized"),
+        default="adhoc-hardened",
+        help="Signing mode used to determine Gatekeeper caveats (default: adhoc-hardened).",
+    )
+    p_brew.add_argument("--github-repo", default="primordialweave/WeavePivot", help="GitHub owner/repo for download URLs.")
+    p_brew.add_argument("--output", type=Path, default=None, help="Write rendered Cask to this path (default: stdout).")
+    p_brew.add_argument("--validate", action="store_true", help="Run ruby -c and (if installed) brew style on the generated Cask.")
+    p_brew.add_argument("--require-brew", action="store_true", help="Fail --validate if brew is not installed on PATH.")
+    p_brew.set_defaults(func=cmd_homebrew)
 
     p_ver = sub.add_parser("version", help="Inspect, update, or tag-validate Xcode MARKETING_VERSION / CURRENT_PROJECT_VERSION.")
     p_ver.add_argument("--set", dest="set_version", default=None, help="Set MARKETING_VERSION across all Xcode configs (SemVer X.Y.Z).")

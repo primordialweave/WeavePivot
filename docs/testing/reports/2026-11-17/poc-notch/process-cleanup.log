@@ -1,3 +1,0 @@
-command: pgrep -x NotchWindowPoC
-exit: 1
-remaining matching processes: 0

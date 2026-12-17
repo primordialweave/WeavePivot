@@ -104,8 +104,8 @@ final class UIPolishAndAnimationTests: XCTestCase {
         )
         let expanded = IslandLayoutEngine.layout(state: .expanded, on: notch)
         XCTAssertNotNil(expanded)
-        XCTAssertEqual(expanded?.islandRect.height ?? 0, 268, accuracy: 0.1)
+        XCTAssertEqual(expanded?.islandRect.height ?? 0, 288, accuracy: 0.1)
         XCTAssertLessThanOrEqual(expanded?.islandRect.maxY ?? 999, expanded?.panelFrame.height ?? 0)
-        XCTAssertEqual(expanded?.bottomRadius, 26)
+        XCTAssertEqual(expanded?.bottomRadius, 28)
     }
 }

@@ -50,20 +50,57 @@ extension IslandStageHost {
             }
         }
 
+        if case .hoverWakeExpired = event,
+           previousState == .dormant,
+           nextContext.state == .awake,
+           !nextContext.isDragMagnetActive,
+           showsTransientPulseActionStrip {
+            hoverWakeTimer?.invalidate()
+            hoverWakeTimer = nil
+            nextContext.state = .dormant
+            nextContext.holdsKey = false
+            context = nextContext
+            return
+        }
+
         // Strict Island / Weft mutual exclusion + configurable hover behavior (`ADR-021`, `ADR-024`):
         if case .hoverWakeExpired = event,
            previousState == .dormant,
            nextContext.state == .awake,
            !nextContext.isDragMagnetActive,
            liveMonitoringEnabled {
-            if isFrontmostFullScreen && islandPreferences.fullScreenPolicy != .keepActive {
+            let hasActiveOverlay = JadePopoverPresenter.shared.isVisible || JadeMenuPresenter.shared.isVisible
+            let suppressForInteraction = shouldSuppressHoverWakeForActiveInteraction(
+                hasActiveOverlay: hasActiveOverlay,
+                pressedMouseButtons: NSEvent.pressedMouseButtons,
+                pointerLocation: panel != nil ? NSEvent.mouseLocation : nil
+            )
+            if suppressForInteraction
+                || showsTransientPulseActionStrip
+                || (isFrontmostFullScreen && islandPreferences.fullScreenPolicy != .keepActive) {
+                hoverWakeTimer?.invalidate()
+                hoverWakeTimer = nil
                 nextContext.state = .dormant
+                if suppressForInteraction {
+                    nextContext.pointerInside = false
+                }
                 nextContext.holdsKey = false
                 context = nextContext
+                if suppressForInteraction {
+                    resumeDeferredTransientPulseDismissIfNeeded()
+                }
+                if !dormantLayoutMatchesExpected() {
+                    recomputeLayout(
+                        for: activeScreen(),
+                        animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+                    )
+                }
                 return
             }
             switch islandPreferences.hoverAction {
             case .revealWeft:
+                hoverWakeTimer?.invalidate()
+                hoverWakeTimer = nil
                 nextContext.state = .dormant
                 nextContext.holdsKey = false
                 context = nextContext
@@ -95,25 +132,42 @@ extension IslandStageHost {
             onWeftDismissRequested?()
         }
 
+        let previousPointerInside = context.pointerInside
         let isScreenChange: Bool = if case .screenConfigurationChanged = event { true } else { false }
         let compartmentChanged = previousCompartment != nextContext.activeCompartment
             || previousPluginCompartment != nextContext.activePluginCompartmentID
         let resultPresChanged = previousResultPresentation != nextContext.resultPresentation
+        let hoverDormantChanged = dormantHoverBloomActive(for: context) != dormantHoverBloomActive(for: nextContext)
+        let liveDormantChanged = nextContext.state == .dormant
+            && liveDormantWingsActive(for: context) != liveDormantWingsActive(for: nextContext)
+        let pulseModeChanged = nextContext.state == .dormant
+            && dormantTransientPulseMode(for: context) != dormantTransientPulseMode(for: nextContext)
+        let staleDormantLayout = nextContext.state == .dormant && !dormantLayoutMatchesExpected(for: nextContext)
         let needsLayout = isScreenChange
             || previousState != nextContext.state
             || previousMagnet != nextContext.isDragMagnetActive
             || compartmentChanged
             || resultPresChanged
+            || hoverDormantChanged
+            || liveDormantChanged
+            || pulseModeChanged
+            || staleDormantLayout
 
         // Commit state + layout + gesture stretch reset inside ONE SwiftUI animation transaction
         // so the outer superellipse morph and inner blur-reveal stay 100% phase-locked (`ADR-024`).
         if needsLayout {
+            let previousExternalCompanion = layout.externalCompanionRect
             let screen = activeScreen()
             let nextLayout = Self.resolveLayout(
                 state: nextContext.state,
                 screen: screen,
                 isDragMagnetActive: nextContext.isDragMagnetActive,
                 hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+                hasResidentCompanion: residentWukongActive(for: nextContext),
+                usesWukongSymmetricWings: isWukongVisorEnabled,
+                isPointerHoveringDormant: dormantHoverBloomActive(for: nextContext),
+                isWeftVisible: isWeftVisible,
+                transientPulseMode: dormantTransientPulseMode(for: nextContext),
                 hasFlowDropSlots: !pinnedDropFlows.isEmpty,
                 detachedPosition: islandPreferences.detachedPosition,
                 expandedContent: expandedContentMetrics(for: nextContext),
@@ -124,6 +178,7 @@ extension IslandStageHost {
             )
             let releaseVelPt = pendingReleaseVelocityPtPerSec
             pendingReleaseVelocityPtPerSec = 0
+            lastCompartmentReleaseVelocity = compartmentChanged ? releaseVelPt : 0
             let effectiveCurrentHeight = layout.islandRect.height + motion.pullDeltaY
             let remainingSpan: CGFloat = compartmentChanged
                 ? 44.0
@@ -132,14 +187,26 @@ extension IslandStageHost {
                 velocityPtPerSec: releaseVelPt,
                 remainingDistancePt: remainingSpan
             )
-            let animation = isScreenChange
-                ? nil
-                : transitionAnimation(
+            let animation: Animation?
+            if isScreenChange {
+                animation = nil
+            } else if (hoverDormantChanged || liveDormantChanged) && previousState == nextContext.state {
+                animation = WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+            } else {
+                animation = transitionAnimation(
                     from: previousState,
                     to: nextContext.state,
                     isSameStateResize: compartmentChanged || resultPresChanged || previousMagnet != nextContext.isDragMagnetActive,
                     initialVelocityNormalized: normalizedVelocity
                 )
+            }
+            if !isScreenChange && residentWukongActive(for: nextContext) {
+                if previousExternalCompanion != nil && nextLayout.externalCompanionRect == nil {
+                    motion.triggerWukongWingVault(enteringWing: true, reduceMotion: reduceMotion)
+                } else if previousExternalCompanion == nil && nextLayout.externalCompanionRect != nil && nextContext.state == .dormant {
+                    motion.triggerWukongWingVault(enteringWing: false, reduceMotion: reduceMotion)
+                }
+            }
             if let animation {
                 withAnimation(animation) {
                     context = nextContext
@@ -166,9 +233,46 @@ extension IslandStageHost {
                 verticalPullRecognizer.reset()
                 motion.resetInteractiveTransients()
             }
+            let preserveTransientDormantReaction = previousState == .result
+                && motion.wukongOverrideTemperament == .savorSmile
+            let leavingInteractiveState = previousState != .dormant || previousPointerInside
+            if !context.pointerInside
+                && !isWeftVisible
+                && motion.wukongRakeLockTargetInPanel == nil
+                && leavingInteractiveState
+                && !preserveTransientDormantReaction {
+                wukongTemperamentResetTask?.cancel()
+                wukongPokeTracker.reset()
+                wukongShakeDetector.reset()
+                motion.snapWukongToDormantRest()
+            } else if !previousPointerInside && context.pointerInside && !isWeftVisible {
+                let gain = CGFloat(islandPreferences.companionLiveliness.motionGain)
+                motion.applyWukongShellImpulse(
+                    earVelocity: 6.2 * gain,
+                    jellyVelocity: 5.4 * gain,
+                    tailVelocity: 5.6 * gain,
+                    reduceMotion: reduceMotion
+                )
+            }
         } else if context.isDragMagnetActive {
             isVerticalGestureActive = false
             verticalPullRecognizer.reset()
+        }
+
+        if previousState != context.state && context.state != .dormant && isWukongVisorEnabled {
+            let gain = CGFloat(islandPreferences.companionLiveliness.motionGain)
+            motion.applyWukongShellImpulse(
+                earVelocity: 7.5 * gain,
+                jellyVelocity: (context.state == .expanded ? 9.2 : 6.4) * gain,
+                tailVelocity: 6.8 * gain,
+                reduceMotion: reduceMotion
+            )
+        }
+        if previousState != context.state {
+            syncWukongWakeMicroIdleLoop()
+        }
+        if previousPointerInside && !context.pointerInside {
+            resumeDeferredTransientPulseDismissIfNeeded()
         }
 
         syncPanelWindowState(previousHoldsKey: previousHoldsKey)
@@ -194,6 +298,36 @@ extension IslandStageHost {
         syncDormantScrollMonitors()
     }
 
+    /// Pure predicate deciding whether a pending `.hoverWakeExpired` must be suppressed because the user is
+    /// interacting with a dropdown/menu/popover, holding a mouse button, or has already moved out of the hover zone.
+    func shouldSuppressHoverWakeForActiveInteraction(
+        hasActiveOverlay: Bool,
+        pressedMouseButtons: Int,
+        pointerLocation: CGPoint?
+    ) -> Bool {
+        if hasActiveOverlay || pressedMouseButtons != 0 {
+            return true
+        }
+        if let pointerLocation, !layout.containsInHoverZone(pointerLocation, currentlyInside: true) {
+            return true
+        }
+        return false
+    }
+
+    /// Immediately cancels any armed dormant hover-wake timer (e.g. when the user clicks a dropdown, menu bar
+    /// button, or popover anchored outside `IslandPanel`) so Golden Weft never pops open over the menu.
+    func cancelPendingHoverWake(forExternalOverlayHost hostWindow: NSWindow? = nil) {
+        if let hostWindow, let panel, hostWindow === panel {
+            return
+        }
+        let hadTimer = hoverWakeTimer != nil
+        hoverWakeTimer?.invalidate()
+        hoverWakeTimer = nil
+        if context.state == .dormant && (context.pointerInside || hadTimer) {
+            dispatch(.pointerLeft)
+        }
+    }
+
     func applyEffect(_ effect: IslandEffect) {
         switch effect {
         case .cancelPendingTimers:
@@ -201,8 +335,11 @@ extension IslandStageHost {
             hoverWakeTimer = nil
             completionHoldTimer?.invalidate()
             completionHoldTimer = nil
+            pointerExitCollapseTimer?.invalidate()
+            pointerExitCollapseTimer = nil
 
         case .scheduleHoverWake(let generation):
+            guard !showsTransientPulseActionStrip else { break }
             let delay = Double(islandPreferences.hoverDelayMilliseconds) / 1000.0
             hoverWakeTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
@@ -228,6 +365,35 @@ extension IslandStageHost {
                 RunLoop.main.add(completionHoldTimer, forMode: .common)
             }
 
+        case .schedulePointerExitCollapse(let generation):
+            guard livePreviewMode == .off,
+                  !isBentoEditing,
+                  !isOutboundDragActive,
+                  !isVerticalGestureActive else { break }
+            pointerExitCollapseTimer?.invalidate()
+            let delay: TimeInterval = 0.38
+            pointerExitCollapseTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pointerExitCollapseTimer = nil
+                    guard self.livePreviewMode == .off,
+                          !self.isBentoEditing,
+                          !self.isOutboundDragActive,
+                          !self.isVerticalGestureActive,
+                          !JadePopoverPresenter.shared.isAnchored(to: self.panel),
+                          !JadeMenuPresenter.shared.isAnchored(to: self.panel) else { return }
+                    if self.liveMonitoringEnabled,
+                       self.layout.containsInHoverZone(NSEvent.mouseLocation, currentlyInside: true) {
+                        self.dispatch(.pointerEntered)
+                        return
+                    }
+                    self.dispatch(.pointerExitCollapseExpired(generation: generation))
+                }
+            }
+            if let pointerExitCollapseTimer {
+                RunLoop.main.add(pointerExitCollapseTimer, forMode: .common)
+            }
+
         case .triggerInkBloom:
             // Replaced legacy 60 Hz blurred Canvas mask (which fought Liquid Glass) with native
             // fluid spring morph + `.blurReplace` focus reveal (`ADR-024`).
@@ -243,7 +409,9 @@ extension IslandStageHost {
             panel?.releaseKeyboard()
 
         case .focusSearchInput:
-            focusToken &+= 1
+            if showsSearchField {
+                focusToken &+= 1
+            }
         }
     }
 
@@ -251,19 +419,22 @@ extension IslandStageHost {
         guard let panel else { return }
 
         panel.activeHitCanvasRect = layout.islandRect
+        panel.companionHitCanvasRect = layout.externalCompanionRect ?? .zero
         panel.satelliteHitCanvasRect = activeSatelliteCanvasRect ?? .zero
+        panel.accessoryHitCanvasRect = layout.belowAccessoryRect ?? .zero
         panel.activeHitEarRadius = context.state == .dormant
             ? (layout.mode == .notchFused ? 1.5 : 2)
             : layout.earRadius
         panel.activeHitBottomPadding = context.state == .dormant
             ? (isWeftVisible ? 0 : (layout.mode == .notchFused ? 1.5 : 2))
             : 2
-        panel.horizontalScrollExclusionCanvasRect = (context.state == .expanded && context.activeCompartment == .shelf && queryText.isEmpty)
+        // Horizontal wheel/swipe inside the Bento Smart Stack grid or Desk Tray passes straight to child views.
+        panel.horizontalScrollExclusionCanvasRect = (context.state == .expanded && queryText.isEmpty && (context.activeCompartment == .shelf || context.activeCompartment == .hub))
             ? CGRect(
                 x: layout.islandRect.minX,
-                y: layout.bodyRect.minY + 46,
+                y: layout.bodyRect.minY + 38,
                 width: layout.islandRect.width,
-                height: max(0, layout.bodyRect.height - 46)
+                height: max(0, layout.bodyRect.height - 38)
             )
             : .zero
 
@@ -272,7 +443,9 @@ extension IslandStageHost {
         if context.holdsKey && !previousHoldsKey {
             panel.holdsKey = true
             panel.makeKeyAndOrderFront(nil)
-            focusToken &+= 1
+            if showsSearchField {
+                focusToken &+= 1
+            }
         } else if !context.holdsKey && (previousHoldsKey || panel.isKeyWindow) {
             panel.releaseKeyboard()
         } else if context.state != .dormant && !isWeftVisible {
@@ -280,15 +453,10 @@ extension IslandStageHost {
             panel.orderFrontRegardless()
         }
 
-        if liveMonitoringEnabled && !isOutboundDragActive && context.state.isInteractive && (context.state == .compact || context.state == .expanded) {
-            installClickOutsideMonitorIfNeeded()
-        } else {
-            removeClickOutsideMonitor()
-        }
-
         if context.state == .dormant {
             JadeTooltipPresenter.shared.hideImmediate()
             queryText = ""
+            isBentoEditing = false
             searchSession = IslandSearchSession()
             searchHits = []
             searchSelection = 0
@@ -433,13 +601,31 @@ extension IslandStageHost {
             && abs(snapshot.location.x - layout.islandScreenRect.midX) <= 180
         if nearGoldBand && !wasNearTopForGoldRim && context.state == .dormant && !isWeftVisible {
             triggerGoldRimPulse()
+            if showsResidentWukong && !mistEnabled && motion.wukongOverrideTemperament == nil {
+                triggerTemporaryWukongTemperament(.curiousBlink, duration: 1.5)
+            }
         }
         wasNearTopForGoldRim = nearGoldBand
 
-        // Hover wake & leave (suppressed while holding primary button down or actively stretching vertically).
+        // Hover wake & leave (suppressed while holding primary button down, stretching vertically,
+        // or interacting with an overlay anchored to Island's own panel so moving into a dropdown never collapses Island;
+        // overlays anchored to other windows such as menu-bar popovers/menus or Hub dropdowns must NEVER fabricate
+        // a dormant hover-enter or let a pending hover-wake timer fire Golden Weft).
         var insideHover = context.pointerInside
+        let hasActiveOverlay = JadePopoverPresenter.shared.isVisible || JadeMenuPresenter.shared.isVisible
+        let hasIslandOverlay = JadePopoverPresenter.shared.isAnchored(to: panel)
+            || JadeMenuPresenter.shared.isAnchored(to: panel)
+        if hasActiveOverlay && !hasIslandOverlay {
+            cancelPendingHoverWake()
+        }
         if !snapshot.primaryButtonDown && !context.isDragMagnetActive && !isVerticalGestureActive {
-            insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
+            if hasIslandOverlay {
+                insideHover = true
+            } else if hasActiveOverlay {
+                insideHover = false
+            } else {
+                insideHover = layout.containsInHoverZone(snapshot.location, currentlyInside: context.pointerInside)
+            }
             if isWeftVisible && context.state == .dormant {
                 // While Golden Weft is already revealed, never re-arm `hoverWakeTimer` when brushing the notch rim;
                 // still forward `insideHover` to Weft so hovering the notch keeps Weft alive.
@@ -448,6 +634,13 @@ extension IslandStageHost {
                 }
             } else if insideHover != context.pointerInside {
                 dispatch(insideHover ? .pointerEntered : .pointerLeft)
+            } else if !isWeftVisible, context.state == .dormant, !insideHover, !context.pointerInside, livePreviewMode == .off {
+                if !dormantLayoutMatchesExpected() {
+                    recomputeLayout(
+                        for: activeScreen(),
+                        animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+                    )
+                }
             }
         }
 
@@ -486,10 +679,16 @@ extension IslandStageHost {
             onPointerSampledForWeft?(snapshot.location, forwardInside)
         }
 
+        updateWukongPointerGazeAndShake(
+            screenPoint: snapshot.location,
+            timestamp: snapshot.time,
+            primaryButtonDown: snapshot.primaryButtonDown
+        )
+
         let nearTop = (layout.screenFrame.maxY - snapshot.location.y) <= 100
         pointerSampler.updateActivity(
             nearTopEdge: nearTop,
-            islandVisible: context.state != .dormant || isWeftVisible,
+            islandVisible: context.state != .dormant || isWeftVisible || activeTransientPulse != nil,
             primaryButtonDown: snapshot.primaryButtonDown,
             dragChangedDuringPress: dragDetector.phase == .draggingFiles || context.isDragMagnetActive
         )

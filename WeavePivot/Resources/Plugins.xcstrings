@@ -1,325 +1,34 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "calendar.action.copyMeetingLink": {
-      "extractionState": "manual",
+    "capture.remove.confirmScope": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy Link"
+            "value": "Items in Desk and Clipboard will stay there. Other copies managed only by Captures will be deleted."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制链接"
+            "value": "织台和剪贴板中的条目会保留。仅由截图记录保管的副本将被删除。"
           }
         }
       }
     },
-    "calendar.action.refresh": {
-      "extractionState": "manual",
+    "capture.remove.confirmTitle": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Refresh"
+            "value": "Remove from Recent Captures?"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "刷新日程"
-          }
-        }
-      }
-    },
-    "calendar.allDay": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All Day"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全天"
-          }
-        }
-      }
-    },
-    "calendar.badge.inHours": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In %dh"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 小时后"
-          }
-        }
-      }
-    },
-    "calendar.badge.inMinutes": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In %dm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%d 分钟后"
-          }
-        }
-      }
-    },
-    "calendar.badge.now": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Now"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "进行中"
-          }
-        }
-      }
-    },
-    "calendar.empty.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clear schedule ahead"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接下来暂无日程"
-          }
-        }
-      }
-    },
-    "calendar.permission.authorize": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Authorize Local Calendar"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "授权读取本地日历"
-          }
-        }
-      }
-    },
-    "calendar.permission.prompt": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Authorize local Calendar access to view upcoming events"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "授权读取本地日历以展示今日日程与倒计时"
-          }
-        }
-      }
-    },
-    "calendar.plugin.summary": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local on-device Apple Calendar agenda and countdown on Weave Island."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "纯本地读取 Apple 日历今日日程与下一场倒计时，零后台联网。"
-          }
-        }
-      }
-    },
-    "calendar.plugin.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calendar"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地日程"
-          }
-        }
-      }
-    },
-    "calendar.settings.includeAllDay": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Include all-day events"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "包含全天日程"
-          }
-        }
-      }
-    },
-    "calendar.settings.lookahead": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lookahead"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预告时长"
-          }
-        }
-      }
-    },
-    "calendar.settings.lookahead.12h": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "12h"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "12 小时"
-          }
-        }
-      }
-    },
-    "calendar.settings.lookahead.24h": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "24h"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "24 小时"
-          }
-        }
-      }
-    },
-    "calendar.settings.lookahead.48h": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "48h"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "48 小时"
-          }
-        }
-      }
-    },
-    "calendar.settings.section": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agenda Window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "日程范围"
-          }
-        }
-      }
-    },
-    "calendar.toast.linkCopied": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meeting link copied"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已复制会议链接"
-          }
-        }
-      }
-    },
-    "calendar.widget.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calendar"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地日程"
+            "value": "从截图记录移除？"
           }
         }
       }
@@ -345,7 +54,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Collect to Desk"
+            "value": "Save to Desk"
           }
         },
         "zh-Hans": {
@@ -554,6 +263,22 @@
         }
       }
     },
+    "capture.canvas.zoom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zoom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩放"
+          }
+        }
+      }
+    },
     "capture.compose.addFile": {
       "extractionState": "manual",
       "localizations": {
@@ -651,7 +376,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "应用裁切"
+            "value": "应用裁剪"
           }
         }
       }
@@ -685,7 +410,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重置裁切"
+            "value": "重置裁剪"
           }
         }
       }
@@ -949,7 +674,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Blue Water"
+            "value": "Blue Water Jade"
           }
         },
         "zh-Hans": {
@@ -1258,7 +983,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅在您主动发起区域截图（⇧⌘6）时，织枢才需要使用系统屏幕录制权限。"
+            "value": "仅在你主动发起区域截图（⇧⌘6）时，织枢才需要使用系统屏幕录制权限。"
           }
         }
       }
@@ -1611,7 +1336,41 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "快捷键气泡回显"
+            "value": "快捷键气泡"
+          }
+        }
+      }
+    },
+    "capture.record.keystrokes.grantAccess": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grant Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去授权"
+          }
+        }
+      }
+    },
+    "capture.record.keystrokes.permissionDetail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow WeavePivot in Accessibility to show shortcuts from other apps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统设置的「辅助功能」中允许织枢，即可显示其他应用的快捷键。"
           }
         }
       }
@@ -1724,13 +1483,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trim & Save to Desk"
+            "value": "Save Trimmed Clip"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "首尾裁剪并存至织台"
+            "value": "保存裁剪片段"
           }
         }
       }
@@ -1758,13 +1517,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trimmed clip saved to Desk"
+            "value": "Trimmed clip saved to capture history"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "裁剪后的片段已存入织台"
+            "value": "已将片段保存到截图历史"
           }
         }
       }
@@ -1832,7 +1591,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "电子邮箱"
+            "value": "邮箱"
           }
         }
       }
@@ -2246,18 +2005,17 @@
       }
     },
     "capture.search.placeholder": {
-      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search OCR / App / QR"
+            "value": "Search text, app, or QR…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜图内文字/应用/二维码"
+            "value": "搜索截图文字、应用或二维码…"
           }
         }
       }
@@ -2630,7 +2388,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "玉痕无痕擦除"
+            "value": "玉痕无痕擦"
           }
         }
       }
@@ -2658,7 +2416,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Solid Redact"
+            "value": "Obsidian Bar"
           }
         },
         "zh-Hans": {
@@ -2732,7 +2490,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "裁切"
+            "value": "裁剪"
           }
         }
       }
@@ -2835,6 +2593,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "顺时针旋转 90°"
+          }
+        }
+      }
+    },
+    "capture.video.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading recording"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在载入录屏"
+          }
+        }
+      }
+    },
+    "capture.video.pause": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停"
+          }
+        }
+      }
+    },
+    "capture.video.play": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放"
+          }
+        }
+      }
+    },
+    "capture.video.playhead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback position"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放位置"
+          }
+        }
+      }
+    },
+    "capture.video.saveClip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Clip"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存片段"
+          }
+        }
+      }
+    },
+    "capture.video.trimFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save the clip"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存片段"
+          }
+        }
+      }
+    },
+    "capture.video.trimmedTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trimmed Clip"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "裁剪片段"
+          }
+        }
+      }
+    },
+    "capture.video.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load this recording for editing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法载入这段录屏进行剪辑"
           }
         }
       }
@@ -2953,7 +2847,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "主体抠图已复制并存入织台"
+            "value": "主体抠图已复制并收入织台"
           }
         }
       }
@@ -3060,6 +2954,40 @@
         }
       }
     },
+    "capture.vision.translation.chooseLanguage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Languages"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择翻译语言"
+          }
+        }
+      }
+    },
+    "capture.vision.translation.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation failed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻译失败。"
+          }
+        }
+      }
+    },
     "capture.vision.translation.openSettings": {
       "extractionState": "manual",
       "localizations": {
@@ -3094,19 +3022,36 @@
         }
       }
     },
-    "capture.vision.translation.systemOnline": {
+    "capture.vision.translation.source": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "System Translate"
+            "value": "Source Language"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "系统翻译"
+            "value": "原文语言"
+          }
+        }
+      }
+    },
+    "capture.vision.translation.target": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Target Language"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "译文语言"
           }
         }
       }
@@ -3333,7 +3278,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "识别图中文字 (OCR)"
+            "value": "离线识字 (OCR)"
           }
         }
       }
@@ -3443,13 +3388,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Smart Tag & Pinboard Suggestions"
+            "value": "Smart Suggestion"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "端侧智能标签与收藏板建议"
+            "value": "智能建议"
           }
         }
       }
@@ -3578,7 +3523,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All Boards"
+            "value": "All Pinboards"
           }
         },
         "zh-Hans": {
@@ -3636,6 +3581,134 @@
           "stringUnit": {
             "state": "translated",
             "value": "编辑收藏板"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.book": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阅读"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.bookmark": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bookmark"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "书签"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.code": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代码"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.flask": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lab"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实验"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.link": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.palette": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Design"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设计"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.star": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Star"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星标"
+          }
+        }
+      }
+    },
+    "clipboard.boards.icon.workBag": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Work"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作"
           }
         }
       }
@@ -3735,7 +3808,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "清除历史"
+            "value": "清空历史"
           }
         }
       }
@@ -4539,7 +4612,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "雾隐已开启"
+            "value": "雾隐护盾已开启"
           }
         }
       }
@@ -4825,13 +4898,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "FIFO"
+            "value": "First In, First Out"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "先进先出"
+            "value": "顺序粘贴"
           }
         }
       }
@@ -4841,13 +4914,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "LIFO"
+            "value": "Last In, First Out"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "后进先出"
+            "value": "倒序粘贴"
           }
         }
       }
@@ -4897,7 +4970,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "弹出下一项"
+            "value": "粘贴下一条"
           }
         }
       }
@@ -5007,13 +5080,61 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filter clipboard…"
+            "value": "Search clipboard…"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "检索剪贴板…"
+            "value": "搜索剪贴板…"
+          }
+        }
+      }
+    },
+    "clipboard.remove.confirmScope": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove \"%@\" from Clipboard history? Items already collected in Desk or Captures will remain there."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认将“%@”从剪贴板历史中移除？已收入织台或保留在截图中的副本不受影响。"
+          }
+        }
+      }
+    },
+    "clipboard.remove.confirmScopeCount": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %lld selected items from Clipboard history? Items already collected in Desk or Captures will remain there."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认将选中的 %lld 项从剪贴板历史中移除？已收入织台或保留在截图中的副本不受影响。"
+          }
+        }
+      }
+    },
+    "clipboard.remove.confirmTitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Clipboard Item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除剪贴板记录"
           }
         }
       }
@@ -5062,7 +5183,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自然语言离线检索"
+            "value": "自然语言离线搜索"
           }
         }
       }
@@ -5072,7 +5193,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Search history…"
+            "value": "Search clipboard history…"
           }
         },
         "zh-Hans": {
@@ -5094,7 +5215,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正则检索"
+            "value": "正则搜索"
           }
         }
       }
@@ -5251,13 +5372,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Split into Paste Queue"
+            "value": "Split into Queue"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拆分压入粘贴队列"
+            "value": "拆分为多条"
           }
         }
       }
@@ -5302,13 +5423,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Split by Tab (TSV)"
+            "value": "Split by Tab"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按制表符拆分 (TSV)"
+            "value": "按制表符拆分"
           }
         }
       }
@@ -5566,7 +5687,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已置顶"
+            "value": "已固定"
           }
         }
       }
@@ -5772,7 +5893,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pretty JSON"
+            "value": "Prettify JSON"
           }
         },
         "zh-Hans": {
@@ -5794,7 +5915,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全部小写"
+            "value": "转为小写"
           }
         }
       }
@@ -5842,7 +5963,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "全部大写"
+            "value": "转为大写"
           }
         }
       }
@@ -6043,17 +6164,18 @@
       }
     },
     "desk.badge.zeroCopy": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "0B copy"
+            "value": "Linked"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "0B 零拷贝"
+            "value": "原文件引用"
           }
         }
       }
@@ -6086,6 +6208,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "送入织流"
+          }
+        }
+      }
+    },
+    "desk.discovery.checkFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t finish checking file references"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法完成文件引用检查"
+          }
+        }
+      }
+    },
+    "desk.discovery.checking": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking file references…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在检查文件引用…"
+          }
+        }
+      }
+    },
+    "desk.discovery.editMetadata": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit alias and tags"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑别名与标签"
+          }
+        }
+      }
+    },
+    "desk.discovery.loadMore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load more items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载更多素材"
+          }
+        }
+      }
+    },
+    "desk.discovery.missing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing references"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失效引用"
+          }
+        }
+      }
+    },
+    "desk.discovery.noMissing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All file references are available"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有文件引用均可访问"
+          }
+        }
+      }
+    },
+    "desk.discovery.recheck": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check file references again"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新检查文件引用"
+          }
+        }
+      }
+    },
+    "desk.discovery.revealed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选定素材"
+          }
+        }
+      }
+    },
+    "desk.discovery.saveFailed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save changes. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能保存修改，请重试。"
           }
         }
       }
@@ -6123,33 +6389,35 @@
       }
     },
     "desk.preview.externalRef": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "External Reference (0B Copy)"
+            "value": "Linked Original File"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "外部引用（零拷贝）"
+            "value": "仅引用原文件"
           }
         }
       }
     },
     "desk.preview.managedCopy": {
+      "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Managed Local Copy"
+            "value": "Saved in WeavePivot"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "织枢受管本地副本"
+            "value": "织枢本地副本"
           }
         }
       }
@@ -6230,6 +6498,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "从织台移除选中条目？"
+          }
+        }
+      }
+    },
+    "desk.run.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another flow is running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一条织流正在运行"
+          }
+        }
+      }
+    },
+    "desk.run.failedStep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed at step %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "第 %lld 步失败"
+          }
+        }
+      }
+    },
+    "desk.run.noOriginals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No saved original for this run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次没有可回看的原稿"
+          }
+        }
+      }
+    },
+    "desk.run.noOutputs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No output was saved to Desk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本次未写回织台"
+          }
+        }
+      }
+    },
+    "desk.run.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View this run"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看本次结果"
+          }
+        }
+      }
+    },
+    "desk.run.originals": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Originals"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原稿"
+          }
+        }
+      }
+    },
+    "desk.run.otherSource": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Other or unrecorded source · %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "其他或未记录来源 · %lld 项"
+          }
+        }
+      }
+    },
+    "desk.run.outputs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outputs saved to Desk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写回织台的产物"
+          }
+        }
+      }
+    },
+    "desk.run.removed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed from Desk · %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已移出织台 · %lld 项"
+          }
+        }
+      }
+    },
+    "desk.run.select": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select in Desk"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在织台选中"
+          }
+        }
+      }
+    },
+    "desk.run.skipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skipped during processing · %lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "处理时跳过 · %lld 项"
+          }
+        }
+      }
+    },
+    "desk.run.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取本次运行"
           }
         }
       }
@@ -6394,2830 +6866,258 @@
         }
       }
     },
-    "flow.action.duplicate": {
-      "extractionState": "manual",
+    "desk.worksets.append": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Duplicate"
+            "value": "Add Selection"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "复制副本"
+            "value": "加入所选素材"
           }
         }
       }
     },
-    "flow.action.exportRecipe": {
-      "extractionState": "manual",
+    "desk.worksets.back": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Export Flow (.weaveflow)…"
+            "value": "Back"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导出织流 (.weaveflow)…"
+            "value": "返回"
           }
         }
       }
     },
-    "flow.action.importRecipe": {
-      "extractionState": "manual",
+    "desk.worksets.confirmDissolve": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Import Flow (.weaveflow)…"
+            "value": "Confirm Dissolve"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导入织流 (.weaveflow)…"
+            "value": "确认解散"
           }
         }
       }
     },
-    "flow.action.openInStudio": {
-      "extractionState": "manual",
+    "desk.worksets.create": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open in Flow Studio…"
+            "value": "Create from Selection"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在织流工坊中打开…"
+            "value": "用所选素材新建"
           }
         }
       }
     },
-    "flow.action.redo": {
-      "extractionState": "manual",
+    "desk.worksets.dissolve": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Redo"
+            "value": "Dissolve"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重做"
+            "value": "解散工作集"
           }
         }
       }
     },
-    "flow.action.run": {
+    "desk.worksets.earlier": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run"
+            "value": "Move Up"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "运行"
+            "value": "上移"
           }
         }
       }
     },
-    "flow.action.runSelected": {
+    "desk.worksets.empty": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Run Preset"
+            "value": "Select items in Weave Desk to create a workset."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "运行预设"
+            "value": "在织台选中素材后可新建工作集。"
           }
         }
       }
     },
-    "flow.action.undo": {
-      "extractionState": "manual",
+    "desk.worksets.error": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Undo"
+            "value": "The workset could not be loaded or updated."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "撤销"
+            "value": "暂时无法读取或更新工作集。"
           }
         }
       }
     },
-    "flow.capture.includeFaces": {
-      "extractionState": "manual",
+    "desk.worksets.keepAssets": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auto-detect & redact faces"
+            "value": "All items remain in Weave Desk."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "自动识别并遮蔽人脸"
+            "value": "所有素材仍保留在织台。"
           }
         }
       }
     },
-    "flow.capture.stitchHorizontal": {
-      "extractionState": "manual",
+    "desk.worksets.later": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Horizontal"
+            "value": "Move Down"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "横向拼接"
+            "value": "下移"
           }
         }
       }
     },
-    "flow.capture.stitchSpacing": {
-      "extractionState": "manual",
+    "desk.worksets.name": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spacing"
+            "value": "Workset name"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "拼接间距"
+            "value": "工作集名称"
           }
         }
       }
     },
-    "flow.capture.stitchVertical": {
-      "extractionState": "manual",
+    "desk.worksets.noMembers": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vertical"
+            "value": "This workset is empty."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "纵向拼接"
+            "value": "此工作集暂无素材。"
           }
         }
       }
     },
-    "flow.category.automation": {
-      "extractionState": "manual",
+    "desk.worksets.remove": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Automation & Archive"
+            "value": "Remove from Workset"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "流程与归档"
+            "value": "移出工作集"
           }
         }
       }
     },
-    "flow.category.devData": {
-      "extractionState": "manual",
+    "desk.worksets.retry": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dev & Data"
+            "value": "Reload"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开发与数据"
+            "value": "重新载入"
           }
         }
       }
     },
-    "flow.category.document": {
-      "extractionState": "manual",
+    "desk.worksets.title": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Documents & PDF"
+            "value": "Worksets"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "文档与 PDF"
+            "value": "工作集"
           }
         }
       }
     },
-    "flow.category.imageMedia": {
-      "extractionState": "manual",
+    "desk.worksets.use": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Image & Media"
+            "value": "Use in Desk"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "图像与媒体"
-          }
-        }
-      }
-    },
-    "flow.category.plugin": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plugin Operators"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "扩展插件"
-          }
-        }
-      }
-    },
-    "flow.category.textClean": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text & Cleanup"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本与清洗"
-          }
-        }
-      }
-    },
-    "flow.copySuffix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "副本"
-          }
-        }
-      }
-    },
-    "flow.export.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to export flow"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出织流失败"
-          }
-        }
-      }
-    },
-    "flow.export.succeeded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flow exported"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已导出织流配方"
-          }
-        }
-      }
-    },
-    "flow.filter.nameContainsPlaceholder": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filename contains (optional)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文件名包含关键词（可选）"
-          }
-        }
-      }
-    },
-    "flow.import.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed to import flow file"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导入织流失败，文件格式无效"
-          }
-        }
-      }
-    },
-    "flow.import.missingPlugins": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flow imported (some plugin operators missing)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已导入织流，但缺少部分插件算子"
-          }
-        }
-      }
-    },
-    "flow.import.succeeded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flow imported"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已导入织流"
-          }
-        }
-      }
-    },
-    "flow.input.addFiles": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Files"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择文件"
-          }
-        }
-      }
-    },
-    "flow.input.clipboardEmpty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clipboard is empty or veiled by Mist Shield"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪贴板当前为空或受雾隐保护"
-          }
-        }
-      }
-    },
-    "flow.input.dropHint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drop files, use clipboard, or pick Desk items"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拖入文件、粘贴剪贴板或从织台选取素材"
-          }
-        }
-      }
-    },
-    "flow.input.fromClipboard": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest Clipboard"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪贴板最新"
-          }
-        }
-      }
-    },
-    "flow.input.fromDesk": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pick from Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从织台选取"
-          }
-        }
-      }
-    },
-    "flow.input.mode.clipboard": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest Clipboard"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪贴板最新"
-          }
-        }
-      }
-    },
-    "flow.input.mode.explicit": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Explicit"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "手动指定"
-          }
-        }
-      }
-    },
-    "flow.input.mode.recentDesk": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recent Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织台最近"
-          }
-        }
-      }
-    },
-    "flow.input.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Input Source"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输入源"
-          }
-        }
-      }
-    },
-    "flow.islandDrop.pin": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pin to Island Drop Dock"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "固定到织岛顶部拖放槽"
-          }
-        }
-      }
-    },
-    "flow.islandDrop.pinnedBadge": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned to Island Drop Dock"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已固定至织岛拖放槽"
-          }
-        }
-      }
-    },
-    "flow.islandDrop.pinnedToast": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pinned to Island Drop Dock (max 3)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已固定到织岛顶部拖放槽（最多 3 个）"
-          }
-        }
-      }
-    },
-    "flow.islandDrop.unpin": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpin from Island Drop Dock"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消织岛拖放槽固定"
-          }
-        }
-      }
-    },
-    "flow.islandDrop.unpinnedToast": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Removed from Island Drop Dock"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已从织岛拖放槽移除"
-          }
-        }
-      }
-    },
-    "flow.mode.presets": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Presets"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快捷预设"
-          }
-        }
-      }
-    },
-    "flow.mode.studio": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Studio"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "编排工坊"
-          }
-        }
-      }
-    },
-    "flow.outputs.latestTitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest Outputs"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最新产出"
-          }
-        }
-      }
-    },
-    "flow.picker.compatible": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Match"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "匹配"
-          }
-        }
-      }
-    },
-    "flow.picker.searchPlaceholder": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search operators…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索算子或拼音…"
-          }
-        }
-      }
-    },
-    "flow.preset.batchConvert.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Batch Image Convert"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预设 2：图片批量转换"
-          }
-        }
-      }
-    },
-    "flow.preset.bundleZip.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bundle Selection to ZIP"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预设 3：选中素材打包归档"
-          }
-        }
-      }
-    },
-    "flow.preset.captureOCR.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture OCR & Clean Wraps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预设 1：截图识字与断行清洗"
-          }
-        }
-      }
-    },
-    "flow.presets.quick": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quick Presets"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快速预设"
-          }
-        }
-      }
-    },
-    "flow.recipe.captureRedactFrame.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redact & Frame Capture"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "截图脱敏 + 宋瓷装裱"
-          }
-        }
-      }
-    },
-    "flow.recipe.exifScrubCompressZip.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scrub EXIF, Compress & ZIP"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图片去 EXIF + 压体打包"
-          }
-        }
-      }
-    },
-    "flow.recipe.imageResizeHEIC.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Batch Resize & Convert HEIC"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图片批量转 HEIC / 缩放"
-          }
-        }
-      }
-    },
-    "flow.recipe.logRedactCopy.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Redact Sensitive Log & Copy"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "敏感日志脱敏并复制"
-          }
-        }
-      }
-    },
-    "flow.recipe.ocrCleanCopy.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Screenshot OCR & Clean"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "截图识字 + 断行清洗"
-          }
-        }
-      }
-    },
-    "flow.recipe.renameSafeZip.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rename & Safe ZIP"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模板重命名 + 安全归档"
-          }
-        }
-      }
-    },
-    "flow.recipes.clonedToast": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Created editable flow from recipe"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已从配方创建可编辑织流"
-          }
-        }
-      }
-    },
-    "flow.recipes.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flow Recipes"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "内置配方"
-          }
-        }
-      }
-    },
-    "flow.run.status.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行失败"
-          }
-        }
-      }
-    },
-    "flow.run.status.succeeded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Completed"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行完成"
-          }
-        }
-      }
-    },
-    "flow.search.placeholder": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search workflows or presets…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索工作流或预设…"
-          }
-        }
-      }
-    },
-    "flow.shortcut.configure": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Configure"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "设置快捷键"
-          }
-        }
-      }
-    },
-    "flow.shortcut.unbound": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No global shortcut"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未绑定全局快捷键"
-          }
-        }
-      }
-    },
-    "flow.sidebar.myFlows": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "My Flows"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我的织流"
-          }
-        }
-      }
-    },
-    "flow.sidebar.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weave Flow"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织流"
-          }
-        }
-      }
-    },
-    "flow.step.cleanLineBreaks": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clean Wraps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清洗断行"
-          }
-        }
-      }
-    },
-    "flow.step.image": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Image"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图像输入"
-          }
-        }
-      }
-    },
-    "flow.step.kind.bundleZip": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bundle Safe ZIP"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打包安全 ZIP"
-          }
-        }
-      }
-    },
-    "flow.step.kind.captureExportPDF": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export Multi-Page PDF"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出多页 PDF"
-          }
-        }
-      }
-    },
-    "flow.step.kind.captureGalleryFrame": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apply Gallery Frame"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "套用宋瓷装裱"
-          }
-        }
-      }
-    },
-    "flow.step.kind.captureSmartRedact": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Smart Redact Image"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "截图智能脱敏"
-          }
-        }
-      }
-    },
-    "flow.step.kind.captureStitchImages": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stitch Multiple Images"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "多图横/纵拼接"
-          }
-        }
-      }
-    },
-    "flow.step.kind.cleanText": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clean Text"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文本规整清洗"
-          }
-        }
-      }
-    },
-    "flow.step.kind.convertImage": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Convert Image"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图像格式与尺寸转换"
-          }
-        }
-      }
-    },
-    "flow.step.kind.deliverOutput": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deliver Output"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输出与归档"
-          }
-        }
-      }
-    },
-    "flow.step.kind.filterItems": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Filter Items"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按类型/大小筛选素材"
-          }
-        }
-      }
-    },
-    "flow.step.kind.ocrExtract": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vision OCR"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "离线 OCR 识字"
-          }
-        }
-      }
-    },
-    "flow.step.kind.pluginStep": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plugin Step"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插件步骤"
-          }
-        }
-      }
-    },
-    "flow.step.kind.renamePattern": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Batch Rename"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模板重命名"
-          }
-        }
-      }
-    },
-    "flow.step.pasteboard": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Copy & Save"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回填剪贴板"
-          }
-        }
-      }
-    },
-    "flow.step.visionOCR": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Vision OCR"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "离线识字"
-          }
-        }
-      }
-    },
-    "flow.studio.action.addStep": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert Serial Step"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "插入串行步骤"
-          }
-        }
-      }
-    },
-    "flow.studio.action.insertStep": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Insert step here"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在此处插入步骤"
-          }
-        }
-      }
-    },
-    "flow.studio.action.newWorkflow": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新建"
-          }
-        }
-      }
-    },
-    "flow.studio.action.retry": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry Step"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重试此步骤"
-          }
-        }
-      }
-    },
-    "flow.studio.action.saveAndRun": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save & Run"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存并运行"
-          }
-        }
-      }
-    },
-    "flow.studio.defaultName": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Custom Flow"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自定义织流"
-          }
-        }
-      }
-    },
-    "flow.studio.history.empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No workflow runs recorded yet."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无工作流执行记录。"
-          }
-        }
-      }
-    },
-    "flow.studio.history.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Execution History"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近执行历史"
-          }
-        }
-      }
-    },
-    "flow.studio.inspector.failurePolicy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "On Failure"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "异常中断策略"
-          }
-        }
-      }
-    },
-    "flow.studio.inspector.itemErrorPolicy": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per-Item Error"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "单条素材出错时"
-          }
-        }
-      }
-    },
-    "flow.studio.inspector.timeout": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Step Timeout"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "单步超时上限"
-          }
-        }
-      }
-    },
-    "flow.studio.inspector.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Step Inspector"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步骤参数检查器"
-          }
-        }
-      }
-    },
-    "flow.studio.itemPolicy.skipFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip Failed & Continue"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "跳过失败项继续其余"
-          }
-        }
-      }
-    },
-    "flow.studio.itemPolicy.stop": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop Workflow"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "立即中止整条流程"
-          }
-        }
-      }
-    },
-    "flow.studio.namePlaceholder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workflow Name"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流名称"
-          }
-        }
-      }
-    },
-    "flow.studio.outputsAndHistory": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Outputs & Trace"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "产出与记录"
-          }
-        }
-      }
-    },
-    "flow.studio.param.chooseFolder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export Folder…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出目录…"
-          }
-        }
-      }
-    },
-    "flow.studio.param.collapseBlanks": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collapse Blank Lines"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "合并多余空行"
-          }
-        }
-      }
-    },
-    "flow.studio.param.trimWhitespace": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trim Line Whitespace"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "清理行首尾空白"
-          }
-        }
-      }
-    },
-    "flow.studio.policy.discardIntermediate": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abort & Discard Partial"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "中止并回滚中间产物"
-          }
-        }
-      }
-    },
-    "flow.studio.policy.keepCompleted": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop & Keep Outputs"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "停止并保留已完成产物"
-          }
-        }
-      }
-    },
-    "flow.tab.history": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "History"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运行记录"
-          }
-        }
-      }
-    },
-    "flow.tab.steps": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Step"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步骤设置"
-          }
-        }
-      }
-    },
-    "flow.validation.emptyLanguages": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select at least one OCR language."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OCR 步骤需至少选择一种语言。"
-          }
-        }
-      }
-    },
-    "flow.validation.incompatibleChain": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Step input type does not match previous step output."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步骤输入类型与上一步产出类型不兼容。"
-          }
-        }
-      }
-    },
-    "flow.validation.invalidImage": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Image quality or max dimension is out of range."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图像转换参数超出安全范围。"
-          }
-        }
-      }
-    },
-    "flow.validation.invalidName": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workflow name must be 1–80 characters."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工作流名称需为 1–80 个字符。"
-          }
-        }
-      }
-    },
-    "flow.validation.invalidTimeout": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Step timeout must be between 1s and 300s."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "单步超时时间需在 1–300 秒内。"
-          }
-        }
-      }
-    },
-    "flow.validation.missingOutput": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select at least one delivery target."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "输出步骤需至少启用一种去向。"
-          }
-        }
-      }
-    },
-    "flow.validation.noSteps": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enable at least one step."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请至少启用一个处理步骤。"
-          }
-        }
-      }
-    },
-    "flow.validation.unsafeArchiveName": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Archive name contains disallowed path characters."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "归档文件名包含非法路径字符。"
-          }
-        }
-      }
-    },
-    "flow.validation.unsafeExportDir": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Export folder path contains invalid traversal segments."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "导出目录路径未通过安全校验。"
-          }
-        }
-      }
-    },
-    "flow.validation.unsafeTemplate": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Rename template contains disallowed path characters."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命名模板包含非法路径字符。"
-          }
-        }
-      }
-    },
-    "island.action.capture": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Capture"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "截图"
-          }
-        }
-      }
-    },
-    "island.action.clipboard": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clipboard"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪贴板"
-          }
-        }
-      }
-    },
-    "island.action.desk": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织台"
-          }
-        }
-      }
-    },
-    "island.action.mist": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mist Shield"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "雾隐遮罩"
-          }
-        }
-      }
-    },
-    "island.activity.idle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No active tasks"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无进行中任务"
-          }
-        }
-      }
-    },
-    "island.command.openHub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Weave Desk Hub"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开织台主窗口"
-          }
-        }
-      }
-    },
-    "island.command.openSettings": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Settings"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开偏好设置"
-          }
-        }
-      }
-    },
-    "island.command.toggleMist": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toggle Mist Shield"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "切换雾隐隐私遮罩"
-          }
-        }
-      }
-    },
-    "island.compartment.activity": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "动态"
-          }
-        }
-      }
-    },
-    "island.compartment.hub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hub"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "枢台"
-          }
-        }
-      }
-    },
-    "island.compartment.shelf": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Shelf"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "货架"
-          }
-        }
-      }
-    },
-    "island.drop.defaultTitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collected File"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已收存文件"
-          }
-        }
-      }
-    },
-    "island.drop.deskZone": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drop to Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收入织台"
-          }
-        }
-      }
-    },
-    "island.drop.prompt": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drop files onto Weave Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "拖放文件到织台暂存"
-          }
-        }
-      }
-    },
-    "island.drop.weftZone": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hang on Weft"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "挂上金纬"
-          }
-        }
-      }
-    },
-    "island.group.clipboard": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Clipboard"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "剪贴板"
-          }
-        }
-      }
-    },
-    "island.group.command": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Command"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "命令"
-          }
-        }
-      }
-    },
-    "island.group.desk": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织台"
-          }
-        }
-      }
-    },
-    "island.result.collected": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collected to Desk"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已收入织台"
-          }
-        }
-      }
-    },
-    "island.result.flowStarted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flow Run"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织流已执行"
-          }
-        }
-      }
-    },
-    "island.result.hungToWeft": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hung on Weft"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已挂上金纬"
-          }
-        }
-      }
-    },
-    "island.result.open": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看"
-          }
-        }
-      }
-    },
-    "island.search.noMatches": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No matches. Try a different search."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有匹配结果，试试其他关键词。"
-          }
-        }
-      }
-    },
-    "island.search.placeholder": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Search commands & assets…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搜索命令与素材…"
-          }
-        }
-      }
-    },
-    "island.shelf.filter.all": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部"
-          }
-        }
-      }
-    },
-    "island.shelf.filter.docs": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Docs"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文档"
-          }
-        }
-      }
-    },
-    "island.shelf.filter.images": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Images"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "图片"
-          }
-        }
-      }
-    },
-    "island.shelf.filter.links": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Links"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "链接"
-          }
-        }
-      }
-    },
-    "island.shelf.filteredEmpty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Desk items in this filter"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前分类下暂无织台文件"
-          }
-        }
-      }
-    },
-    "island.shelf.pin": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pin"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "置顶"
-          }
-        }
-      }
-    },
-    "island.shelf.recent": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Recent"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近暂存"
-          }
-        }
-      }
-    },
-    "island.shelf.remove": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Remove"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "移出织枢"
-          }
-        }
-      }
-    },
-    "island.shelf.unpin": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unpin"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消置顶"
-          }
-        }
-      }
-    },
-    "island.status.tasksRunning": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tasks running"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "任务运行中"
-          }
-        }
-      }
-    },
-    "island.task.cancel": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancel Task"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "取消任务"
-          }
-        }
-      }
-    },
-    "island.task.convertImages": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Convert Images"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "格式转换"
-          }
-        }
-      }
-    },
-    "island.task.extractArchive": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Safe Extract"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安全解压"
-          }
-        }
-      }
-    },
-    "island.task.ocr": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Text Recognition"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文字识别"
-          }
-        }
-      }
-    },
-    "island.task.workflow": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Flow Task"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "织流任务"
-          }
-        }
-      }
-    },
-    "island.widget.flowQuickRuns.empty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No workflows yet"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无可执行织流"
-          }
-        }
-      }
-    },
-    "island.widget.flowQuickRuns.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quick Flows"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "快捷织流"
-          }
-        }
-      }
-    },
-    "island.widget.loading": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading plugin widget…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在载入插件微件…"
-          }
-        }
-      }
-    },
-    "media.action.next": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一曲"
-          }
-        }
-      }
-    },
-    "media.action.openPlayer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Player"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开播放器"
-          }
-        }
-      }
-    },
-    "media.action.pause": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pause"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂停"
-          }
-        }
-      }
-    },
-    "media.action.play": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Play"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "播放"
-          }
-        }
-      }
-    },
-    "media.action.previous": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previous"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上一曲"
-          }
-        }
-      }
-    },
-    "media.action.refresh": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Refresh Track"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "刷新曲目"
-          }
-        }
-      }
-    },
-    "media.empty.idle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing Playing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前无正在播放的曲目"
-          }
-        }
-      }
-    },
-    "media.empty.noPlayer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Apple Music or Spotify"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请先打开 Apple Music 或 Spotify"
-          }
-        }
-      }
-    },
-    "media.plugin.summary": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Control Apple Music and Spotify directly from Weave Island via public Apple Events with zero background polling."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通过 macOS 公开 Apple Events 协议在织岛控制 Apple Music 与 Spotify 播放，零后台轮询、100% 本地离线。"
-          }
-        }
-      }
-    },
-    "media.plugin.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Now Playing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音乐播控"
-          }
-        }
-      }
-    },
-    "media.settings.player.appleMusic": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Music"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Music"
-          }
-        }
-      }
-    },
-    "media.settings.player.auto": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Auto"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动检测"
-          }
-        }
-      }
-    },
-    "media.settings.player.spotify": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spotify"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Spotify"
-          }
-        }
-      }
-    },
-    "media.settings.preferredPlayer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preferred Player"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "优先播放器"
-          }
-        }
-      }
-    },
-    "media.settings.section": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Playback Control"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "播控与偏好"
-          }
-        }
-      }
-    },
-    "media.state.paused": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paused"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已暂停"
-          }
-        }
-      }
-    },
-    "media.state.playing": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Playing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "播放中"
-          }
-        }
-      }
-    },
-    "media.widget.title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Now Playing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "音乐播控"
+            "value": "在织台取用"
           }
         }
       }
@@ -9394,7 +7294,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "置顶贴屏"
+            "value": "青玉贴屏"
           }
         }
       }
@@ -9436,7 +7336,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Screen Capture"
+            "value": "Screen Recording"
           }
         },
         "zh-Hans": {
@@ -9459,7 +7359,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "恢复上次关闭的贴屏"
+            "value": "恢复最近关闭的贴屏"
           }
         }
       }
@@ -9470,13 +7370,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Offline OCR Extract"
+            "value": "Extract Text (OCR)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "离线 OCR 识字"
+            "value": "离线识字 (OCR)"
           }
         }
       }
@@ -9510,7 +7410,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "青玉贴屏置顶"
+            "value": "青玉贴屏"
           }
         }
       }
@@ -9793,7 +7693,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "去除 Markdown 标记"
+            "value": "清除 Markdown 标记"
           }
         }
       }
@@ -9889,13 +7789,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Copy External Files on Import"
+            "value": "Copy Files on Import"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "导入外部文件时创建独立副本"
+            "value": "导入文件时保存副本"
           }
         }
       }
@@ -9917,19 +7817,104 @@
         }
       }
     },
+    "plugin.desk.settings.doubleClick.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制"
+          }
+        }
+      }
+    },
+    "plugin.desk.settings.doubleClick.openWindow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立窗"
+          }
+        }
+      }
+    },
+    "plugin.desk.settings.doubleClick.quickLook": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Look"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预览"
+          }
+        }
+      }
+    },
+    "plugin.desk.settings.doubleClickAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-Click Action"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双击素材"
+          }
+        }
+      }
+    },
+    "plugin.desk.settings.removeUnpinnedAfterDragOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Unpinned After Drag-Out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拖出后移出未固定素材"
+          }
+        }
+      }
+    },
     "plugin.desk.settings.section": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Desk Preferences"
+            "value": "Defaults"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "织台偏好"
+            "value": "默认行为"
           }
         }
       }
@@ -9980,7 +7965,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开织流编排工坊"
+            "value": "打开织流工坊"
           }
         }
       }
@@ -10008,13 +7993,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default Step Timeout"
+            "value": "Default Timeout for New Steps"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "单步默认超时"
+            "value": "新建步骤默认超时"
           }
         }
       }
@@ -10070,18 +8055,1990 @@
         }
       }
     },
-    "plugin.summary.capture": {
+    "plugin.menubar.action.cleanupUninstalled": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Region capture, quick annotations, pin overlays, and screenshot watch"
+            "value": "Clean Uninstalled"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "区域截图、轻量标注、青玉贴屏与系统截图联动"
+            "value": "清理已卸载"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.cleanupUninstalled.tooltip": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove uninstalled apps from history (keeps installed apps)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "清理已卸载应用的历史记录（保留已安装未运行项）"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.collect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collect"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敛入"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.moveDown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Down"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移星位"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.moveUp": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移星位"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.pin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin to Starred"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "星标置顶"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.rehide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Re-hide"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重敛"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.resetFilter": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示全部"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.reveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂展"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扫描"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.subItems": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status Items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状态子项"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.unhide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "释出"
+          }
+        }
+      }
+    },
+    "plugin.menubar.action.unpin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消星标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.autohide.always": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "总是自动收纳"
+          }
+        }
+      }
+    },
+    "plugin.menubar.autohide.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭"
+          }
+        }
+      }
+    },
+    "plugin.menubar.autohide.onNotchOverflow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only When Blocked by Notch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅刘海屏放不下时"
+          }
+        }
+      }
+    },
+    "plugin.menubar.badge.occluded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Behind Notch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刘海遮挡"
+          }
+        }
+      }
+    },
+    "plugin.menubar.cmd.quickSearch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Search Menu Bar Items"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速搜索菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.cmd.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lianxing: Refresh Menu Bar Icons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敛星：刷新菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.cmd.toggleHiding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lianxing: Toggle Menu Bar Hiding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敛星：切换菜单栏敛隐"
+          }
+        }
+      }
+    },
+    "plugin.menubar.cmd.toggleReveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lianxing: Toggle Temporary Reveal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敛星：切换暂展隐藏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.deck.switchToDetailList": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Detailed List View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换为详情列表视图"
+          }
+        }
+      }
+    },
+    "plugin.menubar.deck.switchToStarGrid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to Star Grid View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换为星盘图标视图"
+          }
+        }
+      }
+    },
+    "plugin.menubar.empty.noMatches": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的应用"
+          }
+        }
+      }
+    },
+    "plugin.menubar.empty.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click Scan to discover menu bar icons without Screen Recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击「扫描」即可无需屏幕录制权限发现菜单栏图标。"
+          }
+        }
+      }
+    },
+    "plugin.menubar.empty.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Menu Bar Icons Found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未发现第三方菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.engine.assessmentMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 27 Native Hiding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 27 系统原生隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.engine.automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic (Recommended)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动（推荐）"
+          }
+        }
+      }
+    },
+    "plugin.menubar.engine.nativeSwitches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Per-App Switches (Recommended)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统原生逐应用开关（推荐）"
+          }
+        }
+      }
+    },
+    "plugin.menubar.engine.publicSpacer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spacer Folding (Compatible)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "占位折叠（兼容模式）"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.activationTimedOut": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu bar hiding timed out; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单栏隐匿超时，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.bridgeUnavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct top-bar hiding is unavailable on this macOS build; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前系统暂不支持直接隐匿顶部图标，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.generic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't enable menu bar hiding; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单栏隐匿未能启用，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.nativeSwitchAuthRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control Center folder access needs re-authorization; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制中心目录授权失效，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.nativeSwitchFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't update native menu bar switches; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生菜单栏开关更新失败，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.nativeSwitchTimedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native menu bar switch update timed out; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生菜单栏开关同步超时，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.error.rejected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS declined the menu bar hiding request; switched to Drawer mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统拒绝了菜单栏隐匿请求，已自动切回抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.filter.all": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部"
+          }
+        }
+      }
+    },
+    "plugin.menubar.filter.collected": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已敛入"
+          }
+        }
+      }
+    },
+    "plugin.menubar.filter.running": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行中"
+          }
+        }
+      }
+    },
+    "plugin.menubar.install.eligible": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eligible for macOS 27 Native Filter"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "满足 macOS 27 原生过滤条件"
+          }
+        }
+      }
+    },
+    "plugin.menubar.install.launchServicesMismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move WeavePivot to Applications and reopen it to enable full menu bar hiding."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请将织枢移至「应用程序」文件夹后重新打开，以启用完整隐匿功能。"
+          }
+        }
+      }
+    },
+    "plugin.menubar.install.outsideApplications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move WeavePivot to Applications for native hiding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请移入「应用程序」文件夹以启用原生敛隐"
+          }
+        }
+      }
+    },
+    "plugin.menubar.install.translocated": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drag WeavePivot into Applications before launching to enable full menu bar hiding."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先把织枢拖入「应用程序」文件夹再打开，以启用完整隐匿功能。"
+          }
+        }
+      }
+    },
+    "plugin.menubar.menu.openCompartment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Lianxing Compartment"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开敛星舱室"
+          }
+        }
+      }
+    },
+    "plugin.menubar.mistPolicy.hideAllThirdParty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide All Third-Party Icons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏全部第三方图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.mistPolicy.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Change"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保持不变"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.authorized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.managedCount": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld Managed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已纳管 %lld 项"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.panelMessage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click Authorize Folder to let Lianxing Menu Bar sync native switches in this Control Center container."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请直接点击「授权此目录」，仅授权敛星同步此控制中心目录中的原生菜单栏开关。"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.panelPrompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorize Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权此目录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.nativeSwitch.unauthorized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.permission.authorize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Accessibility Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往辅助功能授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.permission.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility lets Lianxing list and trigger occluded menu bar icons without Screen Recording."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授予辅助功能权限后，敛星无需屏幕录制权限即可列出并一键触发被刘海遮挡的图标。"
+          }
+        }
+      }
+    },
+    "plugin.menubar.permission.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accessibility Permission Required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要辅助功能权限"
+          }
+        }
+      }
+    },
+    "plugin.menubar.rehide.after10Seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After 10 Seconds"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "10 秒后隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.rehide.after3Seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After 3 Seconds"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3 秒后隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.rehide.after5Seconds": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After 5 Seconds"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5 秒后隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.rehide.immediate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Immediately"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击后立即隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.rehide.manual": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manual"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅手动隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.rehide.onAppSwitch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On App Switch"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换应用时隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.search.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Filter menu bar icons…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "筛选菜单栏图标…"
+          }
+        }
+      }
+    },
+    "plugin.menubar.section.favorites": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starred"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻星位"
+          }
+        }
+      }
+    },
+    "plugin.menubar.section.hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已敛入"
+          }
+        }
+      }
+    },
+    "plugin.menubar.section.notRunning": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Running"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未运行"
+          }
+        }
+      }
+    },
+    "plugin.menubar.section.tier": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Visibility Tier"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "三态分层"
+          }
+        }
+      }
+    },
+    "plugin.menubar.section.visible": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单栏中"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.authorizeNativeSwitch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authorize Control Center Folder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权控制中心目录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.autoHidePolicy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Collect New Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动收纳新打开的应用"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.autoRehidePolicy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Rehide After Click"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击后自动重新隐藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.automationSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automation & Gestures"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动规则与手势"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.batteryReveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Battery Monitors on Battery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用电池时显示电量监测图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.enableHiding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide Collected Icons in Menu Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在菜单栏中隐藏已收纳图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.engineMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hiding Method"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏方式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.exportFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to Export Config"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出配置失败"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.exportJSON": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Export Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出配置"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.exportSucceeded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exported Lianxing Config"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导出敛星配置"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.hidingSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu Bar Hiding"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.hoverRevealPopover": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Drawer on Icon Hover"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "悬停菜单栏图标时自动展开"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.importFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Failed — Current Settings Unchanged"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入配置失败，未改动现有设置"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.importJSON": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入配置"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.importSucceeded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Configuration Imported"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已导入配置"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.menuBarScrollReveal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scroll Menu Bar to Reveal Icons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在菜单栏空白处滚动以临时显示图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.mistShieldPolicy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "During Mist Shield"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雾隐护盾开启时"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.nativeSwitchSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Switch Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生开关目录授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.openControlCenter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control Center"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制中心设置"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.refreshSystemIndicators": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.restoreNativeSwitches": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restore Switches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复原生开关"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.revokeNativeSwitch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke Access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.scenarioLinkage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Workspace Profiles"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随情景模式自动切换"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.showSystemIndicatorsGuide": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show System Icon Widths"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示系统图标占位列表"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.systemIndicatorsEmpty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No system icons detected (requires Accessibility)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未检测到系统图标（需要辅助功能权限）"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.systemIndicatorsSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System Menu Bar Icons"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统自带图标占位"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.transferSection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings Backup"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配置备份"
+          }
+        }
+      }
+    },
+    "plugin.menubar.settings.wideDisplayPolicy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On Wide External Displays"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外接宽屏时"
+          }
+        }
+      }
+    },
+    "plugin.menubar.shortcut.quickSearch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Search Menu Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速搜索菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.shortcut.toggleReveal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Toggle Lianxing Temporary Reveal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换敛星暂展"
+          }
+        }
+      }
+    },
+    "plugin.menubar.status.assessmentActive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Filter Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生过滤已启用"
+          }
+        }
+      }
+    },
+    "plugin.menubar.status.assessmentSuspended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused for Control Center"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击系统时钟暂退中"
+          }
+        }
+      }
+    },
+    "plugin.menubar.status.drawerOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Island Drawer Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织岛抽屉模式"
+          }
+        }
+      }
+    },
+    "plugin.menubar.status.nativeSwitchesActive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native Switches Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生开关已启用"
+          }
+        }
+      }
+    },
+    "plugin.menubar.status.spacerActive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spacer Folding Active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公开占位折叠中"
+          }
+        }
+      }
+    },
+    "plugin.menubar.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gather hidden menu bar icons into Weave Island for quick access."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收纳被刘海遮挡的菜单栏图标，一键呼出点击"
+          }
+        }
+      }
+    },
+    "plugin.menubar.tier.alwaysHidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always Hidden"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永隐深藏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.tier.collected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常规敛入"
+          }
+        }
+      }
+    },
+    "plugin.menubar.tier.pinnedVisible": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pinned Visible"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常驻菜单栏"
+          }
+        }
+      }
+    },
+    "plugin.menubar.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lianxing Menu Bar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敛星"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.cleanedUninstalled": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cleaned %lld uninstalled app(s)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已清理 %lld 项已卸载应用记录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.nativeSwitchAuthorized": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Native menu bar switch access authorized"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权原生菜单栏开关目录"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.nativeSwitchRestored": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored all managed native menu bar switches"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已按原值恢复所有原生菜单栏开关"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.nativeSwitchRevoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored native switches and revoked folder access"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已恢复原生开关并撤销目录授权"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.triggerFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to trigger menu bar item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能触发该菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.toast.triggered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu bar item triggered"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已触发菜单栏图标"
+          }
+        }
+      }
+    },
+    "plugin.menubar.wideDisplay.followDefault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Default Rules"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随默认规则"
+          }
+        }
+      }
+    },
+    "plugin.menubar.wideDisplay.onlyAlwaysHidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only Always-Hidden Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅隐藏「永久隐藏」应用"
+          }
+        }
+      }
+    },
+    "plugin.menubar.widget.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lianxing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "敛星"
+          }
+        }
+      }
+    },
+    "plugin.summary.capture": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture regions, annotate, pin to screen, and collect macOS screenshots."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "框选截图、快速标注、青玉贴屏，自动收纳系统截图"
           }
         }
       }
@@ -10091,13 +10048,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clipboard history, pinned snippets, offline OCR, and privacy filters"
+            "value": "Save copy history with pinned snippets, image OCR, and privacy filters."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "剪贴板历史记录、固定短语、离线识字与脱敏过滤"
+            "value": "记录复制历史，支持常用短语、图片识字与隐私屏蔽"
           }
         }
       }
@@ -10107,13 +10064,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Always-on staging canvas with non-destructive drag & drop"
+            "value": "Stage files and snippets to drag into any app."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "常驻素材暂存中枢与非破坏跨应用拖放"
+            "value": "暂存文件和素材，随时拖到任意应用"
           }
         }
       }
@@ -10123,13 +10080,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Serial asset workflows and smart rule suggestions"
+            "value": "Chain everyday steps together and run them in one click."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "多步串行素材工作流与智能规则编排"
+            "value": "把常用处理步骤串成一条龙，一键批量完成"
           }
         }
       }
@@ -10139,13 +10096,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Safe ZIP inspection/extraction and local image conversion"
+            "value": "Offline archives, images, PDFs, OCR, and everyday utilities."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "安全 ZIP 解压预览与本地无损图像转换"
+            "value": "本地压缩包、图片、PDF、识字与常用小工具"
           }
         }
       }
@@ -10700,13 +10657,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Exclude .DS_Store & macOS Metadata in ZIP"
+            "value": "Skip macOS Hidden Files When Zipping"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打包 ZIP 时自动排除 .DS_Store 与资源分叉"
+            "value": "打包 ZIP 时自动跳过系统隐藏文件"
           }
         }
       }
@@ -10723,7 +10680,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认图片压缩画质"
+            "value": "图片转换默认画质"
           }
         }
       }
@@ -10734,13 +10691,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Default Batch OCR Language"
+            "value": "Default OCR Language"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "批量识字默认语言"
+            "value": "图片识字默认语言"
           }
         }
       }
@@ -10757,7 +10714,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "默认文本脱敏样式"
+            "value": "文本脱敏默认样式"
           }
         }
       }
@@ -10768,13 +10725,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toolbox Preferences"
+            "value": "Defaults"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工具箱默认偏好"
+            "value": "默认行为"
           }
         }
       }
@@ -10942,6 +10899,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "公证扩展"
+          }
+        }
+      }
+    },
+    "plugin.weather.action.cycleScene": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Weather Scene"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换天气场景"
           }
         }
       }

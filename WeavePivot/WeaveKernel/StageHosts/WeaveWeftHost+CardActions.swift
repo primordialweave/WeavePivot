@@ -49,6 +49,12 @@ extension WeaveWeftHost {
             if case .externalReference(let bookmark, let path) = asset.payloadLocation,
                let url = ClipboardDragProviderFactory.resolveExternalURL(bookmarkData: bookmark, lastKnownPath: path) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
+                let finderURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
+                    ?? URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                config.hidesOthers = false
+                NSWorkspace.shared.openApplication(at: finderURL, configuration: config, completionHandler: nil)
                 dismiss()
                 return
             }
@@ -221,32 +227,110 @@ extension WeaveWeftHost {
     }
 
     public func togglePin(_ asset: WeaveAsset) {
-        undoStack.append(.toggledPin(assetID: asset.id, previousPinned: asset.isPinned))
+        undoStack.append(.toggledPin(assetID: asset.id, previousPinned: asset.isPinnedInClipboard))
         retainsKeyForPendingUndo = true
         syncPanelKeyboardOwnership()
+        haptics.perform(.alignment, reduceMotion: reduceMotion)
         Task {
             await onTogglePin?(asset)
         }
     }
 
     public func takeDown(_ asset: WeaveAsset) {
-        if asset.isPinned {
+        if asset.isPinnedInClipboard {
             togglePin(asset)
             return
         }
+        let wasSelectedSet = selectedIDs
         let targets: [WeaveAsset] = selectedIDs.contains(asset.id)
             ? displayedItems.filter { selectedIDs.contains($0.id) }
             : [asset]
         selectedIDs.removeAll()
         // Taking an item down changes only its visibility on the Golden Weft.
-        let ids = targets.map(\.id).filter { !hiddenFromWeftIDs.contains($0) }
+        let idSet = Set(targets.map(\.id).filter { !hiddenFromWeftIDs.contains($0) })
+        let ids = targets.map(\.id).filter { idSet.contains($0) }
         if !ids.isEmpty {
+            let layout = trackLayout(width: max(1, panelWidth))
+            let currentScroll = scrollPosition.offset
+            let sag = WeaveWeftLayout.sag(width: layout.width)
+            let fallStageFrame = resolveFreeFallStageFrame()
+            let displayLinkWindow: NSWindow? = ensureFreeFallPanel(frame: fallStageFrame) ?? panel
+
+            var neighborRecoils: [(id: UUID, direction: Double)] = []
+            var spawned: [WeftFreeFallCardSnapshot] = []
+            for (index, item) in displayedItems.enumerated() where idSet.contains(item.id) {
+                let baseX = layout.unscrolledCenterX(at: index)
+                let travel = layout.movesWithScroll(index) ? currentScroll : 0
+                let liveX = baseX + travel
+                let ropeY = WeaveWeftLayout.ropeY(x: liveX, width: layout.width, flat: layout.isFlat)
+                let cardTopY = ropeY - WeaveWeftLayout.pinAbove + 14
+                let dropDistance = Double(max(240, fallStageFrame.height - cardTopY + 16))
+                let plumbRadians = WukongWeftPendulumBank.catenaryPlumbAngleRadians(
+                    x: liveX,
+                    width: layout.width,
+                    sag: sag,
+                    flat: layout.isFlat
+                )
+                let seedSign: Double = index.isMultiple(of: 2) ? 1.0 : -1.0
+                let channel = pendulumPhysics.startFreeFall(
+                    assetID: item.id,
+                    plumbAngleDegrees: Double(plumbRadians * 180.0 / .pi),
+                    seedSign: seedSign,
+                    dropDistance: dropDistance,
+                    reduceMotion: reduceMotion,
+                    window: displayLinkWindow
+                )
+                spawned.append(
+                    WeftFreeFallCardSnapshot(
+                        id: item.id,
+                        asset: item,
+                        startX: liveX,
+                        ropeY: ropeY,
+                        cardWidth: layout.cardWidth,
+                        sizePreset: weftSize,
+                        wasSelected: wasSelectedSet.contains(item.id),
+                        channel: channel
+                    )
+                )
+                if index > 0 {
+                    let leftID = displayedItems[index - 1].id
+                    if !idSet.contains(leftID) {
+                        neighborRecoils.append((leftID, -1.0))
+                    }
+                }
+                if index + 1 < displayedItems.count {
+                    let rightID = displayedItems[index + 1].id
+                    if !idSet.contains(rightID) {
+                        neighborRecoils.append((rightID, 1.0))
+                    }
+                }
+            }
+
+            if !spawned.isEmpty {
+                fallingCards.removeAll { idSet.contains($0.id) }
+                fallingCards.append(contentsOf: spawned)
+                syncFreeFallOverlayPanel()
+            }
+
             hiddenFromWeftIDs.formUnion(ids)
             undoStack.append(.hiddenFromWeft(assetIDs: ids))
             // Keep non-activating key ownership across last-card removal so an immediate `⌘Z`
             // restores the card instead of falling through to the background application (`MT-17`).
             retainsKeyForPendingUndo = true
             recomputeDisplayedItems()
+
+            if !reduceMotion {
+                for recoil in neighborRecoils {
+                    pendulumPhysics.nudge(
+                        cardID: recoil.id,
+                        angularVelocityDelta: recoil.direction * 22.0,
+                        verticalVelocityDelta: -11.0,
+                        reduceMotion: false,
+                        window: panel
+                    )
+                }
+            }
+            haptics.perform(.alignment, reduceMotion: reduceMotion)
         }
         syncPanelKeyboardOwnership()
     }
@@ -259,10 +343,14 @@ extension WeaveWeftHost {
         }
         switch last {
         case .toggledPin(let assetID, let previousPinned):
-            if let item = allAssets.first(where: { $0.id == assetID }), item.isPinned != previousPinned {
+            if let item = allAssets.first(where: { $0.id == assetID }), item.isPinnedInClipboard != previousPinned {
                 Task { await onTogglePin?(item) }
             }
         case .hiddenFromWeft(let ids):
+            let restored = Set(ids)
+            fallingCards.removeAll { restored.contains($0.id) }
+            pendulumPhysics.cancelFreeFalls(ids: restored)
+            syncFreeFallOverlayPanel()
             hiddenFromWeftIDs.subtract(ids)
             recomputeDisplayedItems()
         }
@@ -272,6 +360,7 @@ extension WeaveWeftHost {
     }
 
     public func holdOnScreen(_ asset: WeaveAsset) {
+        guard !mistEnabled else { return }
         Task {
             await onHoldOnScreen?(asset)
         }
@@ -353,7 +442,11 @@ extension WeaveWeftHost {
         hoverLeaveTimer = nil
         dismissZoomPreview()
 
-        let session = WeaveWeftSharingSession(items: items) { [weak self] session in
+        let session = WeaveWeftSharingSession(items: items, canShare: { [weak self] session in
+            guard let self else { return false }
+            return self.sharingSession === session && self.isRevealed
+                && !self.mistEnabled && self.panel?.isVisible == true
+        }) { [weak self] session in
             guard let self, self.sharingSession === session else { return }
             self.sharingSession = nil
             self.syncPanelKeyboardOwnership()
@@ -363,7 +456,12 @@ extension WeaveWeftHost {
         }
         sharingSession = session
         let anchor = NSRect(x: contentView.bounds.midX - 10, y: 12, width: 20, height: 20)
-        session.show(relativeTo: anchor, of: contentView)
+        session.show(
+            relativeTo: anchor,
+            of: contentView,
+            title: text("weft.share.title"),
+            emptyMessage: text("weft.share.noServices")
+        )
     }
 
     func closeSharingPicker() {
@@ -445,7 +543,7 @@ extension WeaveWeftHost {
             if let panel, panel.isVisible, !panel.ignoresMouseEvents {
                 let mouse = NSEvent.mouseLocation
                 let inWindow = CGPoint(x: mouse.x - panel.frame.minX, y: panel.frame.maxY - mouse.y)
-                if let rect = cardHitRectsInWindow[asset.id], expandedHoverExitRect(for: rect).contains(inWindow) {
+                if let rect = effectiveCardHitRects()[asset.id], expandedHoverExitRect(for: rect).contains(inWindow) {
                     return
                 }
             }
@@ -523,7 +621,7 @@ extension WeaveWeftHost {
         guard isRevealed, let panel else { return false }
         let windowPt = event.locationInWindow
         let inWindow = CGPoint(x: windowPt.x, y: panel.frame.height - windowPt.y)
-        let targetID = cardHitRectsInWindow.first(where: { $0.value.contains(inWindow) })?.key ?? hoveredAssetID
+        let targetID = resolvedCardHit(atWindowPoint: inWindow)?.key ?? hoveredAssetID
         guard let targetID, let asset = displayedItems.first(where: { $0.id == targetID }) else {
             return false
         }
@@ -534,7 +632,8 @@ extension WeaveWeftHost {
             at: NSEvent.mouseLocation,
             in: panel,
             entries: entries,
-            accentMaterial: accentMaterial,
+            accentMaterial: .obsidianGold,
+            surfacePalette: .obsidianGold,
             onDismiss: { [weak self] in
                 self?.setContextMenuOpen(false)
             }
@@ -608,8 +707,8 @@ extension WeaveWeftHost {
             if asset.detectedQRPayloads.count == 1, let payload = asset.detectedQRPayloads.first {
                 if let url = Self.qrWebURL(for: payload) {
                     JadeMenuEntry.submenu(text("clipboard.qr.menu"), icon: .qrCode) {
-                        JadeMenuEntry.item(text("clipboard.action.openQR"), icon: .openExternal) {
-                            NSWorkspace.shared.open(url)
+                        JadeMenuEntry.item(text("clipboard.action.openQR"), icon: .openExternal) { [weak self] in
+                            self?.openExternalURL(url)
                         }
                         JadeMenuEntry.item(text("clipboard.action.copyQR"), icon: .copy) { [weak self] in
                             if self?.onCopyText?(payload) == true {
@@ -632,8 +731,8 @@ extension WeaveWeftHost {
                         let singleLine = payload.replacingOccurrences(of: "\n", with: " ")
                         let label = singleLine.count > 44 ? String(singleLine.prefix(43)) + "…" : singleLine
                         if let url = Self.qrWebURL(for: payload) {
-                            return JadeMenuEntry.item(label, id: "weft.qr.\(asset.id).\(idx)", icon: .openExternal) {
-                                NSWorkspace.shared.open(url)
+                            return JadeMenuEntry.item(label, id: "weft.qr.\(asset.id).\(idx)", icon: .openExternal) { [weak self] in
+                                self?.openExternalURL(url)
                             }
                         }
                         return JadeMenuEntry.item(label, id: "weft.qr.\(asset.id).\(idx)", icon: .copy) { [weak self] in
@@ -702,8 +801,8 @@ extension WeaveWeftHost {
         }
         JadeMenuEntry.divider(id: "weft.ctx.1.\(asset.id)")
         JadeMenuEntry.item(
-            text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
-            icon: asset.isPinned ? .pinFilled : .pin
+            text(asset.isPinnedInClipboard ? "component.asset.unpin" : "weft.action.pin"),
+            icon: asset.isPinnedInClipboard ? .pinFilled : .pin
         ) { [weak self] in
             self?.togglePin(asset)
         }
@@ -720,10 +819,10 @@ extension WeaveWeftHost {
                 }
             )
         }
-        JadeMenuEntry.item(text("weft.action.hold"), icon: .pinOnScreen) { [weak self] in
-            self?.holdOnScreen(asset)
-        }
         if !mistEnabled {
+            JadeMenuEntry.item(text("weft.action.hold"), icon: .pinOnScreen) { [weak self] in
+                self?.holdOnScreen(asset)
+            }
             JadeMenuEntry.item(text("desk.action.preview"), icon: .eye) { [weak self] in
                 self?.requestQuickLook(for: asset)
             }

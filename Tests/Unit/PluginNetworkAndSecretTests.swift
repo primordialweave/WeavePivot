@@ -359,11 +359,39 @@ final class PluginNetworkAndSecretTests: XCTestCase {
                 URL(string: "https://api.example.com/v1")!,
                 authorization: auth,
                 policy: policy,
-                dnsResolver: { _ in ["169.254.169.254"] }
+                dnsResolver: { _ in ["169.254.169.254"] },
+                allowTunnelFakeIP: true
             )
         ) { err in
             XCTAssertEqual(err as? PluginNetworkError, .ssrfBlocked("169.254.169.254"))
         }
+
+        // RFC 2544 Fake-IP TUN range (`198.18.0.0/15`) MUST remain blocked when no tunnel/proxy is active
+        // and MUST remain blocked as a direct IP literal, while permitting allowlisted HTTPS domains when
+        // a macOS TUN proxy is active (`allowTunnelFakeIP: true`).
+        XCTAssertTrue(PluginNetworkSecurityEvaluator.isPrivateOrReservedIPAddress("198.18.13.127"))
+        XCTAssertTrue(PluginNetworkSecurityEvaluator.isTunnelFakeIPAddress("198.18.13.127"))
+        XCTAssertFalse(PluginNetworkSecurityEvaluator.isTunnelFakeIPAddress("169.254.169.254"))
+        XCTAssertThrowsError(
+            try PluginNetworkSecurityEvaluator.validateTargetURL(
+                URL(string: "https://api.example.com/v1")!,
+                authorization: auth,
+                policy: policy,
+                dnsResolver: { _ in ["198.18.13.127"] },
+                allowTunnelFakeIP: false
+            )
+        ) { err in
+            XCTAssertEqual(err as? PluginNetworkError, .ssrfBlocked("198.18.13.127"))
+        }
+        let fakeIPTarget = try PluginNetworkSecurityEvaluator.validateAndResolveTargetURL(
+            URL(string: "https://api.example.com/v1")!,
+            authorization: auth,
+            policy: policy,
+            dnsResolver: { _ in ["198.18.13.127"] },
+            allowTunnelFakeIP: true
+        )
+        XCTAssertEqual(fakeIPTarget.host, "api.example.com")
+        XCTAssertEqual(fakeIPTarget.pinnedIPs, ["198.18.13.127"])
     }
 
     // MARK: - 4. PluginNetworkGateway Full Policy Enforcement (Default-OFF, Redirects, Mist Shield, Safe Mode, Quotas, Audit Redaction)
@@ -994,12 +1022,27 @@ final class PluginNetworkAndSecretTests: XCTestCase {
             currentKernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0)
         )
         XCTAssertEqual(plugin.manifest.id, "com.primordialweave.sample.weather")
+        XCTAssertEqual(plugin.manifest.version, "2.0.0")
         XCTAssertTrue(plugin.manifest.declaresNetworkCapability)
-        XCTAssertEqual(plugin.manifest.networkPolicy?.normalizedDeclaredHosts, ["api.open-meteo.com"])
-        XCTAssertEqual(plugin.localizedString(forKey: "weather.title", languageCode: "zh-Hans"), "青玉晴雨")
-        XCTAssertEqual(plugin.localizedString(forKey: "weather.title", languageCode: "en"), "Weave Weather")
+        XCTAssertEqual(plugin.manifest.networkPolicy?.normalizedDeclaredHosts, ["api.open-meteo.com", "geocoding-api.open-meteo.com"])
+        XCTAssertEqual(plugin.localizedString(forKey: "weather.title", languageCode: "zh-Hans"), "晴岚")
+        XCTAssertEqual(plugin.localizedString(forKey: "weather.title", languageCode: "en"), "Qinglan Weather")
         XCTAssertEqual(plugin.islandWidgets.count, 1)
+        XCTAssertEqual(plugin.islandWidgets.first?.supportsDormantLiveWing, true)
+        XCTAssertTrue(plugin.supportsMenuBarPin)
+        XCTAssertGreaterThanOrEqual(plugin.menuBarItems.count, 4)
         XCTAssertEqual(plugin.flowSteps.first?.id, "weather.fetchSummary")
+        XCTAssertTrue(plugin.flowSteps.contains(where: { $0.id == "weather.formatWeatherCard" }))
+        XCTAssertTrue(plugin.toolboxTools.contains(where: { $0.id == "weather.comfortCalc" }))
+        XCTAssertTrue(plugin.deskContextActions.contains(where: { $0.id == "weather.desk.extractCity" }))
+        XCTAssertTrue(plugin.assetTransforms.contains(where: { $0.id == "weather.transform.appendForecast" }))
+        XCTAssertTrue(plugin.mistSafeDeepLinkActions.contains("scene"))
+
+        // Standalone menu-bar vector icon template (`icon-template.pdf`) must be a valid 1-page PDF <= 256 KiB.
+        let iconPDFURL = bundleURL.appendingPathComponent("icon-template.pdf", isDirectory: false)
+        let iconPDFData = try Data(contentsOf: iconPDFURL)
+        XCTAssertTrue(iconPDFData.starts(with: Data("%PDF-".utf8)))
+        XCTAssertLessThanOrEqual(iconPDFData.count, 256 * 1024)
 
         let secretStore = PluginSecretStore(mode: .ephemeral)
         try await secretStore.setSecret("CUSTOM-API-TOKEN-888", forKey: "api_key", pluginID: plugin.manifest.id)
@@ -1036,10 +1079,117 @@ final class PluginNetworkAndSecretTests: XCTestCase {
         )
         try await plugin.activate(context: context)
 
-        // 1. Default offline: Hub & Island widget render polite Offline card with ZERO outbound calls.
+        // 1. Default offline: Hub & Island widget render clean Obsidian observatory without ADR-026 debug card or raw domains.
         let offlineSnapshot = await plugin.renderHubView(searchQuery: "", fieldValues: [:])
         let offlineJSON = String(decoding: try JSONEncoder().encode(offlineSnapshot), as: UTF8.self)
         XCTAssertTrue(offlineJSON.contains("Offline"))
+        XCTAssertFalse(offlineJSON.contains("weather.hub.sandbox"), "Hub view should omit the redundant ADR-026 Sandbox debug card")
+        XCTAssertFalse(offlineJSON.contains("api.open-meteo.com"), "Hub view should not expose raw API domain strings in telemetry")
+        XCTAssertEqual(plugin.islandWidgets.first?.supportedSizes, [.small1x1, .wide2x1, .tall1x2, .canvas2x2])
+        XCTAssertEqual(plugin.islandWidgets.first?.familySpecs.count, 4)
+
+        var weatherPreviewLayouts: Set<String> = []
+        var decodedDeckLayouts: Set<JadeWeatherDeckLayout> = []
+        for size in IslandWidgetSize.allCases {
+            let previewSnap = await plugin.renderIslandWidget(
+                widgetID: "com.primordialweave.sample.weather.card",
+                size: size,
+                mode: .preview,
+                isCompartment: false,
+                fieldValues: [:]
+            )
+            let previewJSON = String(decoding: try JSONEncoder().encode(previewSnap), as: UTF8.self)
+            XCTAssertTrue(previewJSON.contains("22.5°C"), "Preview mode should show representative sample data offline")
+            weatherPreviewLayouts.insert(previewJSON)
+            if case .weatherDeck(_, let model) = previewSnap.nodes.first {
+                decodedDeckLayouts.insert(model.layout)
+            } else {
+                XCTFail("Expected native .weatherDeck node for \(size)")
+            }
+        }
+        XCTAssertEqual(weatherPreviewLayouts.count, 4, "Weather plugin should differentiate all 4 widget sizes in preview mode")
+        XCTAssertEqual(decodedDeckLayouts, [.compact1x1, .wide2x1, .tall1x2, .canvas2x2])
+
+        // Dedicated compartment & Menu Bar popover mode emits full `.compartment` observatory deck.
+        let compartmentSnap = await plugin.renderIslandWidget(
+            widgetID: "com.primordialweave.sample.weather.card",
+            size: .canvas2x2,
+            mode: .live,
+            isCompartment: true,
+            fieldValues: [:]
+        )
+        guard case .weatherDeck(_, let compModel) = compartmentSnap.nodes.first else {
+            return XCTFail("Expected .weatherDeck in compartment mode")
+        }
+        XCTAssertEqual(compModel.layout, .compartment)
+        XCTAssertGreaterThanOrEqual(compModel.cities.count, 6)
+        XCTAssertGreaterThanOrEqual(compModel.hourly.count, 6)
+        XCTAssertGreaterThanOrEqual(compModel.daily.count, 5)
+        XCTAssertEqual(compModel.metrics.count, 4)
+
+        // Dormant Live Wing, Offline Toolbox, Workspace Search, Asset Transform, Island Drop & Deep Link (`scene`/`city`)
+        // all execute cleanly offline with ZERO outbound network traffic.
+        let wing = await plugin.islandLiveWingSnapshot(widgetID: "com.primordialweave.sample.weather.card")
+        XCTAssertEqual(wing?.iconName, "sunHorizon")
+        XCTAssertNotNil(wing?.rightLabel)
+
+        let toolSnap = await plugin.renderToolboxTool(toolID: "weather.comfortCalc", fieldValues: ["tempC": .string("25"), "windKmh": .string("10"), "humidity": .string("60")])
+        let toolJSON = String(decoding: try JSONEncoder().encode(toolSnap), as: UTF8.self)
+        XCTAssertTrue(toolJSON.contains("77.0 °F"), "Expected offline Celsius-to-Fahrenheit conversion in toolbox: \(toolJSON)")
+
+        let searchHits = await plugin.searchWorkspace(query: "hangzhou", mistEnabled: false)
+        XCTAssertTrue(searchHits.contains(where: { $0.id == "city:hangzhou" }))
+        let mistSearchHits = await plugin.searchWorkspace(query: "hangzhou", mistEnabled: true)
+        XCTAssertTrue(mistSearchHits.isEmpty)
+
+        let stamped = try await plugin.applyAssetTransform(
+            transformID: "weather.transform.appendForecast",
+            asset: WeaveAsset(
+                kind: .text,
+                scopes: [.deskResident],
+                payloadLocation: .inlineText("Morning tea"),
+                plainText: "Morning tea",
+                contentFingerprint: "fp-qinglan-test"
+            )
+        )
+        if case .text(let outputText) = stamped {
+            XCTAssertTrue(outputText.contains("Morning tea") && outputText.contains("Shanghai"))
+        } else {
+            XCTFail("Expected text transform output")
+        }
+
+        let dropSummary = try await plugin.handleIslandDrop(
+            urls: [URL(fileURLWithPath: "/tmp/hangzhou-trip.txt")],
+            typeIdentifiers: ["public.utf8-plain-text"]
+        )
+        XCTAssertTrue(dropSummary?.contains("Hangzhou") == true)
+
+        // Reset city to Shanghai via deep link and verify animated sky scene override deep link.
+        let cityDL = try await plugin.handleDeepLink(
+            PluginDeepLinkRequest(pluginID: plugin.manifest.id, action: "city", parameters: ["name": "shanghai"])
+        )
+        XCTAssertTrue(cityDL.succeeded)
+        let sceneDL = try await plugin.handleDeepLink(
+            PluginDeepLinkRequest(pluginID: plugin.manifest.id, action: "scene", parameters: ["kind": "rain"])
+        )
+        XCTAssertTrue(sceneDL.succeeded)
+        let rainWidgetSnap = await plugin.renderIslandWidget(
+            widgetID: "com.primordialweave.sample.weather.card",
+            size: .small1x1,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        if case .weatherDeck(_, let rainModel) = rainWidgetSnap.nodes.first {
+            XCTAssertEqual(rainModel.condition, .rain)
+        } else {
+            XCTFail("Expected .weatherDeck after scene deep link")
+        }
+        // Reset scene override by selecting Shanghai again before live fetch checks.
+        _ = try await plugin.handleDeepLink(
+            PluginDeepLinkRequest(pluginID: plugin.manifest.id, action: "city", parameters: ["name": "shanghai"])
+        )
+
         let callsWhileOffline = await transport.calls()
         XCTAssertTrue(callsWhileOffline.isEmpty)
 
@@ -1079,7 +1229,278 @@ final class PluginNetworkAndSecretTests: XCTestCase {
         XCTAssertTrue(customJSON.contains("customAuth=true"), "Expected Keychain auth header match: \(customJSON)")
         XCTAssertFalse(customJSON.contains("CUSTOM-API-TOKEN-888"))
 
+        // 4. Second Flow step (`weather.formatWeatherCard`), Menu Bar command & Diagnostics.
+        let cardFlow = try await plugin.executeFlowStep(
+            stepID: "weather.formatWeatherCard",
+            inputs: [PluginFlowItem(kind: .text, data: Data("Walk by West Lake".utf8), text: "Walk by West Lake", stem: "note", fileExtension: "txt")],
+            parameters: [:]
+        )
+        XCTAssertEqual(cardFlow.first?.fileExtension, "md")
+        XCTAssertTrue(cardFlow.first?.text?.contains("### Qinglan · Shanghai") == true)
+
+        try await plugin.executeMenuBarItem(itemID: "weather.menubar.cycleScene")
+        let metrics = await plugin.diagnosticMetrics()
+        XCTAssertEqual(metrics["networkEnabled"], "true")
+        XCTAssertEqual(metrics["hasSecret"], "true")
+        XCTAssertEqual(metrics["city"], "shanghai")
+
         await plugin.deactivate()
+    }
+
+    private struct MockPluginLocationBroker: PluginLocationBroker {
+        let reading: PluginLocationReading
+        let onRequest: @Sendable (Bool) -> Void
+
+        func requestCurrentLocation(isUserInitiated: Bool) async throws -> PluginLocationReading {
+            onRequest(isUserInitiated)
+            guard isUserInitiated else {
+                throw PluginLocationError.userInteractionRequired
+            }
+            return reading
+        }
+    }
+
+    func testQinglanCustomCitiesLocationAndScheduledAutoRefresh() async throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let bundleURL = repoRoot
+            .appendingPathComponent("examples", isDirectory: true)
+            .appendingPathComponent("weave-weather.weaveplugin", isDirectory: true)
+
+        let plugin = try JSCSandboxedPlugin.load(
+            bundleURL: bundleURL,
+            currentKernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0)
+        )
+        let settingsStore = PluginSettingsStore(mode: .ephemeral)
+        let secretStore = PluginSecretStore(mode: .ephemeral)
+
+        let transport = MockPluginNetworkTransport { req, _, _ in
+            let host = req.url.host?.lowercased() ?? ""
+            if host == "geocoding-api.open-meteo.com" {
+                let geoJSON = #"{"results":[{"name":"Reykjavik","latitude":64.1466,"longitude":-21.9426}]}"#
+                return PluginHTTPResponse(statusCode: 200, body: Data(geoJSON.utf8), finalHost: host, durationMs: 11)
+            }
+            let json = #"{"current":{"temperature_2m":19.4,"weather_code":61,"wind_speed_10m":9.5}}"#
+            return PluginHTTPResponse(statusCode: 200, body: Data(json.utf8), finalHost: host, durationMs: 10)
+        }
+        let gateway = PluginNetworkGateway(
+            secretStore: secretStore,
+            transport: transport,
+            dnsResolver: { _ in ["93.184.216.34"] }
+        )
+
+        final class FlagBox: @unchecked Sendable {
+            var lastUserInitiated: Bool?
+        }
+        let locationFlag = FlagBox()
+        let locationBroker = MockPluginLocationBroker(
+            reading: PluginLocationReading(
+                latitude: 30.2741,
+                longitude: 120.1551,
+                city: "杭州",
+                region: "Zhejiang",
+                country: "CN"
+            ),
+            onRequest: { locationFlag.lastUserInitiated = $0 }
+        )
+
+        let context = PluginContext(
+            pluginID: plugin.manifest.id,
+            grantedCapabilities: [.networkOutbound],
+            kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+            services: PluginContextServices(
+                settings: settingsStore.broker(for: plugin.manifest.id),
+                network: gateway.broker(for: plugin.manifest.id, policy: plugin.manifest.networkPolicy),
+                secrets: secretStore.broker(for: plugin.manifest.id),
+                location: locationBroker
+            )
+        )
+        try await plugin.activate(context: context)
+
+        // 1. Add custom city offline from gazetteer ("成都")
+        let chengduSnap = await plugin.handleHubAction(
+            JadeDeclarativeActionEvent(
+                pluginID: plugin.manifest.id,
+                surfaceID: "hub",
+                actionID: "weather.addCustomCity",
+                fieldValues: ["cityQuery": .string("成都")]
+            )
+        )
+        guard case .weatherDeck(_, let chengduDeck) = chengduSnap?.nodes.first else {
+            return XCTFail("Expected .weatherDeck after adding custom city")
+        }
+        XCTAssertEqual(chengduDeck.locationName, "成都")
+        XCTAssertTrue(chengduDeck.cities.contains(where: { $0.id == "city.chengdu" && $0.isSelected }))
+
+        // 2. Add custom city via coordinates ("大理 25.60, 100.27") and remove it cleanly
+        let daliSnap = await plugin.handleHubAction(
+            JadeDeclarativeActionEvent(
+                pluginID: plugin.manifest.id,
+                surfaceID: "hub",
+                actionID: "weather.addCustomCity",
+                fieldValues: ["cityQuery": .string("大理 25.60, 100.27")]
+            )
+        )
+        guard case .weatherDeck(_, let daliDeck) = daliSnap?.nodes.first else {
+            return XCTFail("Expected .weatherDeck after adding coordinate city")
+        }
+        XCTAssertEqual(daliDeck.locationName, "大理")
+        let removedSnap = await plugin.handleHubAction(
+            JadeDeclarativeActionEvent(
+                pluginID: plugin.manifest.id,
+                surfaceID: "hub",
+                actionID: "weather.removeCurrentCity"
+            )
+        )
+        guard case .weatherDeck(_, let afterRemoveDeck) = removedSnap?.nodes.first else {
+            return XCTFail("Expected .weatherDeck after removing custom city")
+        }
+        XCTAssertFalse(afterRemoveDeck.cities.contains(where: { $0.name == "大理" }))
+
+        // 3. Explicit user-initiated auto-location via `weather.locate`
+        let locatedSnap = await plugin.handleHubAction(
+            JadeDeclarativeActionEvent(
+                pluginID: plugin.manifest.id,
+                surfaceID: "hub",
+                actionID: "weather.locate"
+            )
+        )
+        XCTAssertEqual(locationFlag.lastUserInitiated, true)
+        guard case .weatherDeck(_, let locatedDeck) = locatedSnap?.nodes.first else {
+            return XCTFail("Expected .weatherDeck after locate action")
+        }
+        XCTAssertEqual(locatedDeck.locationName, "杭州")
+        XCTAssertEqual(locatedDeck.locateActionID, "weather.locate")
+        XCTAssertTrue(locatedDeck.cities.contains(where: { $0.id == "city.located" && $0.isLocated && $0.isSelected }))
+
+        // 4. Scheduled auto-refresh: disabled by default -> returns false with 0 network calls
+        let skippedWhenOff = await plugin.performScheduledRefresh()
+        XCTAssertFalse(skippedWhenOff)
+        let callsBeforeOptIn = await transport.calls()
+        XCTAssertTrue(callsBeforeOptIn.isEmpty)
+
+        // Enable autoRefreshEnabled + approve both declared domains + allow scheduled background fetches (`foregroundOnly: false`)
+        try settingsStore.setValue(.bool(true), forKey: "autoRefreshEnabled", pluginID: plugin.manifest.id)
+        try settingsStore.setValue(.string("15"), forKey: "refreshIntervalMinutes", pluginID: plugin.manifest.id)
+        await plugin.handleSettingChanged(key: "autoRefreshEnabled", value: .bool(true))
+        await plugin.handleSettingChanged(key: "refreshIntervalMinutes", value: .string("15"))
+        await gateway.setAuthorization(
+            PluginNetworkAuthorization(
+                isEnabled: true,
+                approvedDomains: ["api.open-meteo.com", "geocoding-api.open-meteo.com"],
+                blockUnderMistShield: true,
+                foregroundOnly: false
+            ),
+            for: plugin.manifest.id
+        )
+
+        let scheduledOK = await plugin.performScheduledRefresh()
+        XCTAssertTrue(scheduledOK, "Scheduled auto-refresh should succeed when autoRefreshEnabled + network approved")
+        let afterScheduled = await plugin.renderHubView(searchQuery: "", fieldValues: [:])
+        guard case .weatherDeck(_, let refreshedDeck) = afterScheduled.nodes.first else {
+            return XCTFail("Expected .weatherDeck after scheduled refresh")
+        }
+        XCTAssertEqual(refreshedDeck.status, .live)
+        XCTAssertEqual(refreshedDeck.temperatureLabel, "19.4°C")
+        XCTAssertEqual(refreshedDeck.condition, .rain)
+
+        // 5. Online geocoding custom city lookup ("Reykjavik")
+        let reykjavikSnap = await plugin.handleHubAction(
+            JadeDeclarativeActionEvent(
+                pluginID: plugin.manifest.id,
+                surfaceID: "hub",
+                actionID: "weather.addCustomCity",
+                fieldValues: ["cityQuery": .string("Reykjavik")]
+            )
+        )
+        guard case .weatherDeck(_, let reykjavikDeck) = reykjavikSnap?.nodes.first else {
+            return XCTFail("Expected .weatherDeck after online geocoding add")
+        }
+        XCTAssertEqual(reykjavikDeck.locationName, "Reykjavik")
+        let metrics = await plugin.diagnosticMetrics()
+        XCTAssertEqual(metrics["autoRefreshEnabled"], "true")
+        XCTAssertEqual(metrics["refreshIntervalMinutes"], "15")
+
+        await plugin.deactivate()
+    }
+
+    @MainActor
+    func testQinglanWeatherDeckRendersOffscreenAcrossAllLayoutsAndMistShield() {
+        let layouts: [(JadeWeatherDeckLayout, NSSize, JadeWeatherCondition, JadeWeatherDeckStatus)] = [
+            (.compact1x1, NSSize(width: 148, height: 140), .clearDay, .live),
+            (.wide2x1, NSSize(width: 312, height: 140), .rain, .preview),
+            (.tall1x2, NSSize(width: 164, height: 296), .snow, .live),
+            (.canvas2x2, NSSize(width: 332, height: 296), .thunderstorm, .live),
+            (.compartment, NSSize(width: 468, height: 324), .clearNight, .offline),
+            (.compartment, NSSize(width: 468, height: 324), .partlyCloudy, .live),
+            (.compartment, NSSize(width: 468, height: 324), .cloudy, .live),
+            (.compartment, NSSize(width: 468, height: 324), .fog, .live),
+            (.compartment, NSSize(width: 468, height: 200), .fog, .mistRedacted)
+        ]
+
+        for (layout, size, condition, status) in layouts {
+            let model = JadeWeatherDeckModel(
+                layout: layout,
+                status: status,
+                locationName: "Shanghai · 上海",
+                condition: condition,
+                conditionLabel: "Clear",
+                temperatureLabel: "22°",
+                feelsLikeLabel: "23°",
+                highLowLabel: "H:26° L:17°",
+                statusBadge: status == .live ? "Live" : "Preview",
+                solarProgress: 0.62,
+                sunriseLabel: "05:42",
+                sunsetLabel: "18:36",
+                hourly: [
+                    JadeWeatherHourlyPoint(id: "h0", timeLabel: "Now", temperatureLabel: "22°", condition: condition, precipChance: 10),
+                    JadeWeatherHourlyPoint(id: "h1", timeLabel: "14h", temperatureLabel: "24°", condition: .partlyCloudy, precipChance: 20),
+                    JadeWeatherHourlyPoint(id: "h2", timeLabel: "16h", temperatureLabel: "21°", condition: .rain, precipChance: 65)
+                ],
+                daily: [
+                    JadeWeatherDailyPoint(id: "d0", dayLabel: "Today", condition: condition, lowLabel: "17°", highLabel: "26°", lowFraction: 0.25, highFraction: 0.85, precipChance: 10),
+                    JadeWeatherDailyPoint(id: "d1", dayLabel: "Thu", condition: .cloudy, lowLabel: "15°", highLabel: "23°", lowFraction: 0.15, highFraction: 0.72, precipChance: 30)
+                ],
+                metrics: [
+                    JadeWeatherMetricItem(id: "m0", label: "WIND", value: "11 km/h"),
+                    JadeWeatherMetricItem(id: "m1", label: "HUMID", value: "58%"),
+                    JadeWeatherMetricItem(id: "m2", label: "UV", value: "6"),
+                    JadeWeatherMetricItem(id: "m3", label: "VIS", value: "10 km")
+                ],
+                cities: [
+                    JadeWeatherCityChip(id: "located", name: "杭州", isSelected: false, actionID: "weather.city.located", isLocated: true),
+                    JadeWeatherCityChip(id: "shanghai", name: "上海", isSelected: true, actionID: "weather.city.shanghai"),
+                    JadeWeatherCityChip(id: "hangzhou", name: "杭州", isSelected: false, actionID: "weather.city.hangzhou")
+                ],
+                refreshActionID: "weather.refresh",
+                nextCityActionID: "weather.nextCity",
+                cycleSceneActionID: "weather.cycleScene",
+                toggleUnitActionID: "weather.toggleUnit",
+                locateActionID: "weather.locate",
+                showsCardFrame: layout == .compartment
+            )
+
+            let view = JadeObsidianWeatherDeckView(
+                pluginID: "com.primordialweave.sample.weather",
+                surfaceID: "test.weather.\(layout.rawValue)",
+                model: model,
+                resolveText: { $0 },
+                onAction: { _ in }
+            )
+            .frame(width: size.width, height: size.height)
+            let hosting = NSHostingView(rootView: view.environment(\.colorScheme, .dark))
+            hosting.frame = NSRect(origin: .zero, size: size)
+            hosting.layoutSubtreeIfNeeded()
+            let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds)
+            XCTAssertNotNil(rep, "Expected offscreen bitmap rep for layout \(layout.rawValue) status \(status.rawValue)")
+            if let rep {
+                hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                XCTAssertGreaterThan(rep.pixelsWide, 0)
+                XCTAssertGreaterThan(rep.pixelsHigh, 0)
+            }
+        }
     }
 
     // MARK: - 10. WeaveJSCWorker Standalone App Sandbox Entitlements Guard (`ADR-026` Phase 3)

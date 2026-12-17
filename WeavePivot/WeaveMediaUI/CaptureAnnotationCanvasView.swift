@@ -23,25 +23,6 @@ enum CaptureCanvasDragInteraction: Equatable {
     case creatingAnnotation(CaptureAnnotationTool)
 }
 
-@MainActor
-enum CapturePenCursorGuard {
-    private static let invisibleCursor: NSCursor = {
-        let img = NSImage(size: NSSize(width: 1, height: 1))
-        return NSCursor(image: img, hotSpot: .zero)
-    }()
-    private static var isHidden = false
-
-    static func update(hideSystemArrow: Bool) {
-        if hideSystemArrow {
-            invisibleCursor.set()
-            isHidden = true
-        } else if isHidden {
-            NSCursor.arrow.set()
-            isHidden = false
-        }
-    }
-}
-
 /// Hover-scoped scroll-wheel brush size controller (attached strictly while hovering over canvas with a brush/eraser tool, 0% idle cost).
 @MainActor
 final class CaptureCanvasScrollWheelController {
@@ -249,13 +230,6 @@ public struct CaptureVectorAnnotationCanvas: View {
         return tool.isFreehandPath || tool.usesCircularBrush(redactShape: redactBrushShape)
     }
 
-    var shouldHideSystemCursorOnImage: Bool {
-        guard !isCropping, foldCutAxis == nil else { return false }
-        if isEyedropperActive { return true }
-        guard onInspectNormalizedPoint == nil else { return false }
-        return activeTool == .brush || activeTool == .highlighter || activeTool == .seamlessErase
-    }
-
     var isScrollResizeEligible: Bool {
         onAdjustBrushScale != nil
             && !isCropping
@@ -268,6 +242,7 @@ public struct CaptureVectorAnnotationCanvas: View {
         GeometryReader { geo in
             let fitted = fittedImageRect(in: geo.size)
             let strokeScale = max(1.0, min(fitted.width, fitted.height) / 600.0)
+            let pointer = canvasPointer(at: hoverCanvasPoint, in: fitted)
             ZStack(alignment: .topLeading) {
                 if fitsDirectlyToBounds {
                     if !document.transform.isIdentity {
@@ -394,21 +369,12 @@ public struct CaptureVectorAnnotationCanvas: View {
                 }
 
                 // Live circular brush / pen nib / eraser preview following cursor
-                if !isCropping,
-                   isActivePaintingBrush,
-                   foldCutAxis == nil,
-                   onInspectNormalizedPoint == nil,
-                   let cursorPt = hoverCanvasPoint,
-                   fitted.contains(cursorPt) {
+                if case .painting = pointer, let cursorPt = hoverCanvasPoint {
                     liveBrushCursorRing(at: cursorPt, in: fitted, scale: strokeScale)
                 }
 
                 // Live slanted Eyedropper pipette cursor with real-time sampled color chamber (`CAP-P2-06`)
-                if !isCropping,
-                   isEyedropperActive,
-                   foldCutAxis == nil,
-                   let cursorPt = hoverCanvasPoint,
-                   fitted.contains(cursorPt) {
+                if case .eyedropper = pointer, let cursorPt = hoverCanvasPoint {
                     liveEyedropperCursor(at: cursorPt, in: fitted)
                 }
 
@@ -443,17 +409,16 @@ public struct CaptureVectorAnnotationCanvas: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
+            .pointerStyle(pointer.style)
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let location):
                     hoverCanvasPoint = location
                     let insideImage = fitted.contains(location)
-                    CapturePenCursorGuard.update(hideSystemArrow: shouldHideSystemCursorOnImage && insideImage)
                     scrollWheelController.onDelta = onAdjustBrushScale
                     scrollWheelController.setActive(isScrollResizeEligible && insideImage)
                 case .ended:
                     hoverCanvasPoint = nil
-                    CapturePenCursorGuard.update(hideSystemArrow: false)
                     scrollWheelController.setActive(false)
                 }
             }
@@ -461,7 +426,6 @@ public struct CaptureVectorAnnotationCanvas: View {
         }
         .onAppear { syncBackdropIfNeeded(force: true) }
         .onDisappear {
-            CapturePenCursorGuard.update(hideSystemArrow: false)
             scrollWheelController.stop()
             backdropRenderTask?.cancel()
             backdropRenderTask = nil
@@ -471,11 +435,6 @@ public struct CaptureVectorAnnotationCanvas: View {
         .onChange(of: document.transform) { _, _ in syncBackdropIfNeeded(force: false) }
         .onChange(of: ObjectIdentifier(baseImage)) { _, _ in syncBackdropIfNeeded(force: true) }
         .onChange(of: pretransformedBaseImage) { _, _ in syncBackdropIfNeeded(force: false) }
-        .onChange(of: shouldHideSystemCursorOnImage) { _, shouldHide in
-            if !shouldHide {
-                CapturePenCursorGuard.update(hideSystemArrow: false)
-            }
-        }
         .onChange(of: isScrollResizeEligible) { _, eligible in
             scrollWheelController.onDelta = onAdjustBrushScale
             if !eligible {
@@ -484,7 +443,6 @@ public struct CaptureVectorAnnotationCanvas: View {
         }
         .onChange(of: isCropping) { _, cropping in
             if cropping {
-                CapturePenCursorGuard.update(hideSystemArrow: false)
                 scrollWheelController.setActive(false)
                 if inlineEditingTextID != nil {
                     commitInlineTextEdit()

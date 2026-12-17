@@ -1,0 +1,159 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSBluetoothAlwaysUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot reads nearby AirPods, Beats, and Bluetooth headset model, per-earbud/case battery, and charging status on-device to display live headset cards on Weave Island. Bluetooth data never leaves your Mac."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织枢在本机读取附近蓝牙耳机的型号、左右耳和充电盒的电量及充电状态，用于在织岛显示耳机卡片。蓝牙数据不会上传。"
+          }
+        }
+      }
+    },
+    "NSLocationUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot reads your approximate city location on-device only when you explicitly click Locate in a weather plugin. Location data is never collected in the background."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当你点击天气插件中的定位按钮时，织枢才会读取大致城市位置，不会在后台采集位置。"
+          }
+        }
+      }
+    },
+    "CFBundleDisplayName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织枢"
+          }
+        }
+      }
+    },
+    "CFBundleName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织枢"
+          }
+        }
+      }
+    },
+    "NSAppleEventsUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot sends local playback commands to Apple Music or Spotify only when you click playback controls inside the Qingyin widget on Weave Island. Playback data stays 100% on-device."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当你点击织岛「清音」小组件中的播放控制按钮时，织枢才会向 Apple Music 或 Spotify 发送本地控制指令。播放数据 100% 保留在本机。"
+          }
+        }
+      }
+    },
+    "NSCalendarsFullAccessUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot reads your local calendar events on-device only when you enable the Yueling Calendar widget on Weave Island. Calendar data is never uploaded or modified."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当你在织岛启用「月令」日历小组件时，织枢才会在本地读取你的日历日程。日历数据绝不会上传或修改。"
+          }
+        }
+      }
+    },
+    "NSCalendarsUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot reads your local calendar events on-device only when you enable the Yueling Calendar widget on Weave Island. Calendar data is never uploaded or modified."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅当你在织岛启用「月令」日历小组件时，织枢才会在本地读取你的日历日程。日历数据绝不会上传或修改。"
+          }
+        }
+      }
+    },
+    "NSHumanReadableCopyright": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copyright © 2026 Will (willxue) and respective contributors · Primordial Weave · Licensed under GPL-3.0-only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版权所有 © 2026 Will（willxue）及贡献者 · 原初织界 · 基于 GPL-3.0-only 开源"
+          }
+        }
+      }
+    },
+    "WeavePivot Flow Recipe": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "WeavePivot Flow Recipe"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "织枢织流配方"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

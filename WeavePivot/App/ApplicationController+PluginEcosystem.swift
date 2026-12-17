@@ -14,12 +14,14 @@ import WeaveClipboardPlugin
 import WeaveDeskPlugin
 import WeaveFlowPlugin
 import WeaveMediaControlPlugin
+import WeaveMenuBarPlugin
 import WeaveQuickNotePlugin
+import WeaveZhiweiPlugin
 
-// MARK: - Unified Plugin Ecosystem Coordination (`ADR-016`, `ADR-022`)
+// MARK: - Unified Plugin Ecosystem Coordination (`ADR-016`, `ADR-022`, `ADR-033`)
 
 extension ApplicationController {
-    /// Canonical single source of truth for all 8 built-in WeavePivot plugins.
+    /// Canonical single source of truth for all 10 built-in WeavePivot plugins.
     static let builtInPluginIDs: [String] = [
         DeskPlugin.pluginID,
         ClipboardPlugin.pluginID,
@@ -28,7 +30,9 @@ extension ApplicationController {
         ArchiveConvertPlugin.pluginID,
         QuickNotePlugin.pluginID,
         CalendarPlugin.pluginID,
-        MediaControlPlugin.pluginID
+        MediaControlPlugin.pluginID,
+        WeaveMenuBarPlugin.pluginID,
+        WeaveZhiweiPlugin.pluginID
     ]
 
     static let builtInOptionalPluginIDs: [String] = builtInPluginIDs.filter { $0 != DeskPlugin.pluginID }
@@ -265,10 +269,12 @@ extension ApplicationController {
     // MARK: - Desk, Toolbox, Weft, Search, MenuBar & Declarative Hub Dispatch
 
     func deskContextActions(for asset: WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)] {
-        pluginState.deskContextActions(for: asset)
+        guard !clipboardStore.mistEnabled else { return [] }
+        return pluginState.deskContextActions(for: asset)
     }
 
     func executeDeskPluginContextAction(pluginID: String, actionID: String, assets: [WeaveAsset]) {
+        guard !clipboardStore.mistEnabled else { return }
         Task { @MainActor [weak self] in
             guard let self else { return }
             try? await self.pluginRegistry.executeDeskContextAction(pluginID: pluginID, actionID: actionID, assets: assets)
@@ -323,8 +329,8 @@ extension ApplicationController {
             workspacePluginSearchResults = []
             return
         }
-        let excludedSelfPluginID: String? = if selectedDynamicPluginTabID != nil {
-            nil
+        let excludedSelfPluginID: String? = if let dynamicID = selectedDynamicPluginTabID {
+            dynamicID
         } else {
             switch selectedHubTab {
             case .desk: DeskPlugin.pluginID
@@ -435,8 +441,8 @@ extension ApplicationController {
         menus.syncPinnedPluginStatusItems()
     }
 
-    @objc func triggerPinnedPluginMenuBarItem(_ sender: NSMenuItem) {
-        guard !automated, let selection = sender.representedObject as? PinnedPluginMenuSelection else { return }
+    func triggerPinnedPluginMenuBarItem(_ selection: PinnedPluginMenuSelection) {
+        guard !automated else { return }
         Task { @MainActor [weak self] in
             await self?.executePinnedPluginMenuBarItem(selection)
         }
@@ -462,17 +468,184 @@ extension ApplicationController {
         await refreshPluginRegistryState()
     }
 
-    @objc func openPinnedPluginSettings(_ sender: NSMenuItem) {
-        guard !automated, let selection = sender.representedObject as? PinnedPluginMenuSelection,
-              isCurrentPinnedMenuSelection(selection), pluginSettingsDescriptor(for: selection.pluginID) != nil else { return }
+    func openPinnedPluginSettings(_ selection: PinnedPluginMenuSelection) {
+        guard !automated, isCurrentPinnedMenuSelection(selection),
+              pluginSettingsDescriptor(for: selection.pluginID) != nil else { return }
+        openPluginSettings(pluginID: selection.pluginID)
+    }
+
+    func openPluginSettings(pluginID: String) {
+        guard !automated, pluginSettingsDescriptor(for: pluginID) != nil else { return }
         selectedDynamicPluginTabID = nil
-        requestedSettingsDestination = .plugin(id: selection.pluginID)
+        appearanceState.requestedSettingsTarget = .hub
+        requestedSettingsDestination = .plugin(id: pluginID)
         selectedHubTab = .settings
         apply(.openHub)
     }
 
-    @objc func unpinPluginFromMenuBar(_ sender: NSMenuItem) {
-        guard !automated, let selection = sender.representedObject as? PinnedPluginMenuSelection else { return }
+    // MARK: - Host-Managed Periodic Auto-Refresh (`ADR-026`, `MOT-03`)
+
+    /// Inspects a plugin's declarative settings descriptor for the standard `autoRefreshEnabled` /
+    /// `refreshIntervalMinutes` pair so Host UI can render an inline trusted auto-fetch control.
+    func pluginAutoRefreshSettingFields(
+        for pluginID: String
+    ) -> (toggle: PluginSettingField, interval: PluginSettingField?)? {
+        guard let descriptor = pluginSettingsDescriptor(for: pluginID),
+              case .declarative(let schema) = descriptor.presentation else {
+            return nil
+        }
+        let fields = schema.sections.flatMap(\.fields)
+        guard let toggle = fields.first(where: {
+            if $0.id == "autoRefreshEnabled", case .toggle = $0.control { return true }
+            return false
+        }) else {
+            return nil
+        }
+        let interval = fields.first(where: {
+            if $0.id == "refreshIntervalMinutes" {
+                switch $0.control {
+                case .dropdown, .segmented:
+                    return true
+                default:
+                    return false
+                }
+            }
+            return false
+        })
+        return (toggle, interval)
+    }
+
+    func isPluginAutoRefreshEnabled(for pluginID: String) -> Bool {
+        _ = pluginSettingsRevision
+        _ = pluginAutoRefreshRevision
+        let flag = pluginSettingsStore.value(forKey: "autoRefreshEnabled", pluginID: pluginID)?.boolValue ?? false
+        guard flag else { return false }
+        if let snap = pluginSnapshots.first(where: { $0.id == pluginID }), snap.manifest.declaresNetworkCapability {
+            let auth = pluginNetworkAuthorization(for: pluginID)
+            return auth.isEnabled && !auth.foregroundOnly
+        }
+        return true
+    }
+
+    func pluginAutoRefreshIntervalMinutes(for pluginID: String) -> Int {
+        _ = pluginSettingsRevision
+        _ = pluginAutoRefreshRevision
+        if let raw = pluginSettingsStore.value(forKey: "refreshIntervalMinutes", pluginID: pluginID)?.stringValue,
+           let minutes = Int(raw) {
+            return max(5, min(1440, minutes))
+        }
+        return 30
+    }
+
+    /// Trusted Host UI mutation for enabling/disabling periodic auto-refresh (`ADR-026`).
+    /// Never callable from plugin JS: only explicit user interaction in Host Hub or Settings
+    /// can authorize declared plugin domains and lift `foregroundOnly`.
+    func setPluginAutoRefresh(enabled: Bool, intervalMinutes: Int? = nil, pluginID: String) {
+        WeaveBoundaryDiagnostics.run(domain: .settings, operation: "pluginAutoRefresh.persist") {
+            try pluginSettingsStore.setValue(.bool(enabled), forKey: "autoRefreshEnabled", pluginID: pluginID)
+            if let intervalMinutes {
+                let clamped = max(5, min(1440, intervalMinutes))
+                try pluginSettingsStore.setValue(.string("\(clamped)"), forKey: "refreshIntervalMinutes", pluginID: pluginID)
+            }
+        }
+        if enabled {
+            authorizeDeclaredNetworkForAutoRefreshIfNeeded(pluginID: pluginID)
+        }
+        pluginSettingsRevision &+= 1
+        pluginAutoRefreshRevision &+= 1
+        reconcilePluginAutoRefreshSchedules()
+
+        let clampedInterval = intervalMinutes.map { max(5, min(1440, $0)) }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.pluginRegistry.notifySettingChanged(
+                pluginID: pluginID,
+                key: "autoRefreshEnabled",
+                value: .bool(enabled)
+            )
+            if let clampedInterval {
+                await self.pluginRegistry.notifySettingChanged(
+                    pluginID: pluginID,
+                    key: "refreshIntervalMinutes",
+                    value: .string("\(clampedInterval)")
+                )
+            }
+            if enabled {
+                await self.awaitPendingPluginNetworkAuthSync()
+                _ = await self.runScheduledPluginRefresh(pluginID: pluginID)
+            }
+        }
+    }
+
+    func authorizeDeclaredNetworkForAutoRefreshIfNeeded(pluginID: String) {
+        guard let snap = pluginSnapshots.first(where: { $0.id == pluginID }),
+              snap.manifest.declaresNetworkCapability else {
+            return
+        }
+        var auth = pluginNetworkAuthorization(for: pluginID)
+        let declared = snap.manifest.networkPolicy?.normalizedDeclaredHosts ?? []
+        auth.isEnabled = true
+        auth.approvedDomains.formUnion(declared)
+        auth.foregroundOnly = false
+        auth.blockUnderMistShield = true
+        updatePluginNetworkAuthorization(auth, for: pluginID)
+    }
+
+    /// Reconciles cancellable `Task.sleep` loops (`MOT-03` zero-`Timer`) for every active plugin
+    /// that opted into Host-managed periodic auto-refresh.
+    func reconcilePluginAutoRefreshSchedules() {
+        var desiredIntervals: [String: Int] = [:]
+        if !automated && !isSafeModeActive {
+            for snap in pluginSnapshots where snap.state.isActive && isPluginEnabled(snap.id) {
+                guard pluginAutoRefreshSettingFields(for: snap.id) != nil else { continue }
+                let enabled = pluginSettingsStore.value(forKey: "autoRefreshEnabled", pluginID: snap.id)?.boolValue ?? false
+                guard enabled else { continue }
+                if snap.manifest.declaresNetworkCapability {
+                    let auth = pluginNetworkAuthorization(for: snap.id)
+                    guard auth.isEnabled && !auth.foregroundOnly else { continue }
+                }
+                desiredIntervals[snap.id] = pluginAutoRefreshIntervalMinutes(for: snap.id)
+            }
+        }
+
+        for (pluginID, entry) in pluginAutoRefreshTasks {
+            if desiredIntervals[pluginID] != entry.intervalMinutes {
+                entry.task.cancel()
+                pluginAutoRefreshTasks.removeValue(forKey: pluginID)
+            }
+        }
+
+        for (pluginID, minutes) in desiredIntervals where pluginAutoRefreshTasks[pluginID] == nil {
+            let intervalSeconds = max(300, minutes * 60)
+            let task = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(intervalSeconds))
+                    } catch {
+                        break
+                    }
+                    guard !Task.isCancelled, let self else { break }
+                    _ = await self.runScheduledPluginRefresh(pluginID: pluginID)
+                }
+            }
+            pluginAutoRefreshTasks[pluginID] = (intervalMinutes: minutes, task: task)
+        }
+    }
+
+    @discardableResult
+    func runScheduledPluginRefresh(pluginID: String) async -> Bool {
+        guard !clipboardStore.mistEnabled, isPluginEnabled(pluginID) else { return false }
+        let updated = await pluginRegistry.performScheduledRefresh(pluginID: pluginID)
+        if updated {
+            pluginAutoRefreshRevision &+= 1
+            await islandHost.refreshIslandLiveWingsNow()
+            await refreshPinnedPluginMenus()
+        }
+        return updated
+    }
+
+    func unpinPluginFromMenuBar(_ selection: PinnedPluginMenuSelection) {
+        guard !automated else { return }
         Task { @MainActor [weak self] in
             guard let self, self.isCurrentPinnedMenuSelection(selection) else { return }
             await self.setPluginPinnedToMenuBar(false, pluginID: selection.pluginID)
@@ -571,26 +744,47 @@ extension ApplicationController {
         islandScenario: IslandScenarioPreset? = nil,
         hidesIslandInScreenCapture: Bool? = nil
     ) -> CustomWorkspaceProfile? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
         guard !trimmed.isEmpty else { return nil }
-        let profile = CustomWorkspaceProfile(
-            name: String(trimmed.prefix(40)),
-            disabledPluginIDs: disabledPluginIDs,
-            enablesMistShield: clipboardStore.mistEnabled,
-            islandScenario: islandScenario,
-            hidesIslandInScreenCapture: hidesIslandInScreenCapture
-        )
-        customWorkspaceProfiles.append(profile)
-        activeCustomProfileID = profile.id
+        let collidesWithBuiltIn = WorkspaceProfile.allCases.contains {
+            text($0.localizationKey).caseInsensitiveCompare(trimmed) == .orderedSame
+        }
+        guard !collidesWithBuiltIn else { return nil }
+
+        let saved: CustomWorkspaceProfile
+        if let existingIndex = customWorkspaceProfiles.firstIndex(where: {
+            $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            var updated = customWorkspaceProfiles[existingIndex]
+            updated.name = trimmed
+            updated.disabledPluginIDs = disabledPluginIDs
+            updated.enablesMistShield = clipboardStore.mistEnabled
+            updated.islandScenario = islandScenario
+            updated.hidesIslandInScreenCapture = hidesIslandInScreenCapture
+            customWorkspaceProfiles[existingIndex] = updated
+            saved = updated
+        } else {
+            let created = CustomWorkspaceProfile(
+                name: trimmed,
+                disabledPluginIDs: disabledPluginIDs,
+                enablesMistShield: clipboardStore.mistEnabled,
+                islandScenario: islandScenario,
+                hidesIslandInScreenCapture: hidesIslandInScreenCapture
+            )
+            customWorkspaceProfiles.append(created)
+            saved = created
+        }
+
+        activeCustomProfileID = saved.id
         activeWorkspaceProfile = nil
         let profilesCopy = customWorkspaceProfiles
-        let activeID = profile.id
+        let activeID = saved.id
         _ = try? settingsStore.update { prefs in
             prefs.customWorkspaceProfiles = profilesCopy
             prefs.activeCustomProfileID = activeID
             prefs.activeProfile = nil
         }
-        return profile
+        return saved
     }
 
     func applyCustomWorkspaceProfile(_ profile: CustomWorkspaceProfile) async {
@@ -607,13 +801,16 @@ extension ApplicationController {
             hidesInCapture: profile.hidesIslandInScreenCapture
         )
         setMistEnabled(profile.enablesMistShield)
+        workflowOrchestrator.setActiveWorkspaceProfile(profile.id.uuidString)
         await reconcileAllOptionalPlugins()
+        syncFlowFolderWatch()
         await kernelEventBus.publish(.workspaceProfileChanged(profileID: profile.id.uuidString))
     }
 
     func deleteCustomWorkspaceProfile(id: UUID) {
+        let wasActive = activeCustomProfileID == id
         customWorkspaceProfiles.removeAll { $0.id == id }
-        if activeCustomProfileID == id {
+        if wasActive {
             activeCustomProfileID = nil
         }
         let copy = customWorkspaceProfiles
@@ -621,6 +818,10 @@ extension ApplicationController {
         _ = try? settingsStore.update { prefs in
             prefs.customWorkspaceProfiles = copy
             prefs.activeCustomProfileID = activeID
+        }
+        if wasActive {
+            applyIslandLinkageForProfile(scenario: nil, hidesInCapture: nil)
+            workflowOrchestrator.setActiveWorkspaceProfile(nil)
         }
     }
 
@@ -640,7 +841,54 @@ extension ApplicationController {
         await refreshPluginRegistryState()
     }
 
-    // MARK: - Deep Link & Task Feedback Helpers
+    // MARK: - Deep Link & Finder Document Association Helpers
+
+    @discardableResult
+    func handleIncomingOpenURL(_ url: URL) async -> Bool {
+        if url.isFileURL, url.pathExtension.lowercased() == "weaveflow" {
+            return await handleIncomingWeaveFlowFileURL(url)
+        }
+        return (await handleDeepLinkURL(url)).succeeded
+    }
+
+    @discardableResult
+    func handleIncomingWeaveFlowFileURL(_ url: URL) async -> Bool {
+        guard url.isFileURL, url.pathExtension.lowercased() == "weaveflow" else {
+            return false
+        }
+        if pluginState.pluginSnapshots.isEmpty {
+            await refreshPluginRegistryState()
+        }
+        guard isPluginEnabled(BuiltInPluginID.flow) else {
+            openPluginsSettings(nil)
+            return false
+        }
+        let activeIDs = Set(pluginState.pluginSnapshots.filter(\.state.isActive).map(\.id))
+        let disabledIDs = Set(pluginState.pluginSnapshots.filter { !$0.state.isActive }.map(\.id))
+        let capabilities = Dictionary(
+            uniqueKeysWithValues: pluginState.pluginSnapshots.map { ($0.id, Array($0.manifest.allDeclaredCapabilities)) }
+        )
+
+        do {
+            let data = try await Task.detached(priority: .userInitiated) {
+                try WorkflowOrchestrator.loadWeaveFlowFileData(at: url)
+            }.value
+            let review = try workflowOrchestrator.reviewImportWorkflow(
+                from: data,
+                activePluginIDs: activeIDs,
+                disabledPluginIDs: disabledIDs,
+                pluginCapabilitiesByID: capabilities
+            )
+            workflowOrchestrator.presentImportReview(review)
+            selectedDynamicPluginTabID = nil
+            selectedHubTab = .flow
+            apply(.openHub)
+            return true
+        } catch {
+            showFlowToast(localizedPluginText("flow.import.failed"), isError: true)
+            return false
+        }
+    }
 
     @discardableResult
     func handleDeepLinkURL(_ url: URL) async -> PluginDeepLinkResponse {
@@ -718,6 +966,7 @@ extension ApplicationController {
     }
 
     func deliverPluginTaskFeedbackIfNeeded(for records: [TaskRecord]) {
+        completedFeedbackTaskIDs.formIntersection(records.map(\.id))
         for record in records where record.state == .succeeded && record.feedbackPolicy != .none {
             guard completedFeedbackTaskIDs.insert(record.id).inserted else { continue }
             let title = resolveTaskDisplayTitle(for: record)
@@ -783,9 +1032,14 @@ extension ApplicationController {
             }
         }
         pluginNetworkRevision &+= 1
+        reconcilePluginAutoRefreshSchedules()
         let gateway = pluginNetworkGateway
+        let mediaPlugin = pluginID == MediaControlPlugin.pluginID ? mediaControlPlugin : nil
         enqueuePluginNetworkAuthSync {
             await gateway.setAuthorization(authorization, for: pluginID)
+            if let mediaPlugin {
+                await mediaPlugin.handleNetworkAuthorizationChanged()
+            }
         }
     }
 
@@ -809,10 +1063,13 @@ extension ApplicationController {
             prefs.pluginNetworkAuthorizations.removeAll()
         }
         pluginNetworkRevision &+= 1
+        reconcilePluginAutoRefreshSchedules()
         let gateway = pluginNetworkGateway
+        let mediaPlugin = mediaControlPlugin
         enqueuePluginNetworkAuthSync {
             await gateway.cancelAllRequests()
             await gateway.configure(authorizations: [:])
+            await mediaPlugin.handleNetworkAuthorizationChanged()
         }
     }
 
@@ -881,11 +1138,13 @@ extension ApplicationController {
         case QuickNotePlugin.pluginID: return quickNotePlugin
         case CalendarPlugin.pluginID: return calendarPlugin
         case MediaControlPlugin.pluginID: return mediaControlPlugin
+        case WeaveMenuBarPlugin.pluginID: return menuBarPlugin
+        case WeaveZhiweiPlugin.pluginID: return zhiweiPlugin
         default: return nil
         }
     }
 
-    /// Single source of truth for all 8 built-in plugin snapshots, falling back before `activateCorePlugins()` runs.
+    /// Single source of truth for all 10 built-in plugin snapshots, falling back before `activateCorePlugins()` runs.
     var effectivePluginSnapshots: [PluginSnapshot] {
         if !pluginSnapshots.isEmpty {
             return pluginSnapshots
@@ -898,7 +1157,9 @@ extension ApplicationController {
             archiveConvertPlugin,
             quickNotePlugin,
             calendarPlugin,
-            mediaControlPlugin
+            mediaControlPlugin,
+            menuBarPlugin,
+            zhiweiPlugin
         ]
         return plugins.map { plugin in
             let enabled = isPluginEnabled(plugin.manifest.id)
@@ -931,4 +1192,247 @@ extension ApplicationController {
     func pluginSettingsDescriptor(for snapshot: PluginSnapshot) -> PluginSettingsDescriptor? {
         pluginState.pluginSettingsDescriptor(for: snapshot)
     }
+
+    // MARK: - 敛星 Settings Bridge (`MB-P4-01` / `MB-P4-02`, preserves `BKD-08`)
+
+    var menuBarShowSystemIndicatorsGuideEnabled: Bool {
+        _ = pluginSettingsRevision
+        if let persisted = pluginSettingsStore.value(
+            forKey: WeaveMenuBarPlugin.SettingKey.showSystemIndicatorsGuide,
+            pluginID: WeaveMenuBarPlugin.pluginID
+        )?.boolValue {
+            return persisted
+        }
+        return menuBarPlugin.currentPersistedState().showSystemIndicatorsGuide
+    }
+
+    func exportMenuBarConfigurationJSONData() async throws -> Data {
+        try await menuBarPlugin.exportConfigurationJSONData()
+    }
+
+    func importMenuBarConfigurationJSONData(_ data: Data) async throws -> MenuBarConfigImportSummary {
+        let report = try await menuBarPlugin.importConfigurationJSONData(data, refreshHost: true)
+        pluginSettingsRevision &+= 1
+        return MenuBarConfigImportSummary(
+            importedManagedAppCount: report.restoredTieredAppCount,
+            importedFavoriteCount: report.restoredPinnedCount,
+            strippedProtectedBundleCount: report.filteredProtectedBundleCount
+        )
+    }
+
+    func refreshMenuBarReadOnlySystemIndicators() async -> [MenuBarSystemIndicatorViewItem] {
+        let entries = await menuBarPlugin.scanReadOnlySystemIndicators()
+        return entries.map {
+            MenuBarSystemIndicatorViewItem(
+                id: $0.id,
+                bundleID: $0.bundleID,
+                displayName: $0.displayName,
+                widthPoints: $0.widthPoints,
+                isControlCenterManaged: $0.isControlCenterManaged
+            )
+        }
+    }
+
+    func openControlCenterSystemSettings() {
+        NSWorkspace.shared.open(WeaveMenuBarPlugin.controlCenterSettingsURL)
+    }
+
+    // MARK: - 敛星 Native Switches Single-Folder Authorization (`ADR-037`, preserves `BKD-08`)
+
+    var menuBarNativeSwitchStatus: MenuBarNativeSwitchStatusViewItem {
+        _ = pluginSettingsRevision
+        let status = menuBarPlugin.nativeSwitchesStatus()
+        return MenuBarNativeSwitchStatusViewItem(
+            isSupportedMacOS: status.isSupportedMacOS,
+            isAuthorized: status.isAuthorized,
+            isActiveEngine: status.isActiveEngine,
+            managedCount: status.managedCount
+        )
+    }
+
+    /// Presents a strict single-folder `NSOpenPanel` pre-pointed at
+    /// `~/Library/Group Containers/group.com.apple.controlcenter` and persists its security-scoped bookmark (`ADR-037`).
+    @discardableResult
+    func authorizeMenuBarNativeSwitches() async -> Bool {
+        guard !automated else { return false }
+
+        let targetURL = MenuBarTrackedApplicationsCodec.defaultContainerURL()
+        let delegate = MenuBarControlCenterPanelDelegate(expectedURL: targetURL)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.canCreateDirectories = false
+        panel.directoryURL = targetURL
+        panel.delegate = delegate
+        panel.prompt = localizedPluginText("plugin.menubar.nativeSwitch.panelPrompt", pluginID: BuiltInPluginID.menuBar)
+        panel.message = localizedPluginText("plugin.menubar.nativeSwitch.panelMessage", pluginID: BuiltInPluginID.menuBar)
+
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let response = panel.runModal()
+        guard response == .OK,
+              let chosenURL = panel.url?.standardizedFileURL,
+              chosenURL == targetURL else {
+            return false
+        }
+
+        do {
+            let bookmarkData = try chosenURL.bookmarkData(
+                options: [.withSecurityScope],
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            )
+            let installResult = await menuBarPlugin.installNativeSwitchBookmark(bookmarkData)
+            pluginSettingsRevision &+= 1
+            switch installResult {
+            case .success:
+                JadeToastPresenter.shared.show(
+                    localizedPluginText("plugin.menubar.toast.nativeSwitchAuthorized", pluginID: BuiltInPluginID.menuBar),
+                    tone: .success
+                )
+                return true
+            case .failure:
+                JadeToastPresenter.shared.show(
+                    localizedPluginText("plugin.menubar.error.nativeSwitchAuthRequired", pluginID: BuiltInPluginID.menuBar),
+                    tone: .warning
+                )
+                return false
+            }
+        } catch {
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.error.nativeSwitchAuthRequired", pluginID: BuiltInPluginID.menuBar),
+                tone: .warning
+            )
+            return false
+        }
+    }
+
+    func restoreMenuBarNativeSwitches() async {
+        let result = await menuBarPlugin.restoreNativeSwitchesToBaseline()
+        pluginSettingsRevision &+= 1
+        switch result {
+        case .success:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.toast.nativeSwitchRestored", pluginID: BuiltInPluginID.menuBar),
+                tone: .success
+            )
+        case .failure:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.error.nativeSwitchFailed", pluginID: BuiltInPluginID.menuBar),
+                tone: .warning
+            )
+        }
+    }
+
+    func revokeMenuBarNativeSwitchAuthorization() async {
+        let result = await menuBarPlugin.revokeNativeSwitchAuthorization()
+        pluginSettingsRevision &+= 1
+        switch result {
+        case .success:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.toast.nativeSwitchRevoked", pluginID: BuiltInPluginID.menuBar),
+                tone: .success
+            )
+        case .failure:
+            JadeToastPresenter.shared.show(
+                localizedPluginText("plugin.menubar.error.nativeSwitchFailed", pluginID: BuiltInPluginID.menuBar),
+                tone: .warning
+            )
+        }
+    }
+
+    // MARK: - 知微 AI Coding Agent Managed Hook Bridge (`ADR-038`, `BKD-08`)
+
+    var zhiweiAgentHookStatus: ZhiweiAgentHookStatusViewItem {
+        _ = pluginSettingsRevision
+        let snap = zhiweiPlugin.agentHookIntegrationSnapshot()
+        return ZhiweiAgentHookStatusViewItem(
+            hooksEnabled: snap.hooksEnabled,
+            isSocketListening: snap.isSocketListening,
+            inlineApprovalEnabled: snap.inlineApprovalEnabled,
+            claudeCodeInstalled: snap.installStatus.claudeCodeInstalled,
+            codexCLIInstalled: snap.installStatus.codexCLIInstalled
+        )
+    }
+
+    func installZhiweiAgentHook(targetID: String) async {
+        guard let target = ZhiweiAgentHookTarget(rawValue: targetID) else { return }
+        do {
+            _ = try zhiweiPlugin.installManagedAgentHook(target: target)
+            if !zhiweiPlugin.agentHookIntegrationSnapshot().hooksEnabled {
+                setDeclarativeSettingValue(
+                    .bool(true),
+                    for: PluginSettingField(
+                        id: WeaveZhiweiPlugin.SettingKey.agentHooksEnabled,
+                        titleKey: "zhiwei.settings.agentHooks",
+                        control: .toggle(defaultValue: true)
+                    ),
+                    pluginID: WeaveZhiweiPlugin.pluginID
+                )
+            }
+            pluginSettingsRevision &+= 1
+            let key = target == .claudeCode ? "zhiwei.agent.toast.claudeInstalled" : "zhiwei.agent.toast.codexInstalled"
+            JadeToastPresenter.shared.show(
+                localizedPluginText(key, pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .success
+            )
+        } catch {
+            JadeToastPresenter.shared.show(
+                localizedPluginText("zhiwei.agent.toast.installFailed", pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .warning
+            )
+        }
+    }
+
+    func uninstallZhiweiAgentHook(targetID: String) async {
+        guard let target = ZhiweiAgentHookTarget(rawValue: targetID) else { return }
+        do {
+            _ = try zhiweiPlugin.uninstallManagedAgentHook(target: target)
+            pluginSettingsRevision &+= 1
+            let key = target == .claudeCode ? "zhiwei.agent.toast.claudeUninstalled" : "zhiwei.agent.toast.codexUninstalled"
+            JadeToastPresenter.shared.show(
+                localizedPluginText(key, pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .success
+            )
+        } catch {
+            JadeToastPresenter.shared.show(
+                localizedPluginText("zhiwei.agent.toast.uninstallFailed", pluginID: WeaveZhiweiPlugin.pluginID),
+                tone: .warning
+            )
+        }
+    }
+}
+
+/// Pure view-model value bridging 知微's AI Coding Agent Hook & local `AF_UNIX` socket status into Settings UI (`ADR-038`, `BKD-08`).
+struct ZhiweiAgentHookStatusViewItem: Equatable {
+    let hooksEnabled: Bool
+    let isSocketListening: Bool
+    let inlineApprovalEnabled: Bool
+    let claudeCodeInstalled: Bool
+    let codexCLIInstalled: Bool
+}
+
+/// Pure view-model value bridging 敛星's macOS 27+ Native Switches status into Settings UI (`ADR-037`, `BKD-08`).
+struct MenuBarNativeSwitchStatusViewItem: Equatable {
+    let isSupportedMacOS: Bool
+    let isAuthorized: Bool
+    let isActiveEngine: Bool
+    let managedCount: Int
+}
+
+/// Pure view-model value bridging 敛星's read-only Apple system indicators into Settings UI (`BKD-08`).
+struct MenuBarSystemIndicatorViewItem: Identifiable, Equatable {
+    let id: String
+    let bundleID: String
+    let displayName: String
+    let widthPoints: Int?
+    let isControlCenterManaged: Bool
+}
+
+/// Pure import result summary bridged to Settings UI (`MB-P4-01`, `BKD-08`).
+struct MenuBarConfigImportSummary: Equatable {
+    let importedManagedAppCount: Int
+    let importedFavoriteCount: Int
+    let strippedProtectedBundleCount: Int
 }

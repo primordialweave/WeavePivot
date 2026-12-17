@@ -62,8 +62,14 @@ extension IslandStageHost {
         let screenFrame = layout.screenFrame
         let source = CGPoint(x: screenFrame.midX, y: screenFrame.midY + 40)
         let target = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
-        let optics = IslandAccentOptics.resolve(for: accentMaterial)
+        let optics = effectiveIslandOptics
+        let useWukongRake = islandPreferences.companionMode.usesRuyiStaffProps
         if liveMonitoringEnabled {
+            if useWukongRake && !reduceMotion {
+                motion.clearWukongDizzyAndIdleForRake()
+                let targetInPanel = screenPointToPanelCanvas(source)
+                motion.wukongRakeLockTargetInPanel = targetInPanel
+            }
             flightController.present(
                 from: source,
                 to: target,
@@ -71,6 +77,7 @@ extension IslandStageHost {
                 sourceScreenID: currentDisplayID,
                 islandScreenID: currentDisplayID,
                 reduceMotion: reduceMotion,
+                useWukongRake: useWukongRake,
                 thumbnail: nil,
                 kind: .image,
                 accentColor: optics.body,
@@ -79,6 +86,7 @@ extension IslandStageHost {
                     self?.triggerSwallowReceptiveDip()
                 },
                 onArrived: { [weak self] in
+                    self?.motion.wukongRakeLockTargetInPanel = nil
                     self?.triggerSwallowSettle()
                     if let self, JadeRippleSpec.isEnabled(reduceMotion: self.reduceMotion) {
                         self.motion.rippleToken &+= 1
@@ -112,12 +120,16 @@ extension IslandStageHost {
     }
 
     /// Active status badge shown inside the macOS 26 Liquid Glass satellite orb (`ADR-024` Phase 3).
-    /// Priority: running tasks > active paste queue > Mist Shield (gated by `showsDormantLiveWings` when dormant).
+    /// Priority: running tasks > active paste queue > Mist Shield (gated by `showsTrailingHairClone`, and by `showsDormantLiveWings` when dormant).
     var activeSatelliteBadge: IslandSatelliteBadgeModel? {
+        guard islandPreferences.showsTrailingHairClone else { return nil }
         if isWeftVisible || context.isDragMagnetActive || context.state == .expanded || context.state == .error {
             return nil
         }
         if context.state == .dormant && !islandPreferences.showsDormantLiveWings && !previewTaskBeamActive {
+            return nil
+        }
+        if context.state == .dormant && activeDormantTransientPulseMode != .none {
             return nil
         }
         if context.activeTasks > 0 {
@@ -126,8 +138,16 @@ extension IslandStageHost {
         if previewTaskBeamActive {
             return .activeTask(count: 1)
         }
-        if pasteQueueActive && pasteQueueCount > 0 {
+        if hasPendingPasteQueueItems {
             return .pasteQueue(count: pasteQueueCount)
+        }
+        if let pulse = activeTransientPulse {
+            return .widget(
+                widgetID: pulse.widgetID ?? pulse.pluginID,
+                iconName: pulse.iconName,
+                badgeText: nil,
+                isUrgent: pulse.priority >= 25
+            )
         }
         if mistEnabled && context.state != .dormant {
             return .mistActive
@@ -144,12 +164,51 @@ extension IslandStageHost {
         return nil
     }
 
+    /// Localized VoiceOver label describing the trailing satellite button's live state and destination.
+    func satelliteAccessibilityLabel(for badge: IslandSatelliteBadgeModel) -> String {
+        switch badge {
+        case .activeTask(let count):
+            return "\(text("island.satellite.a11y.activeTasks")), \(count)"
+        case .pasteQueue(let count):
+            return "\(text("island.satellite.a11y.pasteQueue")), \(count)"
+        case .mistActive:
+            return text("island.satellite.a11y.mistActive")
+        case .widget(let widgetID, _, let badgeText, _):
+            let title: String
+            if let desc = descriptor(forWidgetID: widgetID) {
+                let pluginID = desc.pluginID == "builtin.system" ? nil : desc.pluginID
+                title = text(desc.displayNameKey, pluginID: pluginID)
+            } else {
+                title = text("island.satellite.a11y.liveWidget")
+            }
+            if let badgeText, !badgeText.isEmpty {
+                return "\(title), \(badgeText)"
+            }
+            return title
+        }
+    }
+
     /// Canvas-local bounds of the trailing satellite pearl when visible, else `nil`.
     var activeSatelliteCanvasRect: CGRect? {
         layout.satelliteOrbRect(
             hasBadge: activeSatelliteBadge != nil,
             isDragMagnetActive: context.isDragMagnetActive
         )
+    }
+
+    /// Single source of truth for whether audio playback is active and visible on Weave Island.
+    /// Strictly `false` while Mist Shield is active; also honors direct `activeWidgetLiveWing` assignments.
+    var isMediaPlaybackActive: Bool {
+        guard !mistEnabled else { return false }
+        return hasMediaPlaybackLiveWing
+            || (activeWidgetLiveWing?.widgetID.localizedCaseInsensitiveContains("media") == true)
+    }
+
+    /// Cycle duration for the GPU dormant golden silk rim sweep: accelerates smoothly while audio plays.
+    var goldRimAmbientCycleDuration: CFTimeInterval {
+        isMediaPlaybackActive
+            ? DormantGoldRimPalette.ambientMediaPlaybackDuration
+            : DormantGoldRimPalette.ambientDefaultDuration
     }
 
     /// Whether the GPU CoreAnimation `JadeBorderBeam` contour light should actively orbit the island rim.
@@ -162,6 +221,28 @@ extension IslandStageHost {
             return false
         }
         return true
+    }
+
+    /// Whether active audio playback drives an accelerated golden perimeter flow on open/hovered Island states.
+    var showsMediaGoldRimBeam: Bool {
+        guard isMediaPlaybackActive,
+              (context.state != .dormant || isHoveringDormantIsland),
+              goldRimStyle != .hidden,
+              !isWeftVisible,
+              !isScreenAsleep,
+              !isSessionInactive,
+              !isPanelOccluded,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            return false
+        }
+        return true
+    }
+
+    /// Cycle duration for the GPU perimeter comet beam: accelerates cleanly while audio plays.
+    var borderBeamCycleDuration: CFTimeInterval {
+        isMediaPlaybackActive
+            ? IslandJadeBorderBeamLayerView.mediaPlaybackCycleDuration
+            : IslandJadeBorderBeamLayerView.defaultCycleDuration
     }
 
     /// Handles a tap on the trailing Liquid Glass satellite pearl by expanding straight into the matching compartment.
@@ -195,6 +276,8 @@ extension IslandStageHost {
         hoverWakeTimer = nil
         completionHoldTimer?.invalidate()
         completionHoldTimer = nil
+        pointerExitCollapseTimer?.invalidate()
+        pointerExitCollapseTimer = nil
 
         var nextContext = context
         nextContext.holdsKey = false
@@ -238,6 +321,11 @@ extension IslandStageHost {
             screen: screen,
             isDragMagnetActive: nextContext.isDragMagnetActive,
             hasLiveDormantWings: liveDormantWingsActive(for: nextContext),
+            hasResidentCompanion: residentWukongActive(for: nextContext),
+            usesWukongSymmetricWings: isWukongVisorEnabled,
+            isPointerHoveringDormant: dormantHoverBloomActive(for: nextContext),
+            isWeftVisible: isWeftVisible,
+            transientPulseMode: dormantTransientPulseMode(for: nextContext),
             hasFlowDropSlots: !pinnedDropFlows.isEmpty,
             detachedPosition: islandPreferences.detachedPosition,
             expandedContent: expandedContentMetrics(for: nextContext),
@@ -310,7 +398,9 @@ extension IslandStageHost {
         rebuilt.holdsKey = existingPanel.holdsKey
         rebuilt.alphaValue = existingPanel.alphaValue
         rebuilt.activeHitCanvasRect = existingPanel.activeHitCanvasRect
+        rebuilt.companionHitCanvasRect = existingPanel.companionHitCanvasRect
         rebuilt.satelliteHitCanvasRect = existingPanel.satelliteHitCanvasRect
+        rebuilt.accessoryHitCanvasRect = existingPanel.accessoryHitCanvasRect
         rebuilt.activeHitEarRadius = existingPanel.activeHitEarRadius
         rebuilt.activeHitBottomPadding = existingPanel.activeHitBottomPadding
         rebuilt.horizontalScrollExclusionCanvasRect = existingPanel.horizontalScrollExclusionCanvasRect
@@ -356,35 +446,177 @@ extension IslandStageHost {
 
     func setWeftVisible(_ visible: Bool) {
         guard isWeftVisible != visible else { return }
-        let previousLive = hasLiveDormantWings
-        isWeftVisible = visible
+        // Cancel any pending dormant hover wake on both reveal and dismiss so a queued wake can never
+        // re-fire immediately after Weft opens or closes.
+        hoverWakeTimer?.invalidate()
+        hoverWakeTimer = nil
+
         if visible {
             pendingGoldRimPulse = false
-            // Cancel any pending dormant hover wake so re-entering the notch while Weft is open never retriggers reveal.
-            hoverWakeTimer?.invalidate()
-            hoverWakeTimer = nil
-        }
-        if !visible && context.state == .awake && !context.isDragMagnetActive && !isVerticalGestureActive {
-            dispatch(.pointerLeft)
-        }
-        if previousLive != hasLiveDormantWings && context.state == .dormant {
-            recomputeLayout(for: activeScreen(), animation: nil)
-            if !visible, let pointer = latestPointerLocation {
-                // Prevent a stationary cursor resting in a newly re-expanded dormant wing from immediately
-                // firing `.pointerEntered` and re-revealing Weft right after intentional dismissal.
-                context.pointerInside = layout.containsInHoverZone(pointer, currentlyInside: false)
+            if isWukongVisorEnabled && !mistEnabled {
+                let gain = CGFloat(islandPreferences.companionLiveliness.motionGain)
+                motion.applyWukongShellImpulse(
+                    earVelocity: 6.4 * gain,
+                    jellyVelocity: 5.6 * gain,
+                    tailVelocity: 6.2 * gain,
+                    reduceMotion: reduceMotion
+                )
+            }
+            if context.state == .dormant {
+                let screen = activeScreen()
+                let nextLayout = Self.resolveLayout(
+                    state: context.state,
+                    screen: screen,
+                    isDragMagnetActive: context.isDragMagnetActive,
+                    hasLiveDormantWings: liveDormantWingsActive(for: context, weftVisible: true),
+                    hasResidentCompanion: showsResidentWukong,
+                    usesWukongSymmetricWings: isWukongVisorEnabled,
+                    isPointerHoveringDormant: dormantHoverBloomActive(for: context, weftVisible: true),
+                    isWeftVisible: true,
+                    transientPulseMode: .none,
+                    hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                    detachedPosition: islandPreferences.detachedPosition,
+                    expandedContent: expandedContentMetrics(for: context),
+                    resultPresentation: context.resultPresentation,
+                    cornerSoftness: appearance.cornerSoftness,
+                    sizePreset: islandPreferences.sizePreset,
+                    detachedStyle: islandPreferences.detachedStyle
+                )
+                let animation = WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+                if showsResidentWukong,
+                   layout.externalCompanionRect != nil,
+                   nextLayout.externalCompanionRect == nil {
+                    motion.triggerWukongWingVault(enteringWing: true, reduceMotion: reduceMotion)
+                }
+                if let animation {
+                    withAnimation(animation) {
+                        isWeftVisible = true
+                        layout = nextLayout
+                    }
+                } else {
+                    isWeftVisible = true
+                    layout = nextLayout
+                }
+                applyResolvedLayoutToPanel(nextLayout, screen: screen)
+            } else {
+                isWeftVisible = true
+                updatePanelMousePassthrough(pointer: latestPointerLocation)
             }
         } else {
-            updatePanelMousePassthrough(pointer: latestPointerLocation)
+            if context.state == .dormant {
+                let screen = activeScreen()
+                let nextLiveDormantWings = liveDormantWingsActive(for: context, weftVisible: false)
+                let nextPointerInside: Bool
+                if let pointer = liveMonitoringEnabled ? NSEvent.mouseLocation : latestPointerLocation {
+                    let winglessProbe = Self.resolveLayout(
+                        state: .dormant,
+                        screen: screen,
+                        isDragMagnetActive: false,
+                        hasLiveDormantWings: nextLiveDormantWings,
+                        hasResidentCompanion: showsResidentWukong,
+                        usesWukongSymmetricWings: isWukongVisorEnabled,
+                        isPointerHoveringDormant: false,
+                        isWeftVisible: false,
+                        transientPulseMode: dormantTransientPulseMode(for: context, weftVisible: false),
+                        hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                        detachedPosition: islandPreferences.detachedPosition,
+                        expandedContent: expandedContentMetrics(for: context),
+                        resultPresentation: context.resultPresentation,
+                        cornerSoftness: appearance.cornerSoftness,
+                        sizePreset: islandPreferences.sizePreset,
+                        detachedStyle: islandPreferences.detachedStyle
+                    )
+                    nextPointerInside = winglessProbe.containsInHoverZone(pointer, currentlyInside: false)
+                } else {
+                    nextPointerInside = false
+                }
+
+                var nextContext = context
+                nextContext.pointerInside = nextPointerInside
+                let nextLayout = Self.resolveLayout(
+                    state: nextContext.state,
+                    screen: screen,
+                    isDragMagnetActive: nextContext.isDragMagnetActive,
+                    hasLiveDormantWings: nextLiveDormantWings,
+                    hasResidentCompanion: showsResidentWukong,
+                    usesWukongSymmetricWings: isWukongVisorEnabled,
+                    isPointerHoveringDormant: dormantHoverBloomActive(for: nextContext, weftVisible: false),
+                    isWeftVisible: false,
+                    transientPulseMode: dormantTransientPulseMode(for: nextContext, weftVisible: false),
+                    hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+                    detachedPosition: islandPreferences.detachedPosition,
+                    expandedContent: expandedContentMetrics(for: nextContext),
+                    resultPresentation: nextContext.resultPresentation,
+                    cornerSoftness: appearance.cornerSoftness,
+                    sizePreset: islandPreferences.sizePreset,
+                    detachedStyle: islandPreferences.detachedStyle
+                )
+                let animation = WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+                if showsResidentWukong,
+                   layout.externalCompanionRect == nil,
+                   nextLayout.externalCompanionRect != nil {
+                    motion.triggerWukongWingVault(enteringWing: false, reduceMotion: reduceMotion)
+                }
+                if !nextPointerInside && motion.wukongRakeLockTargetInPanel == nil {
+                    wukongTemperamentResetTask?.cancel()
+                    wukongPokeTracker.reset()
+                    wukongShakeDetector.reset()
+                    motion.snapWukongToDormantRest()
+                }
+                // Commit Weft visibility, pointer state, and resting layout atomically in ONE animation
+                // transaction so the collar silhouette and dormant gold rim always retract cleanly together.
+                if let animation {
+                    withAnimation(animation) {
+                        isWeftVisible = false
+                        context.pointerInside = nextPointerInside
+                        layout = nextLayout
+                    }
+                } else {
+                    isWeftVisible = false
+                    context.pointerInside = nextPointerInside
+                    layout = nextLayout
+                }
+                applyResolvedLayoutToPanel(nextLayout, screen: screen)
+                if !nextPointerInside {
+                    resumeDeferredTransientPulseDismissIfNeeded()
+                }
+            } else {
+                isWeftVisible = false
+                if context.state == .awake && !context.isDragMagnetActive && !isVerticalGestureActive {
+                    dispatch(.pointerLeft)
+                }
+                if !context.pointerInside {
+                    resumeDeferredTransientPulseDismissIfNeeded()
+                }
+                if context.state == .dormant {
+                    recomputeLayout(
+                        for: activeScreen(),
+                        animation: WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)
+                    )
+                } else {
+                    updatePanelMousePassthrough(pointer: latestPointerLocation)
+                }
+            }
         }
         syncGoldRimAmbientState()
         syncDormantScrollMonitors()
+        syncWukongWakeMicroIdleLoop()
     }
 
-    /// Plays a one-shot 1.2s GPU-composited shimmering silk sweep along the dormant gold rim (`ADR-021`, `CLP-12`).
+    /// True while `DormantGoldRimLayerView` is mounted on the Island shell (not hidden under Weft in `.dormant`
+    /// and not replaced by a higher-priority task or media perimeter beam).
+    private var isGoldRimVisibleInCurrentState: Bool {
+        guard !showsJadeBorderBeam else { return false }
+        if context.state != .dormant && showsMediaGoldRimBeam {
+            return false
+        }
+        return context.state != .dormant || !isWeftVisible
+    }
+
+    /// Plays a one-shot 1.2s GPU-composited shimmering silk sweep along the Island gold rim (`ADR-021`, `CLP-12`).
     /// Uses `DormantGoldRimNSView` CoreAnimation layers (`ISL-MT-23`): 0 timers and ~0% idle CPU.
-    /// If the island is currently showing a transient `.result` strip (e.g., right after screenshot capture),
-    /// defers the pulse until it returns to `.dormant` so the golden sweep is never silently dropped.
+    /// If the gold rim is temporarily replaced (e.g., Weft hanging or task beam), defers `.result` pulses
+    /// until the gold rim returns so the golden sweep is never silently dropped.
     func triggerGoldRimPulse() {
         guard liveMonitoringEnabled,
               goldRimStyle != .hidden,
@@ -396,7 +628,7 @@ extension IslandStageHost {
             pendingGoldRimPulse = false
             return
         }
-        guard context.state == .dormant, !isWeftVisible else {
+        guard isGoldRimVisibleInCurrentState else {
             if context.state == .result {
                 pendingGoldRimPulse = true
             }
@@ -426,19 +658,20 @@ extension IslandStageHost {
         if isScreenAsleep || isSessionInactive || isPanelOccluded || reduceMotion || goldRimStyle == .hidden || ProcessInfo.processInfo.isLowPowerModeEnabled {
             pendingGoldRimPulse = false
         }
-        if pendingGoldRimPulse && context.state == .dormant && !isWeftVisible {
+        if pendingGoldRimPulse && isGoldRimVisibleInCurrentState {
             pendingGoldRimPulse = false
             // Defer token bump onto the next main runloop turn so SwiftUI mounts `DormantGoldRimNSView`
-            // for `.dormant` first, ensuring the deferred pulse plays cleanly on the fresh view.
+            // first, ensuring the deferred pulse plays cleanly on the fresh view.
             DispatchQueue.main.async { [weak self] in
                 self?.triggerGoldRimPulse()
             }
         }
         let allowInFullScreen = islandPreferences.fullScreenPolicy == .keepActive || livePreviewMode == .dormantRim
+        let wantsAmbientFlow = (goldRimStyle == .ambientFlow)
+            || (isMediaPlaybackActive && goldRimStyle != .hidden)
         let shouldRunAmbient = liveMonitoringEnabled
-            && goldRimStyle == .ambientFlow
-            && context.state == .dormant
-            && !isWeftVisible
+            && wantsAmbientFlow
+            && isGoldRimVisibleInCurrentState
             && !reduceMotion
             && !isScreenAsleep
             && !isSessionInactive
@@ -469,10 +702,168 @@ extension IslandStageHost {
         liveDormantWingsActive(for: context)
     }
 
-    func liveDormantWingsActive(for targetContext: IslandContext) -> Bool {
+    /// True when Wukong resides as a standalone left-of-notch companion in wingless `.dormant`
+    /// and vaults into the expanded left wing on hover / Weft / open states (`ADR-030` V4.4).
+    var showsResidentWukong: Bool {
+        residentWukongActive(for: context)
+    }
+
+    var isHoveringDormantIsland: Bool {
+        dormantHoverBloomActive(for: context)
+    }
+
+    func residentWukongActive(for targetContext: IslandContext) -> Bool {
+        _ = targetContext
+        return islandPreferences.companionMode.showsWukongCharacter
+    }
+
+    func dormantHoverBloomActive(for targetContext: IslandContext, weftVisible: Bool? = nil) -> Bool {
+        guard targetContext.state == .dormant, livePreviewMode == .off else { return false }
+        if weftVisible ?? isWeftVisible {
+            if let screen = activeScreen() {
+                return screen.safeAreaInsets.top > 0
+                    && screen.auxiliaryTopLeftArea != nil
+                    && screen.auxiliaryTopRightArea != nil
+            }
+            return layout.mode == .notchFused
+        }
+        return targetContext.pointerInside
+    }
+
+    func liveDormantWingsActive(for targetContext: IslandContext, weftVisible: Bool? = nil) -> Bool {
         islandPreferences.showsDormantLiveWings
-            && (targetContext.activeTasks > 0 || pasteQueueActive || mistEnabled || activeWidgetLiveWing != nil)
-            && !isWeftVisible
+            && !(weftVisible ?? isWeftVisible)
+            && (targetContext.activeTasks > 0
+                || hasPendingPasteQueueItems
+                || activeTransientPulse != nil
+                || (!mistEnabled && activeWidgetLiveWing != nil))
+    }
+
+    var showsTransientPulseActionStrip: Bool {
+        activeDormantTransientPulseMode == .actionBanner
+            || activeDormantTransientPulseMode == .headsetCard
+            || activeDormantTransientPulseMode == .agentCard
+    }
+
+    var activeDormantTransientPulseMode: IslandDormantTransientPulseMode {
+        dormantTransientPulseMode(for: context)
+    }
+
+    func dormantTransientPulseMode(
+        for targetContext: IslandContext,
+        weftVisible: Bool? = nil,
+        mistOverride: Bool? = nil,
+        activeWingOverride: IslandWidgetLiveWingSnapshot?? = nil,
+        transientPulseOverride: IslandTransientPulse?? = nil
+    ) -> IslandDormantTransientPulseMode {
+        guard targetContext.state == .dormant,
+              islandPreferences.showsDormantLiveWings,
+              !(weftVisible ?? isWeftVisible) else {
+            return .none
+        }
+        let isMist = mistOverride ?? mistEnabled
+        let pulse = transientPulseOverride ?? activeTransientPulse
+        if targetContext.activeTasks == 0, let pulse {
+            if pulse.headsetCard != nil {
+                return .headsetCard
+            }
+            if pulse.agentCard != nil {
+                return .agentCard
+            }
+            if !pulse.actions.isEmpty && !(isMist && pulse.isSensitive) {
+                return .actionBanner
+            }
+            if pulse.progress != nil {
+                return .wingHUD
+            }
+        }
+        let wing = activeWingOverride ?? activeWidgetLiveWing
+        if !isMist,
+           targetContext.activeTasks == 0,
+           !hasPendingPasteQueueItems,
+           let wing,
+           wing.progress != nil {
+            return .wingHUD
+        }
+        return .none
+    }
+
+    /// Canonical single-source-of-truth invariant check verifying whether `layout` matches
+    /// the resolved dormant width, height (notched & detached), and external Wukong perch (`ADR-034`).
+    func dormantLayoutMatchesExpected(
+        for targetContext: IslandContext? = nil,
+        weftVisible: Bool? = nil,
+        activeWingOverride: IslandWidgetLiveWingSnapshot?? = nil,
+        mistOverride: Bool? = nil,
+        transientPulseOverride: IslandTransientPulse?? = nil
+    ) -> Bool {
+        let ctx = targetContext ?? context
+        guard ctx.state == .dormant else { return true }
+        let effectiveWeft = weftVisible ?? isWeftVisible
+        let effectiveMist = mistOverride ?? mistEnabled
+        let effectivePulse = transientPulseOverride ?? activeTransientPulse
+        let effectiveWing = activeWingOverride ?? activeWidgetLiveWing
+        let hasLive = islandPreferences.showsDormantLiveWings
+            && !effectiveWeft
+            && (ctx.activeTasks > 0
+                || hasPendingPasteQueueItems
+                || effectivePulse != nil
+                || (!effectiveMist && effectiveWing != nil))
+        let pulseMode = dormantTransientPulseMode(
+            for: ctx,
+            weftVisible: effectiveWeft,
+            mistOverride: effectiveMist,
+            activeWingOverride: .some(effectiveWing),
+            transientPulseOverride: .some(effectivePulse)
+        )
+        let isHovering = dormantHoverBloomActive(for: ctx, weftVisible: effectiveWeft)
+        let expectedSpec = IslandSizeSpec.spec(
+            for: .dormant,
+            gapWidth: layout.cameraExclusionRect?.width ?? 185,
+            mode: layout.mode,
+            isDragMagnetActive: false,
+            hasLiveDormantWings: hasLive,
+            hasResidentCompanion: residentWukongActive(for: ctx),
+            usesWukongSymmetricWings: true,
+            isPointerHoveringDormant: isHovering,
+            isWeftVisible: effectiveWeft,
+            transientPulseMode: pulseMode,
+            cornerSoftness: appearance.cornerSoftness,
+            sizePreset: islandPreferences.sizePreset,
+            detachedStyle: islandPreferences.detachedStyle
+        )
+        if abs(layout.islandRect.width - expectedSpec.width) > 0.5 {
+            return false
+        }
+        let expectedHeight: CGFloat
+        if layout.mode == .notchFused {
+            expectedHeight = layout.safeAreaTop + expectedSpec.belowNeckHeight
+        } else if !hasLive && !isHovering && pulseMode == .none {
+            switch islandPreferences.detachedStyle {
+            case .floatingPill: expectedHeight = 28
+            case .autoHideThread: expectedHeight = 4
+            case .topDockedNotch: expectedHeight = 24
+            }
+        } else {
+            let minDetachedBarHeight: CGFloat = isHovering ? 32 : 28
+            expectedHeight = max(minDetachedBarHeight, expectedSpec.belowNeckHeight + 12)
+        }
+        if abs(layout.islandRect.height - expectedHeight) > 0.5 {
+            return false
+        }
+        let expectedExternal = residentWukongActive(for: ctx)
+            && !isHovering
+            && !hasLive
+            && pulseMode == .none
+            && !(layout.mode == .detachedCapsule && islandPreferences.detachedStyle == .autoHideThread)
+        if (layout.externalCompanionRect != nil) != expectedExternal {
+            return false
+        }
+        return true
+    }
+
+    var hasPendingPasteQueueItems: Bool {
+        pasteQueueActive && pasteQueueCount > 0
     }
 
     var availableCompartments: [IslandCompartment] {
@@ -513,9 +904,11 @@ extension IslandStageHost {
     var activePluginCompartmentDescriptors: [IslandWidgetDescriptor] {
         let descriptorByID = Dictionary(uniqueKeysWithValues: registeredIslandWidgets.map { ($0.id, $0) })
         var ordered: [IslandWidgetDescriptor] = []
-        for placement in islandPreferences.widgetPlacements where placement.enabled && placement.showAsCompartment {
+        for placement in islandPreferences.widgetPlacements where placement.enabled {
             guard let desc = descriptorByID[placement.widgetID],
                   desc.placement.allowsDedicatedCompartment else { continue }
+            let compartmentOnly = !desc.placement.allowsHubGrid
+            guard placement.showAsCompartment || (compartmentOnly && placement.showInHub) else { continue }
             ordered.append(desc)
             if ordered.count >= 4 { break }
         }
@@ -524,13 +917,42 @@ extension IslandStageHost {
 
     /// Deterministic Bento grid layout for currently enabled Hub widgets, bounded to the active screen's elastic ceiling.
     var hubBentoSolution: IslandBentoGridSolution {
+        bentoDeckSolution.gridSolution
+    }
+
+    /// Unified V4.2 Bento Smart Stack slot list (`ADR-030`).
+    /// Honors explicit legacy `widgetPlacements` overrides when `bentoSlots` is untouched,
+    /// while defaulting out-of-the-box to `IslandBentoSlotConfig.defaultBlackGoldLayout`.
+    var effectiveBentoSlots: [IslandBentoSlotConfig] {
+        let legacyHubPlacements = activeHubWidgets
+        if !legacyHubPlacements.isEmpty && islandPreferences.bentoSlots == IslandBentoSlotConfig.defaultBlackGoldLayout {
+            return legacyHubPlacements.map { placement in
+                IslandBentoSlotConfig(
+                    id: "slot.\(placement.widgetID)",
+                    size: placement.size,
+                    stackWidgetIDs: [placement.widgetID]
+                )
+            }
+        }
+        return islandPreferences.bentoSlots
+    }
+
+    /// Resolved V4.2 `4 × 2` Bento Smart Stack deck solution bounded to the active display's elastic ceiling.
+    var bentoDeckSolution: IslandBentoDeckSolution {
         let screenMaxWidth: Double = {
             if let screen = activeScreen() {
                 return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screen.frame.width * 0.56)))
             }
             return Double(IslandLayoutEngine.maxElasticBodyWidth)
         }()
-        return IslandBentoGridSolver.solve(widgets: activeHubWidgets, maxCanvasWidth: screenMaxWidth)
+        let systemIDs = Set(IslandSystemWidgetID.allCases.map(\.rawValue))
+        let availableIDs: Set<String>? = registeredIslandWidgets.isEmpty
+            ? nil
+            : systemIDs.union(registeredIslandWidgets.filter { $0.placement.allowsHubGrid }.map(\.id))
+        return IslandBentoDeckReducer.solve(
+            slots: effectiveBentoSlots,
+            availableWidgetIDs: availableIDs,
+            maxCanvasWidth: screenMaxWidth
+        )
     }
-
 }

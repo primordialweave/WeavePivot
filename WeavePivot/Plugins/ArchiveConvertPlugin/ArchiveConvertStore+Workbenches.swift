@@ -216,7 +216,10 @@ extension ArchiveConvertStore {
             hashDigestSet = nil
             return
         }
-        hashDigestSet = ToolboxHashAndRandomService.hash(data: Data(hashInputText.utf8), sourceLabel: "Text")
+        hashDigestSet = ToolboxHashAndRandomService.hash(
+            data: Data(hashInputText.utf8),
+            sourceLabel: "toolbox.hash.sourceText"
+        )
     }
 
     func runToolboxTask<T: Sendable>(
@@ -278,9 +281,18 @@ extension ArchiveConvertStore {
         renameSourceURLs.insert(moved, at: dst)
     }
 
+    public func moveRenameFile(url: URL, offset: Int) {
+        guard let index = renameSourceURLs.firstIndex(of: url) else { return }
+        moveRenameFile(at: index, offset: offset)
+    }
+
     public func removeRenameFile(at index: Int) {
         guard renameSourceURLs.indices.contains(index) else { return }
         renameSourceURLs.remove(at: index)
+    }
+
+    public func removeRenameFile(url: URL) {
+        renameSourceURLs.removeAll { $0 == url }
     }
 
     @discardableResult
@@ -335,10 +347,20 @@ extension ArchiveConvertStore {
     // MARK: - Phase 2 Actions: EXIF Inspector & Scrubber (`TBX-P2-06`)
 
     public func appendEXIFImages(urls: [URL]) {
-        for url in urls {
-            if let inspection = try? ToolboxEXIFService.inspect(fileURL: url) {
-                exifInspections.append(inspection)
-                if exifSelectedID == nil { exifSelectedID = inspection.id }
+        guard !urls.isEmpty else { return }
+        let priorTask = exifLoadTask
+        exifLoadTask = Task { @MainActor [weak self] in
+            await priorTask?.value
+            let inspections: [ToolboxEXIFInspection] = await Task.detached(priority: .userInitiated) {
+                urls.compactMap { url in
+                    guard !Task.isCancelled else { return nil }
+                    return try? ToolboxEXIFService.inspect(fileURL: url)
+                }
+            }.value
+            guard !Task.isCancelled, let self else { return }
+            for inspection in inspections {
+                self.exifInspections.append(inspection)
+                if self.exifSelectedID == nil { self.exifSelectedID = inspection.id }
             }
         }
     }
@@ -367,7 +389,19 @@ extension ArchiveConvertStore {
             if let folder = exportToFolder {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 for item in results {
-                    try item.outputData.write(to: folder.appendingPathComponent(item.outputFilename), options: .atomic)
+                    let filenameURL = URL(fileURLWithPath: item.outputFilename)
+                    let ext = filenameURL.pathExtension
+                    let stem = ext.isEmpty
+                        ? filenameURL.lastPathComponent
+                        : filenameURL.deletingPathExtension().lastPathComponent
+                    _ = try NonOverwritingExport.publish(
+                        in: folder,
+                        stem: stem.isEmpty ? "Scrubbed" : stem,
+                        fileExtension: ext.isEmpty ? "png" : ext,
+                        suffixSeparator: "-"
+                    ) { staged in
+                        try item.outputData.write(to: staged, options: .atomic)
+                    }
                 }
             }
             return results
@@ -511,24 +545,41 @@ extension ArchiveConvertStore {
     public func regenerateIconPack() async {
         guard let source = iconSourceEntry else {
             iconPackResult = nil
+            lastGeneratedIconOptions = nil
+            lastGeneratedIconSourceID = nil
             return
         }
         lastErrorMessage = nil
         isGeneratingIcons = true
         let opts = iconOptions
+        let sourceID = source.id
         let data = source.data
         if let pack = await runToolboxTask(kind: "toolbox.iconSlice", operation: {
             try ToolboxIconSlicerService.generatePack(from: data, options: opts)
         }) {
             iconPackResult = pack
+            lastGeneratedIconOptions = opts
+            lastGeneratedIconSourceID = sourceID
+        } else {
+            iconPackResult = nil
+            lastGeneratedIconOptions = nil
+            lastGeneratedIconSourceID = nil
         }
         isGeneratingIcons = false
     }
 
+    private func ensureFreshIconPack() async -> ToolboxIconPackResult? {
+        if iconPackResult == nil
+            || lastGeneratedIconOptions != iconOptions
+            || lastGeneratedIconSourceID != iconSourceEntry?.id {
+            await regenerateIconPack()
+        }
+        return iconPackResult
+    }
+
     @discardableResult
     public func exportIconPack(toFolder folderURL: URL) async -> Int {
-        if iconPackResult == nil { await regenerateIconPack() }
-        guard let pack = iconPackResult else { return 0 }
+        guard let pack = await ensureFreshIconPack() else { return 0 }
         lastErrorMessage = nil
         let written = await runToolboxTask(kind: "toolbox.iconSlice.export", operation: {
             try ToolboxIconSlicerService.writePack(pack, toFolder: folderURL)
@@ -538,11 +589,15 @@ extension ArchiveConvertStore {
 
     @discardableResult
     public func exportIconPackAsZip(to zipURL: URL?, saveToDesk: Bool) async -> Bool {
-        if iconPackResult == nil { await regenerateIconPack() }
-        guard let pack = iconPackResult else { return false }
+        guard let pack = await ensureFreshIconPack() else { return false }
         lastErrorMessage = nil
         let targetURL = zipURL ?? FileManager.default.temporaryDirectory
             .appendingPathComponent("\(pack.baseName)-\(UUID().uuidString.prefix(6)).zip")
+        defer {
+            if zipURL == nil {
+                try? FileManager.default.removeItem(at: targetURL)
+            }
+        }
         guard let zipData = await runToolboxTask(kind: "toolbox.iconSlice.zip", operation: {
             try ToolboxIconSlicerService.exportPackAsZip(pack, to: targetURL)
             return try Data(contentsOf: targetURL)
@@ -552,7 +607,7 @@ extension ArchiveConvertStore {
 
         if saveToDesk {
             let name = "\(pack.baseName)-icons.zip"
-            _ = await publishBinaryAssetToDesk(
+            let published = await publishBinaryAssetToDesk(
                 data: zipData,
                 filename: name,
                 fileExtension: "zip",
@@ -560,9 +615,7 @@ extension ArchiveConvertStore {
                 fingerprintPrefix: "toolbox-icon-pack",
                 searchHint: "\(pack.files.count) files \(ToolboxByteFormatter.format(Int64(zipData.count)))"
             )
-            if zipURL == nil {
-                try? FileManager.default.removeItem(at: targetURL)
-            }
+            return published != nil
         }
         return true
     }

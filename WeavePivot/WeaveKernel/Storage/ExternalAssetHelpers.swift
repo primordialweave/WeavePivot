@@ -37,4 +37,30 @@ public enum ExternalAssetHelpers {
         guard !lastKnownPath.isEmpty else { return nil }
         return URL(fileURLWithPath: lastKnownPath)
     }
+
+    /// Resolves an available external URL on disk without prompting or mounting unmounted volumes.
+    /// For multi-file bundles, returns the primary URL when present or the first surviving bundled file.
+    public static func resolveAvailableExternalURL(for asset: WeaveAsset) -> URL? {
+        guard case let .externalReference(bookmarkData, lastKnownPath) = asset.payloadLocation else {
+            return nil
+        }
+        let fm = FileManager.default
+        if let primary = resolveExternalURL(bookmarkData: bookmarkData, lastKnownPath: lastKnownPath),
+           fm.fileExists(atPath: primary.path) {
+            return primary
+        }
+        if asset.isMultiFileBundle {
+            for path in asset.allExternalFilePaths where !path.isEmpty && fm.fileExists(atPath: path) {
+                return URL(fileURLWithPath: path)
+            }
+        }
+        return nil
+    }
+
+    /// Returns `true` for non-external assets and for external references that still have at least one
+    /// backing file on disk (never mounts unmounted volumes).
+    public static func isExternalSourceAvailable(for asset: WeaveAsset) -> Bool {
+        guard asset.payloadLocation.isExternalUserFile else { return true }
+        return resolveAvailableExternalURL(for: asset) != nil
+    }
 }

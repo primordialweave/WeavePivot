@@ -15,11 +15,18 @@ extension ArchiveConvertPlugin {
         await applySetting(key: key, value: value)
     }
 
+    static let defaultImageQuality: Double = 0.88
+    private static let managedSettingKeys: [String] = [
+        "toolboxPackExcludeMacJunk",
+        "toolboxOCRLanguagePreset",
+        "toolboxRedactStyle",
+        "toolboxDefaultImageQuality"
+    ]
+
     func applyStoredSettings(from broker: (any PluginSettingsBroker)?) async {
-        guard let broker else { return }
-        let all = await broker.allValues()
-        for (key, value) in all {
-            await applySetting(key: key, value: value)
+        let all = await broker?.allValues() ?? [:]
+        for key in Self.managedSettingKeys {
+            await applySetting(key: key, value: all[key])
         }
     }
 
@@ -29,18 +36,19 @@ extension ArchiveConvertPlugin {
             let exclude = value?.boolValue ?? true
             await MainActor.run { store.packExcludeMacJunk = exclude }
         case "toolboxOCRLanguagePreset":
-            if let raw = value?.stringValue, let preset = ToolboxOCRLanguagePreset(rawValue: raw) {
-                await MainActor.run { store.ocrLanguagePreset = preset }
-            }
+            let preset = value?.stringValue.flatMap(ToolboxOCRLanguagePreset.init(rawValue:)) ?? .zhEn
+            await MainActor.run { store.ocrLanguagePreset = preset }
         case "toolboxRedactStyle":
-            if let raw = value?.stringValue, let style = ToolboxRedactStyle(rawValue: raw) {
-                stateLock.withLock { cachedRedactStyle = style }
-                await MainActor.run { store.redactStyle = style }
-            }
+            let style = value?.stringValue.flatMap(ToolboxRedactStyle.init(rawValue:)) ?? .taggedPlaceholder
+            stateLock.withLock { cachedRedactStyle = style }
+            await MainActor.run { store.redactStyle = style }
         case "toolboxDefaultImageQuality":
-            if let raw = value?.stringValue, let q = Double(raw) {
-                await MainActor.run { store.conversionOptions.compressionQuality = q }
-            }
+            let quality = value?.stringValue
+                .flatMap(Double.init)
+                .map { min(1.0, max(0.1, $0)) }
+                ?? Self.defaultImageQuality
+            stateLock.withLock { cachedDefaultImageQuality = quality }
+            await MainActor.run { store.conversionOptions.compressionQuality = quality }
         default:
             break
         }
@@ -164,7 +172,8 @@ extension ArchiveConvertPlugin {
         case "toolbox.imageTargetCompress":
             let fmt = ImageOutputFormat(rawValue: parameters["format"]?.stringValue ?? "jpeg") ?? .jpeg
             let targetKB = max(64, Int((parameters["targetKB"]?.doubleValue ?? 500).rounded()))
-            let options = ImageConversionOptions(format: fmt, compressionQuality: 0.88, maxPixelDimension: nil, stripMetadata: true)
+            let defaultQuality = stateLock.withLock { cachedDefaultImageQuality }
+            let options = ImageConversionOptions(format: fmt, compressionQuality: defaultQuality, maxPixelDimension: nil, stripMetadata: true)
             let converter = store.imageConverter
             return try inputs.filter { $0.kind == .image }.map { item in
                 let payload = try item.readPayloadData()
@@ -257,7 +266,8 @@ extension ArchiveConvertPlugin {
 
         case "archive.imageConvert":
             let fmt = ImageOutputFormat(rawValue: parameters["format"]?.stringValue ?? "jpeg") ?? .jpeg
-            let options = ImageConversionOptions(format: fmt, compressionQuality: 0.85)
+            let defaultQuality = stateLock.withLock { cachedDefaultImageQuality }
+            let options = ImageConversionOptions(format: fmt, compressionQuality: defaultQuality)
             let converter = store.imageConverter
             return try inputs.filter { $0.kind == .image }.map { item in
                 let converted = try converter.convert(imageData: try item.readPayloadData(), sourceName: item.stem, options: options)

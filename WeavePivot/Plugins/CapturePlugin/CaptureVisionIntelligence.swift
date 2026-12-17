@@ -336,6 +336,10 @@ public enum CaptureOfflineTranslationOutcome: Equatable, Sendable {
 /// Strictly on-device translation engine powered by macOS 26+ `LanguageAvailability` & `TranslationSession(installedSource:target:)`.
 /// Guarantees zero cloud upload: if the required offline language pack is not locally installed, blocks translation instead of triggering Apple's online consent dialog (`F-03`, ADR-006).
 public enum CaptureOfflineTranslationEngine {
+    static func supportedLanguageCodes() async -> [String] {
+        await LanguageAvailability().supportedLanguages.map(\.minimalIdentifier)
+    }
+
     /// Deterministic local language-pair inference (`zh-Hans ↔ en`) requiring zero network calls.
     public static func inferLanguagePair(for text: String) -> (sourceCode: String, targetCode: String) {
         var cjkCount = 0
@@ -357,13 +361,24 @@ public enum CaptureOfflineTranslationEngine {
 
     /// Translates `text` strictly on-device when the language pack is `.installed`; never uploads to Apple servers.
     public static func translateStrictlyOffline(_ text: String) async -> CaptureOfflineTranslationOutcome {
+        let pair = inferLanguagePair(for: text)
+        return await translateStrictlyOffline(text, sourceCode: pair.sourceCode, targetCode: pair.targetCode)
+    }
+
+    static func translateStrictlyOffline(
+        _ text: String,
+        sourceCode: String,
+        targetCode: String
+    ) async -> CaptureOfflineTranslationOutcome {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return .failed("Empty text")
         }
-        let pair = inferLanguagePair(for: trimmed)
-        let source = Locale.Language(identifier: pair.sourceCode)
-        let target = Locale.Language(identifier: pair.targetCode)
+        guard sourceCode != targetCode else {
+            return .unsupportedLanguagePair(sourceCode: sourceCode, targetCode: targetCode)
+        }
+        let source = Locale.Language(identifier: sourceCode)
+        let target = Locale.Language(identifier: targetCode)
         let availability = LanguageAvailability()
         let status = await availability.status(from: source, to: target)
 
@@ -374,21 +389,21 @@ public enum CaptureOfflineTranslationEngine {
                 let response = try await session.translate(trimmed)
                 return .translated(
                     text: response.targetText,
-                    sourceCode: pair.sourceCode,
-                    targetCode: pair.targetCode
+                    sourceCode: sourceCode,
+                    targetCode: targetCode
                 )
             } catch {
                 return .failed(LogRedactor.redact(error.localizedDescription))
             }
 
         case .supported:
-            return .languagePackNotInstalled(sourceCode: pair.sourceCode, targetCode: pair.targetCode)
+            return .languagePackNotInstalled(sourceCode: sourceCode, targetCode: targetCode)
 
         case .unsupported:
-            return .unsupportedLanguagePair(sourceCode: pair.sourceCode, targetCode: pair.targetCode)
+            return .unsupportedLanguagePair(sourceCode: sourceCode, targetCode: targetCode)
 
         @unknown default:
-            return .languagePackNotInstalled(sourceCode: pair.sourceCode, targetCode: pair.targetCode)
+            return .languagePackNotInstalled(sourceCode: sourceCode, targetCode: targetCode)
         }
     }
 }

@@ -694,10 +694,15 @@ public actor PluginRegistry {
         return deactivated
     }
 
-    /// Clean shutdown: deactivates all active/activating plugins in reverse registration order.
+    /// Clean shutdown: deactivates all active/activating plugins concurrently so slow teardowns do not serialize.
     public func deactivateAll() async {
-        for id in order.reversed() {
-            try? await performLifecycle(.deactivate(markDisabled: false, onlyIfActive: true), for: id)
+        let ids = Array(order.reversed())
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask {
+                    try? await self.performLifecycle(.deactivate(markDisabled: false, onlyIfActive: true), for: id)
+                }
+            }
         }
     }
 
@@ -789,6 +794,7 @@ public actor PluginRegistry {
         pluginID: String,
         widgetID: String,
         size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode = .live,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue] = [:]
     ) async -> JadeDeclarativeViewSnapshot? {
@@ -798,6 +804,7 @@ public actor PluginRegistry {
         return await contributor.renderIslandWidget(
             widgetID: widgetID,
             size: size,
+            mode: mode,
             isCompartment: isCompartment,
             fieldValues: fieldValues
         )
@@ -1000,6 +1007,14 @@ public actor PluginRegistry {
            let observer = entry.plugin as? any PluginSettingsObserving {
             await observer.handleSettingChanged(key: key, value: value)
         }
+    }
+
+    @discardableResult
+    public func performScheduledRefresh(pluginID: String) async -> Bool {
+        guard let entry = entries[pluginID], entry.state.isActive,
+              let provider = entry.plugin as? any ScheduledRefreshProviding else { return false }
+        recordUsage(pluginID: pluginID)
+        return await provider.performScheduledRefresh()
     }
 
     public func searchWorkspace(query: String, mistEnabled: Bool) async -> [PluginSearchResult] {

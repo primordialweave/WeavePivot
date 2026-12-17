@@ -53,191 +53,6 @@ extension IslandQuickActionID {
     }
 }
 
-// MARK: - Compartment 1: Hub (Quick Actions + Elastic Modular Plugin Bento Grid, ADR-025)
-
-struct IslandHubCompartmentView: View {
-    @Bindable var host: IslandStageHost
-    let optics: IslandAccentOptics
-
-    var body: some View {
-        let actions = host.islandPreferences.quickActionIDs
-        let bento = host.hubBentoSolution
-        VStack(spacing: 8) {
-            HStack(spacing: actions.count >= 5 ? 5 : 7) {
-                ForEach(actions) { actionID in
-                    IslandActionTile(
-                        title: host.text(actionID.titleKey),
-                        jadeIcon: actionID.jadeIcon,
-                        shortcutHint: actionID.shortcutAction.flatMap { host.shortcutHint(for: $0) },
-                        badgeText: badgeText(for: actionID)
-                    ) {
-                        host.executeQuickAction(actionID)
-                    }
-                }
-            }
-
-            if !bento.isEmpty {
-                IslandHubBentoGridView(
-                    host: host,
-                    solution: bento,
-                    optics: optics
-                )
-            }
-        }
-        .padding(.horizontal, 12)
-    }
-
-    private func badgeText(for actionID: IslandQuickActionID) -> String? {
-        switch actionID {
-        case .clipboard:
-            return host.clipboardTotalCount > 0 ? "\(host.clipboardTotalCount)" : nil
-        case .openHub:
-            return host.deskTotalCount > 0 ? "\(host.deskTotalCount)" : nil
-        default:
-            return nil
-        }
-    }
-}
-
-/// iPhone-inspired 2D horizontal Bento widget grid hosted inside the Hub compartment (`ADR-025`).
-/// Strict max height = `2` rows, max width = `4` columns (up to 4 width-2 widgets side-by-side, zero vertical scroll).
-private struct IslandHubBentoGridView: View {
-    @Bindable var host: IslandStageHost
-    let solution: IslandBentoGridSolution
-    let optics: IslandAccentOptics
-
-    var body: some View {
-        IslandBento2DGridLayout(
-            placements: solution.placements,
-            columns: solution.columnBudget,
-            rows: max(1, solution.usedRows),
-            unitRowHeight: CGFloat(IslandBentoGridSolver.unitCellHeight),
-            colSpacing: CGFloat(IslandBentoGridSolver.columnSpacing),
-            rowSpacing: CGFloat(IslandBentoGridSolver.rowSpacing)
-        ) {
-            ForEach(solution.placements) { placed in
-                let cardHeight = CGFloat(placed.rowSpan) * CGFloat(IslandBentoGridSolver.unitCellHeight)
-                    + CGFloat(max(0, placed.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
-                IslandObsidianWidgetCard(
-                    host: host,
-                    placement: placed.placement,
-                    cardHeight: cardHeight,
-                    rowSpan: placed.rowSpan,
-                    optics: optics
-                )
-            }
-        }
-    }
-}
-
-/// True 2D SwiftUI `Layout` placing each Bento widget at its exact `(col, row, colSpan, rowSpan)` cell rect
-/// so `2×2` cards seamlessly sit beside stacked `2×1` or `1×1` cards just like iPhone Home Screen / StandBy widgets.
-private struct IslandBento2DGridLayout: Layout {
-    let placements: [IslandBentoPlacedWidget]
-    let columns: Int
-    let rows: Int
-    let unitRowHeight: CGFloat
-    let colSpacing: CGFloat
-    let rowSpacing: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 412
-        let height = CGFloat(max(1, rows)) * unitRowHeight + CGFloat(max(0, rows - 1)) * rowSpacing
-        return CGSize(width: width, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let safeCols = max(1, columns)
-        let unitWidth = max(1, (bounds.width - colSpacing * CGFloat(safeCols - 1)) / CGFloat(safeCols))
-        for (index, subview) in subviews.enumerated() {
-            guard index < placements.count else { continue }
-            let item = placements[index]
-            let x = bounds.minX + CGFloat(item.column) * (unitWidth + colSpacing)
-            let y = bounds.minY + CGFloat(item.row) * (unitRowHeight + rowSpacing)
-            let w = CGFloat(item.columnSpan) * unitWidth + CGFloat(max(0, item.columnSpan - 1)) * colSpacing
-            let h = CGFloat(item.rowSpan) * unitRowHeight + CGFloat(max(0, item.rowSpan - 1)) * rowSpacing
-            subview.place(
-                at: CGPoint(x: x, y: y),
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: w, height: h)
-            )
-        }
-    }
-}
-
-/// Dark-obsidian iPhone-proportioned Liquid Jade card hosting one declarative plugin widget inside Hub Bento (`ADR-025`).
-private struct IslandObsidianWidgetCard: View {
-    @Bindable var host: IslandStageHost
-    let placement: IslandWidgetPlacementConfig
-    let cardHeight: CGFloat
-    let rowSpan: Int
-    let optics: IslandAccentOptics
-
-    var body: some View {
-        let descriptor = host.descriptor(forWidgetID: placement.widgetID)
-        let titleKey = descriptor?.displayNameKey ?? placement.widgetID
-        let icon = JadeIconName.resolve(descriptor?.iconName ?? "plugins", fallback: .plugins)
-        let snapshot = host.widgetSnapshot(widgetID: placement.widgetID, isCompartment: false)
-        let innerPad: CGFloat = rowSpan == 1 ? 8 : 9
-
-        VStack(alignment: .leading, spacing: rowSpan == 1 ? 4 : 6) {
-            HStack(spacing: 5) {
-                JadeIcon(name: icon, size: 11, style: .engraved, monochromeColor: optics.crown)
-                Text(host.text(titleKey, pluginID: placement.pluginID))
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.92))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let subtitle = snapshot?.subtitle, !subtitle.isEmpty {
-                    Text(host.text(subtitle, pluginID: placement.pluginID))
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.54))
-                        .lineLimit(1)
-                }
-            }
-
-            if let snapshot {
-                IslandObsidianDeclarativeView(
-                    pluginID: placement.pluginID,
-                    surfaceID: placement.widgetID,
-                    snapshot: snapshot,
-                    optics: optics,
-                    compact: true,
-                    resolveText: { host.text($0, pluginID: placement.pluginID) }
-                ) { event in
-                    host.dispatchIslandWidgetAction(
-                        event,
-                        widgetID: placement.widgetID,
-                        size: placement.size,
-                        isCompartment: false
-                    )
-                }
-            } else {
-                Spacer(minLength: 0)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(innerPad)
-        .frame(maxWidth: .infinity, minHeight: cardHeight, maxHeight: cardHeight, alignment: .topLeading)
-        .clipped()
-        .background {
-            IslandObsidianSlotBackground(
-                cornerRadius: 15,
-                accentColor: optics.body,
-                accentHighlight: optics.crown
-            )
-        }
-        .onAppear {
-            if snapshot == nil {
-                host.refreshActiveIslandWidgetSnapshots()
-            }
-        }
-        .onChange(of: placement.size) { _, _ in
-            host.refreshActiveIslandWidgetSnapshots()
-        }
-    }
-}
-
 /// Dedicated elastic top-wing compartment view for a plugin widget (`ADR-025` dual-form architecture).
 struct IslandPluginCompartmentView: View {
     @Bindable var host: IslandStageHost
@@ -252,23 +67,64 @@ struct IslandPluginCompartmentView: View {
         let snapshot = host.widgetSnapshot(widgetID: widgetID, isCompartment: true)
         let titleKey = desc?.displayNameKey ?? widgetID
         let icon = JadeIconName.resolve(desc?.iconName ?? "plugins", fallback: .plugins)
+        let isSelfFramedDeck: Bool = {
+            guard let snapshot, snapshot.nodes.count == 1 else { return false }
+            switch snapshot.nodes[0] {
+            case .menuBarDeck:
+                return true
+            case .weatherDeck(_, let model):
+                return model.layout == .compartment || model.showsCardFrame
+            default:
+                return false
+            }
+        }()
 
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 7) {
-                    JadeIcon(name: icon, size: 13, style: .engraved, monochromeColor: optics.crown)
-                    Text(host.text(titleKey, pluginID: desc?.pluginID))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.94))
-                    Spacer(minLength: 0)
-                    if let subtitle = snapshot?.subtitle, !subtitle.isEmpty {
-                        Text(host.text(subtitle, pluginID: desc?.pluginID))
-                            .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(Color.white.opacity(0.56))
-                    }
+        let isDynamicHeightSelfFramedDeck: Bool = {
+            guard let snapshot, snapshot.nodes.count == 1 else { return false }
+            switch snapshot.nodes[0] {
+            case .weatherDeck, .menuBarDeck:
+                return true
+            default:
+                return false
+            }
+        }()
+
+        let isInsetHeaderlessDeck: Bool = {
+            guard let snapshot, snapshot.nodes.count == 1 else { return false }
+            switch snapshot.nodes[0] {
+            case .noteDeck, .mediaDeck, .livePulseDeck, .flowDeck:
+                return true
+            case .calendarDeck(_, let model):
+                return model.layout == .compartment
+            default:
+                return false
+            }
+        }()
+
+        Group {
+            if isSelfFramedDeck, let snapshot, let desc {
+                IslandObsidianDeclarativeView(
+                    pluginID: desc.pluginID,
+                    surfaceID: widgetID,
+                    snapshot: snapshot,
+                    optics: optics,
+                    compact: false,
+                    resolveText: { host.text($0, pluginID: desc.pluginID) }
+                ) { event in
+                    host.dispatchIslandWidgetAction(
+                        event,
+                        widgetID: widgetID,
+                        size: size,
+                        isCompartment: true
+                    )
                 }
-
-                if let snapshot, let desc {
+                .padding(.horizontal, 14)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    guard isDynamicHeightSelfFramedDeck else { return }
+                    host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+                }
+            } else if isInsetHeaderlessDeck, let snapshot, let desc {
+                JadeScrollViewport {
                     IslandObsidianDeclarativeView(
                         pluginID: desc.pluginID,
                         surfaceID: widgetID,
@@ -284,23 +140,63 @@ struct IslandPluginCompartmentView: View {
                             isCompartment: true
                         )
                     }
-                } else {
-                    Text(host.text("island.widget.loading"))
-                        .font(JadeTypography.islandCompact)
-                        .foregroundStyle(Color.white.opacity(0.56))
-                        .frame(maxWidth: .infinity, minHeight: 72)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
+                    .padding(.horizontal, 14)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+                    }
+                }
+            } else {
+                JadeScrollViewport {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 7) {
+                            JadeIcon(name: icon, size: 17, style: .duoJade, material: .obsidianGold)
+                            Text(host.text(titleKey, pluginID: desc?.pluginID))
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.white.opacity(0.94))
+                            Spacer(minLength: 0)
+                            if let subtitle = snapshot?.subtitle, !subtitle.isEmpty {
+                                Text(host.text(subtitle, pluginID: desc?.pluginID))
+                                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(Color.white.opacity(0.56))
+                            }
+                        }
+
+                        if let snapshot, let desc {
+                            IslandObsidianDeclarativeView(
+                                pluginID: desc.pluginID,
+                                surfaceID: widgetID,
+                                snapshot: snapshot,
+                                optics: optics,
+                                compact: false,
+                                resolveText: { host.text($0, pluginID: desc.pluginID) }
+                            ) { event in
+                                host.dispatchIslandWidgetAction(
+                                    event,
+                                    widgetID: widgetID,
+                                    size: size,
+                                    isCompartment: true
+                                )
+                            }
+                        } else {
+                            Text(host.text("island.widget.loading"))
+                                .font(JadeTypography.islandCompact)
+                                .foregroundStyle(Color.white.opacity(0.56))
+                                .frame(maxWidth: .infinity, minHeight: 72)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .jadeSurface(.card, radius: 16)
+                    .padding(.horizontal, 14)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                        guard snapshot != nil else { return }
+                        host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+                    }
                 }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .background {
-                IslandObsidianSlotBackground(
-                    cornerRadius: 14,
-                    accentColor: optics.body,
-                    accentHighlight: optics.crown
-                )
-            }
-            .padding(.horizontal, 14)
         }
         .onAppear {
             if snapshot == nil {
@@ -328,12 +224,87 @@ struct IslandObsidianDeclarativeView: View {
     @State private var fieldValues: [String: PluginSettingValue] = [:]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 4 : 7) {
-            ForEach(snapshot.nodes) { node in
-                renderNode(node, compactButtonWidth: false)
+        Group {
+            if snapshot.nodes.count == 1, case .mediaDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianMediaDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if snapshot.nodes.count == 1, case .noteDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianNoteDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if snapshot.nodes.count == 1, case .menuBarDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianMenuBarDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
+            } else if snapshot.nodes.count == 1, case .calendarDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianCalendarDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+            } else if snapshot.nodes.count == 1, case .weatherDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianWeatherDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: (model.layout == .compartment || model.showsCardFrame) ? nil : .infinity)
+            } else if snapshot.nodes.count == 1, case .livePulseDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianLivePulseDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+            } else if snapshot.nodes.count == 1, case .flowDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianFlowDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+            } else {
+                VStack(alignment: .leading, spacing: compact ? 4 : 7) {
+                    ForEach(snapshot.nodes) { node in
+                        renderNode(node, compactButtonWidth: false)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
         .onAppear {
             syncFieldValuesFromSnapshot()
         }
@@ -512,6 +483,7 @@ struct IslandObsidianDeclarativeView: View {
             let isPrimary = emphasis == .primary
             let resolvedTitle = title.isEmpty ? "" : resolveText(title)
             let resolvedIcon = iconName.flatMap { $0.isEmpty ? nil : JadeIconName.resolve($0, fallback: .plugins) }
+            let isBareIconButton = resolvedTitle.isEmpty && !isPrimary && resolvedIcon != nil
             let accessibilityLabel: String = {
                 if !resolvedTitle.isEmpty { return resolvedTitle }
                 if let resolvedIcon {
@@ -519,6 +491,33 @@ struct IslandObsidianDeclarativeView: View {
                 }
                 return actionID
             }()
+            if isBareIconButton, let resolvedIcon {
+                return AnyView(
+                    Button {
+                        onAction(
+                            JadeDeclarativeActionEvent(
+                                pluginID: pluginID,
+                                surfaceID: surfaceID,
+                                actionID: actionID,
+                                fieldValues: fieldValues
+                            )
+                        )
+                    } label: {
+                        JadeIcon(
+                            name: resolvedIcon,
+                            size: compact ? 18 : 20,
+                            style: .duoJade,
+                            material: .obsidianGold
+                        )
+                        .frame(maxWidth: compactButtonWidth ? nil : .infinity, minHeight: compact ? 24 : 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(JadePressableStyle(scale: 0.92))
+                    .focusEffectDisabled()
+                    .accessibilityLabel(accessibilityLabel)
+                    .fixedSize(horizontal: compactButtonWidth, vertical: false)
+                )
+            }
             return AnyView(
                 Button {
                     onAction(
@@ -530,13 +529,14 @@ struct IslandObsidianDeclarativeView: View {
                         )
                     )
                 } label: {
-                    HStack(spacing: resolvedTitle.isEmpty ? 0 : (compact ? 3.5 : 5)) {
+                    HStack(spacing: resolvedTitle.isEmpty ? 0 : (compact ? 4 : 5)) {
                         if let resolvedIcon {
                             JadeIcon(
                                 name: resolvedIcon,
-                                size: resolvedTitle.isEmpty ? (compact ? 12 : 13) : (compact ? 10.5 : 11),
-                                style: .engraved,
-                                monochromeColor: isPrimary ? optics.buttonForeground : optics.crown
+                                size: resolvedTitle.isEmpty ? (compact ? 16 : 18) : (compact ? 12.5 : 13.5),
+                                style: isPrimary ? .engraved : .duoJade,
+                                material: .obsidianGold,
+                                monochromeColor: isPrimary ? optics.buttonForeground : nil
                             )
                         }
                         if !resolvedTitle.isEmpty {
@@ -546,20 +546,13 @@ struct IslandObsidianDeclarativeView: View {
                                 .lineLimit(1)
                         }
                     }
-                    .padding(.horizontal, compact ? 5 : 9)
-                    .frame(maxWidth: compactButtonWidth ? nil : .infinity, minHeight: compact ? 22 : 28)
+                    .padding(.horizontal, compact ? 7 : 10)
+                    .frame(maxWidth: compactButtonWidth ? nil : .infinity, minHeight: compact ? 23 : 28)
                     .background(
                         isPrimary
                             ? AnyShapeStyle(LinearGradient(colors: [optics.crown, optics.body], startPoint: .top, endPoint: .bottom))
-                            : AnyShapeStyle(Color.white.opacity(0.08)),
-                        in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                            .strokeBorder(
-                                isPrimary ? optics.crown.opacity(0.65) : Color.white.opacity(0.12),
-                                lineWidth: 0.7
-                            )
+                            : AnyShapeStyle(ObsidianGoldPalette.warmWash),
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.96))
@@ -599,9 +592,9 @@ struct IslandObsidianDeclarativeView: View {
             )
         case .toggleInput(_, let fieldID, let title, let isOn):
             let current = fieldValues[fieldID]?.boolValue ?? isOn
-            return AnyView(
-                Button {
-                    let next = !current
+            let toggleBinding = Binding<Bool>(
+                get: { current },
+                set: { next in
                     fieldValues[fieldID] = .bool(next)
                     onAction(
                         JadeDeclarativeActionEvent(
@@ -611,36 +604,24 @@ struct IslandObsidianDeclarativeView: View {
                             fieldValues: fieldValues
                         )
                     )
-                } label: {
-                    HStack(spacing: 6) {
-                        if current {
-                            JadeIcon(
-                                name: .checkCircle,
-                                size: 12,
-                                style: .engraved,
-                                monochromeColor: optics.crown
-                            )
-                        } else {
-                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.42), lineWidth: 1.0)
-                                .frame(width: 11, height: 11)
-                        }
-                        Text(resolveText(title))
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.white.opacity(current ? 0.62 : 0.92))
-                            .strikethrough(current)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
                 }
-                .buttonStyle(.plain)
+            )
+            return AnyView(
+                Toggle(isOn: toggleBinding) {
+                    Text(resolveText(title))
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(current ? 0.62 : 0.92))
+                        .strikethrough(current)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.jadeCheckbox)
+                .controlSize(.mini)
                 .focusEffectDisabled()
             )
         case .divider:
             return AnyView(
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(height: 0.75)
+                JadeDivider()
             )
         case .emptyState(_, let iconName, let title, _):
             return AnyView(
@@ -657,6 +638,135 @@ struct IslandObsidianDeclarativeView: View {
                         .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, minHeight: 34)
+            )
+        case .metric(_, let value, let label, let detail, let iconName, let tone):
+            let toneColor: Color = switch tone {
+            case .amber: JadeMaterial.amberHoney.spec.crown
+            case .blue: JadeMaterial.blueWater.spec.crown
+            case .destructive: JadeMaterial.cinnabarRed.spec.crown
+            case .muted: Color.white.opacity(0.66)
+            case .jade, .emerald: optics.crown
+            }
+            return AnyView(
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if let iconName, !iconName.isEmpty {
+                            JadeIcon(
+                                name: JadeIconName.resolve(iconName, fallback: .plugins),
+                                size: compact ? 13 : 16,
+                                style: .duoJade,
+                                material: .obsidianGold
+                            )
+                        }
+                        Text(resolveText(value))
+                            .font(.system(size: compact ? 20 : 24, weight: .bold).monospacedDigit())
+                            .foregroundStyle(toneColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                    }
+                    if let label, !label.isEmpty {
+                        Text(resolveText(label))
+                            .font(.system(size: compact ? 10.5 : 12, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.90))
+                            .lineLimit(1)
+                    }
+                    if let detail, !detail.isEmpty {
+                        Text(resolveText(detail))
+                            .font(.system(size: compact ? 9.5 : 11, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.58))
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            )
+        case .grid(_, let columns, let spacing, let children):
+            let count = min(4, max(1, columns))
+            let gridColumns = Array(repeating: GridItem(.flexible(), spacing: CGFloat(spacing)), count: count)
+            return AnyView(
+                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: CGFloat(spacing)) {
+                    ForEach(children) { child in
+                        renderNode(child, compactButtonWidth: compactButtonWidth)
+                    }
+                }
+            )
+        case .spacer:
+            return AnyView(Spacer(minLength: 0))
+        case .mediaDeck(_, let model):
+            return AnyView(
+                JadeObsidianMediaDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .noteDeck(_, let model):
+            return AnyView(
+                JadeObsidianNoteDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .menuBarDeck(_, let model):
+            return AnyView(
+                JadeObsidianMenuBarDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .calendarDeck(_, let model):
+            return AnyView(
+                JadeObsidianCalendarDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .weatherDeck(_, let model):
+            return AnyView(
+                JadeObsidianWeatherDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .livePulseDeck(_, let model):
+            return AnyView(
+                JadeObsidianLivePulseDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .flowDeck(_, let model):
+            return AnyView(
+                JadeObsidianFlowDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
             )
         }
     }

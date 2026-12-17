@@ -6,7 +6,7 @@ Checks enforced:
   2. Debug app build, 0 Swift compiler warnings, Mach-O minos 26.0, Info.plist Bundle ID.
   3. Strict codesign & entitlement verification for WeavePivot.app and sandboxed WeaveJSCWorker (BEFORE test build).
   4. N independent launches (default 3) of `WeavePivot --smoke` + idle CPU/RSS sampling + `--negative-control` exit-1 proof.
-  5. Non-hosted XCTest suite (reuses AppDerivedData for default plan so all 14 SwiftPM modules compile only once;
+  5. Non-hosted XCTest suite (reuses AppDerivedData for default plan so all SwiftPM modules compile only once;
      uses isolated TestDerivedData for coverage/tsan plans), 0 Swift compiler warnings, 0 failed/skipped tests.
   6. Privacy-sanitized evidence bundle saved under --evidence-dir.
 """
@@ -71,9 +71,9 @@ ISOLATED_TEST_GROUPS = {
         "WeavePivotTests/TaskCaptureDeskTests/testQuickRecorderStaticGIFRefreshesAndClearsInputOverlays",
     ),
     "transcode": (
-        "WeavePivotTests/ToolboxPhase23Tests/testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio",
+        "WeavePivotTests/ToolboxDevAndMediaToolsTests/testMediaTranscodeSynthesizedVideoToMP4GIFAndM4AAudio",
     ),
-    "vision": ("WeavePivotTests/ToolboxPhase1Tests/testQRBarcodeGenerationAndOfflineVisionDecodeRoundTrip",),
+    "vision": ("WeavePivotTests/ToolboxDocumentAndCodecTests/testQRBarcodeGenerationAndOfflineVisionDecodeRoundTrip",),
 }
 SOURCES = [
     "Package.swift",
@@ -400,7 +400,7 @@ def main() -> None:
                 )
             elif not args.incremental and use_shared_test_derived:
                 print(
-                    f"Unified test build ({test_plan_name}): reusing freshly built AppDerivedData 14-module objects; compiling WeavePivotTests cleanly.",
+                    f"Unified test build ({test_plan_name}): reusing freshly built AppDerivedData module objects; compiling WeavePivotTests cleanly.",
                     flush=True,
                 )
             test_actions = ["test"]

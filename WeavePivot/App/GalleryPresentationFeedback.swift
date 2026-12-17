@@ -282,7 +282,7 @@ struct GalleryPermissionExample: View {
                 Text(text("gallery.present.checked") + " · " + title(state)).font(JadeTypography.caption)
             }
         }
-        .sheet(isPresented: $requestOpen, onDismiss: recheck) {
+        .jadeModal(isPresented: $requestOpen, onDismiss: recheck) {
             VStack(alignment: .leading, spacing: 14) {
                 JadeSectionHeader(text("gallery.present.demoPermission"), showsRule: true)
                 Text(text("gallery.present.captureScope")).font(JadeTypography.label).foregroundStyle(JadePalette.secondaryInk)

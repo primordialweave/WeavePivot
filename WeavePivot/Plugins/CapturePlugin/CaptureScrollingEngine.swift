@@ -447,7 +447,7 @@ final class CaptureScrollingHUDPanel: NSPanel {
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
 
-        contentView = NSHostingView(
+        contentView = JadeFirstMouseHostingView(
             rootView: CaptureScrollingHUDView(
                 state: state,
                 localize: localize,

@@ -331,12 +331,14 @@ public final class AssetImageScrollView<Content: View>: NSScrollView, ImageAnaly
     private var showsMounting = true
 
     init(content: Content) {
-        editor = NSHostingView(rootView: content)
+        editor = JadeFirstMouseHostingView(rootView: content)
         super.init(frame: .zero)
         contentView = AssetImageCenteredClipView()
         drawsBackground = false
         hasVerticalScroller = true
         hasHorizontalScroller = true
+        verticalScroller = JadeOverlayScroller()
+        horizontalScroller = JadeOverlayScroller()
         autohidesScrollers = true
         usesPredominantAxisScrolling = false
         horizontalScrollElasticity = .none

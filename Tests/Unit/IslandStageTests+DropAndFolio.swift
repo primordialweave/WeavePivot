@@ -80,6 +80,60 @@ extension IslandStageTests {
     }
 
     @MainActor
+    func testArtifactPrimitivesSyntaxHighlightingLotusSaucerAndObsidianPlaque() throws {
+        // 1. Media classification preserves .ts as code while promoting video/audio to dedicated forms.
+        let videoAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/trailer.mov"),
+            contentFingerprint: "prim-video"
+        )
+        let audioAsset = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/chime.wav"),
+            contentFingerprint: "prim-audio"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(videoAsset, isDirectoryOverride: false), .filmReelFrame(extensionLabel: "MOV"))
+        XCTAssertEqual(WeftArtifactClassifier.classify(audioAsset, isDirectoryOverride: false), .acousticJadeDisc(extensionLabel: "WAV"))
+
+        // 2. Pure-Swift syntax highlighter preserves text fidelity and splits into styled runs.
+        let sampleCode = """
+        // Song porcelain glaze
+        struct JadeArtifact {
+            let count = 42
+            let title = "青玉"
+        }
+        """
+        for theme in [WeftArtifactSurfaceTheme.celadonLight, .celadonDark, .obsidianGold] {
+            let highlighted = WeftCodeSyntaxHighlighter.highlight(sampleCode, languageTag: "SWIFT", theme: theme)
+            XCTAssertEqual(String(highlighted.characters), sampleCode)
+            XCTAssertGreaterThan(highlighted.runs.count, 4, "Expected lexical runs for \(theme)")
+        }
+
+        // 3. Sculpted Song geometry shapes produce valid non-empty bounds.
+        let saucerRect = CGRect(x: 0, y: 0, width: 108, height: 108)
+        let saucerPath = WeftLotusSaucerShape().path(in: saucerRect)
+        XCTAssertFalse(saucerPath.isEmpty)
+        XCTAssertGreaterThan(saucerPath.boundingRect.width, 90)
+
+        let sealPath = WeftOctagonalSealShape().path(in: CGRect(x: 0, y: 0, width: 38, height: 38))
+        XCTAssertFalse(sealPath.isEmpty)
+        XCTAssertGreaterThan(sealPath.boundingRect.width, 30)
+
+        // 4. JadeAssetTitlePlaque renders cleanly under both Celadon and Obsidian Gold palettes.
+        for palette in [JadeSurfacePalette.celadon, .obsidianGold] {
+            let plaque = JadeAssetTitlePlaque(title: "青瓷丹青碟", size: .compact)
+                .padding(8)
+                .environment(\.colorScheme, palette == .obsidianGold ? .dark : .light)
+                .environment(\.jadeSurfacePalette, palette)
+            let renderer = ImageRenderer(content: plaque)
+            renderer.scale = 2.0
+            XCTAssertNotNil(renderer.cgImage, "Failed to render JadeAssetTitlePlaque for palette \(palette)")
+        }
+    }
+
+    @MainActor
     func testInspectorArtifactPreviewCardAllEightFormsDualThemeAndMistShield() throws {
         _ = NSApplication.shared
 
@@ -281,6 +335,24 @@ extension IslandStageTests {
             (
                 zipArchive,
                 nil
+            ),
+            (
+                WeaveAsset(
+                    kind: .file,
+                    scopes: [.deskResident],
+                    payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Showcase.mov"),
+                    contentFingerprint: "insp-video-reel"
+                ),
+                landscapeThumb
+            ),
+            (
+                WeaveAsset(
+                    kind: .file,
+                    scopes: [.deskResident],
+                    payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/Celadon-Chime.mp3"),
+                    contentFingerprint: "insp-audio-disc"
+                ),
+                nil
             )
         ]
 
@@ -290,7 +362,7 @@ extension IslandStageTests {
                     for (asset, thumb) in samples {
                         let card = JadeInspectorArtifactPreviewCard(
                             asset: asset,
-                            height: 158,
+                            height: 172,
                             thumbnail: masked ? nil : thumb,
                             bundleThumbnails: (masked || !asset.isMultiFileBundle) ? [:] : sampleBundleThumbs,
                             isMasked: masked,
@@ -509,23 +581,23 @@ extension IslandStageTests {
             auxRight: CGRect(x: 856, y: 950, width: 656, height: 32)
         )
 
-        // 1. Without flow slots, geometry matches exact baseline Dual-Zone Drop Dock (96 pt below neck).
+        // 1. Without flow slots, geometry matches enlarged Dual-Zone Drop Dock (114 pt below neck).
         let baseLayout = try XCTUnwrap(IslandLayoutEngine.layout(
             state: .awake,
             on: notchedScreen,
             isDragMagnetActive: true,
             hasFlowDropSlots: false
         ))
-        XCTAssertEqual(baseLayout.islandRect.height, 32 + 96)
+        XCTAssertEqual(baseLayout.islandRect.height, 32 + 114)
 
-        // 2. With pinned flow slots, Drop Dock grows by +44 pt while staying well within maxCanvasHeight.
+        // 2. With pinned flow slots, Drop Dock grows by +48 pt while staying well within maxCanvasHeight.
         let flowLayout = try XCTUnwrap(IslandLayoutEngine.layout(
             state: .awake,
             on: notchedScreen,
             isDragMagnetActive: true,
             hasFlowDropSlots: true
         ))
-        XCTAssertEqual(flowLayout.islandRect.height, 32 + 96 + 44)
+        XCTAssertEqual(flowLayout.islandRect.height, 32 + 114 + 48)
         XCTAssertLessThanOrEqual(flowLayout.islandRect.height, IslandLayoutEngine.maxCanvasHeight)
 
         let slotA = UUID()
@@ -1148,5 +1220,266 @@ extension IslandStageTests {
         XCTAssertTrue(sanitized.widgetPlacements[0].showAsCompartment)
         let decoded = try JSONDecoder().decode(IslandPreferences.self, from: JSONEncoder().encode(sanitized))
         XCTAssertEqual(decoded.widgetPlacements, sanitized.widgetPlacements)
+    }
+
+    @MainActor
+    func testExpandedAndCompactNotchSurfaceRendersContinuousGoldenWingRim() throws {
+        let optics = IslandAccentOptics.resolve(for: .imperialEmerald)
+        let scenarios: [(name: String, width: CGFloat, height: CGFloat, bottomRadius: CGFloat)] = [
+            ("compact", 480, 96, 20),
+            ("expanded", 560, 260, 24),
+            ("awakeWingsOnly", 390, 32, 12)
+        ]
+
+        for scenario in scenarios {
+            let canvasWidth: CGFloat = 640
+            let canvasHeight: CGFloat = 300
+            let midX: CGFloat = canvasWidth / 2
+            let safeTop: CGFloat = 32
+            let shape = NotchIslandShape(
+                midX: midX,
+                width: scenario.width,
+                height: scenario.height,
+                earRadius: 10,
+                bottomRadius: scenario.bottomRadius,
+                isNotchFused: true
+            )
+
+            let sampleView = ZStack(alignment: .topLeading) {
+                Color.black
+                IslandObsidianSurface(
+                    shape: shape,
+                    bloomAmount: 0,
+                    safeAreaTop: safeTop,
+                    canvasHeight: canvasHeight,
+                    showSheen: true,
+                    surfaceStyle: .obsidianGlass,
+                    translucency: .warm,
+                    showsFiligree: false,
+                    showDormantGoldRim: true,
+                    reduceMotion: true,
+                    reduceTransparency: true,
+                    accentColor: optics.body,
+                    accentHighlightColor: optics.crown
+                )
+            }
+            .frame(width: canvasWidth, height: canvasHeight, alignment: .topLeading)
+
+            let renderer = ImageRenderer(content: sampleView)
+            renderer.scale = 2.0
+            let cgImage = try XCTUnwrap(renderer.cgImage, "Expected image for \(scenario.name)")
+            let bitmap = NSBitmapImageRep(cgImage: cgImage)
+
+            let leftWingX = Int(round((midX - scenario.width / 2 - 1.5) * 2))
+            let rightWingX = Int(round((midX + scenario.width / 2 + 1.5) * 2))
+            let wingY = Int(round(20 * 2)) // strictly inside wing collar band (earRadius 10 .. safeAreaTop 32)
+            let bottomY = Int(round((scenario.height + 1.5) * 2))
+            let centerX = Int(round(midX * 2))
+
+            func peakWarmGoldAround(px: Int, py: Int) -> (red: CGFloat, blue: CGFloat) {
+                var bestRed: CGFloat = 0
+                var bestBlue: CGFloat = 0
+                for dy in -2...2 {
+                    for dx in -2...2 {
+                        let x = max(0, min(bitmap.pixelsWide - 1, px + dx))
+                        let y = max(0, min(bitmap.pixelsHigh - 1, py + dy))
+                        if let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                           color.redComponent > bestRed {
+                            bestRed = color.redComponent
+                            bestBlue = color.blueComponent
+                        }
+                    }
+                }
+                return (bestRed, bestBlue)
+            }
+
+            let leftWing = peakWarmGoldAround(px: leftWingX, py: wingY)
+            XCTAssertGreaterThan(leftWing.red, 0.55, "Expected dormant-style golden rim on left wing for \(scenario.name)")
+            XCTAssertGreaterThan(leftWing.red - leftWing.blue, 0.25, "Expected rich warm gold hue on left wing for \(scenario.name)")
+
+            let rightWing = peakWarmGoldAround(px: rightWingX, py: wingY)
+            XCTAssertGreaterThan(rightWing.red, 0.55, "Expected dormant-style golden rim on right wing for \(scenario.name)")
+            XCTAssertGreaterThan(rightWing.red - rightWing.blue, 0.25, "Expected rich warm gold hue on right wing for \(scenario.name)")
+
+            let bottomCenter = peakWarmGoldAround(px: centerX, py: bottomY)
+            XCTAssertGreaterThan(bottomCenter.red, 0.55, "Expected dormant-style golden rim along bottom edge for \(scenario.name)")
+            XCTAssertGreaterThan(bottomCenter.red - bottomCenter.blue, 0.25, "Expected rich warm gold hue along bottom edge for \(scenario.name)")
+
+            // Top hardware bezel seam (y = 0) and collar center stay strictly #000000 black (ADR-015).
+            if let topSeam = bitmap.colorAt(x: centerX, y: 0)?.usingColorSpace(.sRGB) {
+                XCTAssertLessThan(topSeam.redComponent, 0.04, "Top seam must stay pure black for \(scenario.name)")
+                XCTAssertLessThan(topSeam.greenComponent, 0.04)
+                XCTAssertLessThan(topSeam.blueComponent, 0.04)
+            }
+            if let collarCenter = bitmap.colorAt(x: centerX, y: 24)?.usingColorSpace(.sRGB) {
+                XCTAssertLessThan(collarCenter.redComponent, 0.04, "Collar interior must stay pure black for \(scenario.name)")
+                XCTAssertLessThan(collarCenter.greenComponent, 0.04)
+                XCTAssertLessThan(collarCenter.blueComponent, 0.04)
+            }
+        }
+    }
+
+    @MainActor
+    func testGoldRimAmbientShimmerAndPulseRemainActiveInCompactAndExpandedStates() {
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        host.liveMonitoringEnabled = true
+        host.reduceMotion = false
+        var prefs = IslandPreferences.defaults
+        prefs.rimStyle = .ambientFlow
+        prefs.fullScreenPolicy = .keepActive
+        host.applyIslandPreferences(prefs)
+
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+
+        // 1. Dormant (no Weft): ambient shimmer runs.
+        XCTAssertEqual(host.context.state, .dormant)
+        if !lowPower {
+            XCTAssertTrue(host.goldRimAmbientActive)
+        }
+
+        // 2. Compact (search): ambient shimmer stays active and event pulses still fire.
+        host.dispatch(.toggleInvoked)
+        XCTAssertEqual(host.context.state, .compact)
+        if !lowPower {
+            XCTAssertTrue(host.goldRimAmbientActive)
+            let beforeCompactPulse = host.goldRimPulseToken
+            host.triggerGoldRimPulse()
+            XCTAssertEqual(host.goldRimPulseToken, beforeCompactPulse &+ 1)
+        }
+
+        // 3. Expanded (hub): ambient shimmer stays active and event pulses still fire.
+        host.selectCompartment(.hub)
+        XCTAssertEqual(host.context.state, .expanded)
+        if !lowPower {
+            XCTAssertTrue(host.goldRimAmbientActive)
+            let beforeExpandedPulse = host.goldRimPulseToken
+            host.triggerGoldRimPulse()
+            XCTAssertEqual(host.goldRimPulseToken, beforeExpandedPulse &+ 1)
+        }
+
+        // 4. Reduce Motion and `.hidden` rim style disable ambient shimmer in expanded state.
+        host.reduceMotion = true
+        host.syncGoldRimAmbientState()
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        host.reduceMotion = false
+        prefs.rimStyle = .hidden
+        host.applyIslandPreferences(prefs)
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        // 5. Dormant + Weft hanging suppresses dormant gold rim ambient shimmer.
+        prefs.rimStyle = .ambientFlow
+        host.applyIslandPreferences(prefs)
+        host.dispatch(.escapePressed)
+        XCTAssertEqual(host.context.state, .dormant)
+        host.setWeftVisible(true)
+        XCTAssertFalse(host.goldRimAmbientActive)
+
+        host.shutDown()
+        isolatedDragBoard.releaseGlobally()
+    }
+
+    @MainActor
+    func testGoldRimAndBorderBeamTrackIntermediateMorphGeometryWithoutResizingNSView() {
+        let canvas = NSRect(x: 0, y: 0, width: 704, height: 340)
+        let rimView = DormantGoldRimNSView(frame: canvas)
+
+        let dormantShape = NotchIslandShape(
+            midX: 352,
+            width: 212,
+            height: 32,
+            earRadius: 6,
+            bottomRadius: 11,
+            isNotchFused: true
+        )
+        let midShape = NotchIslandShape(
+            midX: 352,
+            width: 386,
+            height: 146,
+            earRadius: 8.5,
+            bottomRadius: 17.5,
+            isNotchFused: true
+        )
+        let expandedShape = NotchIslandShape(
+            midX: 352,
+            width: 560,
+            height: 260,
+            earRadius: 11,
+            bottomRadius: 24,
+            isNotchFused: true
+        )
+
+        func expectedRimFrame(for shape: NotchIslandShape) -> CGRect {
+            let outset: CGFloat = shape.isNotchFused ? 1.5 : 0
+            let rimShape = NotchIslandShape(
+                midX: shape.midX,
+                width: shape.width + outset * 2,
+                height: shape.height + outset,
+                earRadius: shape.earRadius,
+                bottomRadius: shape.bottomRadius + outset,
+                isNotchFused: shape.isNotchFused
+            )
+            let body = rimShape.bodyRect
+            let expandX = rimShape.isNotchFused ? rimShape.earRadius : 0
+            let bleed = DormantGoldRimPalette.glowBleed
+            return CGRect(
+                x: body.minX - expandX - bleed,
+                y: body.minY,
+                width: body.width + expandX * 2 + bleed * 2,
+                height: body.height + bleed
+            )
+        }
+
+        for shape in [dormantShape, midShape, expandedShape] {
+            rimView.update(
+                shape: shape,
+                ambientActive: false,
+                ambientCycleDuration: DormantGoldRimPalette.ambientDefaultDuration,
+                pulseToken: 0,
+                reduceMotion: false,
+                flat: false,
+                increasedContrast: false,
+                rimPalette: .goldenWeft,
+                accentColor: JadePalette.jade,
+                accentHighlightColor: JadePalette.highlight
+            )
+            XCTAssertEqual(rimView.frame, canvas, "NSView canvas frame must stay fixed while sublayers morph")
+            let sublayers = rimView.layer?.sublayers ?? []
+            XCTAssertFalse(sublayers.isEmpty)
+            let expected = expectedRimFrame(for: shape)
+            for layer in sublayers {
+                XCTAssertEqual(layer.frame.minX, expected.minX, accuracy: 0.01)
+                XCTAssertEqual(layer.frame.minY, expected.minY, accuracy: 0.01)
+                XCTAssertEqual(layer.frame.width, expected.width, accuracy: 0.01)
+                XCTAssertEqual(layer.frame.height, expected.height, accuracy: 0.01)
+            }
+        }
+
+        var beam = IslandJadeBorderBeamLayerView(
+            shape: dormantShape,
+            isActive: true,
+            reduceMotion: false,
+            flat: false
+        )
+        beam.animatableData = AnimatablePair(
+            AnimatablePair(midShape.width, midShape.height),
+            AnimatablePair(midShape.earRadius, midShape.bottomRadius)
+        )
+        XCTAssertEqual(beam.shape.width, midShape.width, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.height, midShape.height, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.earRadius, midShape.earRadius, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.bottomRadius, midShape.bottomRadius, accuracy: 0.01)
+        XCTAssertEqual(beam.shape.midX, dormantShape.midX, accuracy: 0.01, "midX must stay un-interpolated so panel.setFrame canvas resizes never drift horizontally")
+
+        let pin = IslandMidXPinEffect(midX: 353)
+        let transform = pin.effectValue(size: CGSize(width: 212, height: 32))
+        XCTAssertEqual(transform.m31, 353 - 106, accuracy: 0.01)
+        XCTAssertEqual(transform.m32, 0, accuracy: 0.01)
     }
 }

@@ -11,16 +11,18 @@ import WeaveMediaUI
 public struct DeskHubView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.jadeAccentMaterial) var accentMaterial
+    @Environment(\.jadeTypography) var jadeTypography
 
     @Bindable var store: DeskStore
     let localize: (String) -> String
-    let onSendToFlow: (@MainActor (Set<UUID>) -> Void)?
+    let onSendToFlow: (@MainActor ([UUID]) -> Void)?
     let matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])?
-    let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
+    let onRunFlowForAssets: (@MainActor (UUID, [UUID]) -> Void)?
     let onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)?
     let onDisableRuleSuggestions: (@MainActor () -> Void)?
     let onStartCapture: (@MainActor () -> Void)?
     let onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)?
+    let openAssetWindowIDs: (@MainActor () -> Set<UUID>)?
     let pluginContextActions: (@MainActor (WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)])?
     let onExecutePluginContextAction: (@MainActor (String, String, [WeaveAsset]) -> Void)?
     let pluginSuggestions: [PluginContextSuggestion]
@@ -33,10 +35,61 @@ public struct DeskHubView: View {
     @State var copiedAssetID: UUID?
     @State var isStagePeeking = false
     @State var focusedBundleFilePath: String?
+    @State var aliasDraft = ""
+    @State var newTagDraft = ""
     @State var showingBatchMenu = false
     @State var showingBatchFlowMenu = false
+    @State var showingWorksets = false
+    @State var dismissedMissingCount: Int? = nil
+    @State var dismissedStaleUnpinnedCount: Int? = nil
     @State var searchDebouncer = JadeSearchDebouncer()
+    @State var hydratedItemLimit: Int = Self.listHydrationPlan.initialCount
+    @State var morphCoordinator: JadeGridListMorphCoordinator
     @FocusState var isListFocused: Bool
+    @FocusState var isAliasFieldFocused: Bool
+    @FocusState var isTagFieldFocused: Bool
+
+    static let listHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 16,
+        batchSize: 16,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 20
+    )
+
+    static let gridHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 18,
+        batchSize: 18,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 20
+    )
+
+    private struct DeskHydrationResetKey: Equatable {
+        let kind: AssetKind?
+        let isSortReversed: Bool
+        let searchText: String
+        let showsMissingReferences: Bool
+        let hasRevealedSubset: Bool
+    }
+
+    private var hydrationResetKey: DeskHydrationResetKey {
+        DeskHydrationResetKey(
+            kind: store.selectedKind,
+            isSortReversed: store.isSortReversed,
+            searchText: store.searchText,
+            showsMissingReferences: store.showsMissingReferences,
+            hasRevealedSubset: store.revealedAssetIDs != nil
+        )
+    }
+
+    private func ensureHydrated(for anchorID: UUID) {
+        let headTarget = min(displayedItems.count, JadeGridListMorphWave.defaultMorphWindowLimit)
+        guard hydratedItemLimit < headTarget,
+              let index = displayedItems.firstIndex(where: { $0.id == anchorID }),
+              index >= hydratedItemLimit else {
+            return
+        }
+        hydratedItemLimit = headTarget
+    }
 
     public init(
         store: DeskStore,
@@ -44,24 +97,43 @@ public struct DeskHubView: View {
         onSendToFlow: (@MainActor (Set<UUID>) -> Void)? = nil,
         matchingFlowsForAssets: (@MainActor ([WeaveAsset]) -> [FlowQuickRunDescriptor])? = nil,
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
+        onSendOrderedAssetsToFlow: (@MainActor ([UUID]) -> Void)? = nil,
+        onRunFlowForOrderedAssets: (@MainActor (UUID, [UUID]) -> Void)? = nil,
         onRunRuleSuggestion: (@MainActor (FlowRuleSuggestion) -> Void)? = nil,
         onDisableRuleSuggestions: (@MainActor () -> Void)? = nil,
         onStartCapture: (@MainActor () -> Void)? = nil,
         onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)? = nil,
+        openAssetWindowIDs: (@MainActor () -> Set<UUID>)? = nil,
         pluginContextActions: (@MainActor (WeaveAsset) -> [(pluginID: String, descriptor: DeskContextActionDescriptor)])? = nil,
         onExecutePluginContextAction: (@MainActor (String, String, [WeaveAsset]) -> Void)? = nil,
         pluginSuggestions: [PluginContextSuggestion] = [],
         onExecutePluginSuggestion: (@MainActor (PluginContextSuggestion) -> Void)? = nil
     ) {
         self.store = store
+        self._morphCoordinator = State(
+            initialValue: JadeGridListMorphCoordinator(initialIsList: store.viewMode == .list)
+        )
         self.localize = localize
-        self.onSendToFlow = onSendToFlow
+        if let onSendOrderedAssetsToFlow {
+            self.onSendToFlow = onSendOrderedAssetsToFlow
+        } else if let onSendToFlow {
+            self.onSendToFlow = { ids in onSendToFlow(Set(ids)) }
+        } else {
+            self.onSendToFlow = nil
+        }
         self.matchingFlowsForAssets = matchingFlowsForAssets
-        self.onRunFlowForAssets = onRunFlowForAssets
+        if let onRunFlowForOrderedAssets {
+            self.onRunFlowForAssets = onRunFlowForOrderedAssets
+        } else if let onRunFlowForAssets {
+            self.onRunFlowForAssets = { workflow, ids in onRunFlowForAssets(workflow, Set(ids)) }
+        } else {
+            self.onRunFlowForAssets = nil
+        }
         self.onRunRuleSuggestion = onRunRuleSuggestion
         self.onDisableRuleSuggestions = onDisableRuleSuggestions
         self.onStartCapture = onStartCapture
         self.onOpenAssetWindow = onOpenAssetWindow
+        self.openAssetWindowIDs = openAssetWindowIDs
         self.pluginContextActions = pluginContextActions
         self.onExecutePluginContextAction = onExecutePluginContextAction
         self.pluginSuggestions = pluginSuggestions
@@ -69,7 +141,7 @@ public struct DeskHubView: View {
     }
 
     var displayedItems: [WeaveAsset] {
-        store.isSortReversed ? Array(store.items.reversed()) : store.items
+        store.items
     }
 
     var inspectedAsset: WeaveAsset? {
@@ -98,7 +170,9 @@ public struct DeskHubView: View {
     }
 
     var activeFilterTitle: String {
-        filterOptions.first(where: { $0.kind == store.selectedKind })?.title
+        if store.showsMissingReferences { return localize("desk.discovery.missing") }
+        if store.revealedAssetIDs != nil { return localize("desk.discovery.revealed") }
+        return filterOptions.first(where: { $0.kind == store.selectedKind })?.title
             ?? localize("clipboard.filter.all")
     }
 
@@ -121,8 +195,6 @@ public struct DeskHubView: View {
                 batchBar
             }
         }
-        .padding(.horizontal, 2)
-        .padding(.bottom, 2)
         .foregroundStyle(JadePalette.ink)
         .onChange(of: store.searchText) { _, query in
             if query.isEmpty {
@@ -131,11 +203,35 @@ public struct DeskHubView: View {
                 searchDebouncer.submit(query, onCommit: updateSearch)
             }
         }
-        .onJadeWarmTabActiveChange { active in
-            if !active {
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            if active {
+                Task {
+                    await store.scanMissingExternalReferences()
+                    await store.scanStaleUnpinnedAssets()
+                }
+            } else {
                 searchDebouncer.cancel()
                 quickLookRequestGeneration &+= 1
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task {
+                await store.scanMissingExternalReferences()
+                await store.scanStaleUnpinnedAssets()
+            }
+        }
+        .onChange(of: store.missingExternalCount) { _, count in
+            if count == 0 {
+                dismissedMissingCount = nil
+            }
+        }
+        .onChange(of: store.staleUnpinnedCount) { _, count in
+            if count == 0 {
+                dismissedStaleUnpinnedCount = nil
+            }
+        }
+        .onChange(of: store.unpinnedCleanupReminderDays) { _, _ in
+            dismissedStaleUnpinnedCount = nil
         }
         .onDisappear {
             searchDebouncer.cancel()
@@ -143,19 +239,44 @@ public struct DeskHubView: View {
         }
         .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.selection.selectedIDs.count)
         .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.activeRuleSuggestion?.id)
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+        .onDrop(of: DeskTransferInput.acceptedTypes, isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
+        }
+        .overlay {
+            DeskTransferFileDropTarget(enabled: !store.mistEnabled, isTargeted: $isDropTargeted, receive: handleFileDrop)
         }
         .overlay {
             dropTargetOverlay
         }
-        .sheet(isPresented: removalSheetPresented) {
+        .jadeModal(isPresented: removalSheetPresented) {
             removalConfirmationSheet
         }
-        .sheet(item: $quickPreviewAsset) { asset in
+        .onChange(of: store.mistEnabled) { _, enabled in
+            if enabled {
+                isAliasFieldFocused = false
+                isTagFieldFocused = false
+                newTagDraft = ""
+                showingWorksets = false
+                quickPreviewAsset = nil
+                showingBatchMenu = false
+                showingBatchFlowMenu = false
+                isDropTargeted = false
+                quickLookRequestGeneration &+= 1
+            }
+        }
+        .jadeModal(item: $quickPreviewAsset) { asset in
             quickPreviewSheet(for: asset)
+                .onKeyPress(.space) {
+                    quickPreviewAsset = nil
+                    return .handled
+                }
         }
         .onKeyPress(.escape) {
+            if isMetadataFieldFocused {
+                isAliasFieldFocused = false
+                isTagFieldFocused = false
+                return .handled
+            }
             if quickPreviewAsset != nil {
                 quickPreviewAsset = nil
                 return .handled
@@ -166,6 +287,7 @@ public struct DeskHubView: View {
             return .handled
         }
         .onKeyPress(.space) {
+            guard !isMetadataFieldFocused else { return .ignored }
             if quickPreviewAsset != nil {
                 quickPreviewAsset = nil
                 return .handled
@@ -179,25 +301,44 @@ public struct DeskHubView: View {
             openQuickLook(for: target)
         }
         .onChange(of: inspectedAsset?.id, initial: true) { _, _ in
+            aliasDraft = inspectedAsset?.customAlias ?? ""
+            newTagDraft = ""
+            isAliasFieldFocused = false
+            isTagFieldFocused = false
             if let asset = inspectedAsset {
                 store.ensureThumbnail(for: asset)
             }
         }
+        .onChange(of: inspectedAsset?.customAlias) { _, updatedAlias in
+            if !isAliasFieldFocused {
+                aliasDraft = updatedAlias ?? ""
+            }
+        }
         .onKeyPress(.delete) {
-            guard !store.selection.selectedIDs.isEmpty else { return .ignored }
+            guard !isMetadataFieldFocused, !store.selection.selectedIDs.isEmpty else { return .ignored }
             pendingRemovalIDs = store.selection.selectedIDs
             return .handled
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "aA")) { press in
-            guard press.modifiers.contains(.command), !displayedItems.isEmpty else { return .ignored }
-            store.selection.selectAll(displayedItems.map(\.id))
+            guard !isMetadataFieldFocused, press.modifiers.contains(.command), !displayedItems.isEmpty else { return .ignored }
+            Task { await store.selectAllMatching() }
             return .handled
         }
         .task {
             if !store.hasLoadedOnce {
                 await store.reload()
             }
+            await store.scanMissingExternalReferences()
         }
+        .jadeModal(isPresented: $showingWorksets) {
+            DeskWorksetsDialog(
+                store: store,
+                selection: displayedItems.filter { store.selection.selectedIDs.contains($0.id) }.map(\.id),
+                localize: localize,
+                close: { showingWorksets = false }
+            )
+        }
+        .deskRunResults(store: store, localize: localize)
     }
 
     // MARK: - Left Card: Showcase (Unified Desk Canvas)
@@ -206,25 +347,60 @@ public struct DeskHubView: View {
         VStack(alignment: .leading, spacing: 9) {
             showcaseToolbar
 
+            if !store.mistEnabled,
+               store.missingExternalCount > 0,
+               dismissedMissingCount != store.missingExternalCount {
+                missingReferencesBanner
+                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+            } else if !store.mistEnabled,
+                      let reminderDays = store.unpinnedCleanupReminderDays,
+                      store.staleUnpinnedCount > 0,
+                      dismissedStaleUnpinnedCount != store.staleUnpinnedCount {
+                staleUnpinnedBanner(days: reminderDays)
+                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+            }
+
             ZStack {
                 if displayedItems.isEmpty {
                     emptyWorkspace
                         .transition(reduceMotion ? .identity : .opacity)
-                } else if store.viewMode == .grid {
-                    galleryGridWorkspace
-                        .transition(reduceMotion ? .identity : .opacity)
                 } else {
-                    assetList
+                    unifiedAssetWorkspace
                         .transition(reduceMotion ? .identity : .opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: store.viewMode)
             .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.isSortReversed)
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 20)
+        .background {
+            Color.clear
+                .jadeSurface(.shell, radius: 20)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.staleUnpinnedCount)
+        .onAppear {
+            if !morphCoordinator.isMorphing && morphCoordinator.targetIsList != (store.viewMode == .list) {
+                morphCoordinator.snap(to: store.viewMode == .list)
+            }
+        }
+        .onChange(of: store.viewMode) { _, newMode in
+            let totalCount = displayedItems.count
+            let activePlan = newMode == .grid ? Self.gridHydrationPlan : Self.listHydrationPlan
+            let visibleHeadCount = activePlan.clampedLimit(
+                currentLimit: hydratedItemLimit,
+                totalCount: min(totalCount, JadeGridListMorphWave.defaultMorphWindowLimit)
+            )
+            let orderedIDs = displayedItems.prefix(visibleHeadCount).map(\.id)
+            morphCoordinator.transition(
+                to: newMode == .list,
+                orderedItemIDs: orderedIDs,
+                reduceMotion: reduceMotion
+            )
+        }
     }
 
     var showcaseToolbar: some View {
@@ -233,57 +409,64 @@ public struct DeskHubView: View {
                 label: localize("clipboard.filter.all"),
                 value: Binding(
                     get: { activeFilterTitle },
-                    set: { selectedTitle in
-                        let nextKind = filterOptions.first(where: { $0.title == selectedTitle })?.kind
-                        Task { await store.setFilter(kind: nextKind) }
-                    }
+                    set: selectDiscoveryFilter
                 ),
-                options: filterOptions.map(\.title),
+                options: discoveryFilterTitles,
                 height: 38,
                 radius: 19,
                 fontSize: 15,
-                fixedWidth: 132
+                fixedWidth: 168
             )
 
-            JadeIconGroup {
-                JadeIconButton(icon: .plus, title: localize("desk.action.import"), size: 35, standAlone: false) {
+            JadeIconGroup(radius: 19) {
+                JadeIconButton(icon: .plus, title: localize("desk.action.import"), size: 33, standAlone: false) {
                     presentImportPanel()
                 }
-                JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 35, standAlone: false) {
+                .disabled(store.mistEnabled)
+                JadeIconButton(icon: .clipboard, title: localize("desk.action.pasteToDesk"), size: 33, standAlone: false) {
                     pasteIntoDesk()
                 }
+                .disabled(store.mistEnabled)
+                JadeIconButton(icon: .workBag, title: localize("desk.worksets.title"), size: 33, standAlone: false) {
+                    showingWorksets = true
+                }
+                .disabled(store.mistEnabled)
+                .accessibilityIdentifier("desk.worksets.open")
                 if let onStartCapture {
-                    JadeIconButton(icon: .capture, title: localize("shortcut.action.captureRegion"), size: 35, standAlone: false) {
+                    JadeIconButton(icon: .capture, title: localize("shortcut.action.captureRegion"), size: 33, standAlone: false) {
                         onStartCapture()
                     }
                 }
+                JadeIconButton(
+                    icon: .broom,
+                    title: localize("component.cleanup.missing.action"),
+                    selected: !store.mistEnabled && store.missingExternalCount > 0,
+                    size: 33,
+                    standAlone: false
+                ) {
+                    cleanMissingReferences()
+                }
+                .disabled(store.mistEnabled || store.isCheckingReferences || store.isCleaningMissingReferences)
+                .accessibilityIdentifier("desk.cleanup.missing")
             }
 
             Spacer(minLength: 0)
 
-            JadeIconGroup {
-                JadeIconButton(
-                    icon: .list,
-                    title: localize("desk.view.list"),
-                    selected: store.viewMode == .list,
-                    size: 35,
-                    standAlone: false
-                ) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                        store.viewMode = .list
-                    }
+            if store.showsMissingReferences {
+                JadeIconButton(icon: .refresh, title: localize("desk.discovery.recheck"), size: 38) {
+                    Task { await store.showMissingReferences() }
                 }
-                JadeIconButton(
-                    icon: .grid,
-                    title: localize("desk.view.grid"),
-                    selected: store.viewMode == .grid,
-                    size: 35,
-                    standAlone: false
-                ) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion)) {
-                        store.viewMode = .grid
-                    }
-                }
+                .disabled(store.isCheckingReferences)
+            }
+
+            JadeLayoutModeSwitch(
+                isList: store.viewMode == .list,
+                listTitle: localize("desk.view.list"),
+                gridTitle: localize("desk.view.grid")
+            ) { wantsList in
+                let nextMode: DeskViewMode = wantsList ? .list : .grid
+                guard store.viewMode != nextMode else { return }
+                store.viewMode = nextMode
             }
 
             JadeIconButton(
@@ -296,226 +479,647 @@ public struct DeskHubView: View {
                     store.isSortReversed.toggle()
                 }
             }
+            .disabled(store.revealedAssetIDs != nil)
         }
     }
 
-    var assetList: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 6) {
-                    ForEach(displayedItems) { asset in
-                        deskShowcaseRow(asset)
-                            .id(asset.id)
-                            .onAppear { store.ensureThumbnail(for: asset) }
-                            .onDrag { store.dragItemProvider(for: asset) }
-                    }
-                }
-                .padding(2)
-            }
-            .scrollIndicators(.hidden)
-            .accessibilityLabel(localize("island.action.desk"))
-            .onChange(of: store.selection.anchorID) { _, id in
-                if let id { proxy.scrollTo(id) }
-            }
-        }
-        .focusable()
-        .focused($isListFocused)
-        .focusEffectDisabled()
-        .onKeyPress(.upArrow) { moveListSelection(by: -1) }
-        .onKeyPress(.downArrow) { moveListSelection(by: 1) }
-    }
-
-    func deskShowcaseRow(_ asset: WeaveAsset) -> some View {
-        let model = makeTileModel(for: asset)
-        let isFocused = inspectedAsset?.id == asset.id
-        let isChecked = store.selection.selectedIDs.contains(asset.id)
-
-        return HStack(spacing: 8) {
-            Button {
-                store.selection.toggle(asset.id)
-                isListFocused = true
-            } label: {
-                JadeCheckBadge(selected: isChecked, size: 24, unselectedShape: .roundedSquare)
-                    .frame(width: 30, height: 34)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(JadePressableStyle(scale: 0.90))
-            .accessibilityLabel(model.visibleTitle(isPeeking: false))
-            .accessibilityAddTraits(isChecked ? .isSelected : [])
-
-            Button {
-                handleStreamRowClick(asset)
-                isListFocused = true
-            } label: {
-                HStack(spacing: 12) {
-                    rowThumbnail(asset, model: model)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.visibleTitle(isPeeking: false))
-                            .font(JadeTypography.cardTitle)
-                            .foregroundStyle(JadePalette.ink)
-                            .lineLimit(1)
-                        Text(rowDetail(asset, model: model))
-                            .font(JadeTypography.caption)
-                            .foregroundStyle(JadePalette.muted)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isFocused ? .isSelected : [])
-            .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })
-
-            Button {
-                Task { await store.togglePin(asset) }
-            } label: {
-                JadeIcon(
-                    name: asset.isPinned ? .pinFilled : .pin,
-                    size: 22,
-                    style: asset.isPinned ? .relief : .duoJade,
-                    material: asset.isPinned ? .cinnabarRed : nil
-                )
-                .frame(width: 32, height: 34)
-            }
-            .buttonStyle(JadePressableStyle(scale: 0.90))
-            .jadeTooltip(
-                localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                icon: asset.isPinned ? .pinFilled : .pin
+    var missingReferencesBanner: some View {
+        HStack(spacing: 8) {
+            StatusBadge(
+                kind: .missingSource,
+                text: String(format: localize("component.cleanup.missing.bannerTitle"), store.missingExternalCount)
             )
-            .accessibilityLabel(localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"))
+            Spacer(minLength: 0)
+            if !store.showsMissingReferences {
+                JadePill(localize("component.cleanup.missing.inspect"), emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    Task { await store.showMissingReferences() }
+                }
+                .disabled(store.isCheckingReferences || store.isCleaningMissingReferences)
+            }
+            JadePill(
+                localize("component.cleanup.missing.cleanNow"),
+                icon: .broom,
+                emphasis: .prominent,
+                height: 28,
+                horizontalPadding: 11
+            ) {
+                cleanMissingReferences()
+            }
+            .disabled(store.isCleaningMissingReferences)
+            JadeIconButton(icon: .xmark, title: localize("component.action.dismiss"), size: 26) {
+                dismissedMissingCount = store.missingExternalCount
+            }
         }
         .padding(.horizontal, 12)
-        .frame(height: 78)
-        .jadeSurface(.card, radius: 16, selected: isFocused)
-        .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
-        .jadeHoverTrigger()
-        .jadeContextMenu { assetMenuEntries(asset) }
+        .padding(.vertical, 7)
+        .jadeSurface(.card, radius: 13)
+        .accessibilityIdentifier("desk-missing-references-banner")
     }
 
-    var galleryGridWorkspace: some View {
-        ScrollViewReader { proxy in
+    func staleUnpinnedBanner(days: Int) -> some View {
+        let isInspectingStale = store.revealedAssetIDs.map(Set.init) == store.staleUnpinnedAssetIDs
+        return HStack(spacing: 8) {
+            StatusBadge(
+                kind: .info,
+                text: String(
+                    format: localize("component.cleanup.stale.bannerTitle"),
+                    store.staleUnpinnedCount,
+                    days
+                )
+            )
+            Spacer(minLength: 0)
+            if !isInspectingStale {
+                JadePill(localize("component.cleanup.stale.inspect"), emphasis: .soft, height: 28, horizontalPadding: 10) {
+                    Task { await store.showStaleUnpinnedAssets() }
+                }
+                .disabled(store.isCleaningStaleUnpinned)
+            }
+            JadePill(
+                localize("component.cleanup.stale.cleanNow"),
+                icon: .broom,
+                emphasis: .prominent,
+                height: 28,
+                horizontalPadding: 11
+            ) {
+                cleanStaleUnpinnedAssets()
+            }
+            .disabled(store.isCleaningStaleUnpinned)
+            JadeIconButton(icon: .xmark, title: localize("component.action.dismiss"), size: 26) {
+                dismissedStaleUnpinnedCount = store.staleUnpinnedCount
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .jadeSurface(.card, radius: 13)
+        .accessibilityIdentifier("desk-stale-unpinned-banner")
+    }
+
+    func cleanStaleUnpinnedAssets() {
+        guard !store.mistEnabled, !store.isCleaningStaleUnpinned else { return }
+        Task { @MainActor in
+            let removed = await store.cleanStaleUnpinnedAssets()
+            dismissedStaleUnpinnedCount = nil
+            if removed > 0 {
+                JadeToastPresenter.shared.show(
+                    String(format: localize("component.cleanup.stale.cleaned"), removed),
+                    tone: .success
+                )
+            } else {
+                JadeToastPresenter.shared.show(
+                    localize("component.cleanup.stale.none"),
+                    tone: .info
+                )
+            }
+        }
+    }
+
+    func cleanMissingReferences() {
+        guard !store.mistEnabled, !store.isCleaningMissingReferences else { return }
+        Task { @MainActor in
+            let removed = await store.cleanMissingExternalReferences()
+            dismissedMissingCount = nil
+            if removed > 0 {
+                JadeToastPresenter.shared.show(
+                    String(format: localize("component.cleanup.missing.cleaned"), removed),
+                    tone: .success
+                )
+            } else {
+                JadeToastPresenter.shared.show(
+                    localize("component.cleanup.missing.none"),
+                    tone: .info
+                )
+            }
+        }
+    }
+
+    var unifiedAssetWorkspace: some View {
+        let inspectedID = inspectedAsset?.id
+        let portalWindowIDs = openAssetWindowIDs?() ?? []
+        let totalCount = displayedItems.count
+        let morphHeadCap = min(totalCount, JadeGridListMorphWave.defaultMorphWindowLimit)
+        let activePlan = store.viewMode == .grid ? Self.gridHydrationPlan : Self.listHydrationPlan
+        let effectiveHeadLimit = activePlan.clampedLimit(
+            currentLimit: hydratedItemLimit,
+            totalCount: morphHeadCap
+        )
+        let isHeadHydrated = effectiveHeadLimit >= morphHeadCap
+        let headItems = Array(displayedItems.prefix(effectiveHeadLimit))
+        let tailItems = (isHeadHydrated && totalCount > morphHeadCap)
+            ? Array(displayedItems.dropFirst(morphHeadCap))
+            : []
+        let gridHeight = deskGridItemHeight
+        let listHeight = deskListItemHeight
+
+        return ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
-                    spacing: 10
-                ) {
-                    ForEach(displayedItems) { asset in
-                        deskGridTile(asset)
-                            .id(asset.id)
-                            .onAppear { store.ensureThumbnail(for: asset) }
-                            .onDrag { store.dragItemProvider(for: asset) }
+                VStack(alignment: .leading, spacing: store.viewMode == .grid ? 10 : 6) {
+                    DeskMorphHeadView(
+                        coordinator: morphCoordinator,
+                        items: headItems,
+                        gridItemHeight: gridHeight,
+                        listItemHeight: listHeight
+                    ) { asset, index, itemIsList in
+                        deskMorphCard(
+                            asset,
+                            index: index,
+                            isList: itemIsList,
+                            isFocused: asset.id == inspectedID
+                        )
+                        .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
+                        .id(asset.id)
+                        .onAppear { displayDiscoveryItem(asset, allowsPagination: isHeadHydrated && tailItems.isEmpty) }
+                        .modifier(DeskTransferDragSource(asset: asset, store: store))
+                    }
+
+                    if !tailItems.isEmpty {
+                        if store.viewMode == .grid {
+                            LazyVGrid(
+                                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                                spacing: 10
+                            ) {
+                                ForEach(Array(tailItems.enumerated()), id: \.element.id) { offset, asset in
+                                    deskMorphCard(
+                                        asset,
+                                        index: morphHeadCap + offset,
+                                        isList: false,
+                                        isFocused: asset.id == inspectedID
+                                    )
+                                    .frame(height: gridHeight)
+                                    .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
+                                    .id(asset.id)
+                                    .onAppear { displayDiscoveryItem(asset) }
+                                    .modifier(DeskTransferDragSource(asset: asset, store: store))
+                                }
+                            }
+                        } else {
+                            LazyVStack(spacing: 6) {
+                                ForEach(Array(tailItems.enumerated()), id: \.element.id) { offset, asset in
+                                    deskMorphCard(
+                                        asset,
+                                        index: morphHeadCap + offset,
+                                        isList: true,
+                                        isFocused: asset.id == inspectedID
+                                    )
+                                    .frame(height: listHeight)
+                                    .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
+                                    .id(asset.id)
+                                    .onAppear { displayDiscoveryItem(asset) }
+                                    .modifier(DeskTransferDragSource(asset: asset, store: store))
+                                }
+                            }
+                        }
+                    }
+
+                    if isHeadHydrated {
+                        discoveryPageFooter
                     }
                 }
                 .padding(2)
             }
             .scrollIndicators(.hidden)
             .accessibilityLabel(localize("island.action.desk"))
-            .onChange(of: store.selection.anchorID) { _, id in
-                if let id { proxy.scrollTo(id) }
+            .onChange(of: store.selection.anchorID, initial: true) { _, id in
+                if let id {
+                    ensureHydrated(for: id)
+                    proxy.scrollTo(id)
+                }
             }
         }
+        .jadeProgressiveHydration(
+            visibleLimit: $hydratedItemLimit,
+            totalCount: morphHeadCap,
+            resetKey: hydrationResetKey,
+            plan: activePlan
+        )
         .focusable()
         .focused($isListFocused)
         .focusEffectDisabled()
-        .onKeyPress(.leftArrow) { moveListSelection(by: -1) }
-        .onKeyPress(.rightArrow) { moveListSelection(by: 1) }
-        .onKeyPress(.upArrow) { moveListSelection(by: -3) }
-        .onKeyPress(.downArrow) { moveListSelection(by: 3) }
+        .onKeyPress(.leftArrow) { store.viewMode == .grid ? moveListSelection(by: -1) : .ignored }
+        .onKeyPress(.rightArrow) { store.viewMode == .grid ? moveListSelection(by: 1) : .ignored }
+        .onKeyPress(.upArrow) { moveListSelection(by: store.viewMode == .grid ? -3 : -1) }
+        .onKeyPress(.downArrow) { moveListSelection(by: store.viewMode == .grid ? 3 : 1) }
     }
 
-    func deskGridTile(_ asset: WeaveAsset) -> some View {
+    var deskGridItemHeight: CGFloat {
+        let extra = max(0, jadeTypography.uiScale - 1.0) * 18
+        return (186 + extra).rounded(.up)
+    }
+
+    var deskListItemHeight: CGFloat {
+        let extra = max(0, jadeTypography.uiScale - 1.0) * 10
+        return (76 + extra).rounded(.up)
+    }
+
+    func deskMorphCard(
+        _ asset: WeaveAsset,
+        index: Int,
+        isList: Bool,
+        isFocused: Bool
+    ) -> some View {
         let model = makeTileModel(for: asset)
-        let isFocused = inspectedAsset?.id == asset.id
         let isChecked = store.selection.selectedIDs.contains(asset.id)
+        let isCopied = copiedAssetID == asset.id
+        let morphProgress: CGFloat = isList ? 1 : 0
+        let dir = JadeGridListMorphWave.swingDirection(for: index, columns: 3)
+        let uiScale = min(max(jadeTypography.uiScale, 0.85), 1.2)
 
-        return Button {
-            handleGridSelect(asset)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                ZStack(alignment: .topTrailing) {
-                    previewSurface(for: asset, model: model, height: 118, interactive: false)
-                    Button {
-                        store.selection.toggle(asset.id)
-                        isListFocused = true
-                    } label: {
-                        JadeCheckBadge(selected: isChecked, size: 22, unselectedShape: .roundedSquare)
-                            .padding(7)
-                    }
-                    .buttonStyle(JadePressableStyle(scale: 0.90))
-                    .accessibilityLabel(model.visibleTitle(isPeeking: false))
+        return ZStack {
+            // Full-card interactive selection & double-tap Quick Look layer
+            Button {
+                if isList {
+                    handleStreamRowClick(asset)
+                    isListFocused = true
+                } else {
+                    handleGridSelect(asset)
                 }
+            } label: {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(JadeLayoutMorphPressStyle(scale: 0.985))
+            .accessibilityLabel(model.visibleTitle(isPeeking: false))
+            .accessibilityAddTraits(isFocused ? .isSelected : [])
+            .simultaneousGesture(TapGesture(count: 2).onEnded { handleDoubleClick(for: asset) })
 
-                VStack(alignment: .leading, spacing: 3) {
+            DeskMorphCardContentLayout(isList: isList) {
+                // [0] Thumbnail / Cover surface
+                DeskMorphThumbnailSurface(
+                    store: store,
+                    asset: asset,
+                    model: model,
+                    isList: isList,
+                    icon: jadeIcon(for: asset, masked: store.mistEnabled),
+                    extensionBadge: resolvedExtensionBadge(for: asset),
+                    missingSourceLabel: localize("component.asset.missingSource"),
+                    fileIconProvider: { resolvedFileIcon(for: asset) }
+                )
+                .jadeMorphArcFlight(
+                    progress: morphProgress,
+                    side: dir * 15,
+                    lift: -7,
+                    tilt: Double(dir) * 3.2,
+                    swell: 0.05
+                )
+                .allowsHitTesting(false)
+
+                // [1] Selection checkbox badge
+                Button {
+                    store.selection.toggle(asset.id)
+                    isListFocused = true
+                } label: {
+                    JadeCheckBadge(
+                        selected: isChecked,
+                        size: isList ? 24 : 22,
+                        unselectedShape: .roundedSquare
+                    )
+                    .frame(width: 30, height: 34)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(JadePressableStyle(scale: 0.90))
+                .jadeMorphArcFlight(progress: morphProgress, side: dir * 11, lift: -5)
+                .accessibilityLabel(model.visibleTitle(isPeeking: false))
+                .accessibilityAddTraits(isChecked ? .isSelected : [])
+
+                // [2] Title + Metadata typography morph stack
+                VStack(alignment: .leading, spacing: isList ? 4 : 3) {
                     Text(model.visibleTitle(isPeeking: false))
-                        .font(JadeTypography.control)
+                        .jadeMorphTypography(
+                            progress: morphProgress,
+                            fromSize: 14.5 * uiScale,
+                            toSize: 16.0 * uiScale,
+                            weight: .medium,
+                            trackFrom: 0,
+                            trackTo: -0.15
+                        )
                         .foregroundStyle(JadePalette.ink)
                         .lineLimit(1)
-                    Text(model.visibleMetadata(isPeeking: false))
-                        .font(JadeTypography.caption)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .jadeMorphArcFlight(progress: morphProgress, side: dir * 15, lift: -7)
+
+                    Text(isList ? rowDetail(asset, model: model) : model.visibleMetadata(isPeeking: false))
+                        .jadeMorphTypography(
+                            progress: morphProgress,
+                            fromSize: 12.0 * uiScale,
+                            toSize: 13.5 * uiScale,
+                            weight: .regular,
+                            trackFrom: 0.05,
+                            trackTo: 0
+                        )
                         .foregroundStyle(JadePalette.muted)
                         .monospacedDigit()
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .jadeMorphArcFlight(progress: morphProgress, side: dir * 19, lift: -5)
                 }
-                .padding(.horizontal, 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .allowsHitTesting(false)
+
+                // [3] Trailing Copy + Pin actions (always accessible in both List and Grid views)
+                HStack(spacing: isList ? 4 : 2) {
+                    Button {
+                        copyAsset(asset)
+                    } label: {
+                        JadeIcon(
+                            name: isCopied ? .check : .copy,
+                            size: isList ? 18 : 16,
+                            style: isCopied ? .relief : .duoJade,
+                            material: isCopied ? .imperialEmerald : nil
+                        )
+                        .frame(width: isList ? 30 : 27, height: isList ? 32 : 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(JadePressableStyle(scale: 0.90))
+                    .disabled(store.mistEnabled)
+                    .jadeTooltip(
+                        localize(isCopied ? "clipboard.copied" : "capture.action.copy"),
+                        icon: isCopied ? .check : .copy
+                    )
+                    .accessibilityLabel(localize(isCopied ? "clipboard.copied" : "capture.action.copy"))
+
+                    Button {
+                        Task { await store.togglePin(asset) }
+                    } label: {
+                        JadeIcon(
+                            name: asset.isPinnedInDesk ? .pinFilled : .pin,
+                            size: isList ? 20 : 17,
+                            style: asset.isPinnedInDesk ? .relief : .duoJade,
+                            material: asset.isPinnedInDesk ? .cinnabarRed : nil
+                        )
+                        .frame(width: isList ? 30 : 27, height: isList ? 32 : 28)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(JadePressableStyle(scale: 0.90))
+                    .jadeTooltip(
+                        localize(asset.isPinnedInDesk ? "component.asset.unpin" : "component.asset.pin"),
+                        icon: asset.isPinnedInDesk ? .pinFilled : .pin
+                    )
+                    .accessibilityLabel(localize(asset.isPinnedInDesk ? "component.asset.unpin" : "component.asset.pin"))
+                }
+                .jadeMorphArcFlight(progress: morphProgress, side: dir * 23, lift: -4)
             }
-            .padding(10)
-            .jadeSurface(.card, radius: 16, selected: isFocused)
         }
-        .buttonStyle(JadePressableStyle(scale: 0.98))
-        .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .jadeSurface(.card, radius: 16, selected: isFocused)
         .jadeHoverTrigger()
-        .accessibilityAddTraits(isFocused ? .isSelected : [])
-        .simultaneousGesture(TapGesture(count: 2).onEnded { openQuickLook(for: asset) })
         .jadeContextMenu { assetMenuEntries(asset) }
     }
 
     @ViewBuilder
-    func rowThumbnail(_ asset: WeaveAsset, model: AssetTileModel) -> some View {
-        if let thumb = store.thumbnails[asset.id] {
-            if store.mistEnabled {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(JadePalette.recessedWell)
-                    JadeIcon(name: .mistVeil, size: 24, style: .relief)
-                }
-                .frame(width: 78, height: 54)
-            } else {
-                let isVideo = jadeIcon(for: asset) == .video
-                let isDocumentCrop = asset.kind == .file && !isVideo && jadeIcon(for: asset) != .image
-                Image(nsImage: thumb)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: 78, height: 54, alignment: isDocumentCrop ? .top : .center)
-                    .clipShape(.rect(cornerRadius: 10))
-                    .overlay {
-                        if isVideo {
-                            JadeVideoPlayBadge(diameter: 22)
-                        }
-                    }
-                    .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.65), lineWidth: 0.8) }
-                    .accessibilityHidden(true)
-            }
-        } else if asset.kind == .file {
-            if let ext = resolvedExtensionBadge(for: asset), ext == "ZIP" {
-                JadeArchiveBadge(width: 50, height: 54)
-            } else {
-                let resolved = jadeIcon(for: asset)
-                if resolved != .document {
-                    JadeGlyph(resolved, size: 52)
-                } else if let icon = resolvedFileIcon(for: asset) {
-                    Image(nsImage: icon)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 48, height: 48)
-                } else {
-                    JadeGlyph(resolved, size: 52)
-                }
-            }
-        } else {
-            JadeGlyph(jadeIcon(for: asset), size: 52)
+    private func assetPortalAnchor(_ asset: WeaveAsset, inspectedID: UUID?, portalWindowIDs: Set<UUID>) -> some View {
+        if onOpenAssetWindow != nil && (asset.id == inspectedID || portalWindowIDs.contains(asset.id)) {
+            Color.clear
+                .jadeWindowPortalAnchor(id: "desk.asset.\(asset.id.uuidString)", cornerRadius: 16)
+                .allowsHitTesting(false)
         }
     }
 }
+
+/// Isolated morph-head subview observing `JadeGridListMorphCoordinator` independently so 55 ms
+/// stagger ticks only update the `<= 24` leading Desk cards without invalidating the sidebar,
+/// inspector, or virtualized lazy tail.
+private struct DeskMorphHeadView<ItemContent: View>: View {
+    let coordinator: JadeGridListMorphCoordinator
+    let items: [WeaveAsset]
+    let gridItemHeight: CGFloat
+    let listItemHeight: CGFloat
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ index: Int, _ isList: Bool) -> ItemContent
+
+    var body: some View {
+        JadeGridListMorphLayout(
+            isList: coordinator.targetIsList,
+            gridColumns: .fixed(3),
+            gridColumnSpacing: 10,
+            gridRowSpacing: 10,
+            listRowSpacing: 6,
+            gridItemHeight: gridItemHeight,
+            listItemHeight: listItemHeight
+        ) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, asset in
+                let itemIsList = coordinator.isItemInListMode(asset.id)
+                let inFlight = coordinator.isItemInFlight(asset.id)
+                itemContent(asset, index, itemIsList)
+                    .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
+                    .layoutValue(key: JadeMorphItemIsListKey.self, value: itemIsList)
+                    .zIndex(inFlight ? 2 : 1)
+            }
+        }
+    }
+}
+
+/// Internal card `Layout` positioning Desk's 4 persistent morph subviews:
+/// `[0] thumbnail`, `[1] checkButton`, `[2] textStack`, `[3] actionCluster (Copy + Pin)`.
+private struct DeskMorphCardContentLayout: Layout {
+    var isList: Bool
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 220, height: proposal.height ?? (isList ? 76 : 186))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count >= 4 else { return }
+        let w = bounds.width
+        let h = bounds.height
+
+        if isList {
+            // [1] Leading checkbox
+            let checkW: CGFloat = 30
+            let checkH: CGFloat = 34
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + 12, y: bounds.midY - checkH / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: checkW, height: checkH)
+            )
+
+            // [0] Thumbnail (76 × 54, unified with Clipboard)
+            let thumbW: CGFloat = 76
+            let thumbH: CGFloat = 54
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX + 50, y: bounds.midY - thumbH / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: thumbW, height: thumbH)
+            )
+
+            // [3] Trailing Copy + Pin actions
+            let actionsW: CGFloat = 64
+            let actionsH: CGFloat = 32
+            subviews[3].place(
+                at: CGPoint(x: bounds.maxX - 12 - actionsW, y: bounds.midY - actionsH / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: actionsW, height: actionsH)
+            )
+
+            // [2] Text stack
+            let textX = bounds.minX + 138
+            let textW = max(1, bounds.maxX - 12 - actionsW - 8 - textX)
+            let maxTextH = max(1, h - 14)
+            let textSize = subviews[2].sizeThatFits(ProposedViewSize(width: textW, height: maxTextH))
+            let clampedH = min(textSize.height, maxTextH)
+            subviews[2].place(
+                at: CGPoint(x: textX, y: bounds.midY - clampedH / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: textW, height: clampedH)
+            )
+        } else {
+            // [0] Top cover thumbnail (114 pt, unified with Clipboard)
+            let pad: CGFloat = 10
+            let coverW = max(1, w - pad * 2)
+            let coverH: CGFloat = 114
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX + pad, y: bounds.minY + pad),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: coverW, height: coverH)
+            )
+
+            // [1] Top-trailing checkbox inside cover corner
+            let checkW: CGFloat = 30
+            let checkH: CGFloat = 34
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX + pad + coverW - checkW - 3, y: bounds.minY + pad + 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: checkW, height: checkH)
+            )
+
+            // [3] Bottom-trailing Copy + Pin actions aligned with the text footer
+            let footerY = bounds.minY + pad + coverH + 8
+            let footerH = max(1, bounds.maxY - footerY - 8)
+            let actionsW: CGFloat = 56
+            let actionsH: CGFloat = 28
+            subviews[3].place(
+                at: CGPoint(x: bounds.maxX - 10 - actionsW, y: footerY + (footerH - actionsH) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: actionsW, height: actionsH)
+            )
+
+            // [2] Bottom-leading text stack
+            let textX = bounds.minX + 12
+            let textW = max(1, bounds.maxX - 10 - actionsW - 6 - textX)
+            let textSize = subviews[2].sizeThatFits(ProposedViewSize(width: textW, height: footerH))
+            let clampedH = min(textSize.height, footerH)
+            subviews[2].place(
+                at: CGPoint(x: textX, y: footerY + (footerH - clampedH) / 2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: textW, height: clampedH)
+            )
+        }
+    }
+}
+
+/// Unified adaptive Desk asset thumbnail surface that morphs smoothly between the `118 pt`
+/// Grid cover and the `78 × 54` List thumbnail without recreating its view identity.
+private struct DeskMorphThumbnailSurface: View {
+    let store: DeskStore
+    let asset: WeaveAsset
+    let model: AssetTileModel
+    let isList: Bool
+    let icon: JadeIconName
+    let extensionBadge: String?
+    let missingSourceLabel: String
+    let fileIconProvider: @MainActor () -> NSImage?
+
+    var body: some View {
+        let cornerRadius: CGFloat = isList ? 10 : 12
+        if store.mistEnabled {
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(JadePalette.recessedWell)
+                JadeIcon(name: .mistVeil, size: isList ? 24 : 32, style: .relief)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if asset.sourceAvailability == .missingExternalFile {
+            ZStack {
+                if isList {
+                    JadeGlyph(.locateFile, size: 32)
+                } else {
+                    StatusBadge(kind: .missingSource, text: missingSourceLabel)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .jadeSurface(.inset, radius: cornerRadius)
+        } else if asset.isMultiFileBundle {
+            WeftMultiFileFolderThumbnail(
+                filePaths: asset.allExternalFilePaths,
+                bundleThumbnails: store.filePathThumbnails,
+                fallbackThumbnail: store.thumbnails[asset.id],
+                isMasked: false,
+                isList: isList,
+                cornerRadius: cornerRadius
+            )
+        } else if let thumb = store.thumbnails[asset.id] {
+            let isVideo = icon == .video
+            let isDocumentCrop = asset.kind == .file && !isVideo && icon != .image
+            // `Color.clear` adopts the exact proposed box from `DeskMorphCardContentLayout`
+            // without expanding to the image's aspect-filled overflow dimensions.
+            Color.clear
+                .overlay(alignment: isDocumentCrop ? .top : .center) {
+                    Image(nsImage: thumb)
+                        .resizable()
+                        .scaledToFill()
+                }
+                .clipped()
+                .clipShape(.rect(cornerRadius: cornerRadius))
+                .overlay {
+                    if isVideo {
+                        JadeVideoPlayBadge(diameter: isList ? 22 : 28)
+                    }
+                }
+                .overlay {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .strokeBorder(.white.opacity(0.68), lineWidth: 0.85)
+                }
+                .accessibilityHidden(true)
+        } else if asset.kind == .file {
+            ZStack {
+                if !isList {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(JadePalette.recessedWell)
+                }
+                if extensionBadge == "ZIP" {
+                    JadeArchiveBadge(width: 48, height: 52)
+                } else if icon != .document {
+                    JadeGlyph(icon, size: isList ? 48 : 46)
+                } else if let fileIcon = fileIconProvider() {
+                    Image(nsImage: fileIcon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 46, height: 46)
+                } else {
+                    JadeGlyph(icon, size: isList ? 48 : 46)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .clipShape(.rect(cornerRadius: cornerRadius))
+        } else {
+            ZStack(alignment: isList ? .center : .topLeading) {
+                if !isList {
+                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                        .fill(JadePalette.recessedWell)
+                }
+                if isList {
+                    JadeGlyph(icon, size: 48)
+                } else {
+                    let snippet = String(model.visibleSummary(isPeeking: false).prefix(360))
+                    if !snippet.isEmpty {
+                        Text(snippet)
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .lineLimit(5)
+                            .multilineTextAlignment(.leading)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else {
+                        JadeGlyph(icon, size: 46)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
+            .clipShape(.rect(cornerRadius: cornerRadius))
+        }
+    }
+}
+

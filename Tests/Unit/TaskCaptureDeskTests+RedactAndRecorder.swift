@@ -1018,6 +1018,10 @@ extension TaskCaptureDeskTests {
         } else {
             XCTFail("Expected .failed for blank text, got \(emptyOutcome)")
         }
+        let sameLanguage = await CaptureOfflineTranslationEngine.translateStrictlyOffline(
+            "Synthetic OCR text", sourceCode: "en", targetCode: "en"
+        )
+        XCTAssertEqual(sameLanguage, .unsupportedLanguagePair(sourceCode: "en", targetCode: "en"))
     }
 
     /// Regression for `F-04` & `O-01` (`CMT-15`): Jade Pinning preserves zoomScale, opacity, and frame across close & reopen,

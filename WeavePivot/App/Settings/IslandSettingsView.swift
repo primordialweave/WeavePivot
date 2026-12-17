@@ -4,10 +4,10 @@ import WeaveFlowEngine
 import WeaveDesignSystem
 import WeaveMediaUI
 
-/// Dedicated top-level Weave Island 2.0 customization tab (`ADR-024`):
-/// - WYSIWYG top-edge real-notch Live Preview Lock + 120 Hz Ripple / Return-Flight test triggers
-/// - Three visual persona cards (`obsidianGlass` / `pureObsidian` / `celadonLustre`) + 3 one-click scenario bundles
-/// - Full motion, hover/click/gesture triggers, customizable 3–5 quick tiles, multi-display, notchless & capture stealth controls
+/// Dedicated top-level Weave Island customization tab (`ADR-024`, `ADR-030`):
+/// - WYSIWYG top-edge real-notch Live Preview Lock + 120 Hz Ripple / Return-Flight / Task-Glow test triggers
+/// - Three visual persona cards (`obsidianGlass` / `pureObsidian` / `celadonLustre`) + 3 one-click scenario bundles + Golden Weft controls
+/// - Full motion, hover/click/gesture triggers, default tab & modular plugin widgets, multi-display, notchless & capture stealth controls
 struct IslandSettingsView: View {
     let controller: ApplicationController
 
@@ -15,17 +15,12 @@ struct IslandSettingsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private static let quickActionGridColumns: [GridItem] = [
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8),
-        GridItem(.flexible(), spacing: 8)
-    ]
-
     var body: some View {
         let appearanceState = controller.appearanceState
         let prefs = appearanceState.islandPreferences
         let density = appearanceState.appearancePreferences.density
         let previewMode = controller.islandHost.livePreviewMode
+        let globalHapticsOff = controller.runtimeState.generalPreferences.hapticFeedbackStyle == .off
 
         return VStack(alignment: .leading, spacing: density.sectionSpacing) {
             // MARK: 1. Real-Notch Live Preview Lock
@@ -84,7 +79,7 @@ struct IslandSettingsView: View {
 
                     if previewMode != .off {
                         JadeTagPill(
-                            title: appearanceState.text("settings.island.preview.lockedBadge"),
+                            title: controller.text("settings.island.preview.lockedBadge"),
                             icon: .weaveIsland,
                             material: appearanceState.accentMaterial,
                             emphasis: .soft
@@ -96,7 +91,7 @@ struct IslandSettingsView: View {
             .jadeSurface(.card, radius: 16)
 
             // MARK: 2. Persona & Visual Geometry
-            JadeSectionHeader(appearanceState.text("settings.island.persona.section"), showsRule: true)
+            JadeSectionHeader(controller.text("settings.island.persona.section"), showsRule: true)
             VStack(alignment: .leading, spacing: density.rowSpacing + 2) {
                 HStack(spacing: 10) {
                     ForEach(IslandSurfaceStyle.allCases) { style in
@@ -137,6 +132,38 @@ struct IslandSettingsView: View {
                 JadeDivider(opacity: 0.22)
 
                 SettingsSegmentedRow(
+                    title: controller.text("settings.island.companion.mode"),
+                    options: IslandCompanionMode.allCases.map(companionModeLabel),
+                    selection: Binding(
+                        get: { IslandCompanionMode.allCases.firstIndex(of: prefs.companionMode) ?? 0 },
+                        set: { idx in
+                            guard IslandCompanionMode.allCases.indices.contains(idx) else { return }
+                            controller.updateIslandPreferences { $0.companionMode = IslandCompanionMode.allCases[idx] }
+                        }
+                    ),
+                    controlMaxWidth: 268
+                )
+
+                if prefs.companionMode == .wukong {
+                    SettingsSegmentedRow(
+                        title: controller.text("settings.island.companion.liveliness"),
+                        options: IslandCompanionLiveliness.allCases.map(companionLivelinessLabel),
+                        selection: Binding(
+                            get: { IslandCompanionLiveliness.allCases.firstIndex(of: prefs.companionLiveliness) ?? 1 },
+                            set: { idx in
+                                guard IslandCompanionLiveliness.allCases.indices.contains(idx) else { return }
+                                controller.updateIslandPreferences {
+                                    $0.companionLiveliness = IslandCompanionLiveliness.allCases[idx]
+                                }
+                            }
+                        ),
+                        controlMaxWidth: 224
+                    )
+                }
+
+                JadeDivider(opacity: 0.22)
+
+                SettingsSegmentedRow(
                     title: controller.text("settings.island.sizePreset"),
                     options: IslandSizePreset.allCases.map(sizePresetLabel),
                     selection: Binding(
@@ -172,7 +199,66 @@ struct IslandSettingsView: View {
                             controller.updateIslandPreferences { $0.rimPalette = IslandRimPaletteMode.allCases[idx] }
                         }
                     ),
+                    controlMaxWidth: 236
+                )
+
+                JadeDivider(opacity: 0.22)
+
+                SettingsSegmentedRow(
+                    title: controller.text("settings.appearance.weftCardStyle"),
+                    options: WeftCardStyle.allCases.map(weftCardStyleLabel),
+                    selection: Binding(
+                        get: {
+                            WeftCardStyle.allCases.firstIndex(of: appearanceState.appearancePreferences.weftCardStyle) ?? 0
+                        },
+                        set: { idx in
+                            guard WeftCardStyle.allCases.indices.contains(idx) else { return }
+                            controller.updateAppearance { $0.weftCardStyle = WeftCardStyle.allCases[idx] }
+                        }
+                    ),
                     controlMaxWidth: 224
+                )
+
+                SettingsSegmentedRow(
+                    title: controller.text("settings.appearance.weftLayout"),
+                    options: WeftLayoutStyle.allCases.map(weftLayoutLabel),
+                    selection: Binding(
+                        get: {
+                            WeftLayoutStyle.allCases.firstIndex(of: appearanceState.appearancePreferences.weftLayoutStyle) ?? 0
+                        },
+                        set: { idx in
+                            guard WeftLayoutStyle.allCases.indices.contains(idx) else { return }
+                            controller.updateAppearance { $0.weftLayoutStyle = WeftLayoutStyle.allCases[idx] }
+                        }
+                    ),
+                    controlMaxWidth: 224
+                )
+
+                SettingsSegmentedRow(
+                    title: controller.text("settings.weft.size"),
+                    options: WeaveWeftSize.allCases.map(weftSizeLabel),
+                    selection: Binding(
+                        get: { WeaveWeftSize.allCases.firstIndex(of: appearanceState.weftSize) ?? 1 },
+                        set: { idx in
+                            guard WeaveWeftSize.allCases.indices.contains(idx) else { return }
+                            var updated = controller.currentUserSettings
+                            updated.weftSize = WeaveWeftSize.allCases[idx]
+                            controller.updateClipboardSettings(updated)
+                        }
+                    ),
+                    controlMaxWidth: 224
+                )
+
+                SettingsToggleCardRow(
+                    title: controller.text("settings.weft.hoverZoom"),
+                    isOn: Binding(
+                        get: { appearanceState.weftHoverZoomEnabled },
+                        set: { enabled in
+                            var updated = controller.currentUserSettings
+                            updated.weftHoverZoomEnabled = enabled
+                            controller.updateClipboardSettings(updated)
+                        }
+                    )
                 )
             }
             .padding(density.cardPadding)
@@ -303,15 +389,17 @@ struct IslandSettingsView: View {
                 SettingsToggleCardRow(
                     title: controller.text("settings.island.haptics"),
                     isOn: Binding(
-                        get: { prefs.hapticsEnabled },
+                        get: { !globalHapticsOff && prefs.hapticsEnabled },
                         set: { enabled in controller.updateIslandPreferences { $0.hapticsEnabled = enabled } }
                     )
                 )
+                .disabled(globalHapticsOff)
+                .opacity(globalHapticsOff ? 0.52 : 1.0)
             }
             .padding(density.cardPadding)
             .jadeSurface(.card, radius: 16)
 
-            // MARK: 4. Quick Tiles & Compartments
+            // MARK: 4. Content & Plugin Widgets
             JadeSectionHeader(controller.text("settings.island.modules.section"), showsRule: true)
             VStack(alignment: .leading, spacing: density.rowSpacing + 2) {
                 SettingsSegmentedRow(
@@ -341,72 +429,14 @@ struct IslandSettingsView: View {
                     )
                 )
 
-                JadeDivider(opacity: 0.22)
-
-                HStack {
-                    Text(controller.text("settings.island.quickActions"))
-                        .font(JadeTypography.label)
-                        .foregroundStyle(JadePalette.ink)
-                    Spacer(minLength: 8)
-                    JadeTagPill(
-                        title: "\(prefs.quickActionIDs.count) / \(IslandPreferences.maxQuickActions)",
-                        material: controller.accentMaterial,
-                        emphasis: .soft
+                SettingsToggleCardRow(
+                    title: controller.text("settings.island.trailingHairClone"),
+                    isOn: Binding(
+                        get: { prefs.showsTrailingHairClone },
+                        set: { enabled in controller.updateIslandPreferences { $0.showsTrailingHairClone = enabled } }
                     )
-                }
-
-                // Active ordered quick actions bar with single-click left/right reorder arrows.
-                HStack(spacing: 6) {
-                    ForEach(Array(prefs.quickActionIDs.enumerated()), id: \.element.id) { index, action in
-                        activeQuickActionPill(
-                            action: action,
-                            index: index,
-                            total: prefs.quickActionIDs.count
-                        )
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(8)
-                .jadeSurface(.inset, radius: 12)
-
-                // Full 9-action toggle picker grid (enforces 3–5 bounds).
-                LazyVGrid(columns: Self.quickActionGridColumns, spacing: 8) {
-                    ForEach(IslandQuickActionID.allCases) { action in
-                        let isSelected = prefs.quickActionIDs.contains(action)
-                        let canToggle = isSelected
-                            ? prefs.quickActionIDs.count > IslandPreferences.minQuickActions
-                            : prefs.quickActionIDs.count < IslandPreferences.maxQuickActions
-                        Button {
-                            toggleQuickAction(action)
-                        } label: {
-                            HStack(spacing: 7) {
-                                JadeIcon(
-                                    name: action.jadeIcon,
-                                    size: 16,
-                                    style: isSelected ? .relief : .duoJade,
-                                    useSemanticMaterial: true
-                                )
-                                Text(controller.text(action.titleKey))
-                                    .font(JadeTypography.caption)
-                                    .foregroundStyle(JadePalette.ink)
-                                    .lineLimit(1)
-                                Spacer(minLength: 2)
-                                if isSelected {
-                                    JadeIcon(name: .check, size: 12, style: .engraved)
-                                }
-                            }
-                            .padding(.horizontal, 10)
-                            .frame(height: 34)
-                            .jadeSurface(.inset, radius: 10, selected: isSelected)
-                            .opacity(canToggle || isSelected ? 1.0 : 0.48)
-                        }
-                        .buttonStyle(JadePressableStyle(scale: 0.97))
-                        .disabled(!canToggle && !isSelected)
-                        .jadeHoverTrigger()
-                        .accessibilityLabel(controller.text(action.titleKey))
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    }
-                }
+                )
+                .accessibilityIdentifier("settings.island.trailingHairClone")
 
                 JadeDivider(opacity: 0.22)
 
@@ -486,9 +516,9 @@ struct IslandSettingsView: View {
             HStack {
                 Spacer(minLength: 0)
                 JadePill(
-                    controller.text("settings.appearance.resetDefaults"),
+                    controller.text("settings.island.resetDefaults"),
                     icon: .refresh,
-                    emphasis: .soft,
+                    emphasis: .destructiveSoft,
                     height: 34
                 ) {
                     controller.resetIslandPreferencesToDefaults()
@@ -509,95 +539,36 @@ struct IslandSettingsView: View {
         }
     }
 
-    // MARK: - Quick Actions Reorder Controls
+    // MARK: - Dedicated Top-Wing Plugin Compartments (`ADR-025`)
 
-    private func activeQuickActionPill(action: IslandQuickActionID, index: Int, total: Int) -> some View {
-        HStack(spacing: 4) {
-            if index > 0 {
-                Button {
-                    moveQuickAction(from: index, to: index - 1)
-                } label: {
-                    JadeIcon(
-                        name: .arrowLeft,
-                        size: 10,
-                        style: .engraved,
-                        monochromeColor: JadePalette.secondaryInk
-                    )
-                    .frame(width: 16, height: 16)
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.9))
-                .accessibilityLabel(controller.text("settings.island.quickAction.moveLeft"))
-            }
-
-            JadeIcon(name: action.jadeIcon, size: 13, style: .duoJade, useSemanticMaterial: true)
-            Text(controller.text(action.titleKey))
-                .font(JadeTypography.micro)
-                .foregroundStyle(JadePalette.ink)
-                .lineLimit(1)
-
-            if index < total - 1 {
-                Button {
-                    moveQuickAction(from: index, to: index + 1)
-                } label: {
-                    JadeIcon(
-                        name: .arrowRight,
-                        size: 10,
-                        style: .engraved,
-                        monochromeColor: JadePalette.secondaryInk
-                    )
-                    .frame(width: 16, height: 16)
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.9))
-                .accessibilityLabel(controller.text("settings.island.quickAction.moveRight"))
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 29)
-        .jadeSurface(.card, radius: 9, selected: true)
-    }
-
-    private func toggleQuickAction(_ action: IslandQuickActionID) {
-        controller.updateIslandPreferences { prefs in
-            if let existing = prefs.quickActionIDs.firstIndex(of: action) {
-                guard prefs.quickActionIDs.count > IslandPreferences.minQuickActions else { return }
-                prefs.quickActionIDs.remove(at: existing)
-            } else {
-                guard prefs.quickActionIDs.count < IslandPreferences.maxQuickActions else { return }
-                prefs.quickActionIDs.append(action)
-            }
-        }
-    }
-
-    private func moveQuickAction(from source: Int, to destination: Int) {
-        controller.updateIslandPreferences { prefs in
-            guard prefs.quickActionIDs.indices.contains(source),
-                  prefs.quickActionIDs.indices.contains(destination),
-                  source != destination else { return }
-            let item = prefs.quickActionIDs.remove(at: source)
-            prefs.quickActionIDs.insert(item, at: destination)
-        }
-    }
-
-    // MARK: - Modular Island Plugin Widgets Editor (`ADR-025`)
+    private static let maxDedicatedCompartments = 4
 
     @ViewBuilder
     private func islandPluginWidgetsEditor(prefs: IslandPreferences) -> some View {
-        let descriptors = controller.islandHost.registeredIslandWidgets
-        let activeCount = prefs.widgetPlacements.filter(\.enabled).count
-        let hubSolution = controller.islandHost.hubBentoSolution
-        let capacityLabel = hubSolution.occupiedCells > 0
-            ? String(format: controller.text("settings.island.widgets.capacityFormat"), hubSolution.occupiedCells)
-            : "\(activeCount) / \(descriptors.count)"
+        let descriptors = controller.islandHost.registeredIslandWidgets.filter(\.placement.allowsDedicatedCompartment)
+        let activeTabCount = descriptors.filter { isDedicatedCompartmentEnabled(for: $0, in: prefs) }.count
 
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(controller.text("settings.island.widgets.title"))
                     .font(JadeTypography.label)
                     .foregroundStyle(JadePalette.ink)
                 Spacer(minLength: 8)
+                JadePill(
+                    controller.text("island.v4.settings.customizeOnIsland"),
+                    icon: .componentBlock,
+                    emphasis: .soft,
+                    height: 27
+                ) {
+                    controller.islandHost.setLivePreviewMode(.expanded)
+                    controller.islandHost.selectCompartment(.hub)
+                    controller.islandHost.setBentoEditing(true)
+                }
                 JadeTagPill(
-                    title: capacityLabel,
-                    material: hubSolution.overflowWidgetIDs.isEmpty ? controller.appearanceState.accentMaterial : .amberHoney,
+                    title: "\(activeTabCount) / \(Self.maxDedicatedCompartments)",
+                    material: activeTabCount >= Self.maxDedicatedCompartments
+                        ? .amberHoney
+                        : controller.appearanceState.accentMaterial,
                     emphasis: .soft
                 )
             }
@@ -615,165 +586,102 @@ struct IslandSettingsView: View {
             } else {
                 VStack(spacing: 8) {
                     ForEach(descriptors) { desc in
-                        let placement = resolvedPlacement(for: desc, in: prefs)
-                        let isOverflow = hubSolution.overflowWidgetIDs.contains(desc.id)
-                        islandWidgetConfigRow(desc: desc, placement: placement, isHubOverflow: isOverflow)
+                        let isOn = isDedicatedCompartmentEnabled(for: desc, in: prefs)
+                        let disabledByLimit = !isOn && activeTabCount >= Self.maxDedicatedCompartments
+                        islandDedicatedTabRow(
+                            desc: desc,
+                            isOn: isOn,
+                            disabledByLimit: disabledByLimit
+                        )
                     }
                 }
             }
         }
     }
 
-    private func islandWidgetConfigRow(
+    private func islandDedicatedTabRow(
         desc: IslandWidgetDescriptor,
-        placement: IslandWidgetPlacementConfig,
-        isHubOverflow: Bool
+        isOn: Bool,
+        disabledByLimit: Bool
     ) -> some View {
         let icon = JadeIconName.resolve(desc.iconName, fallback: .plugins)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                JadeIcon(name: icon, size: 16, style: placement.enabled ? .relief : .duoJade, useSemanticMaterial: true)
-                Text(controller.localizedPluginText(desc.displayNameKey, pluginID: desc.pluginID))
-                    .font(JadeTypography.label)
-                    .foregroundStyle(JadePalette.ink)
-                    .lineLimit(1)
-                if isHubOverflow {
-                    JadeTagPill(
-                        title: controller.text("settings.island.widgets.hubOverflow"),
-                        material: .amberHoney,
-                        emphasis: .soft
-                    )
+        let title = controller.localizedPluginText(desc.displayNameKey, pluginID: desc.pluginID)
+        return HStack(spacing: 8) {
+            JadeIcon(name: icon, size: 16, style: isOn ? .relief : .duoJade, useSemanticMaterial: true)
+            Text(title)
+                .font(JadeTypography.label)
+                .foregroundStyle(JadePalette.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: Binding(
+                get: { isOn },
+                set: { enabled in
+                    setDedicatedCompartment(enabled, for: desc)
                 }
-                Spacer(minLength: 8)
-                Toggle(controller.localizedPluginText(desc.displayNameKey, pluginID: desc.pluginID), isOn: Binding(
-                    get: { placement.enabled },
-                    set: { enabled in
-                        updateWidgetPlacement(for: desc) { item in
-                            item.enabled = enabled
-                            if enabled && !item.showInHub && !item.showAsCompartment {
-                                item.showInHub = desc.placement.allowsHubGrid
-                                item.showAsCompartment = !item.showInHub && desc.placement.allowsDedicatedCompartment
-                            }
-                        }
-                    }
-                ))
-                .toggleStyle(.jadeSwitch)
-                .labelsHidden()
-            }
-
-            if placement.enabled {
-                HStack(spacing: 6) {
-                    if desc.placement.allowsHubGrid {
-                        JadePill(
-                            controller.text("settings.island.widgets.modeHub"),
-                            icon: placement.showInHub ? .check : nil,
-                            selected: placement.showInHub,
-                            emphasis: placement.showInHub ? .prominent : .soft,
-                            height: 26,
-                            horizontalPadding: 9
-                        ) {
-                            updateWidgetPlacement(for: desc) { item in
-                                let next = !item.showInHub
-                                if next || item.showAsCompartment {
-                                    item.showInHub = next
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("settings.island.widget.\(desc.id).hub")
-                    }
-
-                    if desc.placement.allowsDedicatedCompartment {
-                        JadePill(
-                            controller.text("settings.island.widgets.modeCompartment"),
-                            icon: placement.showAsCompartment ? .check : nil,
-                            selected: placement.showAsCompartment,
-                            emphasis: placement.showAsCompartment ? .prominent : .soft,
-                            height: 26,
-                            horizontalPadding: 9
-                        ) {
-                            updateWidgetPlacement(for: desc) { item in
-                                let next = !item.showAsCompartment
-                                if next || item.showInHub {
-                                    item.showAsCompartment = next
-                                }
-                            }
-                        }
-                        .accessibilityIdentifier("settings.island.widget.\(desc.id).compartment")
-                    }
-
-                    Spacer(minLength: 4)
-
-                    if placement.showInHub && desc.supportedSizes.count > 1 {
-                        HStack(spacing: 4) {
-                            ForEach(desc.supportedSizes) { size in
-                                JadePill(
-                                    widgetSizeShortLabel(size),
-                                    selected: placement.size == size,
-                                    emphasis: placement.size == size ? .prominent : .soft,
-                                    height: 24,
-                                    horizontalPadding: 7
-                                ) {
-                                    updateWidgetPlacement(for: desc) { item in
-                                        item.size = size
-                                    }
-                                }
-                                .accessibilityIdentifier("settings.island.widget.\(desc.id).size.\(size.rawValue)")
-                            }
-                        }
-                    }
-                }
-            }
+            ))
+            .toggleStyle(.jadeSwitch)
+            .labelsHidden()
+            .disabled(disabledByLimit)
+            .accessibilityIdentifier("settings.island.widget.\(desc.id).compartment")
         }
+        .opacity(disabledByLimit ? 0.52 : 1.0)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .jadeSurface(.inset, radius: 11, selected: placement.enabled)
+        .jadeSurface(.inset, radius: 11, selected: isOn)
     }
 
-    private func resolvedPlacement(
+    private func isDedicatedCompartmentEnabled(
         for desc: IslandWidgetDescriptor,
         in prefs: IslandPreferences
-    ) -> IslandWidgetPlacementConfig {
-        if let existing = prefs.widgetPlacements.first(where: { $0.widgetID == desc.id }) {
-            return existing
-        }
-        return IslandWidgetPlacementConfig(
-            widgetID: desc.id,
-            pluginID: desc.pluginID,
-            enabled: false,
-            size: desc.defaultSize,
-            showInHub: desc.placement.allowsHubGrid,
-            showAsCompartment: !desc.placement.allowsHubGrid && desc.placement.allowsDedicatedCompartment
+    ) -> Bool {
+        guard desc.placement.allowsDedicatedCompartment,
+              let placement = prefs.widgetPlacements.first(where: { $0.widgetID == desc.id }),
+              placement.enabled
+        else { return false }
+        return placement.showAsCompartment || (!desc.placement.allowsHubGrid && placement.showInHub)
+    }
+
+    private func setDedicatedCompartment(_ enabled: Bool, for desc: IslandWidgetDescriptor) {
+        let eligibleByID = Dictionary(
+            uniqueKeysWithValues: controller.islandHost.registeredIslandWidgets
+                .filter(\.placement.allowsDedicatedCompartment)
+                .map { ($0.id, $0) }
         )
-    }
-
-    private func updateWidgetPlacement(
-        for desc: IslandWidgetDescriptor,
-        mutate: @escaping (inout IslandWidgetPlacementConfig) -> Void
-    ) {
         controller.updateIslandPreferences { prefs in
-            if let idx = prefs.widgetPlacements.firstIndex(where: { $0.widgetID == desc.id }) {
-                mutate(&prefs.widgetPlacements[idx])
-            } else {
-                var created = IslandWidgetPlacementConfig(
-                    widgetID: desc.id,
-                    pluginID: desc.pluginID,
-                    enabled: false,
-                    size: desc.defaultSize,
-                    showInHub: desc.placement.allowsHubGrid,
-                    showAsCompartment: !desc.placement.allowsHubGrid && desc.placement.allowsDedicatedCompartment
-                )
-                mutate(&created)
-                prefs.widgetPlacements.append(created)
+            if enabled {
+                let currentActiveCount = prefs.widgetPlacements.filter { item in
+                    guard item.enabled, let eligible = eligibleByID[item.widgetID] else { return false }
+                    return item.showAsCompartment || (!eligible.placement.allowsHubGrid && item.showInHub)
+                }.count
+                if let idx = prefs.widgetPlacements.firstIndex(where: { $0.widgetID == desc.id }) {
+                    let alreadyActive = prefs.widgetPlacements[idx].enabled
+                        && (prefs.widgetPlacements[idx].showAsCompartment
+                            || (!desc.placement.allowsHubGrid && prefs.widgetPlacements[idx].showInHub))
+                    guard alreadyActive || currentActiveCount < Self.maxDedicatedCompartments else { return }
+                    prefs.widgetPlacements[idx].enabled = true
+                    prefs.widgetPlacements[idx].showAsCompartment = true
+                } else {
+                    guard currentActiveCount < Self.maxDedicatedCompartments else { return }
+                    prefs.widgetPlacements.append(
+                        IslandWidgetPlacementConfig(
+                            widgetID: desc.id,
+                            pluginID: desc.pluginID,
+                            enabled: true,
+                            size: desc.defaultSize,
+                            showInHub: false,
+                            showAsCompartment: true
+                        )
+                    )
+                }
+            } else if let idx = prefs.widgetPlacements.firstIndex(where: { $0.widgetID == desc.id }) {
+                prefs.widgetPlacements[idx].showAsCompartment = false
+                if !desc.placement.allowsHubGrid {
+                    prefs.widgetPlacements[idx].showInHub = false
+                }
+                if !prefs.widgetPlacements[idx].showInHub {
+                    prefs.widgetPlacements[idx].enabled = false
+                }
             }
-        }
-    }
-
-    private func widgetSizeShortLabel(_ size: IslandWidgetSize) -> String {
-        switch size {
-        case .small1x1: "1×1"
-        case .wide2x1: "2×1"
-        case .tall1x2: "1×2"
-        case .canvas2x2: "2×2"
         }
     }
 
@@ -806,6 +714,22 @@ struct IslandSettingsView: View {
         }
     }
 
+    private func companionModeLabel(_ mode: IslandCompanionMode) -> String {
+        switch mode {
+        case .wukong: controller.text("settings.island.companion.wukong")
+        case .goldenZen: controller.text("settings.island.companion.goldenZen")
+        case .classic: controller.text("settings.island.companion.classic")
+        }
+    }
+
+    private func companionLivelinessLabel(_ liveliness: IslandCompanionLiveliness) -> String {
+        switch liveliness {
+        case .serene: controller.text("settings.island.companion.serene")
+        case .lively: controller.text("settings.island.companion.lively")
+        case .playful: controller.text("settings.island.companion.playful")
+        }
+    }
+
     private func sizePresetLabel(_ preset: IslandSizePreset) -> String {
         switch preset {
         case .compact: controller.text("settings.island.size.compact")
@@ -826,6 +750,28 @@ struct IslandSettingsView: View {
         switch mode {
         case .goldenWeft: controller.text("settings.island.rimPalette.goldenWeft")
         case .followAccent: controller.text("settings.island.rimPalette.followAccent")
+        }
+    }
+
+    private func weftCardStyleLabel(_ style: WeftCardStyle) -> String {
+        switch style {
+        case .artifact: controller.text("settings.appearance.weftCardStyle.artifact")
+        case .classic: controller.text("settings.appearance.weftCardStyle.classic")
+        }
+    }
+
+    private func weftLayoutLabel(_ layout: WeftLayoutStyle) -> String {
+        switch layout {
+        case .catenary: controller.text("settings.appearance.weftLayout.catenary")
+        case .flat: controller.text("settings.appearance.weftLayout.flat")
+        }
+    }
+
+    private func weftSizeLabel(_ size: WeaveWeftSize) -> String {
+        switch size {
+        case .small: controller.text("settings.weft.size.small")
+        case .medium: controller.text("settings.weft.size.medium")
+        case .large: controller.text("settings.weft.size.large")
         }
     }
 
@@ -924,7 +870,15 @@ private struct IslandPersonaPreviewCard: View {
     let action: () -> Void
 
     var body: some View {
-        let optics = IslandAccentOptics.resolve(for: accentMaterial)
+        let optics = rimPalette == .goldenWeft
+            ? IslandAccentOptics.obsidianGold
+            : IslandAccentOptics.resolve(for: accentMaterial)
+        let champagne = rimPalette == .goldenWeft
+            ? Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+            : optics.crown
+        let warmGold = rimPalette == .goldenWeft
+            ? Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+            : optics.body
         let miniShape = NotchIslandShape(
             midX: 74,
             width: 118,
@@ -937,22 +891,21 @@ private struct IslandPersonaPreviewCard: View {
         Button(action: action) {
             VStack(spacing: 8) {
                 ZStack(alignment: .top) {
-                    // Layered celadon-sunlight wallpaper scene so smoky glass refraction, opaque pure black,
-                    // and warm celadon-jade lustre read with unmistakable visual clarity at thumbnail scale.
+                    // Warm obsidian-dusk & champagne-sunlight backdrop so black-gold glass refraction,
+                    // opaque pure obsidian, and gilded lustre read clearly at thumbnail scale.
                     LinearGradient(
                         colors: [
-                            Color(red: 0.78, green: 0.91, blue: 0.85),
-                            Color(red: 0.56, green: 0.78, blue: 0.71)
+                            Color(red: 0.24, green: 0.21, blue: 0.18),
+                            Color(red: 0.13, green: 0.12, blue: 0.14)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
 
-                    // Bright sunlit highlight orb behind the lower island arc to reveal translucency contrast.
                     RadialGradient(
                         colors: [
-                            Color(red: 0.96, green: 0.99, blue: 0.95, opacity: 0.92),
-                            optics.crown.opacity(0.45),
+                            champagne.opacity(0.62),
+                            warmGold.opacity(0.28),
                             Color.clear
                         ],
                         center: UnitPoint(x: 0.5, y: 0.66),
@@ -960,16 +913,16 @@ private struct IslandPersonaPreviewCard: View {
                         endRadius: 64
                     )
 
-                    // Simulated menu bar strip + top-anchored miniature Weave Island.
+                    // Simulated menu bar strip + top-anchored miniature Black-Gold Weave Island.
                     Rectangle()
-                        .fill(Color.white.opacity(0.36))
+                        .fill(Color.white.opacity(0.14))
                         .frame(height: 11)
 
                     ZStack(alignment: .topLeading) {
                         IslandObsidianSurface(
                             shape: miniShape,
                             bloomAmount: 0,
-                            safeAreaTop: 5,
+                            safeAreaTop: 8,
                             canvasHeight: 70,
                             showSheen: true,
                             surfaceStyle: style,
@@ -983,32 +936,45 @@ private struct IslandPersonaPreviewCard: View {
                             accentColor: optics.body,
                             accentHighlightColor: optics.crown
                         )
-                        // Mini camera cutout cue + mini obsidian slot tiles inside the silhouette.
-                        VStack(spacing: 6) {
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(style == .pureObsidian ? 0.14 : 0.22))
-                                .frame(width: 22, height: 3)
-                                .padding(.top, 5)
+                        // Mini resident Wukong golden visor on left + camera cutout + top-right icons + Bento tiles.
+                        VStack(spacing: 5) {
+                            HStack(spacing: 4) {
+                                Capsule(style: .continuous)
+                                    .fill(LinearGradient(colors: [champagne, warmGold], startPoint: .top, endPoint: .bottom))
+                                    .frame(width: 9, height: 4.5)
+                                Spacer(minLength: 2)
+                                Capsule(style: .continuous)
+                                    .fill(Color.white.opacity(style == .pureObsidian ? 0.14 : 0.22))
+                                    .frame(width: 22, height: 3)
+                                Spacer(minLength: 2)
+                                HStack(spacing: 2) {
+                                    Circle().fill(warmGold.opacity(0.85)).frame(width: 4, height: 4)
+                                    Circle().fill(Color.white.opacity(0.32)).frame(width: 4, height: 4)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 3)
+
                             HStack(spacing: 4) {
                                 ForEach(0..<3, id: \.self) { idx in
                                     let tileFill: Color = {
                                         switch style {
                                         case .pureObsidian:
-                                            return idx == 0 ? Color.white.opacity(0.14) : Color.white.opacity(0.06)
+                                            return idx == 0 ? Color.white.opacity(0.12) : Color.white.opacity(0.06)
                                         case .obsidianGlass:
-                                            return idx == 0 ? optics.body.opacity(0.34) : Color.white.opacity(0.12)
+                                            return idx == 0 ? warmGold.opacity(0.26) : Color.white.opacity(0.09)
                                         case .celadonLustre:
-                                            return idx == 0 ? optics.crown.opacity(0.44) : optics.body.opacity(0.24)
+                                            return idx == 0 ? champagne.opacity(0.36) : warmGold.opacity(0.18)
                                         }
                                     }()
                                     let tileBorder: Color = {
                                         switch style {
                                         case .pureObsidian:
-                                            return Color.white.opacity(idx == 0 ? 0.24 : 0.10)
+                                            return Color.white.opacity(idx == 0 ? 0.22 : 0.10)
                                         case .obsidianGlass:
-                                            return idx == 0 ? optics.crown.opacity(0.55) : Color.white.opacity(0.16)
+                                            return idx == 0 ? champagne.opacity(0.58) : warmGold.opacity(0.20)
                                         case .celadonLustre:
-                                            return idx == 0 ? optics.crown.opacity(0.85) : optics.crown.opacity(0.34)
+                                            return idx == 0 ? champagne.opacity(0.88) : champagne.opacity(0.38)
                                         }
                                     }()
                                     RoundedRectangle(cornerRadius: 4.5, style: .continuous)
@@ -1017,7 +983,7 @@ private struct IslandPersonaPreviewCard: View {
                                             RoundedRectangle(cornerRadius: 4.5, style: .continuous)
                                                 .strokeBorder(tileBorder, lineWidth: 0.6)
                                         )
-                                        .frame(width: 30, height: 22)
+                                        .frame(width: 30, height: 21)
                                 }
                             }
                         }

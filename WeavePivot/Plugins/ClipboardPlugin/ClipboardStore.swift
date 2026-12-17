@@ -82,8 +82,8 @@ public final class ClipboardStore {
         }
         let ordered: [WeaveAsset]
         if isSortReversed {
-            let pinned = items.filter(\.isPinned)
-            let unpinned = items.filter { !$0.isPinned }
+            let pinned = items.filter(\.isPinnedInClipboard)
+            let unpinned = items.filter { !$0.isPinnedInClipboard }
             ordered = Array(pinned.reversed()) + Array(unpinned.reversed())
         } else {
             ordered = items
@@ -201,6 +201,12 @@ public final class ClipboardStore {
     public internal(set) var mistEnabled = false
     public internal(set) var lastErrorSummary: String?
     public internal(set) var historyClearFailed = false
+    public internal(set) var missingExternalAssetIDs: Set<UUID> = []
+    public var missingExternalCount: Int { missingExternalAssetIDs.count }
+    public internal(set) var isCheckingMissingReferences = false
+    public internal(set) var isCleaningMissingReferences = false
+    @ObservationIgnored var missingScanGeneration: UInt64 = 0
+    @ObservationIgnored var lastMissingScanAt: Date = .distantPast
     @ObservationIgnored var isClearingHistory = false
     @ObservationIgnored var smartGroupCountsDay: Date?
     @ObservationIgnored var passiveHarvests: [UUID: Task<Void, Never>] = [:]
@@ -324,6 +330,14 @@ public final class ClipboardStore {
     @ObservationIgnored var isApplyingAutomationRule = false
     @ObservationIgnored var suppressViewPreferenceCallback = false
     @ObservationIgnored var suppressFilterReload = false
+    static let prefersPlainTextDidChangeNotification = Notification.Name(
+        "com.primordialweave.WeavePivot.clipboardPrefersPlainTextDidChange"
+    )
+    static let requestPrefersPlainTextSyncNotification = Notification.Name(
+        "com.primordialweave.WeavePivot.requestClipboardPrefersPlainTextSync"
+    )
+
+    @ObservationIgnored var plainTextPreferenceRequestObserver: NSObjectProtocol?
     @ObservationIgnored var inventoryGeneration: UInt64 = 0
     @ObservationIgnored var historyGeneration: UInt64 = 0
     @ObservationIgnored var historyReloadTask: Task<Void, Never>?
@@ -392,9 +406,33 @@ public final class ClipboardStore {
             self.invalidateScreenshotCapture()
             self.onPassiveCaptureChanged?()
         }
+        if broker.board.name == .general {
+            publishPrefersPlainTextPreference()
+            plainTextPreferenceRequestObserver = NotificationCenter.default.addObserver(
+                forName: Self.requestPrefersPlainTextSyncNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.publishPrefersPlainTextPreference()
+                }
+            }
+        }
+    }
+
+    func publishPrefersPlainTextPreference() {
+        guard broker.board.name == .general else { return }
+        NotificationCenter.default.post(
+            name: Self.prefersPlainTextDidChangeNotification,
+            object: nil,
+            userInfo: ["prefersPlainText": settings.clipboardPrefersPlainText]
+        )
     }
 
     isolated deinit {
+        if let plainTextPreferenceRequestObserver {
+            NotificationCenter.default.removeObserver(plainTextPreferenceRequestObserver)
+        }
         activeStorageSwitchTask?.cancel()
         activeStorageSwitchTask = nil
         broker.onCaptureStateChanged = nil
@@ -594,6 +632,16 @@ public final class ClipboardStore {
         (asset.scopes.contains(.deskResident) || asset.scopes.contains(.captureHistory)) ? deskRepository : repository
     }
 
+    public func isInDesk(_ asset: WeaveAsset) -> Bool {
+        if asset.scopes.contains(.deskResident) {
+            return true
+        }
+        if repository !== deskRepository {
+            return deskItems.contains { $0.id == asset.id || $0.contentFingerprint == asset.contentFingerprint }
+        }
+        return false
+    }
+
     public func lookupAsset(id: UUID, preferredScope: RetentionScope? = nil) async -> WeaveAsset? {
         let repository = self.repository
         if preferredScope != .deskResident && preferredScope != .captureHistory,
@@ -763,18 +811,25 @@ public final class ClipboardStore {
             return
         }
         Task { @MainActor [weak self] in
-            let data = await thumbnailService.thumbnailData(for: asset, repository: repo)
+            let decoded = await thumbnailService.decodedThumbnailCGImage(for: asset, repository: repo)
             guard let self else { return }
             self.thumbnailLoadsInFlight.remove(key)
             guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
-            if let data, let image = NSImage(data: data) {
-                self.thumbnails[asset.id] = image
+            if let decoded {
+                self.thumbnails[asset.id] = Self.makeDecodedThumbnailImage(decoded)
                 if self.thumbnails.count > Self.maxCachedThumbnails {
                     self.pruneInMemoryCaches()
                 }
                 self.onThumbnailLoaded?(asset.id)
             }
         }
+    }
+
+    private static func makeDecodedThumbnailImage(_ cgImage: CGImage) -> NSImage {
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        let image = NSImage(size: NSSize(width: cgImage.width, height: cgImage.height))
+        image.addRepresentation(rep)
+        return image
     }
 
     /// Asynchronously populates downsampled real content previews for individual files inside a multi-file bundle.
@@ -794,12 +849,12 @@ public final class ClipboardStore {
                 continue
             }
             Task { @MainActor [weak self] in
-                let data = await thumbnailService.thumbnailData(forFilePath: path, maxPixelSize: 240)
+                let decoded = await thumbnailService.decodedThumbnailCGImage(forFilePath: path, maxPixelSize: 240)
                 guard let self else { return }
                 self.filePathThumbnailLoadsInFlight.remove(path)
                 guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
-                if let data, let image = NSImage(data: data) {
-                    self.filePathThumbnails[path] = image
+                if let decoded {
+                    self.filePathThumbnails[path] = Self.makeDecodedThumbnailImage(decoded)
                     if self.filePathThumbnails.count > Self.maxCachedFilePathThumbnails {
                         self.pruneInMemoryCaches()
                     }
@@ -861,25 +916,33 @@ public final class ClipboardStore {
     }
 
     public func ensureImageMetadata(for asset: WeaveAsset) {
-        guard !mistEnabled else { return }
+        guard !mistEnabled,
+              asset.kind == .image,
+              imageMetadata[asset.id] == nil,
+              case .managedBlob(let blobID, let ext) = asset.payloadLocation else { return }
+
         let repo = repository(for: asset)
         let key = StoredAssetKey(repository: repo, assetID: asset.id)
-        guard asset.kind == .image,
-              imageMetadata[asset.id] == nil,
-              case .managedBlob(let blobID, let ext) = asset.payloadLocation,
-              metadataLoadsInFlight.insert(key).inserted else {
-            return
-        }
+        guard metadataLoadsInFlight.insert(key).inserted else { return }
+
+        let clearGeneration = clipboardClearGeneration
+        let modeEpoch = storageModeEpoch
         Task { @MainActor [weak self] in
-            let data = try? await repo.readManagedBlob(id: blobID, fileExtension: ext)
+            defer { self?.metadataLoadsInFlight.remove(key) }
+            guard let data = try? await repo.readManagedBlob(id: blobID, fileExtension: ext),
+                  self?.mistEnabled == false else { return }
+            let metadata = await Task.detached(priority: .utility) {
+                AssetContextDetector.imageMetadata(from: data, fileExtension: ext)
+            }.value
             guard let self else { return }
-            self.metadataLoadsInFlight.remove(key)
-            guard !self.mistEnabled, self.repository(for: asset) === repo else { return }
-            if let data, let meta = AssetContextDetector.imageMetadata(from: data, fileExtension: ext) {
-                self.imageMetadata[asset.id] = meta
-                if self.imageMetadata.count > Self.maxCachedImageMetadata {
-                    self.pruneInMemoryCaches()
-                }
+            guard let metadata,
+                  !self.mistEnabled,
+                  self.clipboardClearGeneration == clearGeneration,
+                  self.storageModeEpoch == modeEpoch,
+                  self.repository(for: asset) === repo else { return }
+            self.imageMetadata[asset.id] = metadata
+            if self.imageMetadata.count > Self.maxCachedImageMetadata {
+                self.pruneInMemoryCaches()
             }
         }
     }
@@ -1004,7 +1067,7 @@ public final class ClipboardStore {
             }
             return finalAsset
         } catch {
-            lastErrorSummary = String(describing: error)
+            lastErrorSummary = LogRedactor.redact(String(describing: error))
             return nil
         }
     }

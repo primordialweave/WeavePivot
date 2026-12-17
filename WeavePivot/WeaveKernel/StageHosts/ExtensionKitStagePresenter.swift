@@ -39,18 +39,7 @@ public struct ExtensionKitStageView: NSViewControllerRepresentable {
         #if canImport(ExtensionKit) && canImport(ExtensionFoundation)
         let host = EXHostViewController()
         host.delegate = context.coordinator
-        let targetBundleID = bundleIdentifier
-        let targetScene = sceneID
-        Task { @MainActor in
-            if let point = try? AppExtensionPoint(identifier: ExtensionKitHostConfig.extensionPointStaticIdentifier),
-               let monitor = try? await AppExtensionPoint.Monitor(appExtensionPoint: point),
-               let match = monitor.identities.first(where: { $0.bundleIdentifier == targetBundleID }) {
-                host.configuration = EXHostViewController.Configuration(
-                    appExtension: match,
-                    sceneID: targetScene
-                )
-            }
-        }
+        context.coordinator.configure(host: host, bundleIdentifier: bundleIdentifier, sceneID: sceneID)
         return host
         #else
         return NSViewController()
@@ -60,17 +49,61 @@ public struct ExtensionKitStageView: NSViewControllerRepresentable {
     public func updateNSViewController(_ nsViewController: NSViewController, context: Context) {
         context.coordinator.onActivated = onActivated
         context.coordinator.onDeactivated = onDeactivated
+        #if canImport(ExtensionKit) && canImport(ExtensionFoundation)
+        if let host = nsViewController as? EXHostViewController {
+            context.coordinator.configure(host: host, bundleIdentifier: bundleIdentifier, sceneID: sceneID)
+        }
+        #endif
+    }
+
+    public static func dismantleNSViewController(_ nsViewController: NSViewController, coordinator: Coordinator) {
+        coordinator.cancelLoad()
     }
 
     @MainActor
     public final class Coordinator: NSObject {
         var onActivated: (@MainActor () -> Void)?
         var onDeactivated: (@MainActor (Error?) -> Void)?
+        private var loadTask: Task<Void, Never>?
+        private var lastBundleIdentifier: String?
+        private var lastSceneID: String?
 
         init(onActivated: (@MainActor () -> Void)?, onDeactivated: (@MainActor (Error?) -> Void)?) {
             self.onActivated = onActivated
             self.onDeactivated = onDeactivated
         }
+
+        func cancelLoad() {
+            loadTask?.cancel()
+            loadTask = nil
+        }
+
+        #if canImport(ExtensionKit) && canImport(ExtensionFoundation)
+        func configure(host: EXHostViewController, bundleIdentifier: String, sceneID: String) {
+            guard lastBundleIdentifier != bundleIdentifier || lastSceneID != sceneID else { return }
+            lastBundleIdentifier = bundleIdentifier
+            lastSceneID = sceneID
+            loadTask?.cancel()
+            loadTask = Task { @MainActor [weak self, weak host] in
+                do {
+                    let point = try AppExtensionPoint(identifier: ExtensionKitHostConfig.extensionPointStaticIdentifier)
+                    let monitor = try await AppExtensionPoint.Monitor(appExtensionPoint: point)
+                    guard !Task.isCancelled, let host else { return }
+                    if let match = monitor.identities.first(where: { $0.bundleIdentifier == bundleIdentifier }) {
+                        host.configuration = EXHostViewController.Configuration(
+                            appExtension: match,
+                            sceneID: sceneID
+                        )
+                    } else {
+                        self?.onDeactivated?(ExtensionKitHostError.missingAppexBundle)
+                    }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    self?.onDeactivated?(error)
+                }
+            }
+        }
+        #endif
     }
 }
 

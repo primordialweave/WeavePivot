@@ -18,9 +18,20 @@ import WeaveFlowPlugin
 @MainActor
 extension ApplicationController {
     func sendSelectionToFlow(_ assetIDs: Set<UUID>, from scope: RetentionScope) {
-        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID) else { return }
+        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
         flowRunner.stageAssets(assetIDs, from: scope)
         workflowOrchestrator.stageAssets(assetIDs, from: scope)
+        openStagedFlow()
+    }
+
+    func sendOrderedSelectionToFlow(_ ids: [UUID], from scope: RetentionScope) {
+        guard !ids.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
+        flowRunner.stageAssets(Set(ids), from: scope)
+        workflowOrchestrator.stageOrderedAssets(ids, from: scope)
+        openStagedFlow()
+    }
+
+    private func openStagedFlow() {
         selectedDynamicPluginTabID = nil
         selectedHubTab = .flow
         apply(.openHub)
@@ -44,34 +55,23 @@ extension ApplicationController {
     }
 
     func runFlowDirectly(workflowID: UUID, assetIDs: Set<UUID>, scope: RetentionScope) {
-        guard !assetIDs.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.workflowOrchestrator.stageAssets(assetIDs, from: scope)
-            _ = await self.workflowOrchestrator.runWorkflow(id: workflowID)
-            await self.deskStore.reload()
-            self.syncIslandShelf()
-            self.syncWeftAssets()
-            if let record = self.workflowOrchestrator.runHistory.first(where: { $0.workflowID == workflowID }) {
-                let message = record.state == .succeeded
-                    ? "\(record.workflowName) · \(self.text("flow.run.status.succeeded"))"
-                    : (record.errorSummary ?? self.text("flow.run.status.failed"))
-                self.showFlowToast(message, isError: record.state != .succeeded)
-            }
-        }
+        runDirectFlowRequest(workflowID, assetScopes: Dictionary(uniqueKeysWithValues: assetIDs.map { ($0, scope) }))
+    }
+
+    func runFlowDirectly(workflowID: UUID, orderedAssetIDs: [UUID], scope: RetentionScope) {
+        let scopes = Dictionary(orderedAssetIDs.map { ($0, scope) }, uniquingKeysWith: { first, _ in first })
+        runDirectFlowRequest(workflowID, assetScopes: scopes, orderedIDs: orderedAssetIDs)
     }
 
     func runFlowDirectly(workflowID: UUID, assets: [WeaveAsset]) {
-        let ids = Set(assets.map(\.id))
-        let scope: RetentionScope
-        if assets.allSatisfy({ $0.scopes.contains(.clipboardHistory) && !$0.scopes.contains(.deskResident) && !$0.scopes.contains(.captureHistory) }) {
-            scope = .clipboardHistory
-        } else if assets.allSatisfy({ $0.scopes.contains(.captureHistory) && !$0.scopes.contains(.deskResident) }) {
-            scope = .captureHistory
-        } else {
-            scope = .deskResident
+        var scopes: [UUID: RetentionScope] = [:]
+        for asset in assets {
+            guard let scope = [RetentionScope.deskResident, .captureHistory, .clipboardHistory]
+                .first(where: asset.scopes.contains) else { continue }
+            if let existing = scopes[asset.id], existing != scope { return }
+            scopes[asset.id] = scope
         }
-        runFlowDirectly(workflowID: workflowID, assetIDs: ids, scope: scope)
+        runDirectFlowRequest(workflowID, assetScopes: scopes, orderedIDs: assets.map(\.id))
     }
 
     /// Promotes a screenshot from Recent Captures (`.captureHistory`) into Weave Desk (`.deskResident`)
@@ -87,22 +87,58 @@ extension ApplicationController {
     }
 
     func runFlowForDroppedFiles(workflowID: UUID, urls: [URL]) {
-        guard !urls.isEmpty, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else { return }
+        runDirectFlowRequest(workflowID, fileURLs: urls)
+    }
+
+    private func runDirectFlowRequest(
+        _ workflowID: UUID, assetScopes: [UUID: RetentionScope] = [:], orderedIDs: [UUID]? = nil, fileURLs: [URL] = []
+    ) {
+        guard !assetScopes.isEmpty || !fileURLs.isEmpty, isPluginEnabled(FlowPlugin.pluginID),
+              !clipboardStore.mistEnabled else { return }
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.workflowOrchestrator.stageFileURLs(urls)
-            _ = await self.workflowOrchestrator.runWorkflow(id: workflowID)
-            self.workflowOrchestrator.clearStagedInputs()
-            await self.deskStore.reload()
-            self.syncIslandShelf()
-            self.syncWeftAssets()
-            if let record = self.workflowOrchestrator.runHistory.first(where: { $0.workflowID == workflowID }) {
-                let message = record.state == .succeeded
-                    ? "\(record.workflowName) · \(self.text("flow.run.status.succeeded"))"
-                    : (record.errorSummary ?? self.text("flow.run.status.failed"))
-                self.showFlowToast(message, isError: record.state != .succeeded)
-            }
+            guard let self, !clipboardStore.mistEnabled else { return }
+            let result = await workflowOrchestrator.runWorkflowRequest(
+                id: workflowID, assetScopes: assetScopes, orderedAssetIDs: orderedIDs, fileURLs: fileURLs
+            )
+            showDirectFlowCompletion(result)
         }
+    }
+
+    func showDirectFlowCompletion(_ result: WorkflowRunRequestResult) {
+        guard !automated, !clipboardStore.mistEnabled else { return }
+        guard let record = result.record else {
+            let key: String = switch result.status {
+            case .alreadyRunning: "desk.run.busy"
+            case .cancelled: "desk.task.status.cancelled"
+            case .finished, .workflowUnavailable: "desk.run.unavailable"
+            }
+            showFlowToast(text(key), isError: true)
+            return
+        }
+        let statusKey: String = switch record.state {
+        case .queued, .running: "desk.task.status.running"
+        case .succeeded: "desk.task.status.succeeded"
+        case .failed: "desk.task.status.failed"
+        case .cancelled: "desk.task.status.cancelled"
+        }
+        let title = "\(record.workflowName) · \(text(statusKey))"
+        playFeedbackSoundIfEnabled(record.state == .succeeded ? "Glass" : "Basso")
+        if isPluginEnabled(DeskPlugin.pluginID) {
+            JadeToastPresenter.shared.show(
+                title, tone: record.state == .succeeded ? .success : .warning, duration: 6,
+                actionTitle: text("desk.run.open")
+            ) { [weak self] in self?.openDeskRunResult(record.id) }
+        } else {
+            JadeToastPresenter.shared.show(title, tone: record.state == .succeeded ? .success : .warning)
+        }
+    }
+
+    func openDeskRunResult(_ runID: UUID) {
+        guard isPluginEnabled(DeskPlugin.pluginID),
+              deskRunResults.open(runID, history: workflowOrchestrator.runHistory, mistEnabled: clipboardStore.mistEnabled) else { return }
+        selectedDynamicPluginTabID = nil
+        selectedHubTab = .desk
+        apply(.openHub)
     }
 
     func syncIslandDropFlows() {
@@ -116,8 +152,58 @@ extension ApplicationController {
         islandHost.updatePinnedDropFlows(slots)
     }
 
+    func syncFlowFolderWatch() {
+        guard !automated, !isSafeModeActive, isPluginEnabled(FlowPlugin.pluginID), !clipboardStore.mistEnabled else {
+            flowFolderWatchService.setPaused(true)
+            return
+        }
+        flowFolderWatchService.setPaused(false)
+        flowFolderWatchService.updateRules(workflowOrchestrator.folderWatchRules)
+    }
+
+    func handleFlowFolderWatchEvent(_ event: FlowFolderWatchEvent) {
+        guard !clipboardStore.mistEnabled, isPluginEnabled(FlowPlugin.pluginID),
+              let workflow = workflowOrchestrator.workflows.first(where: { $0.id == event.workflowID }) else {
+            return
+        }
+        let fileURLs = event.fileURLs
+        guard !fileURLs.isEmpty else { return }
+
+        switch event.triggerMode {
+        case .autoRun:
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let result = await self.workflowOrchestrator.runWorkflowRequest(
+                    id: workflow.id,
+                    fileURLs: fileURLs
+                )
+                self.showDirectFlowCompletion(result)
+            }
+        case .confirmToast:
+            guard !automated else { return }
+            let message = "\(event.folderName) · \(fileURLs.count) → \(workflow.name)"
+            JadeToastPresenter.shared.show(
+                message,
+                tone: .info,
+                duration: 8,
+                actionTitle: text("flow.action.run")
+            ) { [weak self] in
+                guard let self else { return }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let result = await self.workflowOrchestrator.runWorkflowRequest(
+                        id: workflow.id,
+                        fileURLs: fileURLs
+                    )
+                    self.showDirectFlowCompletion(result)
+                }
+            }
+        }
+    }
+
     func openShortcutSettings() {
         selectedDynamicPluginTabID = nil
+        appearanceState.requestedSettingsTarget = .hub
         requestedSettingsDestination = .shortcuts
         selectedHubTab = .settings
         apply(.openHub)
@@ -125,6 +211,7 @@ extension ApplicationController {
 
     func openIslandSettings() {
         selectedDynamicPluginTabID = nil
+        appearanceState.requestedSettingsTarget = .hub
         requestedSettingsDestination = .island
         selectedHubTab = .settings
         apply(.openHub)
@@ -158,8 +245,13 @@ extension ApplicationController {
         let ids = Set(suggestion.assetIDs)
         flowRunner.stageAssets(ids, from: .deskResident)
         workflowOrchestrator.stageAssets(ids, from: .deskResident)
-        flowRunner.selectedPreset = suggestion.targetPreset
-        selectOrCloneFlowRecipe(suggestion.targetRecipe)
+        if let targetWorkflowID = suggestion.targetWorkflowID,
+           workflowOrchestrator.workflows.contains(where: { $0.id == targetWorkflowID }) {
+            workflowOrchestrator.selectedWorkflowID = targetWorkflowID
+        } else {
+            flowRunner.selectedPreset = suggestion.targetPreset
+            selectOrCloneFlowRecipe(suggestion.targetRecipe)
+        }
         guard isPluginEnabled(FlowPlugin.pluginID) else { return }
         selectedDynamicPluginTabID = nil
         selectedHubTab = .flow
@@ -198,7 +290,7 @@ extension ApplicationController {
         let deskOnly = (deskStore.items + clipboardStore.deskItems).filter { asset in
             asset.scopes.contains(.deskResident) && seen.insert(asset.id).inserted
         }.sorted { lhs, rhs in
-            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            if lhs.isPinnedInDesk != rhs.isPinnedInDesk { return lhs.isPinnedInDesk && !rhs.isPinnedInDesk }
             if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
             return lhs.id.uuidString < rhs.id.uuidString
         }
@@ -235,18 +327,71 @@ extension ApplicationController {
                 assetScope: .deskResident,
                 previewText: asset.readableText ?? asset.ocrText,
                 filePath: filePath,
-                isPinned: asset.isPinned,
+                isPinned: asset.isPinnedInDesk,
+                sourceBundleID: asset.sourceBundleID,
+                sourceAppName: resolvedAppName
+            )
+        }
+        let recentClipItems = clipboardStore.recentClipboard.prefix(6).map { asset -> IslandShelfItem in
+            let idString = asset.id.uuidString
+            if thumbs[idString] == nil {
+                if let image = clipboardStore.thumbnails[asset.id] ?? deskStore.thumbnails[asset.id] {
+                    thumbs[idString] = image
+                } else if ThumbnailService.supportsThumbnail(for: asset) {
+                    requestThumbnailOnce(for: asset)
+                }
+            }
+            let filePath: String? = {
+                if case .externalReference(_, let lastKnownPath) = asset.payloadLocation {
+                    return deskStore.resolveExternalFileURL(for: asset)?.path ?? lastKnownPath
+                }
+                return nil
+            }()
+            var resolvedAppName: String? = nil
+            if let bundleID = asset.sourceBundleID, !bundleID.isEmpty {
+                let info = SourceAppMetadataResolver.shared.resolve(bundleID: bundleID, fallbackName: bundleID)
+                resolvedAppName = info.displayName
+                if sourceIcons[idString] == nil, let icon = info.icon {
+                    sourceIcons[idString] = icon
+                }
+            }
+            return IslandShelfItem(
+                id: idString,
+                kind: asset.kind,
+                title: asset.defaultDisplayTitle,
+                subtitle: ClipboardStore.formattedByteCount(asset.byteCount),
+                assetUUID: asset.id,
+                assetScope: .clipboardHistory,
+                previewText: asset.readableText ?? asset.ocrText,
+                filePath: filePath,
+                isPinned: asset.isPinnedInClipboard,
                 sourceBundleID: asset.sourceBundleID,
                 sourceAppName: resolvedAppName
             )
         }
         islandHost.updateShelf(
             items: shelfItems,
+            clipboardItems: recentClipItems,
             thumbnails: thumbs,
             sourceIcons: sourceIcons,
             clipboardCount: clipboardStore.totalClipboardCount,
             deskCount: deskStore.totalDeskCount
         )
+    }
+
+    func syncIslandShelfThumbnail(for assetID: UUID) {
+        let key = assetID.uuidString
+        let isDeskItem = islandHost.recentShelfItems.contains { $0.id == key }
+        guard isDeskItem || islandHost.recentClipboardItems.contains(where: { $0.id == key }) else { return }
+
+        let thumbnail = if isDeskItem {
+            deskStore.thumbnails[assetID] ?? clipboardStore.thumbnails[assetID]
+        } else {
+            clipboardStore.thumbnails[assetID] ?? deskStore.thumbnails[assetID]
+        }
+        guard islandHost.shelfThumbnails[key] !== thumbnail else { return }
+        islandHost.shelfThumbnails[key] = thumbnail
+        islandHost.shelfThumbnailRevision &+= 1
     }
 
     /// Merges deduplicated clipboard & desk assets (including screenshots) onto the top-edge Golden Weft (`金纬`, `CLP-14`).
@@ -260,6 +405,9 @@ extension ApplicationController {
             if let previous = lastWeftTopUpdatedAt, newestDate > previous {
                 islandHost.triggerGoldRimPulse()
                 weftHost.triggerBreeze()
+                if !islandHost.mistEnabled && islandHost.context.state != .error {
+                    islandHost.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.6)
+                }
             }
             lastWeftTopUpdatedAt = newestDate
         }
@@ -271,6 +419,7 @@ extension ApplicationController {
             jadePinManager.unpin(assetID: asset.id)
             return
         }
+        guard !clipboardStore.mistEnabled else { return }
         if asset.kind == .image {
             var resolvedImage: NSImage?
             if case .managedBlob(let blobID, let ext) = asset.payloadLocation,
@@ -281,10 +430,12 @@ extension ApplicationController {
                 resolvedImage = clipboardStore.thumbnails[asset.id] ?? deskStore.thumbnails[asset.id]
             }
             if let resolvedImage {
+                guard !clipboardStore.mistEnabled else { return }
                 jadePinManager.pin(assetID: asset.id, payload: .image(resolvedImage), presentWindow: !automated)
                 return
             }
         }
+        guard !clipboardStore.mistEnabled else { return }
         let body = asset.readableText ?? asset.defaultSearchableText
         jadePinManager.pin(
             assetID: asset.id,
@@ -309,7 +460,9 @@ extension ApplicationController {
             archiveConvertPlugin,
             quickNotePlugin,
             calendarPlugin,
-            mediaControlPlugin
+            mediaControlPlugin,
+            menuBarPlugin,
+            zhiweiPlugin
         ] {
             do {
                 try await pluginRegistry.register(plugin)
@@ -460,7 +613,7 @@ extension ApplicationController {
         struct MigrationRecordVersion: Equatable {
             let updatedAt: Date
             let scopes: Set<RetentionScope>
-            let isPinned: Bool
+            let pinnedScopes: Set<RetentionScope>
             let payloadLocation: PayloadStorageLocation
             let plainText: String?
             let customAlias: String?
@@ -472,7 +625,7 @@ extension ApplicationController {
             init(_ record: SQLiteAssetRepository.MigrationRecord) {
                 self.updatedAt = record.asset.updatedAt
                 self.scopes = record.asset.scopes
-                self.isPinned = record.asset.isPinned
+                self.pinnedScopes = record.asset.pinnedScopes
                 self.payloadLocation = record.asset.payloadLocation
                 self.plainText = record.asset.plainText
                 self.customAlias = record.asset.customAlias
@@ -777,9 +930,13 @@ extension ApplicationController {
         pluginMistStateBox.set(enabled)
         clipboardStore.setMistEnabled(enabled)
         deskStore.setMistEnabled(enabled)
+        workflowOrchestrator.setMistShieldEnabled(enabled)
+        captureCoordinator.setMistEnabled(enabled)
         islandHost.setMistEnabled(enabled)
         weftHost.setMistEnabled(enabled)
         quickMenuHost.setMistEnabled(enabled)
+        jadePinManager.setMistEnabled(enabled)
+        syncFlowFolderWatch()
         if changed {
             if enabled {
                 invalidateWorkspacePluginSearch()
@@ -789,6 +946,8 @@ extension ApplicationController {
         }
         if enabled {
             assetWindows.closeAll()
+            deskRunResults.record = nil
+            if !automated { JadeToastPresenter.shared.dismiss(immediately: true) }
             workflowOrchestrator.clearSensitiveSessionPreviews()
             captureCoordinator.clearLastRecordingResult()
 
@@ -876,380 +1035,9 @@ extension ApplicationController {
                 if automated {
                     cleanUp()
                 } else {
-                    NSApp?.terminate(nil)
+                    scheduleApplicationTermination()
                 }
             }
         }
     }
-
-    // MARK: - Cross-Window Portal Launch Sources (Spatial Consistency & Dynamic Re-Query)
-
-    func makeIslandLaunchSource() -> WindowLaunchSource {
-        WindowLaunchSource(id: "island", cornerRadius: 20, thumbnail: nil) { [weak self] in
-            self?.islandHost.portalAnchorScreenRect
-        }
-    }
-
-    func makeMenuBarLaunchSource() -> WindowLaunchSource {
-        WindowLaunchSource(id: "menubar", cornerRadius: 6, thumbnail: nil) { [weak self] in
-            self?.menus.statusItemButtonScreenRect()
-        }
-    }
-
-    func makeHubSettingsLaunchSource() -> WindowLaunchSource {
-        WindowLaunchSource(id: "hub.sidebar.settings", cornerRadius: 12, thumbnail: nil) { [weak self] in
-            guard let self, self.windows.hub?.isVisible == true else { return nil }
-            return JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: "hub.sidebar.settings")?.rect
-        }
-    }
-
-    func makeAssetLaunchSource(
-        assetID: UUID,
-        scope: RetentionScope,
-        thumbnail: NSImage?
-    ) -> WindowLaunchSource {
-        let prefix = scope == .clipboardHistory ? "clipboard" : "desk"
-        let expectedTab: ShellHubSidebarTab = scope == .clipboardHistory ? .clipboard : .desk
-        let inspectorID = "\(prefix).inspector.\(assetID.uuidString)"
-        let cardID = "\(prefix).asset.\(assetID.uuidString)"
-        return WindowLaunchSource(id: cardID, cornerRadius: 15, thumbnail: thumbnail) { [weak self] in
-            guard let self,
-                  self.windows.hub?.isVisible == true,
-                  self.selectedHubTab == expectedTab,
-                  self.selectedDynamicPluginTabID == nil else {
-                return nil
-            }
-            if let inspectorAnchor = JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: inspectorID) {
-                return inspectorAnchor.rect
-            }
-            return JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: cardID)?.rect
-        }
-    }
-
-    func consumeHubLaunchSource() -> WindowLaunchSource {
-        if let pending = pendingHubLaunchSource {
-            pendingHubLaunchSource = nil
-            return pending
-        }
-        return makeIslandLaunchSource()
-    }
-
-    func consumeSettingsLaunchSource() -> WindowLaunchSource {
-        if let pending = pendingSettingsLaunchSource {
-            pendingSettingsLaunchSource = nil
-            return pending
-        }
-        if windows.hub?.isVisible == true {
-            return makeHubSettingsLaunchSource()
-        }
-        return makeIslandLaunchSource()
-    }
-
-    @objc func toggleIsland(_ sender: Any?) { islandHost.toggleFromUserAction() }
-    @objc func captureRegion(_ sender: Any?) {
-        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
-        _ = captureCoordinator.beginInteractiveCapture()
-    }
-    @objc func captureRepeatLast(_ sender: Any?) {
-        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
-        _ = captureCoordinator.repeatLastRegionCapture()
-    }
-    @objc func captureFullscreen(_ sender: Any?) {
-        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
-        _ = captureCoordinator.beginFullscreenCapture()
-    }
-    @objc func captureDelayed(_ sender: Any?) {
-        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
-        captureCoordinator.beginDelayedCapture()
-    }
-    @objc func captureScrolling(_ sender: Any?) {
-        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
-        _ = captureCoordinator.beginScrollingCapture(direction: .vertical)
-    }
-    @objc func captureQuickRecord(_ sender: Any?) {
-        guard !automated, isPluginEnabled(CapturePlugin.pluginID) else { return }
-        _ = captureCoordinator.beginQuickRecording()
-    }
-    /// Deep-links any historical capture from WeaveWeft, Island, or Desk directly into Capture Studio with live non-destructive layers (`CAP-P3-02`).
-    func openCaptureForLiveEditing(_ assetID: UUID) {
-        guard isPluginEnabled(CapturePlugin.pluginID) else {
-            selectedHubTab = .desk
-            apply(.openHub)
-            return
-        }
-        requestedCaptureSelectionID = assetID
-        selectedHubTab = .captures
-        apply(.openHub)
-    }
-
-    @objc func openHub(_ sender: Any?) {
-        if sender is NSMenuItem {
-            pendingHubLaunchSource = makeMenuBarLaunchSource()
-        }
-        openHubAtPreferredTab()
-    }
-    @objc func openClipboardHistory(_ sender: Any?) {
-        guard isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        if sender is NSMenuItem {
-            pendingHubLaunchSource = makeMenuBarLaunchSource()
-        }
-        clipboardStore.refreshCaptureState()
-        selectedHubTab = .clipboard
-        apply(.openHub)
-    }
-
-    func toggleClipboardQuickMenu() {
-        guard isPluginEnabled(ClipboardPlugin.pluginID) else {
-            quickMenuHost.dismiss()
-            return
-        }
-        clipboardStore.refreshCaptureState()
-        if let app = lastExternalApplication, !app.isTerminated {
-            clipboardStore.updateActiveExternalApp(bundleID: app.bundleIdentifier)
-            quickMenuHost.updateActiveExternalApp(bundleID: app.bundleIdentifier, displayName: app.localizedName)
-        }
-        quickMenuHost.setFollowFrontmostApp(clipboardStore.followFrontmostApp)
-        quickMenuHost.setPinboards(clipboardStore.pinboards)
-        quickMenuHost.updateAssets(clipboardStore.recentClipboard)
-        quickMenuHost.toggle()
-    }
-
-    func excludeClipboardSource(_ bundleID: String) -> Bool {
-        guard isPluginEnabled(ClipboardPlugin.pluginID), !bundleID.isEmpty,
-              bundleID != Bundle.main.bundleIdentifier else { return false }
-        do {
-            let updated = try settingsStore.update { preferences in
-                preferences.userSettings.excludedClipboardBundleIDs.insert(bundleID)
-            }
-            clipboardStore.applyExcludedClipboardApplications(updated.userSettings.excludedClipboardBundleIDs)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    @objc func pauseClipboardFromMenu(_ sender: NSMenuItem) {
-        guard !automated, isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        clipboardStore.pause(duration: sender.representedObject as? TimeInterval)
-        menus.updateStatusIcon()
-    }
-
-    @objc func resumeClipboardFromMenu(_ sender: Any?) {
-        guard !automated, isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        clipboardStore.resume()
-        menus.updateStatusIcon()
-    }
-
-    @objc func skipNextClipboardCopy(_ sender: Any?) {
-        guard !automated, isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        clipboardStore.skipNextCopy()
-    }
-
-    @objc func cancelSkippingClipboardCopy(_ sender: Any?) {
-        guard !automated, isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        clipboardStore.cancelSkippingNextCopy()
-    }
-
-    @objc func startClipboardFromMenu(_ sender: Any?) {
-        guard !automated, isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        openClipboardHistory(sender)
-        let state = clipboardStore.requestInitialSystemAccess()
-        if state == .systemAccessRestricted(.notDetermined) {
-            JadeToastPresenter.shared.show(text("clipboard.access.copyFirstHint"), tone: .info, duration: 3.2)
-        }
-    }
-
-    @objc func openClipboardAccessSettings(_ sender: Any?) {
-        guard !automated, isPluginEnabled(ClipboardPlugin.pluginID) else { return }
-        openClipboardHistory(sender)
-        clipboardStore.openSystemSettingsForClipboardAccess()
-    }
-
-    @objc func openSettings(_ sender: Any?) {
-        if sender is NSMenuItem {
-            pendingSettingsLaunchSource = makeMenuBarLaunchSource()
-        }
-        apply(.openSettings)
-    }
-    @objc func quit(_ sender: Any?) { apply(.quit) }
-
-    func cleanUp() {
-        performSynchronousCleanup()
-        if asyncCleanupTask == nil {
-            asyncCleanupTask = makeAsyncCleanupTask()
-        }
-    }
-
-    /// Awaits asynchronous teardown (temp staging cleanup + plugin deactivation) before terminating the process.
-    func cleanUpAsync() async {
-        let pendingRepos = unmergedBootstrapRepositories
-        unmergedBootstrapRepositories.removeAll()
-        performSynchronousCleanup()
-        for repo in pendingRepos {
-            await repo.close()
-        }
-        if let existing = asyncCleanupTask {
-            await existing.value
-            return
-        }
-        let task = makeAsyncCleanupTask()
-        asyncCleanupTask = task
-        await task.value
-    }
-
-    func performSynchronousCleanup() {
-        guard !hasCleanedUpSync else { return }
-        hasCleanedUpSync = true
-        storageBootstrapGeneration &+= 1
-        storageBootstrapTask?.cancel()
-        storageBootstrapTask = nil
-        settingsApplyGeneration &+= 1
-        settingsApplyTask?.cancel()
-        settingsApplyTask = nil
-        startupTask?.cancel()
-        startupTask = nil
-        taskStreamObserver?.cancel()
-        taskStreamObserver = nil
-        mistDragCleanupTask?.cancel()
-        mistDragCleanupTask = nil
-        mistSideEffectsTask?.cancel()
-        mistSideEffectsTask = nil
-        if let activeAppObserver {
-            NSWorkspace.shared.notificationCenter.removeObserver(activeAppObserver)
-            self.activeAppObserver = nil
-        }
-        if let systemThemeObserver {
-            DistributedNotificationCenter.default().removeObserver(systemThemeObserver)
-            self.systemThemeObserver = nil
-        }
-        captureCoordinator.shutDown()
-        clipboardStore.cancelPendingStorageSwitches()
-        clipboardStore.stopMonitoring()
-        clipboardStore.quickLookController.cleanUpStagedFiles()
-        deskStore.stopObservingTasks()
-        flowRunner.stopObservingTasks()
-        archiveConvertStore.stopObservingTasks()
-        screenshotWatcher.stop()
-        weftHost.shutDown()
-        quickMenuHost.shutDown()
-        jadePinManager.dismissAll()
-        windowPortalCoordinator.cancelAllImmediately()
-        assetWindows.closeAll()
-        islandHost.shutDown()
-        windows.shutDown()
-        menus.uninstall()
-        settingsStore.flushPendingPersistence()
-    }
-
-    func makeAsyncCleanupTask() -> Task<Void, Never> {
-        let isAutomated = automated
-        let registry = pluginRegistry
-        let strayRepos = unmergedBootstrapRepositories
-        unmergedBootstrapRepositories.removeAll()
-        return Task {
-            for repo in strayRepos {
-                await repo.close()
-            }
-            if !isAutomated {
-                try? await DeskDragProviderFactory.clearStagedFiles()
-                try? await ClipboardDragProviderFactory.clearStagedFiles()
-            }
-            await registry.deactivateAll()
-        }
-    }
-
-    func finishAutomation() { if automated { stopRunLoop() } }
-
-    func startObservingExternalFrontmostApp() {
-        guard !automated, activeAppObserver == nil else { return }
-        let selfPID = ProcessInfo.processInfo.processIdentifier
-        if let current = NSWorkspace.shared.frontmostApplication, current.processIdentifier != selfPID {
-            lastExternalApplication = current
-            clipboardStore.updateActiveExternalApp(bundleID: current.bundleIdentifier)
-            quickMenuHost.updateActiveExternalApp(bundleID: current.bundleIdentifier, displayName: current.localizedName)
-        }
-        activeAppObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self,
-                      let app = NSWorkspace.shared.frontmostApplication else {
-                    return
-                }
-                if self.clipboardStore.captureState.isAccessRestricted {
-                    self.clipboardStore.refreshCaptureState()
-                }
-                if app.processIdentifier != selfPID {
-                    self.lastExternalApplication = app
-                    let bundleID = app.bundleIdentifier
-                    self.clipboardStore.updateActiveExternalApp(bundleID: bundleID)
-                    self.quickMenuHost.updateActiveExternalApp(bundleID: bundleID, displayName: app.localizedName)
-                    Task { [weak self] in
-                        await self?.kernelEventBus.publish(.frontmostAppChanged(bundleID: bundleID))
-                    }
-                    if self.weftHost.isRevealed, !self.weftHost.isSearchActive,
-                       WeaveWeftFullScreenDetector.isFrontmostAppFullScreen() {
-                        self.weftHost.dismiss()
-                    }
-                }
-            }
-        }
-    }
-
-    func startObservingTaskEngine() {
-        guard taskStreamObserver == nil else { return }
-        let stream = taskEngine.snapshots()
-        taskStreamObserver = Task { @MainActor [weak self] in
-            for await records in stream {
-                guard !Task.isCancelled, let self else { break }
-                self.syncIslandTasks(records)
-            }
-        }
-    }
-
-    func syncIslandTasks(_ records: [TaskRecord]) {
-        deliverPluginTaskFeedbackIfNeeded(for: records)
-        let visibleRecords = records.filter { !$0.state.isTerminal || $0.state == .failed }
-        let models = visibleRecords.prefix(5).map { record in
-            TaskProgressDisplayModel(record: record, title: resolveTaskDisplayTitle(for: record))
-        }
-        islandHost.updateTasks(models)
-    }
-
-    func taskDisplayTitleFallback(for kind: String) -> String {
-        switch kind {
-        case "desk.export":
-            return text("desk.task.export")
-        case "capture.ocr":
-            return text("island.task.ocr")
-        case "archive.extractToDesk", "archive.extractToFolder":
-            return text("island.task.extractArchive")
-        case "archive.convertImages":
-            return text("island.task.convertImages")
-        default:
-            if let preset = FlowPresetID(rawValue: kind) {
-                switch preset {
-                case .captureExtractClean:
-                    return text("flow.preset.captureOCR.title")
-                case .batchConvertImages:
-                    return text("flow.preset.batchConvert.title")
-                case .bundleArchiveZip:
-                    return text("flow.preset.bundleZip.title")
-                }
-            }
-            if kind.hasPrefix("flow.studio."),
-               let uuid = UUID(uuidString: String(kind.dropFirst("flow.studio.".count))),
-               let workflow = workflowOrchestrator.workflows.first(where: { $0.id == uuid }) {
-                return workflow.name
-            }
-            return text("island.task.workflow")
-        }
-    }
-
-    func lookupAsset(id: UUID) -> WeaveAsset? {
-        overlayAssets.first { $0.id == id }
-    }
-
 }

@@ -105,6 +105,16 @@ public struct ToolboxPDFRenderedPage: Sendable, Equatable {
 
 /// 100% offline PDF merge, page reorder/rotate/delete, split, raster compression, and PDF <-> Image engine (`TBX-P1-01`).
 public enum ToolboxPDFService {
+    /// Reads only the PDF page count metadata without rendering any page thumbnails.
+    public static func pageCount(of url: URL) -> Int? {
+        guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(url),
+              let doc = PDFDocument(url: safeURL),
+              doc.pageCount > 0 else {
+            return nil
+        }
+        return doc.pageCount
+    }
+
     public static func inspectPages(
         from url: URL,
         thumbnailMaxDimension: CGFloat = 200
@@ -460,24 +470,37 @@ public enum ToolboxArchivePacker {
         var totalSourceBytes: Int64 = 0
         let fm = FileManager.default
 
+        var budget = ZipInputBudget(policy: policy)
+        func appendFile(_ url: URL, path: String) throws {
+            try budget.checkEntryCount(entries.count + 1)
+            let data = try SafeZipArchiveService.readArchiveInput(at: url, budget: budget)
+            try budget.add(UInt64(data.count))
+            totalSourceBytes += Int64(data.count)
+            entries.append(ArchiveInputEntry(relativePath: path, data: data))
+        }
+
         for rawURL in urls {
             try Task.checkCancellation()
             guard case .success(let safeURL) = PathSafetyGuard.validateIncomingFileURL(rawURL, rejectSymlinks: true) else {
-                continue
+                throw SafeZipError.invalidArchive("invalid_pack_input")
             }
             var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: safeURL.path, isDirectory: &isDir) else { continue }
+            guard fm.fileExists(atPath: safeURL.path, isDirectory: &isDir) else {
+                throw SafeZipError.invalidArchive("missing_pack_input")
+            }
             if excludeMacJunk && isMacJunkName(safeURL.lastPathComponent) {
                 skippedJunk += 1
                 continue
             }
             if isDir.boolValue {
                 let rootName = safeURL.lastPathComponent
+                var enumerationFailed = false
                 guard let enumerator = fm.enumerator(
                     at: safeURL,
                     includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .isDirectoryKey],
-                    options: []
-                ) else { continue }
+                    options: [],
+                    errorHandler: { _, _ in enumerationFailed = true; return false }
+                ) else { throw SafeZipError.invalidArchive("unreadable_pack_directory") }
                 let rootPath = safeURL.standardizedFileURL.path
                 while let child = enumerator.nextObject() as? URL {
                     try Task.checkCancellation()
@@ -489,21 +512,18 @@ public enum ToolboxArchivePacker {
                         }
                         continue
                     }
-                    let vals = try? child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-                    if vals?.isSymbolicLink == true { continue }
-                    guard vals?.isRegularFile == true else { continue }
+                    let vals = try child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                    if vals.isSymbolicLink == true { continue }
+                    guard vals.isRegularFile == true else { continue }
                     let childPath = child.standardizedFileURL.path
                     guard childPath.hasPrefix(rootPath + "/") else { continue }
                     let relSuffix = String(childPath.dropFirst(rootPath.count + 1))
                     let relPath = "\(rootName)/\(relSuffix)"
-                    let fileData = try Data(contentsOf: child)
-                    totalSourceBytes += Int64(fileData.count)
-                    entries.append(ArchiveInputEntry(relativePath: relPath, data: fileData))
+                    try appendFile(child, path: relPath)
                 }
+                if enumerationFailed { throw SafeZipError.invalidArchive("unreadable_pack_directory") }
             } else {
-                let fileData = try Data(contentsOf: safeURL)
-                totalSourceBytes += Int64(fileData.count)
-                entries.append(ArchiveInputEntry(relativePath: safeURL.lastPathComponent, data: fileData))
+                try appendFile(safeURL, path: safeURL.lastPathComponent)
             }
         }
 

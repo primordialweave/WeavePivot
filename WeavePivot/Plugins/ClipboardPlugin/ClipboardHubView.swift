@@ -65,6 +65,7 @@ struct ClipboardTemplateFillTarget: Identifiable {
 public struct ClipboardHubView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.jadeTypography) var jadeTypography
     @Namespace var kindNamespace
     @Namespace var boardNamespace
     @Namespace var smartGroupNamespace
@@ -77,9 +78,12 @@ public struct ClipboardHubView: View {
     let onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)?
     let onExcludeSource: (@MainActor (String) -> Bool)?
     let onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)?
+    let openAssetWindowIDs: (@MainActor () -> Set<UUID>)?
 
     @State var pendingClear: PendingClear?
+    @State var pendingRemovalIDs: Set<UUID>?
     @State var errorNotice: ClipboardErrorNotice?
+    @State var dismissedMissingCount: Int? = nil
 
     struct PendingClear: Identifiable {
         let id = UUID()
@@ -121,7 +125,26 @@ public struct ClipboardHubView: View {
     @State var templateFieldValues: [String: String] = [:]
     @State var aliasDraft: String = ""
     @State var newTagDraft: String = ""
+    @State var cachedInspectorAssetID: UUID?
+    @State var cachedInspectorHint: AssetContextHint?
+    @State var cachedInspectorSourceInfo: SourceAppInfo?
+    @State var hydratedItemLimit: Int = Self.listHydrationPlan.initialCount
+    @State var morphCoordinator: JadeGridListMorphCoordinator
     @FocusState var isHistoryFocused: Bool
+
+    static let listHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 16,
+        batchSize: 16,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 20
+    )
+
+    static let gridHydrationPlan = JadeProgressiveHydrationPlan(
+        initialCount: 18,
+        batchSize: 18,
+        initialDelayMilliseconds: 260,
+        batchIntervalMilliseconds: 20
+    )
 
     public init(
         store: ClipboardStore,
@@ -130,14 +153,19 @@ public struct ClipboardHubView: View {
         onRunFlowForAssets: (@MainActor (UUID, Set<UUID>) -> Void)? = nil,
         onExcludeSource: (@MainActor (String) -> Bool)? = nil,
         onOpenAssetWindow: (@MainActor (WeaveAsset) -> Void)? = nil,
+        openAssetWindowIDs: (@MainActor () -> Set<UUID>)? = nil,
         localize: @escaping (String) -> String
     ) {
         self.store = store
+        self._morphCoordinator = State(
+            initialValue: JadeGridListMorphCoordinator(initialIsList: store.viewMode == .list)
+        )
         self.onSendToFlow = onSendToFlow
         self.matchingFlowsForAssets = matchingFlowsForAssets
         self.onRunFlowForAssets = onRunFlowForAssets
         self.onExcludeSource = onExcludeSource
         self.onOpenAssetWindow = onOpenAssetWindow
+        self.openAssetWindowIDs = openAssetWindowIDs
         self.localize = localize
     }
 
@@ -146,7 +174,11 @@ public struct ClipboardHubView: View {
     }
 
     var selectedAsset: WeaveAsset? {
-        displayedItems.first { $0.id == selectedAssetID } ?? displayedItems.first
+        let items = displayedItems
+        if let selectedAssetID, let index = store.displayedIndexByID[selectedAssetID] {
+            return items[index]
+        }
+        return items.first
     }
 
     var multiSelectedAssets: [WeaveAsset] {
@@ -193,12 +225,36 @@ public struct ClipboardHubView: View {
             guard let selectedAsset else { return }
             openQuickLook(for: selectedAsset)
         }
-        .onAppear { store.refreshCaptureState() }
+        .onAppear {
+            store.refreshCaptureState()
+            Task { await store.scanMissingExternalReferences() }
+        }
+        .onJadeWarmTabActiveChange { active in
+            if active {
+                Task { await store.scanMissingExternalReferences() }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             store.refreshCaptureState()
+            Task { await store.scanMissingExternalReferences() }
+        }
+        .onChange(of: store.missingExternalCount) { _, count in
+            if count == 0 {
+                dismissedMissingCount = nil
+            }
         }
         .onKeyPress(characters: CharacterSet(charactersIn: "123456789")) { press in
-            guard press.modifiers.contains(.command),
+            let hasOpenModal = editorMode != nil
+                || boardEditorMode != nil
+                || templateFillTarget != nil
+                || pendingClear != nil
+                || errorNotice != nil
+                || sourceExclusion != nil
+                || previewSheetAsset != nil
+                || showingCustomMergeSheet
+            guard !store.mistEnabled,
+                  !hasOpenModal,
+                  press.modifiers.contains(.command),
                   let firstChar = press.characters.first,
                   let num = Int(String(firstChar)),
                   (1...9).contains(num) else {
@@ -216,14 +272,20 @@ public struct ClipboardHubView: View {
             aliasDraft = selectedAsset?.customAlias ?? ""
             newTagDraft = ""
             store.clearSmartSuggestion()
+            refreshInspectorCache(for: selectedAsset)
             if let selectedAsset {
                 store.ensureThumbnail(for: selectedAsset)
-                store.ensureImageMetadata(for: selectedAsset)
             }
         }
         .onChange(of: store.mistEnabled) { _, enabled in
             if !enabled, hoveredRowID != nil {
                 hoveredRowID = nil
+            }
+            refreshInspectorCache(for: selectedAsset)
+        }
+        .onChange(of: isInspectorPeeking) { _, peeking in
+            if peeking, store.mistEnabled, cachedInspectorSourceInfo == nil {
+                refreshInspectorCache(for: selectedAsset, forceUnmasked: true)
             }
         }
         .onChange(of: store.itemsVersion) { _, _ in
@@ -231,6 +293,7 @@ public struct ClipboardHubView: View {
             if !selectedAssetIDs.isEmpty {
                 selectedAssetIDs = selectedAssetIDs.filter { validKeys[$0] != nil }
             }
+            refreshInspectorCache(for: selectedAsset)
         }
         .task(id: copiedAssetID) {
             guard copiedAssetID != nil else { return }
@@ -239,7 +302,35 @@ public struct ClipboardHubView: View {
             copiedAssetID = nil
             transientFeedbackKey = nil
         }
-        .sheet(item: $pendingClear) { request in
+        .jadeModal(
+            isPresented: Binding(
+                get: { pendingRemovalIDs != nil },
+                set: { if !$0 { pendingRemovalIDs = nil } }
+            )
+        ) {
+            let count = pendingRemovalIDs?.count ?? 0
+            ConfirmSheet(
+                model: ConfirmSheetModel(
+                    title: localize("clipboard.remove.confirmTitle"),
+                    scopeSummary: count > 1
+                        ? String(format: localize("clipboard.remove.confirmScopeCount"), count)
+                        : localize("clipboard.remove.confirmScope"),
+                    externalFilesNotice: localize("component.confirm.externalSafe"),
+                    confirmTitle: localize("clipboard.action.delete"),
+                    cancelTitle: localize("component.action.cancel")
+                ),
+                safeCancelFocus: true,
+                onCancel: { pendingRemovalIDs = nil },
+                onConfirm: {
+                    let ids = pendingRemovalIDs ?? []
+                    pendingRemovalIDs = nil
+                    selectedAssetIDs.subtract(ids)
+                    Task { await store.removeBatch(ids) }
+                }
+            )
+            .padding(16)
+        }
+        .jadeModal(item: $pendingClear) { request in
             let scopeKey = request.filter == .unpinned ? "clipboard.clear.scopeCount" : "clipboard.clear.scopeCountWithPinned"
             ConfirmSheet(
                 model: ConfirmSheetModel(
@@ -266,7 +357,7 @@ public struct ClipboardHubView: View {
             )
             .padding(16)
         }
-        .sheet(item: $errorNotice) { notice in
+        .jadeModal(item: $errorNotice) { notice in
             JadeAlertDialog(
                 tone: .warning,
                 title: notice.title,
@@ -275,66 +366,67 @@ public struct ClipboardHubView: View {
                 onConfirm: { errorNotice = nil }
             )
         }
-        .sheet(item: $sourceExclusion) { source in
+        .jadeModal(item: $sourceExclusion) { source in
             sourceExclusionSheet(source)
         }
         .onChange(of: store.mistEnabled) { _, enabled in
             if enabled {
+                pendingRemovalIDs = nil
                 sourceExclusion = nil
                 boardEditorMode = nil
+                boardNameDraft = ""
                 templateFillTarget = nil
+                templateFieldValues = [:]
                 focusedBundleFilePath = nil
+                editorMode = nil
+                editorDraftText = ""
+                aliasDraft = ""
+                newTagDraft = ""
+                previewSheetAsset = nil
+                showingCustomMergeSheet = false
+                isInspectorPeeking = false
             }
         }
         .onChange(of: selectedAssetID) { _, _ in
             focusedBundleFilePath = nil
         }
-        .sheet(item: $previewSheetAsset) { asset in
+        .jadeModal(item: $previewSheetAsset) { asset in
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 10) {
-                    JadeGlyph(JadeIconName.forAsset(asset), size: 32)
+                    JadeGlyph(store.mistEnabled ? .mistVeil : JadeIconName.forAsset(asset), size: 32)
                     Text(filterTitle(for: asset.kind))
                         .font(JadeTypography.panelTitle)
                     Spacer()
-                    JadePill(localize("component.action.confirm"), selected: true, height: 34) {
+                    JadePill(localize("component.action.close"), emphasis: .regular, height: 34) {
                         previewSheetAsset = nil
                     }
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.cancelAction)
                 }
                 inspectorPreview(for: asset, height: 240, isMasked: store.mistEnabled)
             }
             .padding(22)
             .frame(width: 530)
             .foregroundStyle(JadePalette.ink)
+            .onKeyPress(.space) {
+                previewSheetAsset = nil
+                return .handled
+            }
         }
-        .sheet(item: $editorMode) { mode in
+        .jadeModal(item: $editorMode) { mode in
             snippetEditorSheet(for: mode)
         }
-        .sheet(isPresented: $showingCustomMergeSheet) {
+        .jadeModal(isPresented: $showingCustomMergeSheet) {
             customMergeSeparatorSheet
         }
-        .sheet(item: $boardEditorMode) { mode in
+        .jadeModal(item: $boardEditorMode) { mode in
             pinboardEditorSheet(for: mode)
         }
-        .sheet(item: $templateFillTarget) { target in
+        .jadeModal(item: $templateFillTarget) { target in
             templateFillSheet(for: target)
         }
     }
 
     // MARK: - Helpers
-
-    func enrichedSizeSummary(for asset: WeaveAsset) -> String {
-        let baseSize = ClipboardStore.formattedByteCount(asset.byteCount)
-        if let text = asset.readableText {
-            let stats = AssetContextDetector.textStatistics(for: text)
-            let statsLabel = String(format: localize("clipboard.stats.text"), stats.characterCount, stats.lineCount)
-            return "\(baseSize) · \(statsLabel)"
-        }
-        if asset.kind == .image, let meta = store.imageMetadata[asset.id] {
-            return "\(meta.summaryLabel) · \(baseSize)"
-        }
-        return baseSize
-    }
 
     func beginEditing(_ asset: WeaveAsset, initialText: String) {
         editorDraftText = initialText
@@ -401,7 +493,9 @@ public struct ClipboardHubView: View {
             return .ignored
         }
         let nextIndex = min(max(index + offset, 0), displayedItems.count - 1)
-        selectedAssetID = displayedItems[nextIndex].id
+        let nextID = displayedItems[nextIndex].id
+        selectedAssetID = nextID
+        selectedAssetIDs = [nextID]
         return .handled
     }
 
@@ -487,7 +581,8 @@ public struct ClipboardHubView: View {
     }
 
     func performUndo() {
-        if !store.mistEnabled && store.canUndoLastDelete {
+        guard !store.mistEnabled else { return }
+        if store.canUndoLastDelete {
             Task {
                 let restored = await store.undoLastDelete()
                 if restored > 0 {

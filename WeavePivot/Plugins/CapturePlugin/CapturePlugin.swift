@@ -239,7 +239,7 @@ public final class CapturePlugin: @unchecked Sendable,
         order: 20,
         presentation: .declarative(
             PluginSettingsSchema(
-                schemaVersion: 4,
+                schemaVersion: 5,
                 sections: [
                     PluginSettingSection(
                         id: "capture.workflow",
@@ -258,6 +258,18 @@ public final class CapturePlugin: @unchecked Sendable,
                                 )
                             ),
                             PluginSettingField(
+                                id: "captureQuickAccessAutoDismiss",
+                                titleKey: "settings.capture.quickAccessAutoDismiss",
+                                control: .segmented(
+                                    options: [
+                                        PluginSettingOption(id: "0", titleKey: "settings.capture.autoDismiss.off"),
+                                        PluginSettingOption(id: "10", titleKey: "settings.capture.autoDismiss.10s"),
+                                        PluginSettingOption(id: "30", titleKey: "settings.capture.autoDismiss.30s")
+                                    ],
+                                    defaultOptionID: "0"
+                                )
+                            ),
+                            PluginSettingField(
                                 id: "captureVisualSnapEnabled",
                                 titleKey: "settings.capture.visualSnap",
                                 control: .toggle(defaultValue: true)
@@ -266,6 +278,11 @@ public final class CapturePlugin: @unchecked Sendable,
                                 id: "captureMagnifierEnabled",
                                 titleKey: "settings.capture.magnifier",
                                 control: .toggle(defaultValue: true)
+                            ),
+                            PluginSettingField(
+                                id: "captureShowsCursor",
+                                titleKey: "settings.capture.showsCursor",
+                                control: .toggle(defaultValue: false)
                             ),
                             PluginSettingField(
                                 id: "captureHideDesktopIcons",
@@ -288,6 +305,11 @@ public final class CapturePlugin: @unchecked Sendable,
                                     ],
                                     defaultOptionID: "3"
                                 )
+                            ),
+                            PluginSettingField(
+                                id: "captureShutterSoundEnabled",
+                                titleKey: "settings.capture.shutterSound",
+                                control: .toggle(defaultValue: true)
                             ),
                             PluginSettingField(
                                 id: "watchSystemScreenshotsEnabled",
@@ -323,6 +345,10 @@ public final class CapturePlugin: @unchecked Sendable,
                                         PluginSettingOption(id: "0.96", titleKey: "settings.capture.quality.high")
                                     ],
                                     defaultOptionID: "0.88"
+                                ),
+                                visibleWhen: PluginSettingVisibilityCondition(
+                                    fieldID: "captureOutputFormat",
+                                    matchingValues: ["jpeg", "heic"]
                                 )
                             ),
                             PluginSettingField(
@@ -336,28 +362,6 @@ public final class CapturePlugin: @unchecked Sendable,
                                 control: .toggle(defaultValue: false)
                             ),
                             PluginSettingField(
-                                id: "captureShowsCursor",
-                                titleKey: "settings.capture.showsCursor",
-                                control: .toggle(defaultValue: false)
-                            ),
-                            PluginSettingField(
-                                id: "captureQuickAccessAutoDismiss",
-                                titleKey: "settings.capture.quickAccessAutoDismiss",
-                                control: .segmented(
-                                    options: [
-                                        PluginSettingOption(id: "0", titleKey: "settings.capture.autoDismiss.off"),
-                                        PluginSettingOption(id: "10", titleKey: "settings.capture.autoDismiss.10s"),
-                                        PluginSettingOption(id: "30", titleKey: "settings.capture.autoDismiss.30s")
-                                    ],
-                                    defaultOptionID: "0"
-                                )
-                            ),
-                            PluginSettingField(
-                                id: "captureShutterSoundEnabled",
-                                titleKey: "settings.capture.shutterSound",
-                                control: .toggle(defaultValue: true)
-                            ),
-                            PluginSettingField(
                                 id: "captureFilenameTemplate",
                                 titleKey: "settings.capture.filenameTemplate",
                                 control: .text(
@@ -365,18 +369,6 @@ public final class CapturePlugin: @unchecked Sendable,
                                     defaultValue: CaptureFilenameFormatter.defaultTemplate,
                                     monospaced: true
                                 )
-                            )
-                        ]
-                    ),
-                    PluginSettingSection(
-                        id: "capture.permissions",
-                        titleKey: "settings.privacy.systemPermissionsSection",
-                        fields: [
-                            PluginSettingField(
-                                id: "capture.permission.screenRecording",
-                                titleKey: "privacy.permission.screenRecording.title",
-                                control: .permissionLink(permission: .screenRecording),
-                                requiresCapability: .screenCapture
                             )
                         ]
                     )
@@ -389,6 +381,11 @@ public final class CapturePlugin: @unchecked Sendable,
     public var hostActions: CapturePluginHostActions
     let stateLock = NSLock()
     var activeContext: PluginContext?
+    private var eventStreamTask: Task<Void, Never>?
+
+    deinit {
+        eventStreamTask?.cancel()
+    }
 
     public init(
         coordinator: CaptureCoordinator,
@@ -420,11 +417,18 @@ public final class CapturePlugin: @unchecked Sendable,
         }
         stateLock.withLock { activeContext = context }
         await applyAllSettings(from: context.services?.settings)
+        startEventObservation(from: context.services?.eventBus)
         await coordinator.resumeCaptureActions()
     }
 
     public func deactivate() async {
-        stateLock.withLock { activeContext = nil }
+        let taskToCancel = stateLock.withLock { () -> Task<Void, Never>? in
+            activeContext = nil
+            let previous = eventStreamTask
+            eventStreamTask = nil
+            return previous
+        }
+        taskToCancel?.cancel()
         await MainActor.run {
             coordinator.shutDown()
         }
@@ -432,6 +436,28 @@ public final class CapturePlugin: @unchecked Sendable,
 
     public var isActivated: Bool {
         stateLock.withLock { activeContext != nil }
+    }
+
+    private func startEventObservation(from bus: (any PluginEventSubscribing)?) {
+        let nextTask: Task<Void, Never>? = bus.map { bus in
+            Task { [weak self] in
+                let stream = bus.events()
+                for await event in stream {
+                    guard !Task.isCancelled, let self else { break }
+                    if case .mistShieldChanged(let enabled) = event {
+                        await MainActor.run {
+                            self.coordinator.setMistEnabled(enabled)
+                        }
+                    }
+                }
+            }
+        }
+        let previousTask = stateLock.withLock { () -> Task<Void, Never>? in
+            let previous = eventStreamTask
+            eventStreamTask = nextTask
+            return previous
+        }
+        previousTask?.cancel()
     }
 
 }

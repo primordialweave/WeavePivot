@@ -146,6 +146,70 @@ public enum WeaveWeftLayout {
     }
 }
 
+/// The hanging cards are evenly spaced once the cord overflows. A scroll step then
+/// changes only the mounted indices near the viewport and the presentation of those cards.
+struct WeftTrackLayout: Equatable {
+    let count: Int
+    let width: CGFloat
+    let size: WeaveWeftSize
+    let pinnedCount: Int
+    let isFlat: Bool
+    let scrollBounds: ClosedRange<CGFloat>?
+    let anchoredCount: Int
+    let hasOverflow: Bool
+    let cardWidth: CGFloat
+    let spacing: CGFloat
+
+    init(count: Int, width: CGFloat, size: WeaveWeftSize, pinnedCount: Int, isFlat: Bool, isSearchActive: Bool) {
+        self.count = count
+        self.width = width
+        self.size = size
+        self.pinnedCount = pinnedCount
+        self.isFlat = isFlat
+        cardWidth = WeaveWeftLayout.cardWidth(size: size)
+        spacing = WeaveWeftLayout.spacing(size: size)
+        let capacity = WeaveWeftLayout.visibleCapacity(width: width, size: size)
+        hasOverflow = count > capacity
+        anchoredCount = hasOverflow && WeaveWeftLayout.anchorsPinned(pinnedCount: pinnedCount, visibleCapacity: capacity)
+            ? pinnedCount : 0
+        scrollBounds = isSearchActive ? 0...width : WeaveWeftLayout.looseScrollBounds(
+            pinnedCount: pinnedCount, totalCount: count, width: width, size: size, scrollOffset: 0
+        )
+    }
+
+    func movesWithScroll(_ index: Int) -> Bool {
+        hasOverflow && index >= anchoredCount
+    }
+
+    func unscrolledCenterX(at index: Int) -> CGFloat {
+        WeaveWeftLayout.itemX(
+            index: index, count: count, width: width, size: size, scrollOffset: 0, pinnedCount: pinnedCount
+        )
+    }
+
+    /// Keep the same identities mounted across each whole spacing of input, with the old
+    /// overscan margin at both ends for the entire interval.
+    func retainedIndices(in windowStep: Int) -> [Int] {
+        let margin = cardWidth + 140
+        return indices(in: (-margin - spacing)...(width + margin), at: CGFloat(windowStep) * spacing)
+    }
+
+    /// Include partly visible cards and one adjacent card so sway can continue across an edge.
+    func nearbyIndices(at offset: CGFloat) -> [Int] {
+        let start = scrollBounds?.lowerBound ?? 0
+        return indices(in: (start - cardWidth)...(width + cardWidth), at: offset)
+    }
+
+    private func indices(in centerRange: ClosedRange<CGFloat>, at offset: CGFloat) -> [Int] {
+        guard hasOverflow else { return Array(0..<count) }
+        let firstCenter = unscrolledCenterX(at: anchoredCount) + offset
+        let first = max(anchoredCount, anchoredCount + Int(ceil((centerRange.lowerBound - firstCenter) / spacing)))
+        let last = min(count - 1, anchoredCount + Int(floor((centerRange.upperBound - firstCenter) / spacing)))
+        let loose = first <= last ? Array(first...last) : []
+        return Array(0..<anchoredCount) + loose
+    }
+}
+
 /// Reversible Golden Weft actions recorded for `⌘Z` undo (`CLP-15`).
 public enum WeaveWeftUndoAction: Equatable, Sendable {
     case toggledPin(assetID: UUID, previousPinned: Bool)
@@ -207,10 +271,10 @@ public enum WeaveWeftCatalog {
         }
 
         let pinned = visible
-            .filter(\.isPinned)
+            .filter(\.isPinnedInClipboard)
             .sorted { $0.updatedAt < $1.updatedAt }
         let loose = visible
-            .filter { !$0.isPinned }
+            .filter { !$0.isPinnedInClipboard }
             .sorted { $0.updatedAt > $1.updatedAt }
             .prefix(maxLooseCount)
             .reversed()
@@ -243,19 +307,29 @@ public enum WeaveWeftFullScreenDetector {
             return true
         }
 
-        // 2. Auto-hidden menu bar Space on non-notch or notch-covering fullscreen displays.
-        let topBarGap = screenFrame.maxY - visibleFrame.maxY
-        let expectedMenuGap: CGFloat = safeAreaTop > 0 ? safeAreaTop : 20
-        if topBarGap < max(4, expectedMenuGap - 14) {
-            return true
-        }
-
         // Convert AppKit bottom-up screenFrame into Quartz top-down global coordinates to match CGWindowBounds.
         let quartzScreenTop = primaryScreenHeight - screenFrame.maxY
         let quartzScreenBottom = quartzScreenTop + screenFrame.height
         let screenW = screenFrame.width
         let screenH = screenFrame.height
+        let topBarGap = screenFrame.maxY - visibleFrame.maxY
+        let expectedMenuGap: CGFloat = safeAreaTop > 0 ? safeAreaTop : 20
         let notchReserve = max(safeAreaTop, topBarGap)
+
+        // 2. Auto-hidden menu bar Space (e.g. non-notch native fullscreen or Split View fullscreen).
+        // Do NOT treat an auto-hidden menu bar ("Always") on a desktop Space as fullscreen: require
+        // `axFullScreen != false` AND a frontmost window on this display actually covering top-to-bottom.
+        if topBarGap < max(4, expectedMenuGap - 14), axFullScreen != false {
+            let hasTopCoveringWindow = frontmostWindowRects.contains { rect in
+                let overlapsScreenX = rect.maxX > screenFrame.minX + 4 && rect.minX < screenFrame.maxX - 4
+                let touchesTopEdge = rect.minY <= quartzScreenTop + 4
+                let spansFullHeight = rect.maxY >= quartzScreenBottom - 4 && rect.height >= screenH - 4
+                return overlapsScreenX && rect.width >= screenW * 0.25 && touchesTopEdge && spansFullHeight
+            }
+            if hasTopCoveringWindow {
+                return true
+            }
+        }
 
         for rect in frontmostWindowRects {
             guard abs(rect.minX - screenFrame.minX) <= 4,
@@ -321,15 +395,78 @@ public enum WeaveWeftFullScreenDetector {
         )
     }
 
+    private final class AXProbeState: @unchecked Sendable {
+        let lock = NSLock()
+        var cached: (pid: pid_t, value: Bool?, timestampNs: UInt64)?
+        var inFlightPIDs = Set<pid_t>()
+    }
+
+    private nonisolated static let axIPCQueue = DispatchQueue(
+        label: "com.willxue.pw.weavepivot.weft.axipc",
+        qos: .userInteractive,
+        attributes: .concurrent
+    )
+    private nonisolated static let axProbeState = AXProbeState()
+    private nonisolated static let axMessagingTimeoutSeconds: Float = 0.15
+    private nonisolated static let axMainThreadWaitMilliseconds = 25
+    private nonisolated static let axCacheTTLNs: UInt64 = 1_000_000_000
+
     private static func passiveAXFullScreenState(forPID pid: pid_t) -> Bool? {
         guard AXIsProcessTrusted() else { return nil }
+        let cachedOrInFlight: (hit: Bool, value: Bool?, alreadyInFlight: Bool) = axProbeState.lock.withLock {
+            let nowNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            if let entry = axProbeState.cached,
+               entry.pid == pid,
+               nowNs <= entry.timestampNs || nowNs - entry.timestampNs < axCacheTTLNs {
+                return (true, entry.value, false)
+            }
+            if axProbeState.inFlightPIDs.contains(pid) {
+                return (false, nil, true)
+            }
+            axProbeState.inFlightPIDs.insert(pid)
+            return (false, nil, false)
+        }
+        if cachedOrInFlight.hit {
+            return cachedOrInFlight.value
+        }
+        if cachedOrInFlight.alreadyInFlight {
+            return nil
+        }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        final class ResultBox: @unchecked Sendable {
+            let lock = NSLock()
+            var value: Bool?
+        }
+        let box = ResultBox()
+
+        axIPCQueue.async {
+            let result = Self.queryAXFullScreenBlocking(forPID: pid)
+            box.lock.withLock { box.value = result }
+            let completedNs = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+            Self.axProbeState.lock.withLock {
+                Self.axProbeState.inFlightPIDs.remove(pid)
+                Self.axProbeState.cached = (pid: pid, value: result, timestampNs: completedNs)
+            }
+            semaphore.signal()
+        }
+
+        if semaphore.wait(timeout: .now() + .milliseconds(axMainThreadWaitMilliseconds)) == .success {
+            return box.lock.withLock { box.value }
+        }
+        return nil
+    }
+
+    private nonisolated static func queryAXFullScreenBlocking(forPID pid: pid_t) -> Bool? {
         let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, axMessagingTimeoutSeconds)
         var focusedWindowRef: CFTypeRef?
         let winErr = AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindowRef)
         guard winErr == .success, let focusedWindowRef, CFGetTypeID(focusedWindowRef) == AXUIElementGetTypeID() else {
             return nil
         }
         let windowElement = focusedWindowRef as! AXUIElement
+        AXUIElementSetMessagingTimeout(windowElement, axMessagingTimeoutSeconds)
         var fullScreenRef: CFTypeRef?
         let fsErr = AXUIElementCopyAttributeValue(windowElement, "AXFullScreen" as CFString, &fullScreenRef)
         guard fsErr == .success, let flag = fullScreenRef as? Bool else {

@@ -90,6 +90,14 @@ public enum JadeTooltipPlacement: Sendable, Equatable {
     }
 }
 
+/// Visual palette persona for `JadeTooltipBubble` (`ADR-030`).
+/// - `.celadonJade`: Sculpted Liquid Celadon Glass for Weave Desk & main windows (default).
+/// - `.obsidianGold`: Deep Obsidian & Burnished Champagne-Gold (`玄曜鎏金`) for top-edge Weave Island & Golden Weft.
+public enum JadeTooltipVisualStyle: String, Sendable, Equatable {
+    case celadonJade
+    case obsidianGold
+}
+
 /// Content model rendered inside `JadeTooltipBubble`.
 struct JadeTooltipContent: Equatable, Sendable {
     let title: String
@@ -103,19 +111,28 @@ struct JadeTooltipContent: Equatable, Sendable {
     }
 }
 
-/// Sculpted Liquid Celadon Glass tooltip callout surface used both inside the floating `NSPanel`
+/// Sculpted Liquid Celadon Glass / Obsidian-Gold tooltip callout surface used both inside the floating `NSPanel`
 /// presenter and inline in Design System previews.
 public struct JadeTooltipBubble: View {
+    @Environment(\.jadeTooltipVisualStyle) private var envVisualStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     let content: JadeTooltipContent
     let arrow: JadeCalloutArrow?
+    var styleOverride: JadeTooltipVisualStyle? = nil
+
+    private var effectiveStyle: JadeTooltipVisualStyle {
+        styleOverride ?? envVisualStyle
+    }
 
     public init(
         _ title: String,
         detail: String? = nil,
         icon: JadeIconName? = nil,
-        shortcut: String? = nil
+        shortcut: String? = nil,
+        visualStyle: JadeTooltipVisualStyle? = nil
     ) {
-        self.init(title, detail: detail, icon: icon, shortcut: shortcut, arrow: JadeCalloutArrow(edge: .bottom))
+        self.init(title, detail: detail, icon: icon, shortcut: shortcut, arrow: JadeCalloutArrow(edge: .bottom), visualStyle: visualStyle)
     }
 
     init(
@@ -123,60 +140,142 @@ public struct JadeTooltipBubble: View {
         detail: String? = nil,
         icon: JadeIconName? = nil,
         shortcut: String? = nil,
-        arrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .bottom)
+        arrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .bottom),
+        visualStyle: JadeTooltipVisualStyle? = nil
     ) {
         self.content = JadeTooltipContent(title: title, detail: detail, icon: icon, shortcut: shortcut)
         self.arrow = arrow
+        self.styleOverride = visualStyle
     }
 
     init(
         content: JadeTooltipContent,
-        arrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .bottom)
+        arrow: JadeCalloutArrow? = JadeCalloutArrow(edge: .bottom),
+        visualStyle: JadeTooltipVisualStyle? = nil
     ) {
         self.content = content
         self.arrow = arrow
+        self.styleOverride = visualStyle
     }
+
+    private static let obsidianTop = Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 26.0 / 255.0)
+    private static let obsidianBottom = Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 14.0 / 255.0)
+    private static let champagneGold = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+    private static let burnishedGold = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+    private static let antiqueBronze = Color(red: 158.0 / 255.0, green: 123.0 / 255.0, blue: 59.0 / 255.0)
+    private static let warmIvory = Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 228.0 / 255.0)
+    private static let mutedWarmGold = Color(red: 180.0 / 255.0, green: 168.0 / 255.0, blue: 148.0 / 255.0)
 
     public var body: some View {
         let hasDetail = !(content.detail?.isEmpty ?? true)
         let metrics = JadeCalloutMetrics.tooltip(hasDetail: hasDetail)
+        let isObsidianGold = effectiveStyle == .obsidianGold
 
-        JadeTooltipMaxWidthLayout(maxWidth: 272) {
+        let innerBody = JadeTooltipMaxWidthLayout(maxWidth: 272) {
             HStack(alignment: hasDetail ? .top : .center, spacing: 6.5) {
                 if let icon = content.icon {
-                    JadeIcon(name: icon, size: 15.5, style: .relief, useSemanticMaterial: true)
+                    if isObsidianGold {
+                        JadeIcon(
+                            name: icon,
+                            size: 15,
+                            style: .engraved,
+                            monochromeColor: Self.champagneGold
+                        )
                         .padding(.top, hasDetail ? 1 : 0)
                         .accessibilityHidden(true)
+                    } else {
+                        JadeIcon(name: icon, size: 15.5, style: .relief, useSemanticMaterial: true)
+                            .padding(.top, hasDetail ? 1 : 0)
+                            .accessibilityHidden(true)
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(content.title)
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(JadePalette.ink)
+                            .foregroundStyle(isObsidianGold ? Self.warmIvory : JadePalette.ink)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
 
                         if let shortcut = content.shortcut, !shortcut.isEmpty {
-                            JadeKeycapBadge(shortcut)
-                                .fixedSize()
+                            if isObsidianGold {
+                                obsidianGoldKeycap(shortcut)
+                                    .fixedSize()
+                            } else {
+                                JadeKeycapBadge(shortcut)
+                                    .fixedSize()
+                            }
                         }
                     }
 
                     if let detail = content.detail, !detail.isEmpty {
                         Text(detail)
                             .font(.system(size: 11, weight: .regular))
-                            .foregroundStyle(JadePalette.secondaryInk)
+                            .foregroundStyle(isObsidianGold ? Self.mutedWarmGold : JadePalette.secondaryInk)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            .padding(.horizontal, 10.5)
+            .padding(.horizontal, 11)
             .padding(.vertical, hasDetail ? 7 : 6)
         }
-        .jadeCalloutChrome(metrics: metrics, arrow: arrow, elevation: .tooltip)
+
+        Group {
+            if isObsidianGold {
+                let shape = JadeCalloutShape(metrics: metrics, arrow: arrow)
+                let bodyClip = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
+                innerBody
+                    .clipShape(bodyClip)
+                    .padding(arrow?.edge.edgeSet ?? [], arrow == nil ? 0 : metrics.arrowHeight)
+                    .background {
+                        shape.fill(
+                            LinearGradient(
+                                colors: reduceTransparency
+                                    ? [Self.obsidianBottom, Self.obsidianBottom]
+                                    : [Self.obsidianTop, Self.obsidianBottom],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
+                    .overlay {
+                        shape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Self.champagneGold.opacity(0.62),
+                                    Self.burnishedGold.opacity(0.32),
+                                    Self.antiqueBronze.opacity(0.38)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.95
+                        )
+                        .allowsHitTesting(false)
+                    }
+                    .shadow(color: Color.black.opacity(reduceTransparency ? 0.25 : 0.50), radius: reduceTransparency ? 4 : 10, y: reduceTransparency ? 2 : 4)
+            } else {
+                innerBody
+                    .jadeCalloutChrome(metrics: metrics, arrow: arrow, elevation: .tooltip)
+            }
+        }
         .accessibilityElement(children: .combine)
+    }
+
+    private func obsidianGoldKeycap(_ shortcut: String) -> some View {
+        Text(shortcut)
+            .font(JadeTypography.islandCompactDigits)
+            .foregroundStyle(Self.champagneGold)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Self.burnishedGold.opacity(0.16), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Self.champagneGold.opacity(0.34), lineWidth: 0.6)
+            )
+            .lineLimit(1)
     }
 }
 
@@ -212,7 +311,8 @@ public final class JadeTooltipPresenter {
     public static let shared = JadeTooltipPresenter()
 
     static let coldDelayNanoseconds: UInt64 = 340_000_000
-    static let warmDelayNanoseconds: UInt64 = 70_000_000
+    /// MOTION_STANDARD V3.0 Tier 0 warm tooltip group handoff: 0 ms delay + 0 ms animation when moving across adjacent toolbar controls.
+    static let warmDelayNanoseconds: UInt64 = 0
     static let warmHandoffWindowSeconds: TimeInterval = 0.42
     private static let shadowInset: CGFloat = 16
 
@@ -237,21 +337,32 @@ public final class JadeTooltipPresenter {
         removeMonitors()
     }
 
+    var isWarmHandoffActive: Bool {
+        let now = Date()
+        return isVisible || (lastDismissedAt.map { now.timeIntervalSince($0) <= Self.warmHandoffWindowSeconds } ?? false)
+    }
+
+    var nextHoverDelayNanoseconds: UInt64 {
+        isWarmHandoffActive ? Self.warmDelayNanoseconds : Self.coldDelayNanoseconds
+    }
+
     func scheduleShow(
         token: UUID,
         from anchorView: NSView,
         content: JadeTooltipContent,
-        accentMaterial: JadeMaterial
+        accentMaterial: JadeMaterial,
+        visualStyle: JadeTooltipVisualStyle = .celadonJade,
+        delayOverride: UInt64? = nil
     ) {
         guard !content.isEmpty,
-              !JadePopoverPresenter.shared.isVisible,
-              !JadeMenuPresenter.shared.isVisible else { return }
+              (!JadePopoverPresenter.shared.isVisible || JadePopoverPresenter.shared.isPanel(anchorView.window)),
+              !JadeMenuPresenter.shared.isVisible,
+              anchorView.jadeIsTooltipAnchorEligible(checkingPointer: true) else { return }
         pendingTask?.cancel()
         activeToken = token
 
-        let now = Date()
-        let isWarm = isVisible || (lastDismissedAt.map { now.timeIntervalSince($0) <= Self.warmHandoffWindowSeconds } ?? false)
-        let delay = isWarm ? Self.warmDelayNanoseconds : Self.coldDelayNanoseconds
+        let isWarm = isWarmHandoffActive
+        let delay = delayOverride ?? (isWarm ? Self.warmDelayNanoseconds : Self.coldDelayNanoseconds)
 
         pendingTask = Task { @MainActor [weak self, weak anchorView] in
             if delay > 0 {
@@ -260,22 +371,22 @@ public final class JadeTooltipPresenter {
             guard !Task.isCancelled,
                   let self,
                   self.activeToken == token,
-                  !JadePopoverPresenter.shared.isVisible,
+                  !JadeScrollActivity.shared.isScrolling,
                   !JadeMenuPresenter.shared.isVisible,
                   let anchorView,
                   let hostWindow = anchorView.window,
-                  hostWindow.isVisible,
-                  !hostWindow.ignoresMouseEvents,
-                  hostWindow.occlusionState.contains(.visible),
-                  !anchorView.visibleRect.isEmpty else {
+                  (!JadePopoverPresenter.shared.isVisible || JadePopoverPresenter.shared.isPanel(hostWindow)),
+                  anchorView.jadeIsTooltipAnchorEligible(checkingPointer: true) else {
                 return
             }
-            let anchorInWindow = anchorView.convert(anchorView.visibleRect, to: nil)
-            let anchorInScreen = hostWindow.convertToScreen(anchorInWindow)
-            guard anchorInScreen.contains(NSEvent.mouseLocation) else {
-                return
-            }
-            self.present(from: anchorView, in: hostWindow, content: content, accentMaterial: accentMaterial)
+            self.present(
+                from: anchorView,
+                in: hostWindow,
+                content: content,
+                accentMaterial: accentMaterial,
+                visualStyle: visualStyle,
+                animatedEntry: !isWarm
+            )
         }
     }
 
@@ -283,14 +394,24 @@ public final class JadeTooltipPresenter {
         token: UUID,
         from anchorView: NSView,
         content: JadeTooltipContent,
-        accentMaterial: JadeMaterial
+        accentMaterial: JadeMaterial,
+        visualStyle: JadeTooltipVisualStyle = .celadonJade
     ) {
-        guard isVisible, activeToken == token, let hostWindow = anchorView.window, hostWindow.isVisible else { return }
-        if content.isEmpty {
+        guard isVisible, activeToken == token else { return }
+        guard let hostWindow = anchorView.window,
+              !content.isEmpty,
+              anchorView.jadeIsTooltipAnchorEligible(checkingPointer: false) else {
             dismiss(token: token)
-        } else {
-            present(from: anchorView, in: hostWindow, content: content, accentMaterial: accentMaterial)
+            return
         }
+        present(
+            from: anchorView,
+            in: hostWindow,
+            content: content,
+            accentMaterial: accentMaterial,
+            visualStyle: visualStyle,
+            animatedEntry: false
+        )
     }
 
     public func dismiss(token: UUID) {
@@ -322,7 +443,9 @@ public final class JadeTooltipPresenter {
         from anchorView: NSView,
         in hostWindow: NSWindow,
         content: JadeTooltipContent,
-        accentMaterial: JadeMaterial
+        accentMaterial: JadeMaterial,
+        visualStyle: JadeTooltipVisualStyle = .celadonJade,
+        animatedEntry: Bool = true
     ) {
         let anchorInWindow = anchorView.convert(anchorView.bounds, to: nil)
         let anchorInScreen = hostWindow.convertToScreen(anchorInWindow)
@@ -342,12 +465,13 @@ public final class JadeTooltipPresenter {
         let makeRootView: (JadeCalloutArrow) -> AnyView = { arrow in
             AnyView(
                 JadeFloatingSurfaceContainer(motion: surfaceMotion) {
-                    JadeTooltipBubble(content: content, arrow: arrow)
+                    JadeTooltipBubble(content: content, arrow: arrow, visualStyle: visualStyle)
                 }
                 .padding(Self.shadowInset)
+                .environment(\.jadeTooltipVisualStyle, visualStyle)
                 .environment(\.jadeAccentMaterial, accentMaterial)
                 .environment(\.jadeAppearance, JadeAppearanceRuntime.shared.preferences)
-                .environment(\.colorScheme, JadeAppearanceRuntime.shared.resolvedColorScheme)
+                .environment(\.colorScheme, visualStyle == .obsidianGold ? .dark : JadeAppearanceRuntime.shared.resolvedColorScheme)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -415,7 +539,8 @@ public final class JadeTooltipPresenter {
             hiddenScale: directional.scale,
             enterAnimation: JadeMotion.hover,
             enterSpring: JadeMotion.Preset.hover.springSpec,
-            isRetargetingVisiblePanel: wasPanelVisible
+            isRetargetingVisiblePanel: wasPanelVisible,
+            animatedEntry: animatedEntry
         )
 
         isVisible = true
@@ -595,6 +720,10 @@ private struct JadeTooltipActiveAlwaysKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct JadeTooltipVisualStyleKey: EnvironmentKey {
+    static let defaultValue: JadeTooltipVisualStyle = .celadonJade
+}
+
 extension EnvironmentValues {
     /// Set to `true` on root views hosted inside `.nonactivatingPanel` windows (Weave Island,
     /// Golden Weft, JadePin) so `JadeTooltip` uses `.activeAlways` `NSTrackingArea` hover detection
@@ -602,6 +731,55 @@ extension EnvironmentValues {
     public var jadeTooltipActiveAlways: Bool {
         get { self[JadeTooltipActiveAlwaysKey.self] }
         set { self[JadeTooltipActiveAlwaysKey.self] = newValue }
+    }
+
+    /// Overrides the tooltip callout palette (e.g. `.obsidianGold` on top-edge Weave Island & Golden Weft).
+    public var jadeTooltipVisualStyle: JadeTooltipVisualStyle {
+        get { self[JadeTooltipVisualStyleKey.self] }
+        set { self[JadeTooltipVisualStyleKey.self] = newValue }
+    }
+}
+
+@MainActor
+internal extension NSView {
+    /// Returns `true` only when `self` is visibly rendered in a live, interactive window, not inside
+    /// a resting-hidden or exiting `JadeWarmTabDeck` slot, and (when `checkingPointer` is `true`)
+    /// the pointer actually rests inside `visibleRect` without being occluded by another warm tab slot.
+    func jadeIsTooltipAnchorEligible(checkingPointer: Bool) -> Bool {
+        // macOS 14+ defaults `NSView.clipsToBounds` to `false`, so `visibleRect` extends beyond `bounds`
+        // to the entire window unless explicitly intersected with `bounds`.
+        let clippedVisibleRect = bounds.intersection(visibleRect)
+        guard jadeIsEffectivelyVisibleInHierarchy,
+              let hostWindow = window,
+              hostWindow.isVisible,
+              !hostWindow.ignoresMouseEvents,
+              hostWindow.occlusionState.contains(.visible),
+              !clippedVisibleRect.isNull,
+              !clippedVisibleRect.isEmpty else {
+            return false
+        }
+
+        guard checkingPointer else { return true }
+
+        let screenPoint = NSEvent.mouseLocation
+        let windowPoint = hostWindow.convertPoint(fromScreen: screenPoint)
+        let localPoint = convert(windowPoint, from: nil)
+        guard clippedVisibleRect.contains(localPoint) else { return false }
+
+        // Prevent hidden/background warm-tab slots (mounted with `isHidden = false` and `layer.opacity = 0`)
+        // from ever showing tooltips through the currently active tab.
+        if let myStage = jadeEnclosingWarmTabStage {
+            guard !myStage.isRestingHidden else { return false }
+            if let contentView = hostWindow.contentView {
+                let pointInContent = contentView.convert(windowPoint, from: nil)
+                if let hitView = contentView.hitTest(pointInContent),
+                   let hitStage = hitView.jadeEnclosingWarmTabStage,
+                   hitStage !== myStage {
+                    return false
+                }
+            }
+        }
+        return true
     }
 }
 
@@ -613,7 +791,10 @@ extension EnvironmentValues {
 private struct JadeTooltipModifier: ViewModifier {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeTooltipActiveAlways) private var activeAlways
-    @State private var isHovered = false
+    @Environment(\.jadeTooltipVisualStyle) private var visualStyle
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @State private var mountProbe = false
+    @State private var dwellTask: Task<Void, Never>?
     @State private var token = UUID()
 
     let content: JadeTooltipContent
@@ -626,15 +807,18 @@ private struct JadeTooltipModifier: ViewModifier {
                         JadeTooltipActiveAlwaysProbe(
                             token: token,
                             content: self.content,
-                            accentMaterial: accentMaterial
+                            accentMaterial: accentMaterial,
+                            visualStyle: visualStyle,
+                            warmTabActivity: warmTabActivity
                         )
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
-                    } else if isHovered {
+                    } else if mountProbe {
                         JadeTooltipAnchorProbe(
                             token: token,
                             content: self.content,
-                            accentMaterial: accentMaterial
+                            accentMaterial: accentMaterial,
+                            visualStyle: visualStyle
                         )
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
@@ -643,13 +827,45 @@ private struct JadeTooltipModifier: ViewModifier {
             }
             .onHover { hovering in
                 guard !activeAlways else { return }
-                isHovered = hovering
-                if !hovering {
+                dwellTask?.cancel()
+                dwellTask = nil
+                if hovering {
+                    guard warmTabActivity.isActive,
+                          !self.content.isEmpty,
+                          !JadeScrollActivity.shared.isScrolling else { return }
+                    let delay = JadeTooltipPresenter.shared.nextHoverDelayNanoseconds
+                    dwellTask = Task { @MainActor in
+                        if delay > 0 {
+                            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+                        }
+                        guard !Task.isCancelled,
+                              warmTabActivity.isActive,
+                              !JadeScrollActivity.shared.isScrolling else { return }
+                        mountProbe = true
+                    }
+                } else {
+                    if mountProbe {
+                        mountProbe = false
+                    }
+                    JadeTooltipPresenter.shared.dismiss(token: token)
+                }
+            }
+            .onJadeWarmTabActiveChange { isActive in
+                if !isActive {
+                    dwellTask?.cancel()
+                    dwellTask = nil
+                    if mountProbe {
+                        mountProbe = false
+                    }
                     JadeTooltipPresenter.shared.dismiss(token: token)
                 }
             }
             .onDisappear {
-                isHovered = false
+                dwellTask?.cancel()
+                dwellTask = nil
+                if mountProbe {
+                    mountProbe = false
+                }
                 JadeTooltipPresenter.shared.dismiss(token: token)
             }
     }
@@ -659,12 +875,16 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
     let token: UUID
     let content: JadeTooltipContent
     let accentMaterial: JadeMaterial
+    let visualStyle: JadeTooltipVisualStyle
+    let warmTabActivity: JadeWarmTabSlotActivity?
 
     func makeNSView(context: Context) -> ActiveAlwaysTrackingView {
         let view = ActiveAlwaysTrackingView()
         view.token = token
         view.tooltipContent = content
         view.accentMaterial = accentMaterial
+        view.visualStyle = visualStyle
+        view.bindWarmTabActivity(warmTabActivity)
         return view
     }
 
@@ -672,14 +892,17 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         view.token = token
         view.tooltipContent = content
         view.accentMaterial = accentMaterial
-        if content.isEmpty {
+        view.visualStyle = visualStyle
+        view.bindWarmTabActivity(warmTabActivity)
+        if content.isEmpty || !warmTabActivity.isActive {
             JadeTooltipPresenter.shared.dismiss(token: token)
         } else {
             JadeTooltipPresenter.shared.updateIfVisible(
                 token: token,
                 from: view,
                 content: content,
-                accentMaterial: accentMaterial
+                accentMaterial: accentMaterial,
+                visualStyle: visualStyle
             )
         }
     }
@@ -693,16 +916,67 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         var token: UUID?
         var tooltipContent: JadeTooltipContent?
         var accentMaterial: JadeMaterial = .imperialEmerald
+        var visualStyle: JadeTooltipVisualStyle = .celadonJade
         private var trackingArea: NSTrackingArea?
         private var isPointerInside = false
+        private weak var boundActivity: JadeWarmTabSlotActivity?
+        private var activitySubscriptionToken: UUID?
+        private var isSlotActive = true
+
+        isolated deinit {
+            teardown()
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func bindWarmTabActivity(_ activity: JadeWarmTabSlotActivity?) {
+            if boundActivity === activity {
+                let active = activity.isActive
+                if isSlotActive != active {
+                    handleSlotActivityChanged(active)
+                }
+                return
+            }
+            if let existingToken = activitySubscriptionToken {
+                boundActivity?.unsubscribe(existingToken)
+                activitySubscriptionToken = nil
+            }
+            boundActivity = activity
+            if let activity {
+                activitySubscriptionToken = activity.subscribe(initial: true) { [weak self] active in
+                    self?.handleSlotActivityChanged(active)
+                }
+            } else {
+                handleSlotActivityChanged(true)
+            }
+        }
+
+        private func handleSlotActivityChanged(_ active: Bool) {
+            isSlotActive = active
+            if !active {
+                if isPointerInside, let token {
+                    JadeTooltipPresenter.shared.dismiss(token: token)
+                }
+                isPointerInside = false
+                if let existing = trackingArea {
+                    removeTrackingArea(existing)
+                    trackingArea = nil
+                }
+            } else if window != nil && trackingArea == nil {
+                updateTrackingAreas()
+            }
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let existing = trackingArea {
                 removeTrackingArea(existing)
+                trackingArea = nil
             }
+            guard isSlotActive else { return }
+            // Keep `visibleRect` bounded to `bounds` on macOS 14+ (`clipsToBounds` defaults to `false`),
+            // otherwise `.inVisibleRect` tracks the entire window instead of just this anchor.
+            clipsToBounds = true
             let area = NSTrackingArea(
                 rect: .zero,
                 options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -714,13 +988,21 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         }
 
         override func mouseEntered(with event: NSEvent) {
+            guard isSlotActive,
+                  let token,
+                  let content = tooltipContent,
+                  !content.isEmpty,
+                  jadeIsTooltipAnchorEligible(checkingPointer: true) else {
+                isPointerInside = false
+                return
+            }
             isPointerInside = true
-            guard let token, let content = tooltipContent, !content.isEmpty else { return }
             JadeTooltipPresenter.shared.scheduleShow(
                 token: token,
                 from: self,
                 content: content,
-                accentMaterial: accentMaterial
+                accentMaterial: accentMaterial,
+                visualStyle: visualStyle
             )
         }
 
@@ -739,6 +1021,11 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         }
 
         func teardown() {
+            if let existingToken = activitySubscriptionToken {
+                boundActivity?.unsubscribe(existingToken)
+                activitySubscriptionToken = nil
+            }
+            boundActivity = nil
             if isPointerInside, let token {
                 JadeTooltipPresenter.shared.dismiss(token: token)
             }
@@ -755,12 +1042,14 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
     let token: UUID
     let content: JadeTooltipContent
     let accentMaterial: JadeMaterial
+    let visualStyle: JadeTooltipVisualStyle
 
     func makeNSView(context: Context) -> AnchorView {
         let view = AnchorView()
         view.token = token
         view.tooltipContent = content
         view.accentMaterial = accentMaterial
+        view.visualStyle = visualStyle
         return view
     }
 
@@ -768,11 +1057,13 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
         view.token = token
         view.tooltipContent = content
         view.accentMaterial = accentMaterial
+        view.visualStyle = visualStyle
         JadeTooltipPresenter.shared.updateIfVisible(
             token: token,
             from: view,
             content: content,
-            accentMaterial: accentMaterial
+            accentMaterial: accentMaterial,
+            visualStyle: visualStyle
         )
     }
 
@@ -788,6 +1079,7 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
         var token: UUID?
         var tooltipContent: JadeTooltipContent?
         var accentMaterial: JadeMaterial = .imperialEmerald
+        var visualStyle: JadeTooltipVisualStyle = .celadonJade
         var didSchedule = false
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -808,7 +1100,9 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
                     token: token,
                     from: self,
                     content: content,
-                    accentMaterial: self.accentMaterial
+                    accentMaterial: self.accentMaterial,
+                    visualStyle: self.visualStyle,
+                    delayOverride: 0
                 )
             }
         }

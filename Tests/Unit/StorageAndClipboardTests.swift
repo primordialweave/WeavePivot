@@ -391,7 +391,7 @@ final class StorageAndClipboardTests: XCTestCase {
         await reopened.close()
     }
 
-    func testSQLiteRetentionEvictsOldClipboardOnlyWhileProtectingPinnedAndDeskItems() async throws {
+    func testSQLiteRetentionExpiresHistoryWhilePreservingPinnedAndDeskOwnership() async throws {
         let memBlob = try ManagedBlobStore(mode: .memoryOnly)
         let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: memBlob)
 
@@ -430,10 +430,12 @@ final class StorageAndClipboardTests: XCTestCase {
         _ = try await repo.upsert(oldDesk)
 
         let evicted = try await repo.enforceRetention(settings: .defaults, now: now)
-        XCTAssertEqual(evicted, 1)
+        XCTAssertEqual(evicted, 2)
 
         let remaining = try await repo.query(AssetQuery(scope: .clipboardHistory))
-        XCTAssertEqual(Set(remaining.map(\.id)), [oldPinned.id, oldDesk.id])
+        XCTAssertEqual(Set(remaining.map(\.id)), [oldPinned.id])
+        let retained = try await repo.asset(id: oldDesk.id, in: .deskResident)
+        XCTAssertEqual(retained?.scopes, [.deskResident])
         await repo.close()
     }
 

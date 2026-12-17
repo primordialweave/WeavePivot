@@ -369,21 +369,28 @@ public struct CaptureVisualSnapEngine: Sendable {
 public enum CaptureAXElementInspector {
     /// Returns the AppKit global frame of a sub-window UI element under `globalPoint` when Accessibility
     /// is ALREADY granted, or `nil` otherwise.
+    ///
+    /// Queries the specific external `targetPID` via `AXUIElementCreateApplication` rather than
+    /// `AXUIElementCreateSystemWide()` so HIServices never short-circuits in-process into our own
+    /// `.screenSaver`-level capture overlay's `@MainActor` `NSView.hitTest(_:)` on a background thread.
     public static func elementFrameGlobalPoints(
         at globalPoint: CGPoint,
         primaryDisplayHeight: CGFloat,
+        targetPID: pid_t,
         excludingPID: pid_t = ProcessInfo.processInfo.processIdentifier
     ) -> CGRect? {
-        guard AXIsProcessTrusted() else { return nil }
+        guard targetPID > 0, targetPID != excludingPID, AXIsProcessTrusted() else { return nil }
         let quartzX = Float(globalPoint.x)
         let quartzY = Float(primaryDisplayHeight - globalPoint.y)
 
-        let systemWide = AXUIElementCreateSystemWide()
+        let appElement = AXUIElementCreateApplication(targetPID)
+        AXUIElementSetMessagingTimeout(appElement, 0.04)
         var elementRef: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(systemWide, quartzX, quartzY, &elementRef) == .success,
+        guard AXUIElementCopyElementAtPosition(appElement, quartzX, quartzY, &elementRef) == .success,
               let element = elementRef else {
             return nil
         }
+        AXUIElementSetMessagingTimeout(element, 0.04)
 
         var pid: pid_t = 0
         if AXUIElementGetPid(element, &pid) == .success, pid == excludingPID {
@@ -422,6 +429,11 @@ public enum CaptureAXElementInspector {
 public enum CaptureFilenameFormatter {
     public static let defaultTemplate = "WeavePivot_{date}_{time}"
 
+    public static func normalizedTemplate(_ raw: String?) -> String {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultTemplate : trimmed
+    }
+
     public static func format(
         template: String,
         date: Date = Date(),
@@ -430,8 +442,7 @@ public enum CaptureFilenameFormatter {
         pixelHeight: Int,
         extension ext: String
     ) -> String {
-        let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseTemplate = trimmed.isEmpty ? defaultTemplate : trimmed
+        let baseTemplate = normalizedTemplate(template)
 
         let dateFmt = DateFormatter()
         dateFmt.locale = Locale(identifier: "en_US_POSIX")

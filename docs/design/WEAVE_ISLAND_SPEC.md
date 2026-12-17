@@ -1,6 +1,6 @@
 # 织枢 WeavePivot — 织岛（Weave Island）工程与交互规格说明书 V2.0 正式定稿
 
-> **文档版本**：V2.0 正式定稿（全状态刘海一体化融合修订） · **最后更新**：2026-11-18 · **适用范围**：织岛舞台（`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`）（对应需求 `ISL-01`、`ISL-02`、`ISL-03`）
+> **文档版本**：V4.0 提案修订（并入 ADR-029「灵枢悟空 · Wukong Diegetic Island」叙事内生重构方案，含幻化九齿钉耙敛宝） · **最后更新**：2026-12-09 · **适用范围**：织岛舞台（`WeaveKernel/StageHosts/` 与 `DesignSystem/Components/`）（对应需求 `ISL-01`、`ISL-02`、`ISL-03`）
 > **核心准则**：在受支持的有刘海 MacBook 显示屏上，**织岛在全部六种状态下均紧贴屏幕最顶边（`panel.frame.maxY == screen.frame.maxY`），从物理刘海内部自然向外生长与收拢，严禁脱离刘海在下方悬挂分离式面板**；仅在无刘海外接显示器上切换为顶部独立液态玻璃胶囊。
 
 ---
@@ -37,12 +37,12 @@
 
 | 可视状态 | 有刘海屏一体融合形态与尺寸（均自屏幕最顶边 `top = 0` 算起） | 视觉与布局结构 |
 |---|---|---|
-| `dormant`（静默态） | 宽 `= gap.width`（有实时翼位宣称时舒展至 `max(gap.width + 104, 290) pt`），高 `= safeAreaTop`（`32 pt`） | 纯 `#000000` 完全隐入物理刘海；无后台动态时零存在感，有实时任务/队列/告警宣称时仅在刘海左右翼微显图标与短状态 |
+| `dormant`（静默态） | 静置时与缺口等宽等高。有可见实况时宽 `max(gap.width + 124, 314) pt`。悬停或金纬打开时宽 `max(gap.width + 164, 354) pt`，普通悬停在安全区下方延伸 `6 pt`，金纬打开时贴齐安全区下沿。 | 完全收起时主岛以 `#000000` 融入物理刘海，悟空独立栖位遵循伴侣模式与自动隐藏设置。雾隐仅在已显露的顶领提示。运行中的任务、有待粘贴条目的队列或可见插件实况可以撑开双翼。 |
 | `awake`（悬停感知态 / 双区拖放舱） | 悬停态宽 `gap.width + 56 pt`、高 `safeAreaTop + 6 pt`；文件磁吸 `SIG-05` 双区拖放舱宽 `468 pt`、高 `safeAreaTop + 96 pt` | 悬停态顶肩微张；文件拖近时直接展开「左 60% 收入织台 · 右 40% 挂上金纬」双区拖放舱（`±6 pt` 交界迟滞防抖） |
-| `compact`（轻量速览态） | 宽 `488 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 顶带左翼切换舱位/品牌徽记、右翼雾隐与任务态；下沿一体承载**持久单实例搜索框** + 剪贴板/截图/织台快捷图标 |
-| `result`（完成反馈态） | 宽 `468 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 左翼勾选 +「已收入织台 / 已挂上金纬」，下沿呈现缩略图 +「复制 / 置顶 / 查看」三按钮直达条，驻留 `600ms` |
-| `expanded`（完整展开态） | 宽 `520 pt`，总高 `safeAreaTop + 248 pt`（`280 pt`，底圆角 `24 pt`） | 顶带左翼三舱位分段胶囊（枢台 / 货架 / 动态，支持双指横滑切换），右翼雾隐与关闭；机身三舱按需展示：① `Hub`（持久搜索栏 + 3 枚大动作磁贴 + 最近货架/拖放）；② `Shelf`（最多 8 条横向富预览卡，支持向外部应用 `.copy` 拖出与右键 `JadeContextMenu`）；③ `Activity`（粘贴队列微控 + 后台任务实时进度与取消） |
-| `error`（异常提示态） | 宽 `480 pt`，总高 `safeAreaTop + 132 pt`（`164 pt`） | 顶部双翼显示告警徽标与关闭键，下方一体呈现未授权/失败说明及「打开系统设置 / 重试」按钮 |
+| `compact`（轻量速览态） | 宽 `488 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 左翼保留悟空，右翼显示当前状态和枢台入口。下沿保留搜索框及剪贴板、截图、织台快捷图标。 |
+| `result`（完成反馈态） | 宽 `468 pt`，高 `safeAreaTop + 46 pt`（`78 pt`） | 悟空留在左翼。右翼按反馈样式显示结果摘要、完成标记或查看入口。展开操作条时，下沿显示素材预览与可用操作，鼠标移出后驻留 `600 ms`。 |
+| `expanded`（完整展开态） | 按当前舱室内容调整宽高，尺寸受显示器可见区域限制 | 切换器与常驻搜索栏独立于舱室内容，机身按当前导航显示枢台、货架、动态、插件舱或搜索结果。 |
+| `error`（异常提示态） | 宽 `480 pt`，总高 `safeAreaTop + 132 pt`（`164 pt`） | 左翼保留悟空，右翼显示告警图标。下方显示失败原因及设置、取消操作。 |
 
 ---
 
@@ -116,8 +116,8 @@
 
 ## 7. 2026-11-28 织岛重构落地补充契约（三舱架构 × 原生液态玻璃 × 双向拖放）
 
-1. **三舱架构与手势防冲突**：`expanded` 态内置 `Hub`（枢台）、`Shelf`（货架）、`Activity`（动态）三舱，顶带左翼以分段胶囊一键切换，支持双指横向滑扫切换（`IslandSwipeCompartmentRecognizer` 强制忽略触控板惯性 `momentumPhase`、纵向主手势以及 `Shelf` 横向滚动区）。
-2. **持久单实例搜索框与 IME 兼容**：`compact` 与 `expanded` 共用同一无边框 `NSTextField`（`IslandSearchTextField`），消除首次展开重建 field editor 的卡顿，并检测 `textView.hasMarkedText()` 防止截获中文/日文/韩文输入法组字期间的 `Return` / 方向键 / `Esc`。
+1. **三舱架构与手势防冲突**。在 `expanded` 态，点按顶领右翼的舱室切换器可进入已启用的 `Hub`（枢台）、`Shelf`（货架）、`Activity`（动态）或插件舱。双指横向滑扫也可切舱（`IslandSwipeCompartmentRecognizer` 忽略触控板惯性 `momentumPhase`、纵向主手势以及 `Shelf` 横向滚动区）。
+2. **持久单实例搜索框与 IME 兼容**。`compact` 与 `expanded` 共用 `JadeSearchCapsule` 和内置的 `JadeResponderSearchField`。同一个 AppKit field editor 随舱室保留，组字期间由输入法处理 `Return`、方向键与 `Esc`。
 3. **刘海纯黑领口 + 机身原生无染色液态玻璃**：`IslandObsidianSurface` 在 `0 ... safeAreaTop` 强制叠加实色 `Color.black` 领口，在 `safeAreaTop` 以下且非静默/非墨晕态时挂载无染色 `.glassEffect(.regular, in: shape)`（规避 macOS 27.2.1 `Glass.regular.tint` 离屏缓存空白缺陷），并叠加动态跟随 `JadeMaterial` 的曜黑青玉底衬与底缘高光；`IslandPanel` 显式锁定 `NSAppearance(named: .darkAqua)`。
 4. **织岛 ↔ 金纬严格互斥**：同为 `.statusBar + 1` 浮层，任一方显式展开或进入拖放态时立即收起另一方，悬停且 `weftHoverEnabled` 开启时直接移交金纬展开，杜绝双浮层在刘海下方堆叠。
 5. **双向拖放安全隔离**：`Shelf` 卡片通过 AppKit `NSDraggingSource` 仅以 `.copy` 向外部应用拖出（`withinApplication` 返回 `[]`），并在拖出期间通过 `isOutboundDragActive` 屏蔽自身磁吸误唤与 `resignKey()` 自动收起；`SIG-05` 拖入双区舱将外部文件按 `60% / 40%` 分别路由至织台与金纬。
@@ -141,6 +141,118 @@
 3. **双形态插件上岛与顶翼统一导航**：纯 Foundation 协议 `IslandWidgetContributing` 支持同一插件微件以「枢台 Bento 微件（`1×1 / 2×1 / 1×2 / 2×2`）」或「顶翼独立舱室（最多 `4` 枚，紧凑尺寸 `468 × 204–214 pt`，位于 `·` 分隔符之后）」单选/并存上岛；顶翼切换器胶囊统一采用 `Capsule(style: .circular)` + 渐变 `strokeBorder`（规避 macOS 27 窄胶囊纯色描边伪影），支持点击与触控板双指横扫统一遍历内建舱与插件舱；设置 → 织岛提供「岛上插件与微件」可视化配置，实时显示 `N / 8 格` 已占容量与超出 `4×2` 上限时的琥珀「`4×2 已满`」提示，内置 `FlowPlugin`（`builtin.flow.quickRuns`）、`QuickNotePlugin`（`builtin.quicknote.scratchpad`）与 `CalendarPlugin`（`builtin.calendar.agenda`）默认关闭按需开启。
 4. **Step 2 本地便签与本地日程微件（`ADR-025` Step 2）**：配套专属液态青玉动态图标 `.quickNote` 与 `.calendar`（目录扩至 `211` 枚）；`QuickNotePlugin` 100% 本地离线经 `PluginDataStore`（`O_NOFOLLOW`/`0o600`）持久化，支持 `IslandObsidianDeclarativeView` 修订同步清空输入框、回车直接提交（`submit:draft`）、清单勾选、复制、存入织台（触发归岛飞线）与雾隐脱敏；`CalendarPlugin` 通过可选能力 `PluginCapability.calendarRead` → `OSPermissionKind.calendars` 接入「隐私与权限」审计中心，被动读取 `EKEventStore.authorizationStatus(for: .event)` 绝不静默弹窗，主动授权后按定时会议优先于全天横幅的顺序展示倒计时与一键复制 `https://` 会议链接，零后台轮询定时器且完整适配雾隐脱敏。
 5. **Step 3 静默双翼微件实况、外部 `.weaveplugin` 上岛与音乐播控（`ADR-025` Step 3）**：
-   - **静默双翼与卫星玉珠实况**：`IslandWidgetContributing.islandLiveWingSnapshot(widgetID:)` 经 `PluginRegistry` 按优先级汇入 `IslandStageHost.activeWidgetLiveWing` 与 `IslandSatelliteBadgeModel.widget`，刘海态左翼渲染图标、右翼渲染紧致数值（如 `14m` / `♪`），外侧浮现可点击直达对应舱室的液态玻璃卫星玉珠；无刘海屏同步渲染至 `detachedDormantLiveBar`；全程由单一真源 `liveDormantWingsActive(for:)` 驱动、纯事件刷新、零后台定时器、雾隐自动隐藏；
+   - **静默双翼与卫星玉珠实况**。插件通过 `IslandWidgetContributing.islandLiveWingSnapshot(widgetID:)` 提交实况，`PluginRegistry` 按优先级选出 `IslandStageHost.activeWidgetLiveWing`。任务与粘贴队列均空闲且雾隐关闭时，有刘海与无刘海的顶领均在右翼显示插件图标，宽度足够时显示短读数（如 `14m` / `♪`）。点击插件的卫星玉珠可进入对应插件舱，插件未提供舱室时进入枢台。`liveDormantWingsActive(for:)` 随状态变化决定是否展开实况顶领。
    - **第三方 `.weaveplugin` 双形态上岛**：`contributions.json` 支持 `islandWidgets`，JSC（`WeaveJSCWorker` 沙盒进程）与 ExtensionKit（XPC 强类型命令）均支持枢台 Bento + 顶翼独立舱 + 静默双翼，并强制阻断 `builtin.` 伪造 ID、重盖 `pluginID`、钳制双翼 `priority ≤ 19` 且优先走插件隔离词表（`PluginLocalizer`）；
    - **音乐播控微件（`MediaControlPlugin`）**：新增专属图标 `.skipPrevious`（目录扩至 `212` 枚），严守零私有 `MediaRemote` 与零联网，以公开 `DistributedNotificationCenter` 被动接收 Apple Music / Spotify 播放状态、公开 `NSAppleScript` 按需执行播控且永不自动拉起未运行播放器；`OSPermissionKind.automation` / `PluginCapability.mediaAutomation` 与 `NSAppleEventsUsageDescription` 透明接入权限审计中心；天气微件暂缓以保持 100% 本地离线。
+
+---
+
+## 10. 2026-12-09 织岛 4.0「灵枢悟空（Wukong Diegetic Island）」重构交互与动效契约（`ADR-029`）
+
+> **设计定位**：以孙悟空「如意金箍棒（含幻化猪八戒神兵九齿钉耙敛宝）、火眼金睛、筋斗云、毫毛分身」核心母题重构织岛与金纬的视觉与运动语言，采用 **Diegetic Polymorphic UI（叙事内生多态界面）** 范式——**器物即控件，变形即过渡**。配套可交互高保真原型见 [design/prototypes/island-wukong/index.html](../../design/prototypes/island-wukong/index.html)。
+
+### 10.1 极简几何悟空角色绑定（Grok Bot × `dots` 破框灵体 + 桃心猴面 + 球面视线投影）
+
+1. **造型克制与大圣辨识度铁律（墨玉为体、桃心猴面、云冠金箍、灵耳卷尾）**：
+   - **破框灵体与桃心猴面浅浮雕**：拒绝廉价卡通五官贴图与被动小圆框束缚，采用深曜墨玉灵体（`#0E1D19`，基础体量 `26 × 25 pt` ～ `32 × 29 pt`），面部内嵌极克制的**青玉暗金「桃心猴脸」浅层内衬轮廓（双额圆弧 + 颊侧收拢）**，两侧配**独立弹簧驱动的圆润灵猴双耳（带琥珀青玉内耳廓微光）**、顶峰微翘灵毛与**灵动微卷猴尾**，一眼即识齐天大圣且与液态青玉玻璃浑然一体。
+   - **立体如意云纹紧箍金冠（Sculpted Ruyi Fillet）**：额顶嵌立体渐变鎏金紧箍（`#8C5B10 → #D8A236 → #FFF0B3`），两侧配金箍耳扣，正中向内立体双卷起**如意云头冠纹**；在 `error` / 权限受阻态下自动泛起温润的**朱砂红微光（`JadeMaterial.cinnabarRed`）**，即便在 `20 pt` 刘海侧翼余光下亦可一秒辨识状态。
+   - **日常灵动微动作（Wake-Zone Micro-Idles，严守静默 `0 fps` 红线）**：仅当织岛处于展开态或指针进入顶边唤醒邻域时，悟空呈现鲜活生命感——**轻柔呼吸起伏、盯住光标时的好奇歪头（Curious Head-Tilt）与独立抖耳、偶发伸懒腰/打哈欠抖尾（Stretch & Yawn）**；指针离开且归入 `dormant` 后立即收敛归零停表。
+   - **球面正交投影双丸眼（Spherical Gaze Rig）**：两枚向内微倾 `16°` 的圆角竖胶囊眼构建于虚拟三维球面上（Rodrigues 旋转 + 正交投影，复用 `IslandMotionTransientState.cursorSpecularX` 同源指针采样）。当视线移向面部边缘时自动产生球面透视窄化（Foreshortening）并受面部轮廓裁剪。
+2. **高戏剧张力眼神体系（灵眸 / 火眼金睛 / 得意弯眼 / 嗔怪斜睨 / 蚊香眩晕 / 雾隐敛目）**：
+   - **常态灵眸与哈欠微眯（Calm & Yawn）**：温润玉白（`#EDF6F0`）带微高光点，随光标阻尼弹簧追随；伸懒腰打哈欠时轻眯成舒展卧蚕弧并抖动双耳。
+   - **火眼金睛（Fiery Golden Eyes）**：检索（`SIG-03`）、本地 OCR、拖拽嗅探或九齿钉耙瞄准时开启——眼丸化为**熔金流光外芒 + 跳动赤金竖瞳 + 眼尾上扬金焰流苏（Flame Wisps）**，投射通透锥形金芒扫描带并随搜索候选行 `↑/↓` 逐行扫视。
+   - **得意弯眼笑（Celebrate）**：九齿钉耙敛宝入岛或任务完成时，双眸弯成高张力欢欣新月笑眼（`^ ^`），双耳轻耸，眼角飘起细碎金星粒子。
+   - **嗔怪斜睨（Annoyed / Poke 2）**：半耷斜眼睑 + 紧箍迸出琥珀电火花 + 飞机耳与炸尾侧闪。
+   - **蚊香眩晕（Dizzy Swirl）**：连戳 3 次或顶边晃动光标时，双眸化为**双层反向旋转黄金蚊香螺旋纹**，头顶椭圆轨道环绕立体四角金星并歪头摇晃。
+   - **雾隐敛目（Mist Shield）**：全局雾隐护盾（`mistEnabled == true`）开启时，双眸化为两道向下轻阖的静谧青玉弧线，紧箍敛光。
+
+### 10.2 「一棒万象 · 幻耙敛宝」如意金箍棒（`RuyiSpine`）全状态内生变形矩阵
+
+下表记录 ADR-029 的动作设计。悟空在顶领的实际站位、毫毛任务点与状态读数的位置，以 2026-12-10 修订的 §11.2 为准。
+
+如意金箍棒由单一参数化脊线 `RuyiSpine(p0, control, p1, radius, stiffness, ferruleGlow, rakeMorph)` 驱动，两端恒带红金双道金箍端帽，在全部织岛/金纬状态间保持**连续单实例空间运动（Container Transform）**：
+
+| 宿主状态 / 场景 | 神兵形态命名 | 悟空站位与动作（预备 → 主动作 → 跟随） | 几何拓扑变形（`RuyiSpine` + 九齿钉耙 + `smin`） |
+|---|---|---|---|
+| `dormant`（无任务） | **底缘绣花针** | 栖于刘海侧翼破框半探入定（`0 fps` 绝对静止，避开 `cameraExclusionRect`） | 金箍棒缩为卧于 `NotchIslandShape` 底缘的 `1.8 pt` 红金双箍微光绣花针（物理化替代静态 `showDormantGoldRim`） |
+| `dormant`（有实况/任务） | **游龙护法** | 左翼探出半身，右翼浮现三瓣筋斗云副岛显示倒计时/任务数 | 棒体化为双端金箍流光彗星沿刘海底缘匀速巡弋（CoreAnimation GPU 托管） |
+| `awake`（微醒 / 展开金纬） | **千钧悬链（金纬）** | 跃上刘海侧翼扬手挥棒带风（同步触发 `gustToken`），左右顾盼巡视卡片 | 底缘绣花针向屏幕两侧极速伸展并柔化垂落为 `31 pt` 弧垂抛物悬链 `GoldenWeftCordView`（中控弹簧切换柔性绳阻尼 $k=185, d=13.8, \zeta \approx 0.51$），中央系同心金箍织结（`WeaveKnotView`）；玉扣挂卡遵循法向垂线角与受激耦合钟摆（$k=146, d=8.4, T \approx 0.52\text{ s}, \zeta \approx 0.35$，邻卡耦合系数 `0.26`）随光标水平速度场顺风拨动 |
+| **`SIG-02` 收入织台** | **幻化上宝沁金九齿钉耙（武术发力五拍重拽）** | **火眼金睛锁定目标 → 蓄势回抽 `55 ms` → 疾射出棒 → 后仰扎马单调增张力破静摩擦 → 弯眼飞星得意笑（`Celebrate`）** | **总时长 `1.15 s` 清晰呈现武术发力与神兵变形：蓄势微缩回抽后五次幂极速甩棒射向 $(x_s, y_s)$，远端金箍由中及外带微过冲弹锁展开「朱砂金莲箍座 + 双耳响环鎏金横梁 + 九道锥刃倒钩弯金齿」→ 下压扣实并停顿 `70 ms` 顿帧迸发九星火花 → 单调递增绷紧蓄力（棒身青铜高频弦颤 + 双耳响环激震）直至突破静摩擦 → `C¹` 连续破障加速重拽并拖出九道金风耙痕 → 入岛收齿归棒触发体积守恒液态吞咽与 `weaveJadeRipple`** |
+| `awake`（`SIG-05` 拖放逼近） | **定海分水梁 & 迎宾耙影** | 跃至舱口中央扎稳马步，火眼金睛审视来件类型 | 金箍棒竖直劈下成为「左 60% 收入织台 · 右 40% 挂上金纬」分水界碑；指针悬停左侧「织台」区时棒端预幻化出微缩九齿金耙纹样迎倾，松手即一耙敛入舱内 |
+| `compact`（单击 / `⌥Space`） | **横棒撑关（搜索箍）** | 翻身跃入 `safeAreaTop` 下方左侧，双手托棒；输入时火眼金睛随列表上下微扫 | 金箍棒中空裂变为 `IslandCompactSearchBarView` 外周鎏金青玉胶囊箍环，双端红金箍锁住搜索栏左右两极 |
+| `expanded`（`Hub / Shelf / Activity`） | **擎天轨 / 青金声波弦 / 毫毛分身** | 坐镇顶翼左首；身侧浮现 1–3 枚 Q 弹毫毛小悟空分身气泡（青玉/琥珀/雾紫，点击直达对应舱） | 底缘横贯红金端帽进度主轴；**当 `MediaControlPlugin` 音乐播放时，棒身中段柔性振动为实时青金声波律动弦（`Audio Wave String`）** |
+| `error`（异常 / 缺权限） | **立棒惊叹 + 朱砂紧箍** | 悟空挠头后仰、额顶紧箍泛起 `cinnabarRed` 朱砂红微光望向恢复按钮 | 金箍棒骤然竖立为 `"!"` 主干，底端金箍脱出化作下方圆点，构成零文字亦秒懂的器物化警示符 |
+| `detachedCapsule`（无刘海屏） | **踏云巡天** | 悟空居中盘坐于三瓣筋斗云胶囊上方，金箍棒横担膝前 | 展开时筋斗云向下舒展为完整青玉玻璃面板，收宝时同样自云端射出九齿钉耙钩回素材 |
+
+### 10.3 四层并发状态机与非激活灵性彩蛋契约
+
+为解决 Novra Grok Bot 案例揭示的核心矛盾——**「角色可以随时被逗弄打岔，但底层系统正在做什么必须一目了然且绝不出错」**——织岛 4.0 采用四层正交并发架构：
+
+1. **Layer 1 · 宿主舞台层（`IslandStateMachine`）**：100% 沿用第 5 节确定性状态转换表与 `generation` 代次防抖，掌管窗口尺寸、舱室路由与 `holdsKey` 焦点边界。
+2. **Layer 2 · 如意神兵层（`RuyiPropLayer`）**：订阅 Layer 1 状态、`WeaveWeftHost.isRevealed`、`hoveredDropZone`、音频播控活跃态及 `SIG-02` 收入织台坐标，统一驱动绣花针、悬链金纬、九齿钉耙、搜索箍、定海分水梁与青金声波弦插值。
+3. **Layer 3 · 火眼金睛视线层（`WukongGazeLayer`）**：按优先级 `Mist 敛目 > Celebrate 弯眼笑 > Error 朱砂锁定 > Rake 敛宝盯件 > Search/OCR 火眼逐行扫视 > Drag 盯件 > Cursor 弹簧追随 > Dormant 归中休眠` 合成球面朝向角 $(\theta, \phi)$。
+4. **Layer 4 · 灵性情绪与彩蛋层（`WukongTemperamentLayer`，Additive / Override on Head Rig Only）**：
+   - 在 **不获取 `Key Window`（`holdsKey == false`）** 的前提下响应对悟空本体的指针轻戳（Poke）与顶边光标高频摇晃（Shake）：
+     - **第 1 戳（`Poke 1 · 激灵`）**：受惊微缩扁（Squash + `48` 点 SDF 轮廓四极体积守恒波纹脉冲）并快速双眨眼，底缘金针轻颤；
+     - **第 2 戳（`Poke 2 · 嗔怪`）**：半眯斜眼（`Annoyed`）、紧箍金弧迸出琥珀火花，猴尾微炸并侧身躲闪；
+     - **第 3 戳（`Poke 3 · 大圣急眼 / 蚊香眩晕`）**：`3.4 s` 滑窗内连戳满 3 次，悟空 360° 翻跟头跃起挥棒向屏幕内侧虚敲一下（触发轻触觉回执 + 青玉微涟漪），随即进入蚊香螺旋眼 + 头顶三枚四角金星旋转的 `Dizzy` 眩晕态；**顶边唤醒域（`y < 195 pt, |x - midX| < 390 pt`）内采用 ProMotion 帧率无关的「极值折返点（Turning-Point Reversal）」检测**：光标单程折返位移 `≥ 24 pt` 且在 `580 ms` 内累计 `4` 次方向折返时立即触发同款 `Dizzy` 蚊香眼；
+   - **正交铁律**：Layer 4 仅作用于悟空局部头身变换与微触觉，**严禁改变 `IslandDisplayState`、严禁中断 `activeTasks`、严禁在 `SIG-05` 文件拖拽悬停期间触发躲闪移位**。
+
+### 10.4 动效物理参数基准、性能休眠与无障碍降级红线
+
+1. **四维第一性原理物理手感基准（Swift 6 半隐式欧拉 / `CASpringAnimation` 映射真源）**：
+   - **① 武术发力五拍九齿钉耙重拽曲线（总时长 `1.15 s`）**：
+     - **蓄势回抽（`0–55 ms`, `u: 0.000–0.048`）**：火眼金睛瞬锁目标，棒端沿瞄准轴反向微缩回抽 `6.5 pt` 完成肩部蓄力预备；
+     - **疾射化耙（`55–328 ms`, `u: 0.048–0.285`）**：五次幂爆发初速（$1 - (1-p)^{3.15}$）甩棒飞抵目标，朱砂仰覆莲座、双耳响环横梁与九道锥刃弯金齿由中及外带 `6.5%` 金属弹锁微过冲顺次绽放；
+     - **扣齿顿帧（`328–477 ms`, `u: 0.285–0.415`）**：九齿极速下压吃深 `8.4 pt` 后保持 **`~70 ms` 刚性咬合顿帧（Hit-Stop）**，迸射九道金星火花；
+     - **单调增张力破静摩擦（`477–661 ms`, `u: 0.415–0.575`）**：悟空后仰扎马（锚点后撤 `5.2 pt`），拉拽张力按 $p^{0.68}$ **单调递增**至静摩擦阈值，棒身拉直迸发高频青铜弦颤（振幅 `6.4 pt`）与响环激震，素材产生克服静摩擦的高频微颤与 `4.8%` 蠕移；
+     - **破障重拽与守恒吞咽（`661–1150 ms`, `u: 0.575–1.000`）**：自 `4.8%` 蠕移位 `C¹` 连续转入重物二次幂加速回拉（棒身承重弯弓 `±25 pt` + 九道金青风轨），抵近岛缘 `23%` 行程内收齿归棒，入岛触发体积守恒液态吞咽、`weaveJadeRipple` 与 `Celebrate` 飞星弯眼笑。
+   - **② 织岛腔体纵横异频解耦与体积守恒吞咽（Anisotropic Shell & Volume-Conserving Gulp）**：
+     - **展开（横向领跑 · 纵向润泽）**：宽度弹簧 $k_W = 360, d_W = 28.5$（$\zeta_W \approx 0.75$，干脆开领）；高度弹簧 $k_H = 315, d_H = 22.6$（$\zeta_H \approx 0.64$，温润青玉落坠感；同态切舱室微调阻尼升至 $d_H = 25.6, \zeta_H \approx 0.72$）；
+     - **收起（绝对临界/微过阻尼锁死）**：归入 `dormant` 时瞬切 $k_W = 390, d_W = 40.2$（$\zeta_W \approx 1.02$）与 $k_H = 420, d_H = 42.2$（$\zeta_H \approx 1.03$），`~0.17 s` 利落归黑且严防穿透屏幕顶边（`y < 0`）；
+     - **体积守恒液态吞咽**：素材入岛瞬间注入面积守恒正交速度脉冲（$\Delta v_H = +265, \Delta v_W = -150, \Delta v_{R} = +38$），呈现纵向微沉鼓腹、横向微收束腰的真实液态玻璃吞咽质感。
+   - **③ 灵长类扫视眼领头与歪头滞后跟随（Eye-Lead / Head-Follow Separation）**：
+     - **零晃动眼球扫视（Saccade）**：`gazeYaw / gazePitch` 采用高刚度近临界阻尼 $k = 460, d = 38.5$（$\zeta \approx 0.90$），配合双曲正切近场增益 $\tanh(\Delta x / 185) \times 0.76$ 实现刘海近邻高敏响应与远端平滑饱和；
+     - **好奇歪头与灵体滞后**：独立头部倾角弹簧 `headLean` 采用低频欠阻尼 $k = 190, d = 15.5$（$\zeta \approx 0.56$），滞后视线约 `60 ms` 柔和跟进并耦合 `±2.2 pt` 探身偏移；`48` 点 SDF 轮廓弹簧（$k = 410, d = 17.5$）在受戳与吞咽时传播四极体积守恒果冻波。
+   - **④ 金纬千钧悬链柔索与受激耦合玉卡钟摆（Coupled Catenary Pendulums）**：
+     - 展开金纬时悬链中控点下垂至顶点弧垂 `31 pt`（控制点 `+102 pt`），竖向弹簧切为柔索参数 $k = 185, d = 13.8$（$\zeta \approx 0.51$）并注入垂落冲量；
+     - 挂卡钟摆采用沉稳玉坠频率 $k = 146, d = 8.4$（固有周期 $T \approx 0.52\text{ s}, \zeta \approx 0.35$，摆动约 `2.5` 周自然收敛），基准角叠加大圆弧切线垂度 `0.18×`，光标横掠时按真实水平速度方向顺风拨卡并向相邻挂卡传递 `26%` 耦合冲量与悬链微颤。
+2. **事件驱动帧率休眠（DisplayLink Hibernation · 死守 `< 0.1%` 空转 CPU）**：
+   - 严守 `MOT-01..05`：禁止常驻 `Timer` 与 `TimelineView`。`WukongProceduralRig` 复用 `IslandMotionTransientState` 隔离高频瞬态，仅在弹簧动能 $> 10^{-3}$、指针位于顶边 `180 pt` 感知带移动或播放一次性状态切片（如 `0.48 s` 九齿钉耙敛宝）时挂载 120 Hz 步进，静止后立即彻底停表（`0 fps`）。
+3. **无障碍、专注织席与个性化兜底**：
+   - 开启系统 `Reduce Motion` 时：关闭九齿钉耙跨屏飞射钩拉、声波弦振动、球面弹簧延迟、金纬行波与连戳眩晕晃动，退化为 `80–120 ms` 不透明度切换与静态姿态语义；
+   - 开启系统 `Reduce Transparency` 时：筋斗云与织岛腔体退化为深曜青玉实色表面（`#13201D` + `1 pt` `#2D3D39` 描边），如意金箍棒与九齿钉耙保持实心高对比鎏金描边；
+   - 「设置 → 织岛」提供灵枢伴侣模式（`灵枢大圣 / 金箍禅定 / 素墨经典`）与互动活泼度（`静谧 · 灵动 · 戏耍`），在「专注演示」场景织席下自动切换静谧模式并配合 `NSWindow.sharingType = .none` 录屏隐身。
+
+---
+
+## 11. V4.2「玄曜黑金 · 插件灵枢 & 十态微骨骼」（ADR-030 权威修正覆盖）
+
+> **权威优先级说明**：本节对应已批准的 `ADR-030`，在织岛与金纬的视觉色系、顶领结构、展开态 Bento 布局及悟空微骨骼呈现上正式覆盖前文早期青玉绿描边与常驻搜索框/快捷行参数；第 2–6 节的物理刘海安全边界（`#000000` 光学黑洞、`cameraExclusionRect`）、六态状态机（`IslandStateMachine`）与 120 Hz 零空转性能红线（`MOT-01..07`）继续 100% 严格生效。
+
+### 11.1 黑金光学令牌（Obsidian & Burnished Champagne Gold · 0% 青玉绿）
+
+| 层级 | 令牌 | 色值 / 材质 | 规范约束 |
+|---|---|---|---|
+| **L0 硬件黑洞** | `ObsidianGoldTokens.voidBlack` | `#000000`（100% 不透明） | 物理刘海水平带与静默态贴顶腔体，单层 GPU `CAShapeLayer` 直绘 |
+| **L1 曜石母壳** | `ObsidianGoldTokens.shellObsidian` | `#09090B` + 底缘 `0.5–1 pt` 香槟鎏金镜面边 | 展开态母壳，`IslandAccentOptics.obsidianGold` 彻底解耦织台青玉玉种 |
+| **L4 枢台微件** | `.jadeSurface(.inset)` | 黑金墨玉凹槽与连续香槟金描边 | 金边清楚分隔微件与母壳，各尺寸的角隅纹样响应外观中的边框纹样开关 |
+| **L3 扁平微洗** | `washNeutral` / `washGold` | `rgba(255,246,228,0.068)` / `rgba(223,184,108,0.18)` | 组件内统一 `28–30 pt` 圆形/胶囊扁平微洗控件，按压 `0.94` 缩放 |
+| **点睛鎏金 / 朱砂** | `champagneGold` / `cinnabarEmber` | `#DFB86C`（高光 `#F6DFAA`） / `#E0563B` | 金箍火眼、流光进度、飞金入眼波纹；朱砂仅用于录屏护法、警示与移除角标 |
+
+### 11.2 极简双翼顶领、常驻聚光搜索与 `4 × 2` 智能叠放 Bento 舞台
+
+1. **极简双翼顶领（`34 pt` 避让 `cameraExclusionRect`）**：
+   - **左翼**专供悟空。只要顶领显露，悟空就留在左侧。移出鼠标、输入搜索词、进入结果或错误态只改变表情与交互。完全收起时，独立栖位沿用伴侣模式与自动隐藏设置。
+   - **右翼**承载雾隐、后台任务的毫毛金芒点与计数、粘贴队列、插件实况及原先申请左翼的状态。雾隐期间隐藏插件私密读数。宽度不足时优先精简读数，并保留切舱与设置入口。
+2. **搜索栏常驻**。`IslandCompactSearchBarView` 在紧凑态与展开态保持同一实例，在枢台、货架、动态、插件舱和搜索结果上方显示。点击或按 `⌘F` 取焦。织岛与金纬搜索胶囊在闲置及聚焦时均使用金边，紧凑金色纹样跟随外观开关。展开高度随实际内容更新，超出显示器可见范围的列表使用自定义滚动条。
+3. **统一 Bento 槽位与 Smart Stack 智能叠放（`IslandBentoSlotConfig`）**：
+   - 内置能力（`builtin.system.clipboard` 剪贴灵匣、`builtin.system.captureCluster` `2×2` 瞬截控制簇、`builtin.system.trayMini` 暂存叠扇、`builtin.system.wukongStage` `1×1` 灵猴化身）与全部 `IslandWidgetContributing` 插件微件共享同一套 `4 × 2` 槽位数组；
+   - 同槽支持 `1...3` 枚微件合成 **Smart Stack**（右侧缘金色胶囊指示点，滚轮或点按触发 `JadeMotion` 3D 纵深翻牌）；
+   - 长按 `0.38 s` 或点按 `✦` 进入定制态：支持横向速度耦合 `±8.5°` 惯性倾角（Velocity Tilt）真指针拖拽、外围实时弹簧避让重排、中心落区合并叠放、外置悬浮 `−` 移除与 `1×1 / 2×1 / 2×2` 原位变形角标，以及底部滑出式**黑金插件组件库抽屉**。
+
+### 11.3 画内黑金悟空 10 态微骨骼表情矩阵（`WukongVisorExpression`）
+
+顶领左翼「金箍火眼」与 `1×1`「灵猴化身」组件共享同一参数化矢量微骨骼（紧箍倾角/收紧度、眉弓斜率、上下眼睑曲率、瞳孔缩放/竖瞳比、日冕光晕与三维翻转角），在 10 种神态间连续弹簧过渡：
+`calm`（灵台澄明） · `joy`（喜笑颜开 `⌒ ⌒`） · `fiery`（火眼洞悉 `\ /`） · `wink`（狡黠挤眼 `> ●`） · `curious`（好奇凝视 `1.3×`） · `savor`（吞宝满足 `◡ ◡`） · `dizzy`（紧箍微眩 `@ @`） · `doze`（瞌睡打盹 `– –`） · `sentinel`（警觉护法） · `backflip`（三连戳 360° 大圣翻天）。
+

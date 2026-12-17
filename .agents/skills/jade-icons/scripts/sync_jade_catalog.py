@@ -25,7 +25,8 @@ from collections import OrderedDict
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 ICON_SYSTEM_PATH = REPO_ROOT / "WeavePivot/DesignSystem/Jade/JadeIconSystem.swift"
 PATH_FILES = [
-    ("WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift", ["modules", "actions"]),
+    ("WeavePivot/DesignSystem/Jade/JadeIconPathsCore.swift", ["modules"]),
+    ("WeavePivot/DesignSystem/Jade/JadeIconPathsActions.swift", ["actions"]),
     ("WeavePivot/DesignSystem/Jade/JadeIconPathsContent.swift", ["content", "settings"]),
     ("WeavePivot/DesignSystem/Jade/JadeIconPathsTools.swift", ["tools", "editor"]),
 ]
@@ -34,7 +35,7 @@ CATALOG_PATH = REPO_ROOT / ".agents/skills/jade-icons/references/catalog-index.m
 
 CATEGORY_META = [
     ("modules", "A", "Core Workspace Modules", "JadeIconPathsCore.swift"),
-    ("actions", "B", "Toolbar & High-Frequency Actions", "JadeIconPathsCore.swift"),
+    ("actions", "B", "Toolbar & High-Frequency Actions", "JadeIconPathsActions.swift"),
     ("content", "C", "Content, File Types & Asset Formats", "JadeIconPathsContent.swift"),
     ("tools", "D", "Toolbox, OCR & Processing", "JadeIconPathsTools.swift"),
     ("settings", "E", "Settings, System & Status", "JadeIconPathsContent.swift"),

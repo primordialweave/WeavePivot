@@ -29,8 +29,8 @@ public enum AppearanceThemeMode: String, Codable, Sendable, CaseIterable, Identi
 
 public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     case landscape
-    case bamboo
-    case celadonGlaze
+    case silkVeil
+    case jadeRipples
     case pureGradient
 
     public var id: String { rawValue }
@@ -38,9 +38,9 @@ public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identi
     public var localizationKey: String {
         switch self {
         case .landscape: "settings.appearance.backdrop.landscape"
-        case .bamboo: "settings.appearance.backdrop.bamboo"
-        case .celadonGlaze: "settings.appearance.backdrop.celadonGlaze"
-        case .pureGradient: "settings.appearance.backdrop.pureGradient"
+        case .silkVeil: "settings.appearance.backdrop.silkVeil"
+        case .jadeRipples: "settings.appearance.backdrop.jadeRipples"
+        case .pureGradient: "settings.appearance.backdrop.gradient"
         }
     }
 
@@ -48,12 +48,28 @@ public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identi
         switch self {
         case .landscape:
             isDark ? "bg-celadon-landscape-window-dark" : "bg-celadon-landscape-window-light"
-        case .bamboo:
-            isDark ? "bg-bamboo-window-dark" : "bg-bamboo-window-light"
-        case .celadonGlaze:
-            isDark ? "bg-celadon-glaze-window-dark" : "bg-celadon-glaze-window-light"
+        case .silkVeil:
+            isDark ? "bg-silk-veil-window-dark" : "bg-silk-veil-window-light"
+        case .jadeRipples:
+            isDark ? "bg-jade-ripples-window-dark" : "bg-jade-ripples-window-light"
         case .pureGradient:
             nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "landscape": self = .landscape
+        case "silkVeil", "bamboo": self = .silkVeil
+        case "jadeRipples", "celadonGlaze": self = .jadeRipples
+        case "pureGradient": self = .pureGradient
+        default:
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown WindowBackdropStyle raw value: \(raw)"
+            )
         }
     }
 }
@@ -592,6 +608,15 @@ public enum SplitCopyDelimiter: String, Codable, CaseIterable, Sendable, Equatab
     }
 }
 
+/// Preferred action when double-clicking an asset card inside Weave Desk.
+public enum DeskDoubleClickAction: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    case quickLook
+    case openWindow
+    case copy
+
+    public var id: String { rawValue }
+}
+
 /// Frozen ADR-009 retention and storage defaults (`0` = unlimited / forever for optional expanded limits).
 public struct UserSettings: Codable, Sendable, Equatable {
     /// Sentinel value meaning "forever" (for `clipboardRetentionDays`) or "unlimited" (for `clipboardMaxItems`).
@@ -636,6 +661,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
     public var clipboardManagedBlobSoftLimitBytes: Int64
     /// False by default: external dropped files are stored as non-destructive references.
     public var deskCopyExternalFilesOnImport: Bool
+    public var deskDoubleClickAction: DeskDoubleClickAction
+    public var deskRemoveUnpinnedAfterDragOut: Bool
     public var deskUnpinnedCleanupReminderDays: Int?
     public var excludedClipboardBundleIDs: Set<String>
     /// Optional opt-in Accessibility direct paste into frontmost app (`CLP-11`, defaults strictly `false`).
@@ -745,6 +772,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         case clipboardMaxSinglePayloadBytes
         case clipboardManagedBlobSoftLimitBytes
         case deskCopyExternalFilesOnImport
+        case deskDoubleClickAction
+        case deskRemoveUnpinnedAfterDragOut
         case deskUnpinnedCleanupReminderDays
         case excludedClipboardBundleIDs
         case clipboardAutoPasteEnabled
@@ -786,6 +815,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         clipboardMaxSinglePayloadBytes: Int64 = UserSettings.defaultMaxSinglePayloadBytes,
         clipboardManagedBlobSoftLimitBytes: Int64 = UserSettings.defaultManagedBlobSoftLimitBytes,
         deskCopyExternalFilesOnImport: Bool = false,
+        deskDoubleClickAction: DeskDoubleClickAction = .quickLook,
+        deskRemoveUnpinnedAfterDragOut: Bool = false,
         deskUnpinnedCleanupReminderDays: Int? = nil,
         excludedClipboardBundleIDs: Set<String> = UserSettings.defaultExcludedClipboardBundleIDs,
         clipboardAutoPasteEnabled: Bool = false,
@@ -825,6 +856,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardMaxSinglePayloadBytes = clipboardMaxSinglePayloadBytes
         self.clipboardManagedBlobSoftLimitBytes = clipboardManagedBlobSoftLimitBytes
         self.deskCopyExternalFilesOnImport = deskCopyExternalFilesOnImport
+        self.deskDoubleClickAction = deskDoubleClickAction
+        self.deskRemoveUnpinnedAfterDragOut = deskRemoveUnpinnedAfterDragOut
         self.deskUnpinnedCleanupReminderDays = deskUnpinnedCleanupReminderDays
         self.excludedClipboardBundleIDs = excludedClipboardBundleIDs
         self.clipboardAutoPasteEnabled = clipboardAutoPasteEnabled
@@ -878,6 +911,8 @@ public struct UserSettings: Codable, Sendable, Equatable {
         self.clipboardManagedBlobSoftLimitBytes = try container.decodeIfPresent(Int64.self, forKey: .clipboardManagedBlobSoftLimitBytes)
             ?? UserSettings.defaultManagedBlobSoftLimitBytes
         self.deskCopyExternalFilesOnImport = try container.decodeIfPresent(Bool.self, forKey: .deskCopyExternalFilesOnImport) ?? false
+        self.deskDoubleClickAction = try container.decodeIfPresent(DeskDoubleClickAction.self, forKey: .deskDoubleClickAction) ?? .quickLook
+        self.deskRemoveUnpinnedAfterDragOut = try container.decodeIfPresent(Bool.self, forKey: .deskRemoveUnpinnedAfterDragOut) ?? false
         self.deskUnpinnedCleanupReminderDays = try container.decodeIfPresent(Int.self, forKey: .deskUnpinnedCleanupReminderDays)
         self.excludedClipboardBundleIDs = try container.decodeIfPresent(Set<String>.self, forKey: .excludedClipboardBundleIDs)
             ?? UserSettings.defaultExcludedClipboardBundleIDs

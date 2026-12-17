@@ -75,9 +75,9 @@ public enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Complete semantic catalog of 213 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
+/// Complete semantic catalog of 214 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
 public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
-    // MARK: - Core Navigation & Workspace Modules (15)
+    // MARK: - Core Navigation & Workspace Modules (16)
     case brand
     case weaveIsland
     case desk
@@ -93,6 +93,8 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case mistVeil
     case quickNote
     case calendar
+    case menuBarStars
+    case zhiweiPulse
 
     // MARK: - Window Toolbar & Common Actions (58)
     case bell
@@ -151,8 +153,27 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case hourglass
     case skipPrevious
     case skipNext
+    case playShuffle
+    case playSequential
+    case repeatAll
+    case repeatOne
     case clearRecent
     case clearUnpinned
+    case batteryCharge
+    case volume
+    case volumeMuted
+    case microphone
+    case microphoneMuted
+    case headphones
+    case wifi
+    case wifiOffline
+    case focusQuiet
+    case inputMethod
+    case capsLock
+    case externalDrive
+    case agentBot
+    case brightness
+    case keyboardBacklight
 
     // MARK: - Content Types, Files & Smart Groups (42)
     case text
@@ -165,6 +186,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case unarchive
     case tag
     case clock
+    case stopwatch
     case desktop
     case download
     case music
@@ -234,6 +256,13 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case dockToEdge
     case translateText
     case flowInput
+    case flowBranch
+    case flowFork
+    case folderWatch
+    case aiSpark
+    case promptFlow
+    case recipeAudit
+    case terminalBridge
     case runHistory
     case broom
     case power
@@ -316,7 +345,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     public var category: Category {
         switch self {
         case .brand, .weaveIsland, .desk, .flow, .clipboard, .capture, .files, .toolbox, .settings,
-             .plugins, .designSystem, .workspaceProfiles, .mistVeil, .quickNote, .calendar:
+             .plugins, .designSystem, .workspaceProfiles, .mistVeil, .quickNote, .calendar, .menuBarStars, .zhiweiPulse:
             return .modules
         case .bell, .help, .profile, .search, .eye, .eyeSlash, .sortFilter, .sortOrder, .swapHorizontal,
              .grid, .list, .columns, .copy, .copyRichFormat, .copyPath, .moveFolder, .export, .importFile,
@@ -324,9 +353,14 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .trash, .more, .plus, .minus, .xmark, .check, .checkCircle, .play, .pause, .stop,
              .undo, .redo, .refresh, .revertOriginal, .resetTransform, .arrowLeft, .arrowRight, .arrowUp, .arrowDown,
              .chevronRight, .chevronDown, .expand, .save, .folderOpen, .merge, .mergeComma, .mergeSpace,
-             .locateFile, .hourglass, .skipPrevious, .skipNext, .clearRecent, .clearUnpinned:
+             .locateFile, .hourglass, .skipPrevious, .skipNext, .playShuffle, .playSequential,
+             .repeatAll, .repeatOne, .clearRecent, .clearUnpinned,
+             .batteryCharge, .volume, .volumeMuted, .microphone, .microphoneMuted,
+             .headphones, .wifi, .wifiOffline, .focusQuiet,
+             .inputMethod, .capsLock, .externalDrive, .agentBot,
+             .brightness, .keyboardBacklight:
             return .actions
-        case .text, .image, .video, .code, .link, .document, .archive, .unarchive, .tag, .clock,
+        case .text, .image, .video, .code, .link, .document, .archive, .unarchive, .tag, .clock, .stopwatch,
              .desktop, .download, .music, .book, .workBag, .palette, .flask, .numberHash, .sketchGem,
              .mail, .missingFile, .sourceApp, .fileSize, .cameraLens, .locationPin, .goldenWeft,
              .islandShelf, .islandDrop,
@@ -338,7 +372,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .jsonBraces, .regexSparkles, .base64, .base64Decode, .jwtToken, .hashChecksum, .timestampCron,
              .iconSlicer, .batchRename, .exifScrub, .mediaTranscode, .pdfToImage, .videoToGif,
              .screenRecord, .videoTrim, .clickRipple, .clickThrough, .dockToEdge, .translateText,
-             .flowInput, .runHistory, .broom, .power, .command, .bolt, .laptop,
+             .flowInput, .flowBranch, .flowFork, .folderWatch, .aiSpark, .promptFlow, .recipeAudit, .terminalBridge, .runHistory, .broom, .power, .command, .bolt, .laptop,
              .queue, .presets, .actualSize,
              .rotateClockwise, .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
              .pixelRuler, .scrollCapture, .subjectCutout, .imageStitch, .qrCode, .textRedact, .minifyCode:
@@ -358,46 +392,50 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     /// Canonical motion grammar classification for every icon in the catalog.
     public var motionKind: JadeIconMotionKind {
         switch self {
-        case .bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github:
+        case .bell, .tag, .broom, .warning, .errorCircle, .locationPin, .github, .headphones:
             return .oscillate
         case .more, .feedbackWave, .palette, .eye, .help, .info, .base64, .mosaic,
-             .activityPulse, .jwtToken, .videoToGif, .screenRecord, .clickRipple:
+             .activityPulse, .jwtToken, .videoToGif, .screenRecord, .clickRipple, .aiSpark,
+             .zhiweiPulse, .volume, .microphone, .wifi, .agentBot, .keyboardBacklight:
             return .ripple
         case .weaveIsland, .desk, .files, .toolbox, .workspaceProfiles, .quickNote, .calendar,
              .columns, .copy, .copyRichFormat,
              .moveFolder, .trash, .folderOpen, .image, .document, .book, .workBag, .mail, .missingFile,
              .islandShelf, .filePDF, .fileMarkdown, .fileWord, .fileSpreadsheet, .filePresentation, .fileJSON,
              .fileHTML, .fileCode, .fileImage, .fileAudio, .fileVideo, .fileArchive, .fileFont, .fileDatabase,
-             .split, .laptop, .presets, .designTokens, .scenarioStage, .sticker,
-             .base64Decode, .pdfToImage, .translateText, .textUppercase, .textLowercase, .textCamelCase, .urlDecode:
+             .split, .flowFork, .folderWatch, .laptop, .presets, .designTokens, .scenarioStage, .sticker,
+             .base64Decode, .pdfToImage, .translateText, .textUppercase, .textLowercase, .textCamelCase, .urlDecode,
+             .focusQuiet, .externalDrive:
             return .unfold
         case .brand, .settings, .star, .starFilled, .plus, .xmark, .undo, .redo, .refresh,
-             .revertOriginal, .swapHorizontal, .hourglass, .clock, .sketchGem, .cameraLens,
+             .revertOriginal, .swapHorizontal, .hourglass, .clock, .stopwatch, .sketchGem, .cameraLens,
              .highContrast, .jadeMaterial, .convert, .dataConvert, .regexSparkles, .command,
              .rotateClockwise, .timestampCron, .mediaTranscode, .runHistory,
-             .globe, .permissionKey, .lightbulbHint, .eyedropper, .numberHash:
+             .globe, .permissionKey, .lightbulbHint, .eyedropper, .numberHash, .inputMethod, .brightness:
             return .revolve
-        case .plugins, .capture, .designSystem, .minus, .pause, .stop, .expand, .merge,
+        case .plugins, .capture, .designSystem, .menuBarStars, .minus, .pause, .stop, .expand, .merge,
              .mergeComma, .mergeSpace, .resetTransform, .fileSize, .accessibility, .reduceMotion,
              .video, .code, .link, .compressImage, .crop, .jsonBraces, .actualSize,
              .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
              .imageStitch, .minifyCode, .iconSlicer, .hashChecksum, .videoTrim, .compactLines,
              .componentBlock, .rectShape, .ovalShape,
-             .stepBadge, .gaussianBlur, .spotlight, .loupeMagnifier, .galleryFrame:
+             .stepBadge, .gaussianBlur, .spotlight, .loupeMagnifier, .galleryFrame, .recipeAudit:
             return .converge
         case .flow, .clipboard, .list, .check, .checkCircle, .eyeSlash, .clearRecent, .clearUnpinned,
+             .batteryCharge, .volumeMuted, .microphoneMuted, .wifiOffline,
              .goldenWeft, .returnFlight, .ocr, .textClean, .textReplace, .batchRename, .exifScrub, .urlEncode,
              .qrCode, .textRedact, .shield, .lineStroke, .pencil, .solidRedact,
-             .eraser, .highlighter:
+             .eraser, .highlighter, .promptFlow:
             return .sweep
         case .mistVeil, .profile, .search, .sortFilter, .sortOrder, .grid, .export, .importFile,
              .saveToDesk, .copyPath, .openExternal, .pin, .pinFilled, .pinOnScreen, .play, .skipPrevious, .skipNext,
+             .playShuffle, .playSequential, .repeatAll, .repeatOne,
              .arrowLeft, .arrowRight, .arrowUp, .arrowDown, .chevronRight, .chevronDown, .save, .locateFile,
              .text, .archive, .unarchive, .desktop, .download, .music, .flask, .sourceApp, .islandDrop,
              .power, .bolt, .queue, .pixelRuler, .scrollCapture, .subjectCutout,
-             .clickThrough, .dockToEdge, .flowInput,
+             .clickThrough, .dockToEdge, .flowInput, .flowBranch, .terminalBridge,
              .sliders, .layoutSplit, .cloudSync, .sunHorizon, .bookmark, .iconAtlas, .overlayLayers, .formLab,
-             .cursor, .arrowDiagonal:
+             .cursor, .arrowDiagonal, .capsLock:
             return .translate
         }
     }
@@ -417,8 +455,10 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .designSystem: "设计系统"
         case .workspaceProfiles: "场景织席"
         case .mistVeil: "雾隐护盾"
-        case .quickNote: "随手便签"
+        case .quickNote: "玉笺"
         case .calendar: "日程日历"
+        case .menuBarStars: "敛星"
+        case .zhiweiPulse: "知微"
         case .bell: "通知"
         case .help: "帮助"
         case .profile: "关于"
@@ -439,9 +479,9 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .importFile: "导入文件"
         case .saveToDesk: "收入织台"
         case .openExternal: "新窗口"
-        case .pin: "置顶"
-        case .pinFilled: "已置顶"
-        case .pinOnScreen: "屏幕贴图"
+        case .pin: "固定"
+        case .pinFilled: "已固定"
+        case .pinOnScreen: "青玉贴屏"
         case .star: "收藏"
         case .starFilled: "已收藏"
         case .trash: "删除"
@@ -467,7 +507,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .chevronDown: "展开"
         case .expand: "放大"
         case .save: "保存"
-        case .folderOpen: "打开目录"
+        case .folderOpen: "打开文件夹"
         case .merge: "合并"
         case .mergeComma: "逗号合并"
         case .mergeSpace: "空格合并"
@@ -475,8 +515,27 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .hourglass: "长时暂停"
         case .skipPrevious: "上一曲"
         case .skipNext: "跳过下次"
+        case .playShuffle: "随机播放"
+        case .playSequential: "顺序播放"
+        case .repeatAll: "列表循环"
+        case .repeatOne: "单曲循环"
         case .clearRecent: "清理近期"
-        case .clearUnpinned: "清理未置顶"
+        case .clearUnpinned: "清理未固定"
+        case .batteryCharge: "电源电量"
+        case .volume: "音量"
+        case .volumeMuted: "静音"
+        case .microphone: "麦克风"
+        case .microphoneMuted: "麦克风静音"
+        case .headphones: "蓝牙耳机"
+        case .wifi: "无线网络"
+        case .wifiOffline: "网络断开"
+        case .focusQuiet: "专注静音"
+        case .inputMethod: "输入法"
+        case .capsLock: "大写锁定"
+        case .externalDrive: "外置磁盘"
+        case .agentBot: "智能体"
+        case .brightness: "屏幕亮度"
+        case .keyboardBacklight: "键盘背光"
         case .text: "文本"
         case .image: "图片"
         case .video: "视频"
@@ -487,6 +546,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .unarchive: "解压"
         case .tag: "标签"
         case .clock: "时间"
+        case .stopwatch: "秒表计时"
         case .desktop: "桌面"
         case .download: "下载"
         case .music: "音乐"
@@ -554,6 +614,13 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .dockToEdge: "贴边收起"
         case .translateText: "离线翻译"
         case .flowInput: "织流输入"
+        case .flowBranch: "条件分流"
+        case .flowFork: "多路分发"
+        case .folderWatch: "目录守望"
+        case .aiSpark: "端侧智能"
+        case .promptFlow: "言出成流"
+        case .recipeAudit: "织方安审"
+        case .terminalBridge: "受控终端"
         case .runHistory: "运行记录"
         case .broom: "清理"
         case .power: "启动项"
@@ -610,7 +677,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .stepBadge: "序号"
         case .mosaic: "马赛克"
         case .gaussianBlur: "模糊"
-        case .solidRedact: "涂黑遮盖"
+        case .solidRedact: "墨玉遮条"
         case .eraser: "橡皮擦"
         case .spotlight: "聚光灯"
         case .loupeMagnifier: "放大镜"
@@ -638,6 +705,8 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .mistVeil: "云雾玉屏 · 悬停掩雾"
         case .quickNote: "竹简青玉便签 · 悬停揭角"
         case .calendar: "月令青玉历牌 · 悬停翻笺"
+        case .menuBarStars: "玉檐敛星 · 悬停收星入檐"
+        case .zhiweiPulse: "观微浑仪玉璧 · 悬停涌脉"
         case .bell: "青玉编钟 · 悬停轻摆"
         case .help: "玉璧问津 · 悬停轻跃"
         case .profile: "玉佩人影 · 悬停昂首"
@@ -686,8 +755,27 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .hourglass: "流沙玉漏 · 悬停转漏"
         case .skipPrevious: "回简轻跃 · 悬停回推"
         case .skipNext: "越简轻跃 · 悬停飞越"
+        case .playShuffle: "交织玉带 · 悬停轻交"
+        case .playSequential: "序简玉行 · 悬停顺进"
+        case .repeatAll: "连环玉轨 · 悬停流转"
+        case .repeatOne: "独韵玉环 · 悬停凝一"
         case .clearRecent: "拂晷净刻 · 悬停扫刻"
         case .clearUnpinned: "释簪净卷 · 悬停划清"
+        case .batteryCharge: "琥珀玉匣蓄能 · 悬停充盈"
+        case .volume: "青玉音盂声波 · 悬停涌声"
+        case .volumeMuted: "静默玉盂 · 悬停斜缄"
+        case .microphone: "玉管司声筒 · 悬停拾音"
+        case .microphoneMuted: "缄声玉管 · 悬停斜缄"
+        case .headphones: "玉磬双耳 · 悬停合音"
+        case .wifi: "玉扇涟波 · 悬停散韵"
+        case .wifiOffline: "断波玉扇 · 悬停斜缄"
+        case .focusQuiet: "玄月静息 · 悬停敛光"
+        case .inputMethod: "玉印字简 · 悬停换文"
+        case .capsLock: "青玉升符 · 悬停定格"
+        case .externalDrive: "玄玉行匣 · 悬停启卸"
+        case .agentBot: "灵枢玉傀 · 悬停运机"
+        case .brightness: "朝阳玉轮 · 悬停舒芒"
+        case .keyboardBacklight: "键灯玉辉 · 悬停映芒"
         case .text: "雕版字帖 · 悬停浮字"
         case .image: "青绿山水画 · 悬停展卷"
         case .video: "走马影匣 · 悬停开镜"
@@ -698,6 +786,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .unarchive: "启封蜜玉匣 · 悬停开匣"
         case .tag: "青玉腰佩 · 悬停轻晃"
         case .clock: "玉璧日晷 · 悬停行针"
+        case .stopwatch: "鎏金玉表刻漏 · 悬停行秒"
         case .desktop: "玉屏画案 · 悬停弹卡"
         case .download: "落玉入盘 · 悬停沉降"
         case .music: "芙蓉玉磬 · 悬停轻跃"
@@ -765,6 +854,13 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .dockToEdge: "玉片归缘 · 悬停靠边"
         case .translateText: "双文玉笺 · 悬停互译"
         case .flowInput: "纳流玉斗 · 悬停入流"
+        case .flowBranch: "玉岐分脉 · 悬停分流"
+        case .flowFork: "玉杈并行 · 悬停展支"
+        case .folderWatch: "玉匣守望 · 悬停启眸"
+        case .aiSpark: "灵犀玉星 · 悬停熠耀"
+        case .promptFlow: "玉言织脉 · 悬停成流"
+        case .recipeAudit: "玉印审契 · 悬停核验"
+        case .terminalBridge: "玉符通契 · 悬停传令"
         case .runHistory: "溯录玉笺 · 悬停回览"
         case .broom: "玉柄拂尘 · 悬停轻拂"
         case .power: "玉环启枢 · 悬停凝光"
@@ -839,23 +935,26 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .mail, .locateFile, .iconAtlas, .fileWord, .fileHTML, .fileImage, .fileVideo,
              .gaussianBlur, .loupeMagnifier, .imageStitch,
              .copyRichFormat, .copyPath, .fileSize, .cameraLens, .accessibility,
-             .urlEncode, .urlDecode, .iconSlicer, .mediaTranscode, .clickRipple, .translateText:
+             .urlEncode, .urlDecode, .iconSlicer, .mediaTranscode, .clickRipple, .translateText, .terminalBridge, .volume,
+             .headphones, .wifi, .inputMethod, .externalDrive:
             return .blueWater
         case .archive, .unarchive, .starFilled, .bolt, .sketchGem, .highlighter, .sunHorizon, .bell,
              .pause, .warning, .missingFile, .permissionKey, .queue, .lightbulbHint,
              .filePresentation, .fileArchive, .spotlight, .textRedact,
              .revertOriginal, .clearRecent, .hourglass, .skipPrevious, .skipNext, .goldenWeft, .activityPulse,
-             .returnFlight, .highContrast, .timestampCron, .exifScrub, .videoTrim:
+             .returnFlight, .highContrast, .timestampCron, .exifScrub, .videoTrim, .recipeAudit,
+             .batteryCharge, .stopwatch, .capsLock, .brightness, .keyboardBacklight:
             return .amberHoney
         case .palette, .music, .sticker, .designTokens, .fileAudio, .fileFont,
-             .eraser, .subjectCutout, .pinOnScreen, .videoToGif:
+             .eraser, .subjectCutout, .pinOnScreen, .videoToGif, .microphone:
             return .roseHibiscus
         case .code, .jsonBraces, .regexSparkles, .base64, .flask, .presets,
              .fileJSON, .fileCode, .fileDatabase, .minifyCode,
-             .eyeSlash, .reduceMotion, .base64Decode, .jwtToken, .hashChecksum, .dataConvert, .clickThrough:
+             .eyeSlash, .reduceMotion, .base64Decode, .jwtToken, .hashChecksum, .dataConvert, .clickThrough, .aiSpark,
+             .volumeMuted, .focusQuiet, .agentBot:
             return .lavenderViolet
         case .bookmark, .pinFilled, .stop, .errorCircle, .filePDF,
-             .clearUnpinned, .locationPin, .pdfToImage, .screenRecord:
+             .clearUnpinned, .locationPin, .pdfToImage, .screenRecord, .microphoneMuted, .wifiOffline:
             return .cinnabarRed
         default:
             return nil
@@ -1080,6 +1179,9 @@ extension EnvironmentValues {
     @Entry public var jadeIconPreviewRetreating: Bool = false
     /// Optional optical diagnostics overlay (keylines, crosshair, content bounds) used by the Icon Inspector.
     @Entry public var jadeIconDiagnostics: JadeIconDiagnosticOptions = []
+    /// Suppresses per-icon `.onHover` tracking areas when an enclosing container already drives
+    /// `.environment(\.jadeIconHovered, ...)` across the icon's bounds (avoids redundant NSTrackingAreas).
+    @Entry public var jadeIconSuppressLocalHover: Bool = false
 }
 
 private struct JadeHoverTriggerModifier: ViewModifier {
@@ -1088,7 +1190,21 @@ private struct JadeHoverTriggerModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.jadeIconHovered, isHovered)
-            .onHover { isHovered = $0 }
+            .environment(\.jadeIconSuppressLocalHover, true)
+            .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
+    }
+}
+
+struct JadeOptionalHoverModifier: ViewModifier {
+    let enabled: Bool
+    let onHover: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onHover(perform: onHover)
+        } else {
+            content
+        }
     }
 }
 
@@ -1113,6 +1229,7 @@ public struct JadeIcon: View {
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var parentHovered
+    @Environment(\.jadeIconSuppressLocalHover) private var suppressLocalHover
     @Environment(\.jadeIconPreviewProgress) private var previewProgress
     @Environment(\.jadeIconPreviewAnimated) private var previewAnimated
     @Environment(\.jadeIconPreviewRetreating) private var previewRetreating
@@ -1172,10 +1289,39 @@ public struct JadeIcon: View {
     static let enterCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.46)
     /// Backward-compatible alias for `enterCurve`.
     static let motionCurve = enterCurve
-    /// Crisp 260 ms hover-out settle curve for persistent-end icons (`cubic-bezier(0.32, 0, 0.22, 1)`).
+    /// Crisp 260 ms hover-out settle curve for active luminescence (`cubic-bezier(0.32, 0, 0.22, 1)`).
     static let retreatCurve = Animation.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.26)
-    /// Tactile 320 ms jade-seal compression-release curve for explicit `pulse` clicks.
-    static let pulseCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.32)
+    /// Unified 460 ms linear clock for live icon geometry so all 242 icons share one smooth tempo
+    /// via `sceneProgress(for:linearTime:)` without front-loaded `4.55×` snapping or retreat cliffs.
+    static let liveEnterCurve = Animation.linear(duration: 0.46)
+    /// Unified 280 ms linear clock for live persistent icon hover-out settle.
+    static let liveRetreatCurve = Animation.linear(duration: 0.28)
+    /// Smooth 340 ms jade-seal compression-release curve for explicit `pulse` clicks.
+    static let pulseCurve = Animation.timingCurve(0.25, 0.1, 0.25, 1.0, duration: 0.34)
+
+    /// Icons whose persistent path builders internally invert `rease` via `unease` helpers
+    /// (`span`, `bump`, `springSettle`, `dampedCosine`, `dampedWave`, `rattle`).
+    nonisolated static let persistentLinearHelperIcons: Set<JadeIconName> = [
+        .batteryCharge, .brightness, .calendar, .capsLock, .externalDrive,
+        .fileCode, .flask, .flow, .flowBranch, .flowFork, .focusQuiet,
+        .inputMethod, .list, .menuBarStars, .ocr, .quickNote, .sortFilter,
+        .stopwatch, .weaveIsland,
+    ]
+
+    /// Converts live linear animation time `u ∈ [0, 1]` into the scene's expected `progress` space:
+    /// - Icons using `unease`-based choreography receive `rease(u)` so `unease(rease(u)) == u`
+    ///   across both hover-in (460 ms) and hover-out (280 ms) with zero `retreatCurve` cliff.
+    /// - All other icons receive `unifiedSmoothProgress(u)` so their tempo matches the 460 ms
+    ///   smooth choreography instead of snapping 77% in the first 115 ms.
+    nonisolated public static func sceneProgress(for name: JadeIconName, linearTime: CGFloat) -> CGFloat {
+        let u = min(1, max(0, linearTime))
+        if u <= 0 { return 0 }
+        if u >= 1 { return 1 }
+        if name.motionKind.returnsToRestAtEnd || persistentLinearHelperIcons.contains(name) {
+            return JadeIconGeo.rease(u)
+        }
+        return JadeIconGeo.unifiedSmoothProgress(u)
+    }
 
     /// Wraps a monotonic cyclic `progress` counter (`0 -> 1 -> 2 -> ...`) into `[0, 1)` so cyclic
     /// icons settle seamlessly forward to rest on integer boundaries with zero backwards rewind.
@@ -1240,9 +1386,9 @@ public struct JadeIcon: View {
             guard previewAnimated else { return nil }
             return previewRetreating ? Self.retreatCurve : Self.enterCurve
         case .cyclic:
-            return Self.enterCurve
+            return Self.liveEnterCurve
         case .persistent:
-            return isEngaged ? Self.enterCurve : Self.retreatCurve
+            return isEngaged ? Self.liveEnterCurve : Self.liveRetreatCurve
         }
     }
 
@@ -1256,10 +1402,10 @@ public struct JadeIcon: View {
         return Self.pulseCurve
     }
 
-    private func triggerCyclicMotion(debounced: Bool) {
+    private func triggerCyclicMotion() {
         guard canvasMode == .cyclic else { return }
         let now = ContinuousClock.now
-        if debounced, let last = lastCycleTrigger, last.duration(to: now) < .milliseconds(220) {
+        if let last = lastCycleTrigger, last.duration(to: now) < .milliseconds(460) {
             return
         }
         lastCycleTrigger = now
@@ -1277,6 +1423,7 @@ public struct JadeIcon: View {
                     activeGlow: interpolatedActiveGlow,
                     pulsePhase: interpolatedPulse,
                     wrapsCyclicProgress: canvasMode == .cyclic,
+                    isPreview: canvasMode == .preview,
                     style: style,
                     material: resolvedMaterial,
                     monochromeColor: monochromeColor,
@@ -1294,18 +1441,18 @@ public struct JadeIcon: View {
         .frame(width: size, height: size)
         .onChange(of: isEngaged) { oldValue, newValue in
             if !oldValue && newValue && !active {
-                triggerCyclicMotion(debounced: true)
+                triggerCyclicMotion()
             }
         }
         .onChange(of: active) { oldValue, newValue in
             if !oldValue && newValue {
-                triggerCyclicMotion(debounced: false)
+                triggerCyclicMotion()
             }
         }
         .onChange(of: pulse) { oldValue, newValue in
             guard oldValue != newValue else { return }
             pulseCount += 1
-            triggerCyclicMotion(debounced: false)
+            triggerCyclicMotion()
         }
         .onChange(of: name) { _, _ in
             cycleCount = 0
@@ -1316,9 +1463,9 @@ public struct JadeIcon: View {
                 animationResetToken += 1
             }
         }
-        .onHover { hovering in
-            localHovered = hovering
-        }
+        .modifier(JadeOptionalHoverModifier(enabled: !suppressLocalHover) { hovering in
+            JadeScrollActivity.shared.applyHover(hovering, to: &localHovered)
+        })
         .accessibilityHidden(true)
     }
 }
@@ -1354,19 +1501,238 @@ final class JadeRestingIconCache {
 
     private let cache: NSCache<NSString, Box> = {
         let c = NSCache<NSString, Box>()
-        c.countLimit = 512
-        c.totalCostLimit = 16 * 1024 * 1024
+        c.countLimit = 1024
+        c.totalCostLimit = 36 * 1024 * 1024
         return c
     }()
+
+    private struct PendingRequest {
+        let key: String
+        let name: JadeIconName
+        let size: CGFloat
+        let displayScale: CGFloat
+        let style: JadeIconStyle
+        let material: JadeMaterial
+        let flat: Bool
+        let strokeScale: CGFloat
+        let colorScheme: ColorScheme
+        let progress: CGFloat
+        let activeIntensity: CGFloat
+    }
+
+    private static let maxPendingQueueCount = 512
 
     private var isRendering = false
     private(set) var hitCount: Int = 0
     private(set) var missCount: Int = 0
+    private var prewarmTask: Task<Void, Never>?
+    private var pendingQueue: [PendingRequest] = []
+    private var pendingKeys: Set<String> = []
+    private var queueDrainTask: Task<Void, Never>?
+
+    var pendingRasterizationCount: Int { pendingQueue.count }
 
     func clear() {
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        queueDrainTask?.cancel()
+        queueDrainTask = nil
+        pendingQueue.removeAll()
+        pendingKeys.removeAll()
         cache.removeAllObjects()
         hitCount = 0
         missCount = 0
+    }
+
+    /// Non-blocking cache lookup for live SwiftUI `body` evaluation.
+    ///
+    /// On cache hit, returns the pre-baked `CGImage` immediately in O(1) so scrolling and redraws
+    /// render a single Metal texture quad. On cache miss, returns `nil` immediately (zero
+    /// synchronous `ImageRenderer` stall on Frame 0) and queues the icon for cooperative,
+    /// time-budgeted idle rasterization once active scrolling and tab transitions settle.
+    func cachedOrEnqueueRestingImage(
+        name: JadeIconName,
+        size: CGFloat,
+        displayScale: CGFloat,
+        style: JadeIconStyle,
+        material: JadeMaterial,
+        flat: Bool,
+        strokeScale: CGFloat,
+        colorScheme: ColorScheme,
+        progress: CGFloat = 0,
+        activeIntensity: CGFloat = 0
+    ) -> CGImage? {
+        guard size > 0, size <= 128 else { return nil }
+        let clampedScale = max(1.0, min(3.0, displayScale))
+        let snappedProgress: CGFloat = progress > 0.5 ? 1.0 : 0.0
+        let snappedActive: CGFloat = activeIntensity > 0.5 ? 1.0 : 0.0
+        let keyString = Self.cacheKey(
+            name: name,
+            size: size,
+            displayScale: clampedScale,
+            style: style,
+            material: material,
+            flat: flat,
+            strokeScale: strokeScale,
+            colorScheme: colorScheme,
+            progress: snappedProgress,
+            activeIntensity: snappedActive
+        )
+        if let hit = cache.object(forKey: keyString as NSString) {
+            hitCount += 1
+            return hit.image
+        }
+        if !pendingKeys.contains(keyString), pendingQueue.count < Self.maxPendingQueueCount {
+            pendingKeys.insert(keyString)
+            pendingQueue.append(
+                PendingRequest(
+                    key: keyString,
+                    name: name,
+                    size: size,
+                    displayScale: clampedScale,
+                    style: style,
+                    material: material,
+                    flat: flat,
+                    strokeScale: strokeScale,
+                    colorScheme: colorScheme,
+                    progress: snappedProgress,
+                    activeIntensity: snappedActive
+                )
+            )
+            scheduleQueueDrainIfNeeded()
+        }
+        return nil
+    }
+
+    private func scheduleQueueDrainIfNeeded() {
+        guard queueDrainTask == nil, !pendingQueue.isEmpty else { return }
+        queueDrainTask = Task { @MainActor [weak self] in
+            // Let Frame 0 and any active tab-switch GPU spring complete completely before rasterizing.
+            try? await Task.sleep(for: .milliseconds(320), tolerance: .milliseconds(30))
+            guard !Task.isCancelled, let self else { return }
+            let budgetSeconds = 0.002
+            var sliceStart = CFAbsoluteTimeGetCurrent()
+            while !Task.isCancelled, !self.pendingQueue.isEmpty {
+                if JadeScrollActivity.shared.isScrolling || JadeTransitionActivity.shared.isTransitioning {
+                    try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(10))
+                    sliceStart = CFAbsoluteTimeGetCurrent()
+                    continue
+                }
+                let request = self.pendingQueue.removeFirst()
+                self.pendingKeys.remove(request.key)
+                if self.cache.object(forKey: request.key as NSString) != nil {
+                    continue
+                }
+                _ = self.restingImage(
+                    name: request.name,
+                    size: request.size,
+                    displayScale: request.displayScale,
+                    style: request.style,
+                    material: request.material,
+                    flat: request.flat,
+                    strokeScale: request.strokeScale,
+                    colorScheme: request.colorScheme,
+                    progress: request.progress,
+                    activeIntensity: request.activeIntensity
+                )
+                if CFAbsoluteTimeGetCurrent() - sliceStart >= budgetSeconds {
+                    try? await Task.sleep(for: .milliseconds(24), tolerance: .milliseconds(6))
+                    sliceStart = CFAbsoluteTimeGetCurrent()
+                }
+            }
+            if !Task.isCancelled {
+                self.queueDrainTask = nil
+                if !self.pendingQueue.isEmpty {
+                    self.scheduleQueueDrainIfNeeded()
+                }
+            }
+        }
+    }
+
+    func contains(
+        name: JadeIconName,
+        size: CGFloat,
+        displayScale: CGFloat,
+        style: JadeIconStyle,
+        material: JadeMaterial,
+        flat: Bool = false,
+        strokeScale: CGFloat = 1.0,
+        colorScheme: ColorScheme,
+        progress: CGFloat = 0,
+        activeIntensity: CGFloat = 0
+    ) -> Bool {
+        let clampedScale = max(1.0, min(3.0, displayScale))
+        let snappedProgress: CGFloat = progress > 0.5 ? 1.0 : 0.0
+        let snappedActive: CGFloat = activeIntensity > 0.5 ? 1.0 : 0.0
+        let key = Self.cacheKey(
+            name: name,
+            size: size,
+            displayScale: clampedScale,
+            style: style,
+            material: material,
+            flat: flat,
+            strokeScale: strokeScale,
+            colorScheme: colorScheme,
+            progress: snappedProgress,
+            activeIntensity: snappedActive
+        ) as NSString
+        return cache.object(forKey: key) != nil
+    }
+
+    /// Time-budgeted idle prewarming for static resting icons so cold pages (e.g. toolbars,
+    /// list rows, icon atlas) hit the cached `CGImage` instead of bursting `ImageRenderer` on Frame 0.
+    func prewarm(
+        icons: [JadeIconName],
+        size: CGFloat,
+        displayScale: CGFloat,
+        style: JadeIconStyle,
+        accentMaterial: JadeMaterial,
+        useSemanticMaterial: Bool = true,
+        colorScheme: ColorScheme,
+        budgetMilliseconds: Double = 3.5,
+        pauseMilliseconds: UInt64 = 12
+    ) {
+        prewarmTask?.cancel()
+        guard !icons.isEmpty, size > 0, size <= 128 else { return }
+        let clampedScale = max(1.0, min(3.0, displayScale))
+        let budgetSeconds = max(0.001, budgetMilliseconds / 1000.0)
+        prewarmTask = Task { @MainActor [weak self] in
+            var sliceStart = CFAbsoluteTimeGetCurrent()
+            for icon in icons {
+                guard !Task.isCancelled, let self else { return }
+                while !Task.isCancelled &&
+                    (JadeScrollActivity.shared.isScrolling || JadeTransitionActivity.shared.isTransitioning) {
+                    try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(10))
+                    sliceStart = CFAbsoluteTimeGetCurrent()
+                }
+                guard !Task.isCancelled else { return }
+                let material = (useSemanticMaterial ? icon.semanticMaterial : nil) ?? accentMaterial
+                if self.contains(
+                    name: icon,
+                    size: size,
+                    displayScale: clampedScale,
+                    style: style,
+                    material: material,
+                    colorScheme: colorScheme
+                ) {
+                    continue
+                }
+                _ = self.restingImage(
+                    name: icon,
+                    size: size,
+                    displayScale: clampedScale,
+                    style: style,
+                    material: material,
+                    flat: false,
+                    strokeScale: 1.0,
+                    colorScheme: colorScheme
+                )
+                if CFAbsoluteTimeGetCurrent() - sliceStart >= budgetSeconds {
+                    try? await Task.sleep(nanoseconds: pauseMilliseconds * 1_000_000)
+                    sliceStart = CFAbsoluteTimeGetCurrent()
+                }
+            }
+        }
     }
 
     static func cacheKey(
@@ -1377,14 +1743,21 @@ final class JadeRestingIconCache {
         material: JadeMaterial,
         flat: Bool,
         strokeScale: CGFloat,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        progress: CGFloat = 0,
+        activeIntensity: CGFloat = 0
     ) -> String {
         let sizeKey = Int((size * 2).rounded())
         let scaleKey = Int((max(1.0, min(3.0, displayScale)) * 10).rounded())
         let strokeKey = Int((strokeScale * 100).rounded())
         let schemeKey = colorScheme == .dark ? 1 : 0
         let flatKey = flat ? 1 : 0
-        return "\(name.rawValue)|\(sizeKey)|\(scaleKey)|\(style)|\(material.rawValue)|\(flatKey)|\(strokeKey)|\(schemeKey)"
+        let progKey = progress > 0.5 ? 1 : 0
+        let activeKey = activeIntensity > 0.5 ? 1 : 0
+        if progKey == 0 && activeKey == 0 {
+            return "\(name.rawValue)|\(sizeKey)|\(scaleKey)|\(style)|\(material.rawValue)|\(flatKey)|\(strokeKey)|\(schemeKey)"
+        }
+        return "\(name.rawValue)|\(sizeKey)|\(scaleKey)|\(style)|\(material.rawValue)|\(flatKey)|\(strokeKey)|\(schemeKey)|p\(progKey)a\(activeKey)"
     }
 
     func restingImage(
@@ -1395,10 +1768,14 @@ final class JadeRestingIconCache {
         material: JadeMaterial,
         flat: Bool,
         strokeScale: CGFloat,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        progress: CGFloat = 0,
+        activeIntensity: CGFloat = 0
     ) -> CGImage? {
         guard size > 0, size <= 128, !isRendering else { return nil }
         let clampedScale = max(1.0, min(3.0, displayScale))
+        let snappedProgress: CGFloat = progress > 0.5 ? 1.0 : 0.0
+        let snappedActive: CGFloat = activeIntensity > 0.5 ? 1.0 : 0.0
         let key = Self.cacheKey(
             name: name,
             size: size,
@@ -1407,7 +1784,9 @@ final class JadeRestingIconCache {
             material: material,
             flat: flat,
             strokeScale: strokeScale,
-            colorScheme: colorScheme
+            colorScheme: colorScheme,
+            progress: snappedProgress,
+            activeIntensity: snappedActive
         ) as NSString
 
         if let hit = cache.object(forKey: key) {
@@ -1418,7 +1797,7 @@ final class JadeRestingIconCache {
         isRendering = true
         defer { isRendering = false }
 
-        let scene = JadeIconScene.forIcon(name, progress: 0)
+        let scene = JadeIconScene.forIcon(name, progress: snappedProgress)
         let staticCanvas = Canvas { context, canvasSize in
             var ctx = context
             JadeIconRenderer.render(
@@ -1431,7 +1810,7 @@ final class JadeRestingIconCache {
                 flat: flat,
                 strokeScale: strokeScale,
                 colorScheme: colorScheme,
-                activeIntensity: 0
+                activeIntensity: snappedActive
             )
         }
         .frame(width: size, height: size)
@@ -1443,6 +1822,35 @@ final class JadeRestingIconCache {
         let byteCost = max(1, cgImage.width * cgImage.height * 4)
         cache.setObject(Box(cgImage), forKey: key, cost: byteCost)
         return cgImage
+    }
+}
+
+/// Public entry point for time-budgeted idle prewarming of static resting `JadeIcon` / `JadeGlyph`
+/// bitmaps so heavy toolbars and dense icon grids hit `JadeRestingIconCache` on Frame 0.
+@MainActor
+public enum JadeIconPrewarmer {
+    public static func prewarm(
+        icons: [JadeIconName],
+        size: CGFloat,
+        displayScale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2.0,
+        style: JadeIconStyle = .relief,
+        accentMaterial: JadeMaterial = .celadonJade,
+        useSemanticMaterial: Bool = true,
+        colorScheme: ColorScheme,
+        budgetMilliseconds: Double = 3.5,
+        pauseMilliseconds: UInt64 = 12
+    ) {
+        JadeRestingIconCache.shared.prewarm(
+            icons: icons,
+            size: size,
+            displayScale: displayScale,
+            style: style,
+            accentMaterial: accentMaterial,
+            useSemanticMaterial: useSemanticMaterial,
+            colorScheme: colorScheme,
+            budgetMilliseconds: budgetMilliseconds,
+            pauseMilliseconds: pauseMilliseconds
+        )
     }
 }
 
@@ -1522,6 +1930,7 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
     let activeGlow: CGFloat
     let pulsePhase: CGFloat
     let wrapsCyclicProgress: Bool
+    let isPreview: Bool
     let style: JadeIconStyle
     let material: JadeMaterial
     let monochromeColor: Color?
@@ -1536,20 +1945,25 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
     }
 
     var body: some View {
-        let resolvedProgress = wrapsCyclicProgress
+        let linearU = wrapsCyclicProgress
             ? JadeIcon.wrappedCyclicProgress(progress)
             : min(1, max(0, progress))
+        let resolvedProgress = isPreview
+            ? min(1, max(0, progress))
+            : JadeIcon.sceneProgress(for: name, linearTime: linearU)
         let pulse = JadeIcon.pulseMetrics(for: pulsePhase)
         let activeIntensity = min(1.0, max(0.0, activeGlow + pulse.glowBoost))
-        let isAtRest = resolvedProgress == 0
-            && activeIntensity == 0
+        let isEndpointProgress = resolvedProgress == 0 || resolvedProgress == 1
+        let isEndpointActive = activeIntensity == 0 || activeIntensity == 1
+        let isAtRest = isEndpointProgress
+            && isEndpointActive
             && abs(pulse.scale - 1.0) < 1e-4
             && diagnostics.isEmpty
             && monochromeColor == nil
         let clampedScale = max(1.0, min(3.0, displayScale))
 
         if isAtRest,
-           let cached = JadeRestingIconCache.shared.restingImage(
+           let cached = JadeRestingIconCache.shared.cachedOrEnqueueRestingImage(
                name: name,
                size: size,
                displayScale: clampedScale,
@@ -1557,7 +1971,9 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
                material: material,
                flat: flat,
                strokeScale: strokeScale,
-               colorScheme: colorScheme
+               colorScheme: colorScheme,
+               progress: resolvedProgress,
+               activeIntensity: activeIntensity
            ) {
             Image(decorative: cached, scale: clampedScale)
                 .interpolation(.high)

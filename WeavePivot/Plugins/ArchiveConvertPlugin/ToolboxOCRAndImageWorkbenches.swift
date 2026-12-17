@@ -16,6 +16,7 @@ struct ToolboxOCRWorkbenchView: View {
 
     @State private var outputTab = 0
     @State private var isDropTargeted = false
+    @State private var showAllInputs = false
 
     private var activeOutputText: String {
         guard let res = store.ocrResult else { return "" }
@@ -41,8 +42,10 @@ struct ToolboxOCRWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         JadePill(localize("toolbox.ocr.addFiles"), icon: .folderOpen, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                            let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image, .pdf], allowsMultiple: true)
-                            store.ocrSourceURLs.append(contentsOf: urls)
+                            Task { @MainActor in
+                                let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image, .pdf], allowsMultiple: true)
+                                store.ocrSourceURLs.append(contentsOf: urls)
+                            }
                         }
                         ToolboxDeskImagePickerButton(
                             title: localize("toolbox.action.pickFromDesk"),
@@ -69,7 +72,7 @@ struct ToolboxOCRWorkbenchView: View {
                             .font(JadeTypography.label)
                         Spacer(minLength: 0)
                         if !store.ocrSourceURLs.isEmpty || !store.ocrSourceEntries.isEmpty {
-                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                                 store.ocrSourceURLs.removeAll()
                                 store.ocrSourceEntries.removeAll()
                             }
@@ -84,14 +87,41 @@ struct ToolboxOCRWorkbenchView: View {
                             minHeight: 120
                         )
                     } else {
-                        HStack(spacing: 8) {
-                            ForEach(store.ocrSourceURLs.prefix(6), id: \.path) { url in
-                                JadeTagPill(title: url.lastPathComponent, icon: JadeIconName.forFileName(url.lastPathComponent))
+                        let maxCollapsed = 6
+                        let visibleURLs = showAllInputs ? store.ocrSourceURLs : Array(store.ocrSourceURLs.prefix(maxCollapsed))
+                        let remainingSlots = max(0, maxCollapsed - visibleURLs.count)
+                        let visibleEntries = showAllInputs ? store.ocrSourceEntries : Array(store.ocrSourceEntries.prefix(remainingSlots))
+                        let totalCount = store.ocrSourceURLs.count + store.ocrSourceEntries.count
+                        let hiddenCount = max(0, totalCount - (visibleURLs.count + visibleEntries.count))
+
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 135, maximum: 220), spacing: 8, alignment: .leading)],
+                            alignment: .leading,
+                            spacing: 8
+                        ) {
+                            ForEach(visibleURLs, id: \.path) { url in
+                                ToolboxRemovableFileChip(
+                                    title: url.lastPathComponent,
+                                    icon: JadeIconName.forFileName(url.lastPathComponent),
+                                    removeTitle: localize("toolbox.action.remove")
+                                ) {
+                                    store.ocrSourceURLs.removeAll { $0.path == url.path }
+                                }
                             }
-                            ForEach(store.ocrSourceEntries.prefix(6)) { entry in
-                                JadeTagPill(title: entry.name, icon: .image)
+                            ForEach(visibleEntries) { entry in
+                                ToolboxRemovableFileChip(
+                                    title: entry.name,
+                                    icon: .image,
+                                    removeTitle: localize("toolbox.action.remove")
+                                ) {
+                                    store.ocrSourceEntries.removeAll { $0.id == entry.id }
+                                }
                             }
-                            Spacer(minLength: 0)
+                            if hiddenCount > 0 {
+                                JadePill("+\(hiddenCount)", emphasis: .soft, height: 26, horizontalPadding: 10) {
+                                    showAllInputs = true
+                                }
+                            }
                         }
                     }
 
@@ -100,7 +130,7 @@ struct ToolboxOCRWorkbenchView: View {
                         if store.isRunningOCR {
                             JadeSpinner(size: 16)
                         }
-                        JadePill(localize("toolbox.ocr.run"), icon: .ocr, selected: true, height: 36, horizontalPadding: 15) {
+                        JadePill(localize("toolbox.ocr.run"), icon: .ocr, emphasis: .prominent, height: 36, horizontalPadding: 15) {
                             Task { await store.runBatchOCR() }
                         }
                         .disabled(store.isRunningOCR || (store.ocrSourceURLs.isEmpty && store.ocrSourceEntries.isEmpty))
@@ -137,7 +167,7 @@ struct ToolboxOCRWorkbenchView: View {
                             JadePill(localize("capture.action.copy"), icon: .copy, emphasis: .soft, height: 32, horizontalPadding: 11) {
                                 bridge.copyText(activeOutputText)
                             }
-                            JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, selected: true, height: 32, horizontalPadding: 12) {
+                            JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, emphasis: .prominent, height: 32, horizontalPadding: 12) {
                                 Task {
                                     if await store.publishTextToDesk(activeOutputText, title: localize("toolbox.tool.ocr.title")) != nil {
                                         bridge.showToast(localize("toolbox.toast.savedToDesk"), false)
@@ -202,8 +232,10 @@ struct ToolboxImageConvertWorkbenchView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
                         JadePill(localize("toolbox.image.choose"), icon: .image, emphasis: .soft, height: 34, horizontalPadding: 12) {
-                            let urls = ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
-                            if !urls.isEmpty { store.setSelectedImages(urls) }
+                            Task { @MainActor in
+                                let urls = await ToolboxFileDialogHelpers.chooseFiles(types: [.image], allowsMultiple: true)
+                                if !urls.isEmpty { store.setSelectedImages(urls) }
+                            }
                         }
                         ToolboxDeskImagePickerButton(
                             title: localize("toolbox.action.pickFromDesk"),
@@ -213,7 +245,7 @@ struct ToolboxImageConvertWorkbenchView: View {
                             Task { await store.addDeskImageForConversion(asset) }
                         }
                         if totalInputs > 0 {
-                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                                 store.selectedImageURLs.removeAll()
                                 store.selectedImageDeskEntries.removeAll()
                             }
@@ -222,7 +254,7 @@ struct ToolboxImageConvertWorkbenchView: View {
                     }
 
                     if totalInputs > 0 {
-                        ScrollView {
+                        JadeScrollViewport {
                             LazyVStack(alignment: .leading, spacing: 6) {
                                 ForEach(filteredImageURLs, id: \.path) { url in
                                     HStack(spacing: 8) {
@@ -333,11 +365,15 @@ struct ToolboxImageConvertWorkbenchView: View {
                         }
                         .disabled(totalInputs == 0)
 
-                        JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
-                            if let dir = ToolboxFileDialogHelpers.chooseFolder() {
-                                Task {
+                        JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 36, horizontalPadding: 14) {
+                            Task { @MainActor in
+                                if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                     _ = await store.convertAllSelectedImages(exportFolder: dir)
-                                    bridge.showToast(localize("toolbox.toast.exported"), false)
+                                    if !store.lastFolderExportURLs.isEmpty && store.lastErrorMessage == nil {
+                                        bridge.showToast(localize("toolbox.toast.exported"), false)
+                                    } else if let err = store.lastErrorMessage {
+                                        bridge.showToast(err.hasPrefix("toolbox.") ? localize(err) : err, true)
+                                    }
                                 }
                             }
                         }

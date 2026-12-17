@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import SwiftUI
 import UniformTypeIdentifiers
 import XCTest
 @testable import WeavePluginKit
@@ -230,6 +231,114 @@ final class M5CompleteV01Tests: XCTestCase {
     }
 
     @MainActor
+    func testGoldenWeftRichTextNativeDragAndItemProviderOmitFileURLAndAllowGenericOperation() async throws {
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let repository = try SQLiteAssetRepository(
+            mode: .persistent(databaseURL: directory.appendingPathComponent("library.sqlite")),
+            blobStore: ManagedBlobStore(mode: .persistent(rootURL: directory.appendingPathComponent("blobs")))
+        )
+        let board = NSPasteboard(name: .init("weavepivot.unit.drag.richtext.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let store = ClipboardStore(
+            repository: repository,
+            broker: PasteboardBroker(board: board),
+            quickLookController: ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("quicklook"))
+        )
+        defer { try? FileManager.default.removeItem(at: store.dragStagingDirectory) }
+
+        let rtfPlain = "Synthetic rich text drag fixture"
+        let rtfData = try XCTUnwrap(
+            NSAttributedString(string: rtfPlain).data(
+                from: NSRange(location: 0, length: rtfPlain.utf16.count),
+                documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+            )
+        )
+        let rtfBlobID = UUID()
+        let rtfAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: rtfBlobID, fileExtension: "rtf"),
+            contentFingerprint: "golden-weft-rtf-fixture",
+            byteCount: Int64(rtfData.count)
+        )
+        let htmlPlain = "Synthetic html drag fixture"
+        let htmlData = Data("<html><body><p>\(htmlPlain)</p></body></html>".utf8)
+        let htmlBlobID = UUID()
+        let htmlAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: htmlBlobID, fileExtension: "html"),
+            contentFingerprint: "golden-weft-html-fixture",
+            byteCount: Int64(htmlData.count)
+        )
+        let inlineAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Synthetic inline drag fixture"),
+            contentFingerprint: "golden-weft-inline-fixture"
+        )
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: makeTestImage()).representation(using: .png, properties: [:]))
+        let imageAsset = WeaveAsset(
+            kind: .image,
+            scopes: [.clipboardHistory],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "golden-weft-image-mask-fixture"
+        )
+        _ = try await repository.publishManagedAssets([
+            .init(asset: rtfAsset, title: rtfPlain, searchText: rtfPlain, blobData: rtfData),
+            .init(asset: htmlAsset, title: htmlPlain, searchText: htmlPlain, blobData: htmlData),
+            .init(asset: imageAsset, title: "Synthetic image", searchText: "Fixture", blobData: png)
+        ])
+        _ = try await repository.upsert(inlineAsset)
+
+        let rtfItems = await store.makeNativeDragItems(for: rtfAsset)
+        let rtfItem = try XCTUnwrap(rtfItems.first)
+        XCTAssertEqual(rtfItems.count, 1)
+        XCTAssertEqual(rtfItem.data(forType: .rtf), rtfData)
+        XCTAssertEqual(rtfItem.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), rtfPlain)
+        XCTAssertNil(rtfItem.string(forType: .fileURL))
+        XCTAssertFalse(rtfItem.types.contains(.fileURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.appendingPathComponent("\(rtfBlobID.uuidString).rtf").path))
+        XCTAssertEqual(PasteboardBroker.outboundDragOperationMask(for: rtfItems), [.copy, .generic])
+
+        board.clearContents()
+        XCTAssertTrue(board.writeObjects(rtfItems))
+        let rtfURLs = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        XCTAssertTrue(rtfURLs.isEmpty)
+        let rtfStrings = (board.readObjects(forClasses: [NSString.self]) as? [String]) ?? []
+        XCTAssertEqual(rtfStrings.first?.trimmingCharacters(in: .whitespacesAndNewlines), rtfPlain)
+
+        let htmlItems = await store.makeNativeDragItems(for: htmlAsset)
+        let htmlItem = try XCTUnwrap(htmlItems.first)
+        XCTAssertEqual(htmlItem.data(forType: .html), htmlData)
+        XCTAssertTrue(htmlItem.string(forType: .string)?.contains(htmlPlain) == true)
+        XCTAssertNil(htmlItem.string(forType: .fileURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.appendingPathComponent("\(htmlBlobID.uuidString).html").path))
+        XCTAssertEqual(PasteboardBroker.outboundDragOperationMask(for: htmlItems), [.copy, .generic])
+
+        let inlineItems = await store.makeNativeDragItems(for: inlineAsset)
+        XCTAssertEqual(inlineItems.first?.string(forType: .string), "Synthetic inline drag fixture")
+        XCTAssertNil(inlineItems.first?.string(forType: .fileURL))
+        XCTAssertEqual(PasteboardBroker.outboundDragOperationMask(for: inlineItems), [.copy, .generic])
+
+        let provider = ClipboardDragProviderFactory.makeItemProvider(
+            for: rtfAsset,
+            repository: repository,
+            stagingDirectory: store.dragStagingDirectory
+        )
+        XCTAssertFalse(provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier))
+        XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(UTType.rtf.identifier))
+        XCTAssertTrue(provider.hasItemConformingToTypeIdentifier(UTType.utf8PlainText.identifier))
+
+        let imageItems = await store.makeNativeDragItems(for: imageAsset)
+        XCTAssertNotNil(imageItems.first?.string(forType: .fileURL))
+        XCTAssertEqual(PasteboardBroker.outboundDragOperationMask(for: imageItems), .copy)
+
+        await repository.close()
+    }
+
+    @MainActor
     func testGoldenWeftNativeDragPreservesExternalFilesAndRepresentsEachBundleMember() async throws {
         let directory = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -300,12 +409,12 @@ final class M5CompleteV01Tests: XCTestCase {
         let preparedPhoto = await preview.preparePreviewURL(for: photo, repository: repository)
         XCTAssertNil(preparedText)
         XCTAssertNil(preparedPhoto)
-        let textPreview = await preview.makeMemoryPreviewView(for: text, repository: repository)
-        let textView = try XCTUnwrap((textPreview as? NSScrollView)?.documentView as? NSTextView)
-        XCTAssertEqual(textView.string, text.readableText)
-        XCTAssertFalse(textView.isEditable)
-        let photoPreview = await preview.makeMemoryPreviewView(for: photo, repository: repository)
-        XCTAssertNotNil((photoPreview as? NSImageView)?.image)
+        let textPreview = await preview.makeMemoryPreviewContent(for: text, repository: repository)
+        guard case .text(let string) = textPreview else { return XCTFail("Missing in-memory text content") }
+        XCTAssertEqual(string, text.readableText)
+        let photoPreview = await preview.makeMemoryPreviewContent(for: photo, repository: repository)
+        guard case .image(let image) = photoPreview else { return XCTFail("Missing in-memory image content") }
+        XCTAssertFalse(image.size == .zero)
 
         let provider = ClipboardDragProviderFactory.makeItemProvider(for: photo, repository: repository, stagingDirectory: staging)
         XCTAssertFalse(provider.registeredTypeIdentifiers.contains(UTType.fileURL.identifier))
@@ -330,6 +439,42 @@ final class M5CompleteV01Tests: XCTestCase {
         XCTAssertEqual(nativeItems.first?.data(forType: .png), png)
         XCTAssertNil(nativeItems.first?.string(forType: .fileURL))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.dragStagingDirectory.path))
+    }
+
+    @MainActor
+    func testMemoryPreviewUsesCustomStageWindowAndMistClearsContent() async throws {
+        _ = NSApplication.shared
+        let directory = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let staging = directory.appendingPathComponent("preview")
+        let controller = ClipboardQuickLookController(stagingDirectory: staging)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let asset = WeaveAsset(
+            kind: .text, scopes: [.clipboardHistory], payloadLocation: .inlineText("Synthetic session text"),
+            contentFingerprint: "session-preview-window"
+        )
+        var renderedView: NSView?
+        controller.memoryPreviewRenderer = { request, close in
+            XCTAssertEqual(request.origin, .floatingStage)
+            let view = NSHostingView(rootView: JadeMemoryPreviewView(request: request, closeTitle: "Close", onClose: close))
+            view.sizingOptions = []
+            renderedView = view
+            return view
+        }
+        defer { controller.cleanUpStagedFiles() }
+
+        let opened = await controller.present(asset: asset, repository: repository, origin: .floatingStage)
+        XCTAssertTrue(opened)
+        let panel = try XCTUnwrap(renderedView?.window as? NSPanel)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertTrue(panel.canBecomeKey)
+        XCTAssertFalse(panel.styleMask.contains(.titled))
+        XCTAssertFalse(panel.isOpaque)
+
+        controller.setMistEnabled(true)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertNil(panel.contentView)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staging.path))
     }
 
     @MainActor

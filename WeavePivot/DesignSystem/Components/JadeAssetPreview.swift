@@ -208,7 +208,7 @@ public struct JadeAssetThumbnailStrip: View {
         let isStripFocused = focused
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
-                LazyHStack(spacing: 8) {
+                HStack(spacing: 8) {
                     ForEach(items) { item in
                         Button {
                             selection = item.id

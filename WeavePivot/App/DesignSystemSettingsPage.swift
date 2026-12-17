@@ -1,70 +1,137 @@
 #if DEBUG || WEAVE_DEV_UI
 import SwiftUI
+import WeavePluginKit
 import WeaveDesignSystem
 import WeaveMediaUI
 
 struct DesignSystemSettingsPage: View {
-    private enum Section: Int, CaseIterable {
+    private enum Section: Int, CaseIterable, Hashable {
         case fields, tokens, materials, icons
+
+        static let initial: Self = {
+            #if DEBUG
+            let arguments = ProcessInfo.processInfo.arguments
+            if arguments.contains("--motion-bench"), arguments.contains("--motion-bench-gallery-icons") {
+                return .icons
+            }
+            #endif
+            return .fields
+        }()
 
         var key: String { "designSystem.section.\(self)" }
     }
 
+    private struct SectionDeckToken: Equatable {
+        let language: ShellLanguage
+        let accent: JadeMaterial
+        let colorScheme: ColorScheme
+        let appearance: AppearancePreferences
+        let reduceMotion: Bool
+    }
+
     let text: (String) -> String
-    @State private var section = Section.fields
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.jadeLanguage) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var section = Section.initial
+    @State private var sectionDirection: Int = 1
 
     var body: some View {
-        GeometryReader { geometry in
-            let width = geometry.size.width
-            VStack(alignment: .leading, spacing: 0) {
-                if width >= 750 {
-                    HStack(spacing: 18) {
-                        heading
-                        Spacer(minLength: 0)
-                        sectionTabs
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 18)
-                    .padding(.bottom, 14)
-                } else {
-                    VStack(alignment: .leading, spacing: 10) {
-                        heading
-                        sectionTabs
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 16)
-                    .padding(.bottom, 12)
-                }
-                JadeDivider(opacity: 0.14)
-                    .padding(.horizontal, 18)
-                switch section {
-                case .fields:
-                    GalleryComponentLibrary(text: text, width: width)
-                case .tokens:
-                    catalogPage { DesignSystemTokensView(text: text) }
-                case .materials:
-                    catalogPage { DesignSystemMaterialsView(text: text) }
-                case .icons:
-                    catalogPage { DesignSystemIconsView(text: text) }
-                }
+        let deckSignature = "\(colorScheme == .dark ? "d" : "l")|\(appearance.backdropStyle.rawValue)|\(language.rawValue)"
+        let deckToken = SectionDeckToken(
+            language: language,
+            accent: accentMaterial,
+            colorScheme: colorScheme,
+            appearance: appearance,
+            reduceMotion: reduceMotion
+        )
+        VStack(alignment: .leading, spacing: 0) {
+            JadeAdaptiveTwoColumnLayout(
+                breakpoint: 750,
+                horizontalSpacing: 18,
+                verticalSpacing: 10,
+                verticalAlignment: .center,
+                trailingAlignedWhenSideBySide: true
+            ) {
+                heading
+                sectionTabs
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .jadeSurface(.shell, radius: 21)
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 14)
+
+            JadeDivider(opacity: 0.14)
+                .padding(.horizontal, 18)
+            JadeWarmTabDeck(
+                activeKey: section,
+                direction: sectionDirection,
+                evictionSignature: deckSignature,
+                invalidationToken: deckToken,
+                rhythm: appearance.motionRhythm,
+                disableMotion: reduceMotion,
+                maxCachedSlots: 4,
+                prewarmKeys: [.icons, .tokens, .materials]
+            ) { targetSection in
+                Group {
+                    switch targetSection {
+                    case .fields:
+                        GeometryReader { slotGeometry in
+                            GalleryComponentLibrary(text: text, width: slotGeometry.size.width)
+                        }
+                    case .tokens:
+                        catalogPage { DesignSystemTokensView(text: text) }
+                    case .materials:
+                        catalogPage { DesignSystemMaterialsView(text: text) }
+                    case .icons:
+                        catalogPage { DesignSystemIconsView(text: text) }
+                    }
+                }
+                .foregroundStyle(JadePalette.ink)
+                .tint(accentMaterial.resolvedSpec(for: colorScheme).body)
+                .environment(\.jadeAccentMaterial, accentMaterial)
+                .environment(\.jadeAppearance, appearance)
+                .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+                .environment(\.jadeLanguage, language)
+                .environment(\.colorScheme, colorScheme)
+                .fontDesign(appearance.fontStyle.swiftUIDesign)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.bottom, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background {
+            // The scroll view clips its own viewport. Keep the shell shape off its moving content.
+            Color.clear.jadeSurface(.shell, radius: 21)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
         .foregroundStyle(JadePalette.ink)
+        .task(id: "\(colorScheme == .dark ? "d" : "l")|\(accentMaterial.rawValue)") {
+            try? await Task.sleep(for: .milliseconds(350), tolerance: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            JadeIconPrewarmer.prewarm(
+                icons: JadeIconName.allCases,
+                size: 48 * 0.84,
+                style: .relief,
+                accentMaterial: accentMaterial,
+                useSemanticMaterial: true,
+                colorScheme: colorScheme,
+                budgetMilliseconds: 2.0,
+                pauseMilliseconds: 16
+            )
+        }
     }
 
     private func catalogPage(@ViewBuilder content: () -> some View) -> some View {
-        ScrollView {
+        JadeScrollViewport {
             content()
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollClipDisabled(false)
         .clipped()
-        .id(section)
-        .transition(.identity)
-        .animation(nil, value: section)
     }
 
     private var heading: some View {
@@ -81,7 +148,16 @@ struct DesignSystemSettingsPage: View {
         JadeSegmentedControl(
             titles: Section.allCases.map { text($0 == .fields ? "gallery.library.components" : $0.key) },
             jadeIcons: [.componentBlock, .designTokens, .jadeMaterial, .iconAtlas],
-            selection: Binding(get: { section.rawValue }, set: { section = Section(rawValue: $0) ?? .fields }),
+            selection: Binding(
+                get: { section.rawValue },
+                set: { nextRaw in
+                    let next = Section(rawValue: nextRaw) ?? .fields
+                    if next != section {
+                        sectionDirection = JadeSharedAxisSpec.direction(from: section.rawValue, to: next.rawValue)
+                        section = next
+                    }
+                }
+            ),
             height: 37, fontSize: 14,
             maxWidth: 440,
             accessibilityIdentifiers: Section.allCases.map(\.key)

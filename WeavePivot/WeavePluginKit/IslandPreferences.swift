@@ -178,6 +178,8 @@ public enum IslandScenarioPreset: String, Codable, CaseIterable, Sendable, Equat
             preferences.cursorSpecularEnabled = false
             preferences.showsDormantLiveWings = false
             preferences.quickActionIDs = [.clipboard, .captureRegion, .toggleMist]
+            preferences.companionMode = .classic
+            preferences.companionLiveliness = .serene
         case .warmJade:
             preferences.surfaceStyle = .celadonLustre
             preferences.sizePreset = .standard
@@ -191,6 +193,8 @@ public enum IslandScenarioPreset: String, Codable, CaseIterable, Sendable, Equat
             preferences.cursorSpecularEnabled = true
             preferences.showsDormantLiveWings = true
             preferences.quickActionIDs = [.clipboard, .captureRegion, .pasteToDesk, .openHub]
+            preferences.companionMode = .wukong
+            preferences.companionLiveliness = .lively
         case .powerCollector:
             preferences.surfaceStyle = .obsidianGlass
             preferences.sizePreset = .spacious
@@ -204,8 +208,52 @@ public enum IslandScenarioPreset: String, Codable, CaseIterable, Sendable, Equat
             preferences.cursorSpecularEnabled = true
             preferences.showsDormantLiveWings = true
             preferences.quickActionIDs = [.clipboard, .captureRegion, .captureScroll, .pasteToDesk, .pinnedFlow]
+            preferences.companionMode = .wukong
+            preferences.companionLiveliness = .playful
         }
         preferences = preferences.sanitized()
+    }
+}
+
+/// Diegetic companion & polymorphic Ruyi Staff mode for Weave Island (`ADR-029`).
+public enum IslandCompanionMode: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    /// Full Wukong companion silhouette, Fiery Golden Eyes, Somersault Cloud, Hair Clones, Ruyi Staff & Nine-Toothed Rake.
+    case wukong
+    /// Polymorphic golden Ruyi Staff, ferrules, and Nine-Toothed Rake collect without the monkey silhouette.
+    case goldenZen
+    /// Classic Weave Island 2.0 minimal obsidian-celadon presentation.
+    case classic
+
+    public var id: String { rawValue }
+
+    /// Whether the conserved Ruyi Staff & Nine-Toothed Rake prop physics are active.
+    public var usesRuyiStaffProps: Bool {
+        self != .classic
+    }
+
+    /// Whether the procedural Wukong character rig (ears, fillet, spherical gaze, tail, clones) is visible.
+    public var showsWukongCharacter: Bool {
+        self == .wukong
+    }
+}
+
+/// Responsiveness & wake-zone micro-idle cadence for the Wukong companion (`ADR-029`).
+public enum IslandCompanionLiveliness: String, Codable, CaseIterable, Sendable, Equatable, Identifiable {
+    /// Calm gaze follow only; suppresses autonomous wake-zone micro-idles.
+    case serene
+    /// Balanced gaze follow, wake-zone micro-idles, 3-poke escalation, and shake-to-dizzy.
+    case lively
+    /// Snappier micro-idle cadence and livelier Golden Weft & tail motion gain.
+    case playful
+
+    public var id: String { rawValue }
+
+    public var motionGain: Double {
+        switch self {
+        case .serene: 0.72
+        case .lively: 1.0
+        case .playful: 1.24
+        }
     }
 }
 
@@ -252,9 +300,18 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
     public var enabledCompartments: [IslandCompartment]
     public var quickActionIDs: [IslandQuickActionID]
     public var showsDormantLiveWings: Bool
+    /// Whether the right-side Obsidian-Gold Monkey Hair Clone satellite orb (`猴毛分身`) may appear beside Weave Island.
+    public var showsTrailingHairClone: Bool
     /// Ordered user placement configuration for plugin widgets hosted in Hub Bento grid and/or top-wing compartments.
     /// Defaults empty so Hub starts in its ultra-sleek compact quick-actions form until the user opts in.
     public var widgetPlacements: [IslandWidgetPlacementConfig]
+    /// V4.2 unified Obsidian-Gold Bento & Smart Stack slot deck (`ADR-030`).
+    /// Unifies built-in system capabilities and `IslandWidgetContributing` plugin widgets in one `4 × 2` stage.
+    public var bentoSlots: [IslandBentoSlotConfig]
+
+    // 6. Diegetic Wukong companion & Ruyi Staff mode (`ADR-029`, `ADR-030`)
+    public var companionMode: IslandCompanionMode
+    public var companionLiveliness: IslandCompanionLiveliness
 
     enum CodingKeys: String, CodingKey {
         case surfaceStyle
@@ -282,7 +339,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         case enabledCompartments
         case quickActionIDs
         case showsDormantLiveWings
+        case showsTrailingHairClone
         case widgetPlacements
+        case bentoSlots
+        case companionMode
+        case companionLiveliness
     }
 
     public init(
@@ -311,7 +372,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         enabledCompartments: [IslandCompartment] = IslandCompartment.allCases,
         quickActionIDs: [IslandQuickActionID] = IslandPreferences.defaultQuickActions,
         showsDormantLiveWings: Bool = true,
-        widgetPlacements: [IslandWidgetPlacementConfig] = []
+        showsTrailingHairClone: Bool = true,
+        widgetPlacements: [IslandWidgetPlacementConfig] = [],
+        bentoSlots: [IslandBentoSlotConfig] = IslandBentoSlotConfig.defaultBlackGoldLayout,
+        companionMode: IslandCompanionMode = .wukong,
+        companionLiveliness: IslandCompanionLiveliness = .lively
     ) {
         self.surfaceStyle = surfaceStyle
         self.sizePreset = sizePreset
@@ -338,7 +403,11 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         self.enabledCompartments = enabledCompartments
         self.quickActionIDs = quickActionIDs
         self.showsDormantLiveWings = showsDormantLiveWings
+        self.showsTrailingHairClone = showsTrailingHairClone
         self.widgetPlacements = widgetPlacements
+        self.bentoSlots = bentoSlots
+        self.companionMode = companionMode
+        self.companionLiveliness = companionLiveliness
     }
 
     public init(from decoder: Decoder) throws {
@@ -368,12 +437,29 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         self.enabledCompartments = try c.decodeIfPresent([IslandCompartment].self, forKey: .enabledCompartments) ?? IslandCompartment.allCases
         self.quickActionIDs = try c.decodeIfPresent([IslandQuickActionID].self, forKey: .quickActionIDs) ?? IslandPreferences.defaultQuickActions
         self.showsDormantLiveWings = try c.decodeIfPresent(Bool.self, forKey: .showsDormantLiveWings) ?? true
-        self.widgetPlacements = try c.decodeIfPresent([IslandWidgetPlacementConfig].self, forKey: .widgetPlacements) ?? []
+        self.showsTrailingHairClone = try c.decodeIfPresent(Bool.self, forKey: .showsTrailingHairClone) ?? true
+        let decodedPlacements = try c.decodeIfPresent([IslandWidgetPlacementConfig].self, forKey: .widgetPlacements) ?? []
+        self.widgetPlacements = decodedPlacements
+        if let explicitBento = try c.decodeIfPresent([IslandBentoSlotConfig].self, forKey: .bentoSlots) {
+            self.bentoSlots = explicitBento
+        } else {
+            var migratedBento = IslandBentoSlotConfig.defaultBlackGoldLayout
+            for placement in decodedPlacements where placement.enabled && placement.showInHub {
+                migratedBento = IslandBentoDeckReducer.mountWidget(
+                    slots: migratedBento,
+                    widgetID: placement.widgetID,
+                    preferredSize: placement.size
+                )
+            }
+            self.bentoSlots = migratedBento
+        }
+        self.companionMode = try c.decodeIfPresent(IslandCompanionMode.self, forKey: .companionMode) ?? .wukong
+        self.companionLiveliness = try c.decodeIfPresent(IslandCompanionLiveliness.self, forKey: .companionLiveliness) ?? .lively
         self = self.sanitized()
     }
 
     /// Returns a normalized copy guaranteeing valid delay bounds, 3–5 unique quick actions,
-    /// non-empty unique compartments, unique widget IDs, and a valid default compartment.
+    /// non-empty unique compartments, unique widget IDs, valid Bento Smart Stacks, and a valid default compartment.
     public func sanitized() -> IslandPreferences {
         var copy = self
         copy.hoverDelayMilliseconds = min(400, max(80, copy.hoverDelayMilliseconds))
@@ -406,6 +492,7 @@ public struct IslandPreferences: Codable, Sendable, Equatable {
         copy.widgetPlacements = copy.widgetPlacements.filter {
             !$0.widgetID.isEmpty && seenWidgets.insert($0.widgetID).inserted
         }
+        copy.bentoSlots = IslandBentoDeckReducer.sanitizeDeck(copy.bentoSlots)
         return copy
     }
 

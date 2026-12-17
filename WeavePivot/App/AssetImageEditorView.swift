@@ -1,19 +1,24 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import WeavePluginKit
 import WeaveKernelCore
 import WeaveServices
 import WeaveDesignSystem
 import WeaveMediaUI
 
 @MainActor
+@Observable
 private final class WeakWindowBox {
-    weak var window: NSWindow?
+    @ObservationIgnored weak var window: NSWindow?
+    var isEditingTextResponder = false
 }
 
 @MainActor
 private final class HostWindowProbeView: NSView {
     weak var box: WeakWindowBox?
+    private weak var observedWindow: NSWindow?
+    private var firstResponderObservation: NSKeyValueObservation?
 
     init(box: WeakWindowBox) {
         self.box = box
@@ -23,11 +28,64 @@ private final class HostWindowProbeView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    isolated deinit {
+        firstResponderObservation?.invalidate()
+        firstResponderObservation = nil
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow !== observedWindow {
+            stopObserving()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        box?.window = window
+        syncWindow(window)
+    }
+
+    func syncWindow(_ newWindow: NSWindow?) {
+        box?.window = newWindow
+        guard observedWindow !== newWindow else { return }
+        stopObserving()
+        observedWindow = newWindow
+        guard let newWindow else {
+            scheduleTextResponderUpdate(false)
+            return
+        }
+        firstResponderObservation = newWindow.observe(\.firstResponder, options: [.initial, .new]) { [weak self] window, _ in
+            Task { @MainActor [weak self, weak window] in
+                guard let self else { return }
+                let isText = (window?.firstResponder is NSText)
+                self.applyTextResponderState(isText)
+            }
+        }
+    }
+
+    func detach() {
+        stopObserving()
+        box?.window = nil
+        box?.isEditingTextResponder = false
+    }
+
+    private func stopObserving() {
+        firstResponderObservation?.invalidate()
+        firstResponderObservation = nil
+        observedWindow = nil
+    }
+
+    private func scheduleTextResponderUpdate(_ isText: Bool) {
+        Task { @MainActor [weak self] in
+            self?.applyTextResponderState(isText)
+        }
+    }
+
+    private func applyTextResponderState(_ isText: Bool) {
+        guard let box, box.isEditingTextResponder != isText else { return }
+        box.isEditingTextResponder = isText
     }
 }
 
@@ -40,11 +98,11 @@ private struct HostWindowAccessor: NSViewRepresentable {
 
     func updateNSView(_ nsView: HostWindowProbeView, context: Context) {
         nsView.box = box
-        box.window = nsView.window
+        nsView.syncWindow(nsView.window)
     }
 
     static func dismantleNSView(_ nsView: HostWindowProbeView, coordinator: ()) {
-        nsView.box?.window = nil
+        nsView.detach()
     }
 }
 
@@ -107,9 +165,16 @@ struct AssetImageEditorView: View {
     @State private var textImage: CGImage?
     @State private var selectsText = false
     @State private var fitRequest = 0
+    private enum PrecisionInspectionResult: Sendable {
+        case eyedropper(WeaveRGBA)
+        case pixelRuler(CapturePixelRulerMeasurement)
+    }
+
     @State private var isSaving = false
     @State private var saveTask: Task<Void, Never>?
-    @State private var activeSavePanel: NSSavePanel?
+    @State private var inspectTask: Task<Void, Never>?
+    @State private var inspectGeneration: UInt64 = 0
+    @State private var activeSaveDialog: JadeFileDialog?
 
     @State private var zoomRequest: AssetImageZoomRequest?
     @State private var zoomModel = AssetViewportZoomModel()
@@ -130,7 +195,10 @@ struct AssetImageEditorView: View {
         .onDisappear {
             saveTask?.cancel()
             saveTask = nil
-            activeSavePanel = nil
+            inspectTask?.cancel()
+            inspectTask = nil
+            activeSaveDialog?.cancel()
+            activeSaveDialog = nil
             isSaving = false
         }
         .task(id: TransformTaskKey(baseImageID: ObjectIdentifier(image), transform: document.transform)) {
@@ -277,7 +345,8 @@ struct AssetImageEditorView: View {
     }
 
     private var zoomControls: some View {
-        HStack(spacing: 6) {
+        let allowCanvasHistoryShortcuts = !hostWindowBox.isEditingTextResponder
+        return HStack(spacing: 6) {
             JadeIconGroup {
                 JadeIconButton(icon: .undo, title: localize("gallery.asset.annotation.undo"), size: 30,
                                standAlone: false, shortcut: "⌘Z") {
@@ -285,7 +354,7 @@ struct AssetImageEditorView: View {
                     _ = document.undo()
                 }
                 .disabled(!document.canUndo)
-                .keyboardShortcut("z", modifiers: .command)
+                .keyboardShortcut(allowCanvasHistoryShortcuts ? KeyboardShortcut("z", modifiers: .command) : nil)
 
                 JadeIconButton(icon: .redo, title: localize("gallery.asset.annotation.redo"), size: 30,
                                standAlone: false, shortcut: "⇧⌘Z") {
@@ -293,11 +362,11 @@ struct AssetImageEditorView: View {
                     _ = document.redo()
                 }
                 .disabled(!document.canRedo)
-                .keyboardShortcut("z", modifiers: [.shift, .command])
+                .keyboardShortcut(allowCanvasHistoryShortcuts ? KeyboardShortcut("z", modifiers: [.shift, .command]) : nil)
             }
 
             AssetZoomPercentDropdown(
-                label: localize("capture.sidebar.title"),
+                label: localize("asset.image.zoom"),
                 zoomModel: zoomModel
             ) { percent in
                 zoom(to: percent)
@@ -430,6 +499,8 @@ struct AssetImageEditorView: View {
     }
 
     private func activateTool(_ tool: CaptureAnnotationTool?) {
+        inspectTask?.cancel()
+        inspectTask = nil
         cropSession.cancel()
         foldCutAxis = nil
         precisionMode = nil
@@ -453,24 +524,81 @@ struct AssetImageEditorView: View {
     }
 
     private func inspectPixel(at point: CGPoint) {
-        let currentImage = matchingTransformedImage ?? document.transformedBaseImage(from: image)
-        switch precisionMode {
-        case .eyedropper:
-            guard let color = CapturePrecisionInstrumentEngine.sampleRGBA(
-                in: currentImage,
-                normalizedPoint: point,
-                preferDarkestTextPixel: NSEvent.modifierFlags.contains(.shift)
-            ) else { return }
-            activeColorHex = color.hex
-            let hex = AssetContextDetector.hexColorString(for: color)
-            onCopyColor?(hex)
-            JadeToastPresenter.shared.show(hex, tone: .info)
-        case .pixelRuler:
-            rulerMeasurement = CapturePrecisionInstrumentEngine.measureFourWayRuler(
-                in: currentImage, normalizedSeed: point
-            )
-        case nil:
-            break
+        guard let mode = precisionMode else { return }
+        inspectTask?.cancel()
+        inspectGeneration &+= 1
+        let generation = inspectGeneration
+        let cachedImage = matchingTransformedImage
+        let snapshot = document
+        let source = image
+        let baseID = ObjectIdentifier(source)
+        let targetTransform = snapshot.transform
+        let preferDarkest = NSEvent.modifierFlags.contains(.shift)
+        let checkMist = isMistEnabled
+        let copyColor = onCopyColor
+
+        inspectTask = Task { @MainActor in
+            defer {
+                if inspectGeneration == generation {
+                    inspectTask = nil
+                }
+            }
+            let worker = Task.detached(priority: .userInitiated) { () -> (CGImage, Bool, PrecisionInspectionResult?) in
+                let resolvedImage: CGImage
+                let newlyTransformed: Bool
+                if let cachedImage {
+                    resolvedImage = cachedImage
+                    newlyTransformed = false
+                } else {
+                    resolvedImage = snapshot.transformedBaseImage(from: source)
+                    newlyTransformed = !targetTransform.isIdentity
+                }
+                guard !Task.isCancelled else {
+                    return (resolvedImage, newlyTransformed, nil)
+                }
+                switch mode {
+                case .eyedropper:
+                    let sampled = CapturePrecisionInstrumentEngine.sampleRGBA(
+                        in: resolvedImage,
+                        normalizedPoint: point,
+                        preferDarkestTextPixel: preferDarkest
+                    )
+                    return (resolvedImage, newlyTransformed, sampled.map { .eyedropper($0) })
+                case .pixelRuler:
+                    let measurement = CapturePrecisionInstrumentEngine.measureFourWayRuler(
+                        in: resolvedImage,
+                        normalizedSeed: point
+                    )
+                    return (resolvedImage, newlyTransformed, measurement.map { .pixelRuler($0) })
+                }
+            }
+            let (resolvedImage, newlyTransformed, outcome) = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, inspectGeneration == generation, precisionMode == mode else { return }
+            if newlyTransformed,
+               ObjectIdentifier(image) == baseID,
+               document.transform == targetTransform,
+               transformedBase == nil {
+                transformedBase = CapturePretransformedBaseImage(
+                    baseImageID: baseID,
+                    transform: targetTransform,
+                    image: resolvedImage
+                )
+            }
+            switch outcome {
+            case .eyedropper(let color):
+                activeColorHex = color.hex
+                if !checkMist() {
+                    copyColor?(AssetContextDetector.hexColorString(for: color))
+                }
+            case .pixelRuler(let measurement):
+                rulerMeasurement = measurement
+            case nil:
+                break
+            }
         }
     }
 
@@ -478,18 +606,14 @@ struct AssetImageEditorView: View {
         guard !isMistEnabled(), !isSaving else { return }
         let targetWindow = hostWindowBox.window ?? NSApp?.keyWindow
         targetWindow?.makeFirstResponder(nil)
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.canCreateDirectories = true
         let originalName = sourceURL?.lastPathComponent ?? suggestedName
         let stem = (originalName as NSString).deletingPathExtension
-        panel.nameFieldStringValue = "\(stem) \(localize("asset.image.copySuffix")).png"
+        let name = "\(stem) \(localize("asset.image.copySuffix")).png"
         isSaving = true
-        activeSavePanel = panel
 
-        let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { response in
-            if activeSavePanel === panel { activeSavePanel = nil }
-            guard response == .OK, let url = panel.url, !isMistEnabled() else {
+        activeSaveDialog = JadeFileDialog.beginSave(suggestedName: name, types: [.png], relativeTo: targetWindow) { url in
+            activeSaveDialog = nil
+            guard let url, !isMistEnabled() else {
                 isSaving = false
                 return
             }
@@ -539,14 +663,5 @@ struct AssetImageEditorView: View {
             }
         }
 
-        if let targetWindow {
-            panel.beginSheetModal(for: targetWindow) { response in
-                MainActor.assumeIsolated { handleResponse(response) }
-            }
-        } else {
-            panel.begin { response in
-                MainActor.assumeIsolated { handleResponse(response) }
-            }
-        }
     }
 }

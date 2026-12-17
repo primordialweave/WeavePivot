@@ -172,7 +172,7 @@ public final class ArchiveConvertStore {
     // MARK: - Workshop 2: Image Convert & Target-Size Compression (`TBX-P1-04`)
     public var selectedImageURLs: [URL] = []
     public var selectedImageDeskEntries: [ToolboxImageEntry] = []
-    public var conversionOptions = ImageConversionOptions()
+    public var conversionOptions = ImageConversionOptions(compressionQuality: 0.88)
     /// Optional target maximum size in KB (e.g. `500` for `<= 500 KB`).
     public var imageTargetMaxKB: Int? = nil
     public internal(set) var lastImageSummaries: [ToolboxImageConvertSummary] = []
@@ -202,6 +202,7 @@ public final class ArchiveConvertStore {
     public var structuredOutput: String = ""
     public var structuredError: String?
 
+    public var codecSelectedTab: Int = 0
     public var codecKind: ToolboxCodecKind = .base64
     public var codecInput: String = ""
     public var codecOutput: String = ""
@@ -240,6 +241,7 @@ public final class ArchiveConvertStore {
     public var diffRightText: String = ""
     public var diffOptions = ToolboxDiffOptions()
 
+    public var timestampSelectedTab: Int = 0
     public var timestampInput: String = ""
     public var timestampSnapshot: ToolboxTimestampSnapshot = ToolboxTimestampCronService.snapshot(for: Date())
     public var timestampParseError: Bool = false
@@ -291,8 +293,11 @@ public final class ArchiveConvertStore {
     public var iconOptions = ToolboxIconSliceOptions()
     public internal(set) var iconPackResult: ToolboxIconPackResult?
     public internal(set) var isGeneratingIcons = false
+    public internal(set) var lastFolderExportURLs: [URL] = []
 
     // MARK: - Services & Internals
+    @ObservationIgnored var lastGeneratedIconOptions: ToolboxIconSliceOptions?
+    @ObservationIgnored var lastGeneratedIconSourceID: UUID?
     @ObservationIgnored public internal(set) var repository: SQLiteAssetRepository
     @ObservationIgnored public let taskEngine: TaskEngine
     @ObservationIgnored public let zipService: SafeZipArchiveService
@@ -303,6 +308,8 @@ public final class ArchiveConvertStore {
     @ObservationIgnored var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored var inspectionTask: Task<Void, Never>?
     @ObservationIgnored var pdfLoadTask: Task<Void, Never>?
+    @ObservationIgnored var pdfSplitLoadTask: Task<Void, Never>?
+    @ObservationIgnored var exifLoadTask: Task<Void, Never>?
     @ObservationIgnored var stitchPreviewTask: Task<Void, Never>?
     @ObservationIgnored var stitchGeneration: UInt64 = 0
 
@@ -360,6 +367,10 @@ public final class ArchiveConvertStore {
         inspectionTask = nil
         pdfLoadTask?.cancel()
         pdfLoadTask = nil
+        pdfSplitLoadTask?.cancel()
+        pdfSplitLoadTask = nil
+        exifLoadTask?.cancel()
+        exifLoadTask = nil
         stitchPreviewTask?.cancel()
         stitchPreviewTask = nil
         isInspectingArchive = false
@@ -418,6 +429,7 @@ public final class ArchiveConvertStore {
             }
         case .universalCodec:
             if let text = suggestion.textPayload {
+                codecSelectedTab = 1
                 codecImageDataURI = text
                 decodeCodecDataURI()
             }
@@ -441,9 +453,11 @@ public final class ArchiveConvertStore {
         case .timestampCron:
             if let text = suggestion.textPayload {
                 if ToolboxTimestampCronService.looksLikeCronExpression(text) {
+                    timestampSelectedTab = 1
                     cronExpression = text
                     evaluateCron()
                 } else {
+                    timestampSelectedTab = 0
                     applyTimestampInput(text)
                 }
             }
@@ -468,21 +482,29 @@ public final class ArchiveConvertStore {
         case .managedBlob(let blobID, let ext):
             data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext)
         case .externalReference(let bookmark, let lastPath):
-            if let url = ClipboardDragProviderFactory.resolveExternalURL(bookmarkData: bookmark, lastKnownPath: lastPath) {
-                data = try? Data(contentsOf: url)
-            } else {
-                data = nil
-            }
+            data = await Task.detached(priority: .userInitiated) {
+                guard let url = ClipboardDragProviderFactory.resolveExternalURL(
+                    bookmarkData: bookmark,
+                    lastKnownPath: lastPath
+                ) else {
+                    return nil
+                }
+                return try? Data(contentsOf: url)
+            }.value
         case .inlineText:
             data = nil
         }
-        guard let data, let cg = ToolboxImageStudioService.decodeCGImage(from: data) else { return nil }
-        return ToolboxImageEntry(
-            name: asset.defaultDisplayTitle,
-            data: data,
-            pixelWidth: cg.width,
-            pixelHeight: cg.height
-        )
+        guard let data else { return nil }
+        let title = asset.defaultDisplayTitle
+        return await Task.detached(priority: .userInitiated) {
+            guard let dims = Self.readImagePixelDimensions(from: data) else { return nil }
+            return ToolboxImageEntry(
+                name: title,
+                data: data,
+                pixelWidth: dims.width,
+                pixelHeight: dims.height
+            )
+        }.value
     }
 
     nonisolated private static func readImagePixelDimensions(from data: Data) -> (width: Int, height: Int)? {

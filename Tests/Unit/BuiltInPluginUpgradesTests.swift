@@ -341,9 +341,15 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
 
         // Settings observer live updates DeskStore
         await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskDefaultViewMode", value: .string("grid"))
+        await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskDoubleClickAction", value: .string("openWindow"))
         await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskCopyExternalFilesOnImport", value: .bool(true))
+        await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskRemoveUnpinnedAfterDragOut", value: .bool(true))
+        await registry.notifySettingChanged(pluginID: DeskPlugin.pluginID, key: "deskUnpinnedCleanupReminderDays", value: .string("30"))
         XCTAssertEqual(deskStore.viewMode, .grid)
+        XCTAssertEqual(deskStore.doubleClickAction, .openWindow)
         XCTAssertTrue(deskStore.copyExternalFilesOnImport)
+        XCTAssertTrue(deskStore.removeUnpinnedAfterDragOut)
+        XCTAssertEqual(deskStore.unpinnedCleanupReminderDays, 30)
 
         // IslandDropHandling ingests file cleanly
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("weave-desk-drop-\(UUID().uuidString)", isDirectory: true)
@@ -422,7 +428,10 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
 
         let metrics = await registry.collectDiagnosticMetrics()
         XCTAssertEqual(metrics[DeskPlugin.pluginID]?["viewMode"], "grid")
+        XCTAssertEqual(metrics[DeskPlugin.pluginID]?["doubleClickAction"], "openWindow")
         XCTAssertEqual(metrics[DeskPlugin.pluginID]?["copyExternalOnImport"], "true")
+        XCTAssertEqual(metrics[DeskPlugin.pluginID]?["removeUnpinnedAfterDragOut"], "true")
+        XCTAssertEqual(metrics[DeskPlugin.pluginID]?["unpinnedCleanupReminderDays"], "30")
 
         try await registry.deactivate(id: DeskPlugin.pluginID)
     }
@@ -652,6 +661,34 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
         )
         XCTAssertFalse(coordinator.includesOwnWindowsInScreenshots)
 
+        // Blank filename template normalizes back to default; global mute is never clobbered by plugin sound toggle
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureFilenameTemplate", value: .string("Custom_{date}")
+        )
+        XCTAssertEqual(coordinator.filenameTemplate, "Custom_{date}")
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureFilenameTemplate", value: .string("   ")
+        )
+        XCTAssertEqual(coordinator.filenameTemplate, CaptureFilenameFormatter.defaultTemplate)
+
+        coordinator.globalSoundEffectsEnabled = false
+        await registry.notifySettingChanged(
+            pluginID: CapturePlugin.pluginID, key: "captureShutterSoundEnabled", value: .bool(true)
+        )
+        XCTAssertTrue(coordinator.shutterSoundEnabled)
+        XCTAssertFalse(coordinator.isShutterFeedbackEffective)
+
+        // Quality field is conditionally visible only for lossy formats (JPEG / HEIC)
+        if case .declarative(let schema) = plugin.settingsDescriptor.presentation {
+            let qualityField = schema.sections.flatMap(\.fields).first { $0.id == "captureCompressionQuality" }
+            XCTAssertEqual(
+                qualityField?.visibleWhen,
+                PluginSettingVisibilityCondition(fieldID: "captureOutputFormat", matchingValues: ["jpeg", "heic"])
+            )
+        } else {
+            XCTFail("Expected declarative schema for CapturePlugin")
+        }
+
         // FlowStepExecuting: stitchImages & exportPDF
         let sample = Self.makeTestPNGImage(width: 20, height: 12)
         let items = [
@@ -809,6 +846,32 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
 
         let metrics = await registry.collectDiagnosticMetrics()
         XCTAssertEqual(metrics[FlowPlugin.pluginID]?["autoRuleSuggestionsEnabled"], "false")
+        let suppressedSuggestions = await registry.evaluateContextSuggestions(for: PluginSuggestionContext(surface: .toolbox, assets: twoImages, mistEnabled: false))
+        XCTAssertTrue(suppressedSuggestions.isEmpty)
+
+        // Updating and resetting (nil / invalid) Flow settings restores schema defaults cleanly.
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "flowOnDeviceAIEnabled", value: .bool(false))
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "flowDefaultStepTimeoutSeconds", value: .string("60"))
+        XCTAssertFalse(orchestrator.onDeviceAIEnabled)
+        XCTAssertEqual(orchestrator.defaultStepTimeoutSeconds, 60)
+
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "flowDefaultStepTimeoutSeconds", value: .string("bad"))
+        XCTAssertEqual(orchestrator.defaultStepTimeoutSeconds, 30)
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "flowDefaultStepTimeoutSeconds", value: .string("15"))
+        XCTAssertEqual(orchestrator.defaultStepTimeoutSeconds, 15)
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "flowDefaultStepTimeoutSeconds", value: nil)
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "flowOnDeviceAIEnabled", value: nil)
+        await registry.notifySettingChanged(pluginID: FlowPlugin.pluginID, key: "deskAutoRuleSuggestionsEnabled", value: nil)
+
+        XCTAssertTrue(orchestrator.onDeviceAIEnabled)
+        XCTAssertEqual(orchestrator.defaultStepTimeoutSeconds, 30)
+        XCTAssertEqual(autoRuleToggled, true)
+        let restoredMetrics = await registry.collectDiagnosticMetrics()
+        XCTAssertEqual(restoredMetrics[FlowPlugin.pluginID]?["autoRuleSuggestionsEnabled"], "true")
+        XCTAssertEqual(restoredMetrics[FlowPlugin.pluginID]?["onDeviceAIEnabled"], "true")
+        XCTAssertEqual(restoredMetrics[FlowPlugin.pluginID]?["defaultStepTimeoutSeconds"], "30")
+        let restoredSuggestions = await registry.evaluateContextSuggestions(for: PluginSuggestionContext(surface: .toolbox, assets: twoImages, mistEnabled: false))
+        XCTAssertFalse(restoredSuggestions.isEmpty)
 
         try await registry.deactivate(id: FlowPlugin.pluginID)
     }
@@ -844,13 +907,32 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
         try await registry.register(plugin)
         try await registry.activate(id: ArchiveConvertPlugin.pluginID)
 
+        // Fresh activation aligns runtime defaults with schema defaults (e.g. 0.88 balanced quality)
+        XCTAssertTrue(store.packExcludeMacJunk)
+        XCTAssertEqual(store.ocrLanguagePreset, .zhEn)
+        XCTAssertEqual(store.redactStyle, .taggedPlaceholder)
+        XCTAssertEqual(store.conversionOptions.compressionQuality, 0.88, accuracy: 0.001)
+
+        // Schema exposes all 4 OCR presets (including Traditional Chinese) as a dropdown
+        if case .declarative(let schema) = plugin.settingsDescriptor.presentation {
+            let ocrField = try XCTUnwrap(schema.sections.flatMap(\.fields).first(where: { $0.id == "toolboxOCRLanguagePreset" }))
+            if case .dropdown(let options, let defaultID) = ocrField.control {
+                XCTAssertEqual(options.map(\.id), ToolboxOCRLanguagePreset.allCases.map(\.rawValue))
+                XCTAssertEqual(defaultID, ToolboxOCRLanguagePreset.zhEn.rawValue)
+            } else {
+                XCTFail("Expected toolboxOCRLanguagePreset to use a dropdown control")
+            }
+        } else {
+            XCTFail("Expected declarative schema for ArchiveConvertPlugin")
+        }
+
         // Live Settings Observer syncs directly into ArchiveConvertStore
         await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxPackExcludeMacJunk", value: .bool(false))
-        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxOCRLanguagePreset", value: .string("enOnly"))
+        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxOCRLanguagePreset", value: .string(ToolboxOCRLanguagePreset.zhHantEn.rawValue))
         await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxRedactStyle", value: .string(ToolboxRedactStyle.solidBlocks.rawValue))
         await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxDefaultImageQuality", value: .string("0.72"))
         XCTAssertFalse(store.packExcludeMacJunk)
-        XCTAssertEqual(store.ocrLanguagePreset, .enOnly)
+        XCTAssertEqual(store.ocrLanguagePreset, .zhHantEn)
         XCTAssertEqual(store.redactStyle, .solidBlocks)
         XCTAssertEqual(store.conversionOptions.compressionQuality, 0.72, accuracy: 0.001)
 
@@ -988,6 +1070,68 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
         XCTAssertEqual(metrics[ArchiveConvertPlugin.pluginID]?["activeTool"], "jwtInspector")
         XCTAssertEqual(metrics[ArchiveConvertPlugin.pluginID]?["packExcludeMacJunk"], "false")
 
+        // Flow step `archive.imageConvert` honors `toolboxDefaultImageQuality` rather than hardcoded 0.85
+        let patternPNG = try Self.makeHighDetailTestPNGData()
+        let imgInput = PluginFlowItem(kind: .image, data: patternPNG, stem: "grad", fileExtension: "png")
+        let compactOut = try await registry.executeFlowStep(
+            pluginID: ArchiveConvertPlugin.pluginID,
+            stepID: "archive.imageConvert",
+            inputs: [imgInput],
+            parameters: ["format": .string("jpeg")]
+        )
+        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxDefaultImageQuality", value: .string("0.96"))
+        let highOut = try await registry.executeFlowStep(
+            pluginID: ArchiveConvertPlugin.pluginID,
+            stepID: "archive.imageConvert",
+            inputs: [imgInput],
+            parameters: ["format": .string("jpeg")]
+        )
+        XCTAssertLessThan(try XCTUnwrap(compactOut.first?.data.count), try XCTUnwrap(highOut.first?.data.count))
+
+        // Clearing / resetting plugin settings (`nil`) restores every field to schema defaults
+        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxPackExcludeMacJunk", value: nil)
+        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxOCRLanguagePreset", value: nil)
+        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxRedactStyle", value: nil)
+        await registry.notifySettingChanged(pluginID: ArchiveConvertPlugin.pluginID, key: "toolboxDefaultImageQuality", value: nil)
+        XCTAssertTrue(store.packExcludeMacJunk)
+        XCTAssertEqual(store.ocrLanguagePreset, .zhEn)
+        XCTAssertEqual(store.redactStyle, .taggedPlaceholder)
+        XCTAssertEqual(store.conversionOptions.compressionQuality, 0.88, accuracy: 0.001)
+
         try await registry.deactivate(id: ArchiveConvertPlugin.pluginID)
+    }
+
+    private static func makeHighDetailTestPNGData() throws -> Data {
+        let width = 64
+        let height = 64
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width {
+                let idx = (y * width + x) * 4
+                pixels[idx] = UInt8((x * 13 + y * 29) & 0xFF)
+                pixels[idx + 1] = UInt8(((x ^ y) * 19) & 0xFF)
+                pixels[idx + 2] = UInt8((x * 7 + y * 53) & 0xFF)
+                pixels[idx + 3] = 255
+            }
+        }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let cg = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: width * 4,
+                  space: colorSpace,
+                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: false,
+                  intent: .defaultIntent
+              ),
+              let png = ToolboxImageStudioService.encodeImage(cg, format: .png, quality: 1.0) else {
+            throw NSError(domain: "BuiltInPluginUpgradesTests", code: 1)
+        }
+        return png
     }
 }

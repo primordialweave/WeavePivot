@@ -116,20 +116,13 @@ public struct JadeActionBanner: View {
         .background {
             let bannerGradient = LinearGradient(
                 colors: [
-                    softSpec.crown.opacity(flat ? 1.0 : 0.72),
+                    softSpec.crown.opacity(flat ? 1.0 : 0.74),
                     softSpec.body.opacity(flat ? (colorScheme == .dark ? 0.92 : 0.34) : 0.24)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            if flat {
-                shape.fill(bannerGradient)
-            } else {
-                shape.fill(
-                    bannerGradient
-                        .shadow(.inner(color: .white.opacity(colorScheme == .dark ? 0.12 : 0.72), radius: 1.5, x: 0, y: 1))
-                )
-            }
+            shape.fill(bannerGradient)
         }
         .overlay {
             shape.strokeBorder(
@@ -284,6 +277,7 @@ public struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: Vi
     public var iconMaterial: JadeMaterial = .celadonJade
     public var minWidth: CGFloat = 340
     public var idealWidth: CGFloat? = nil
+    public var showsFooter: Bool = true
     public let headerTrailing: HeaderTrailing
     public let content: Content
     public let footer: Footer
@@ -294,6 +288,7 @@ public struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: Vi
         iconMaterial: JadeMaterial = .celadonJade,
         minWidth: CGFloat = 340,
         idealWidth: CGFloat? = nil,
+        showsFooter: Bool = true,
         @ViewBuilder headerTrailing: () -> HeaderTrailing = { EmptyView() },
         @ViewBuilder content: () -> Content,
         @ViewBuilder footer: () -> Footer
@@ -303,6 +298,7 @@ public struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: Vi
         self.iconMaterial = iconMaterial
         self.minWidth = minWidth
         self.idealWidth = idealWidth
+        self.showsFooter = showsFooter
         self.headerTrailing = headerTrailing()
         self.content = content()
         self.footer = footer()
@@ -328,10 +324,12 @@ public struct JadeSheetContainer<HeaderTrailing: View, Content: View, Footer: Vi
 
             content
 
-            JadeDivider()
+            if showsFooter && Footer.self != EmptyView.self {
+                JadeDivider()
 
-            HStack(spacing: 10) {
-                footer
+                HStack(spacing: 10) {
+                    footer
+                }
             }
         }
         .padding(20)
@@ -399,12 +397,20 @@ public struct JadeAlertDialog: View {
                     .jadeFocusRing(isCancelFocused, in: Capsule())
                     .keyboardShortcut(.cancelAction)
             }
-            JadeButton(
-                confirmTitle,
-                variant: destructive ? .destructive : .primary,
-                action: onConfirm
-            )
-            .keyboardShortcut(.defaultAction)
+            if destructive {
+                JadeButton(
+                    confirmTitle,
+                    variant: .destructive,
+                    action: onConfirm
+                )
+            } else {
+                JadeButton(
+                    confirmTitle,
+                    variant: .primary,
+                    action: onConfirm
+                )
+                .keyboardShortcut(.defaultAction)
+            }
         }
         .onAppear {
             if cancelTitle != nil && onCancel != nil {

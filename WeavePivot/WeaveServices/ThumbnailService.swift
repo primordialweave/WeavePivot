@@ -148,6 +148,20 @@ public actor ThumbnailService {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
+    /// Eagerly decompresses encoded PNG/JPEG/HEIC thumbnail bytes into a ready-to-composite `CGImage`
+    /// so AppKit / SwiftUI never stall the main thread lazily decoding pixels on Frame 0.
+    public static func decodeEagerCGImage(from data: Data) -> CGImage? {
+        guard !data.isEmpty,
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceShouldCache: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary)
+    }
+
     /// Encodes a downsampled `CGImage` to compact PNG data for Swift-6-safe transfer across actor boundaries.
     public static func encodePNG(from image: CGImage) -> Data? {
         let mutable = NSMutableData()
@@ -162,6 +176,37 @@ public actor ThumbnailService {
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return mutable as Data
+    }
+
+    /// Returns a pre-decoded `CGImage` thumbnail (pixels already decompressed off the main thread).
+    public func decodedThumbnailCGImage(
+        for asset: WeaveAsset,
+        repository: SQLiteAssetRepository,
+        maxPixelSize: Int = 320
+    ) async -> CGImage? {
+        guard let data = await thumbnailData(for: asset, repository: repository, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: Self.decodeEagerCGImage(from: data))
+            }
+        }
+    }
+
+    /// Returns a pre-decoded `CGImage` thumbnail for a local file path (pixels decompressed off the main thread).
+    public func decodedThumbnailCGImage(
+        forFilePath path: String,
+        maxPixelSize: Int = 240
+    ) async -> CGImage? {
+        guard let data = await thumbnailData(forFilePath: path, maxPixelSize: maxPixelSize) else {
+            return nil
+        }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: Self.decodeEagerCGImage(from: data))
+            }
+        }
     }
 
     /// Returns cached or freshly generated PNG thumbnail bytes for images, videos, PDFs, and previewable files.

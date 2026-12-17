@@ -1,6 +1,7 @@
+import Darwin
 import Foundation
 
-/// Canonical stable identifiers for WeavePivot's 8 built-in plugins (`ADR-016`, `ADR-022`).
+/// Canonical stable identifiers for WeavePivot's 10 built-in plugins (`ADR-016`, `ADR-022`, `ADR-033`, `ADR-034`).
 /// Declared in `WeavePluginKit` so `App/` views, Settings, Menus, and Intents can gate on
 /// plugin IDs without importing or referencing concrete `Plugins/*` types.
 public enum BuiltInPluginID {
@@ -12,6 +13,8 @@ public enum BuiltInPluginID {
     public static let quickNote = "builtin.quicknote"
     public static let calendar = "builtin.calendar"
     public static let mediaControl = "builtin.media"
+    public static let menuBar = "builtin.menubar"
+    public static let zhiwei = "builtin.zhiwei"
 }
 
 /// Execution tier for a WeavePivot plugin (ADR-016, ADR-022, PLUGIN_ARCHITECTURE.md section 3).
@@ -404,7 +407,8 @@ public struct PluginManifest: Codable, Sendable, Equatable, Identifiable {
         } else {
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
             let segments = trimmedID.split(separator: ".", omittingEmptySubsequences: false)
-            if segments.count < 2
+            if id != trimmedID
+                || segments.count < 2
                 || segments.contains(where: { $0.isEmpty })
                 || trimmedID.unicodeScalars.contains(where: { !allowed.contains($0) }) {
                 errors.append(.invalidPluginIDFormat(id))
@@ -501,33 +505,33 @@ public enum PluginPackageValidator {
             issues.append(.invalidExtension(bundleURL.pathExtension))
         }
 
-        let manifestURL = bundleURL.appendingPathComponent("manifest.json", isDirectory: false)
-        guard fm.fileExists(atPath: manifestURL.path) else {
-            issues.append(.missingManifest)
+        if let bundleIssue = firstRecursiveBundleIssue(in: bundleURL, prefix: "", fm: fm) {
+            issues.append(bundleIssue)
             return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
-        }
-        if let manifestValues = try? manifestURL.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey]) {
-            if manifestValues.isSymbolicLink == true {
-                issues.append(.symlinkRejected("manifest.json"))
-                return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
-            }
-            if let size = manifestValues.fileSize, size > maxManifestBytes {
-                issues.append(.manifestTooLarge(size))
-                return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
-            }
         }
 
+        let manifestURL = bundleURL.appendingPathComponent("manifest.json", isDirectory: false)
         let manifest: PluginManifest
-        do {
-            let data = try Data(contentsOf: manifestURL)
-            if data.count > maxManifestBytes {
-                issues.append(.manifestTooLarge(data.count))
+        switch readRegularFileNoFollow(at: manifestURL, maxBytes: maxManifestBytes) {
+        case .missing:
+            issues.append(.missingManifest)
+            return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
+        case .symlink:
+            issues.append(.symlinkRejected("manifest.json"))
+            return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
+        case .tooLarge(let size):
+            issues.append(.manifestTooLarge(size))
+            return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
+        case .failed(let message):
+            issues.append(.manifestDecodeFailed(message))
+            return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
+        case .data(let data):
+            do {
+                manifest = try JSONDecoder().decode(PluginManifest.self, from: data)
+            } catch {
+                issues.append(.manifestDecodeFailed(error.localizedDescription))
                 return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
             }
-            manifest = try JSONDecoder().decode(PluginManifest.self, from: data)
-        } catch {
-            issues.append(.manifestDecodeFailed(error.localizedDescription))
-            return PluginPackageValidationReport(bundleURL: bundleURL, manifest: nil, issues: issues)
         }
 
         let fieldErrors = manifest.validate()
@@ -567,5 +571,83 @@ public enum PluginPackageValidator {
         }
 
         return PluginPackageValidationReport(bundleURL: bundleURL, manifest: manifest, issues: issues)
+    }
+
+    private enum NoFollowReadOutcome {
+        case data(Data)
+        case missing
+        case symlink
+        case tooLarge(Int)
+        case failed(String)
+    }
+
+    private static func readRegularFileNoFollow(at url: URL, maxBytes: Int) -> NoFollowReadOutcome {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW)
+        if fd < 0 {
+            let err = errno
+            if err == ENOENT { return .missing }
+            if err == ELOOP { return .symlink }
+            return .failed("open failed (\(err))")
+        }
+        defer { Darwin.close(fd) }
+
+        var info = stat()
+        guard Darwin.fstat(fd, &info) == 0 else {
+            return .failed("fstat failed (\(errno))")
+        }
+        guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            return .symlink
+        }
+        if info.st_size > Int64(maxBytes) {
+            return .tooLarge(Int(min(info.st_size, Int64(Int.max))))
+        }
+
+        var buffer = Data()
+        var chunk = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let n = Darwin.read(fd, &chunk, chunk.count)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return .failed("read failed (\(errno))")
+            }
+            if n == 0 { break }
+            if buffer.count + n > maxBytes {
+                return .tooLarge(buffer.count + n)
+            }
+            buffer.append(contentsOf: chunk[0..<n])
+        }
+        return .data(buffer)
+    }
+
+    /// Recursively checks a `.weaveplugin` directory for any symbolic links or unreadable entries (fail-closed).
+    private static func firstRecursiveBundleIssue(
+        in directory: URL,
+        prefix: String,
+        fm: FileManager
+    ) -> PluginPackageIssue? {
+        let names: [String]
+        do {
+            names = try fm.contentsOfDirectory(atPath: directory.path)
+        } catch {
+            let target = prefix.isEmpty ? directory.lastPathComponent : prefix
+            return .manifestDecodeFailed("Unreadable bundle directory: \(target)")
+        }
+        for name in names.sorted() {
+            let childURL = directory.appendingPathComponent(name, isDirectory: false)
+            let relPath = prefix.isEmpty ? name : "\(prefix)/\(name)"
+            var info = stat()
+            guard Darwin.lstat(childURL.path, &info) == 0 else {
+                return .manifestDecodeFailed("Unreadable bundle entry: \(relPath)")
+            }
+            let fileType = info.st_mode & mode_t(S_IFMT)
+            if fileType == mode_t(S_IFLNK) {
+                return .symlinkRejected(relPath)
+            }
+            if fileType == mode_t(S_IFDIR),
+               let nested = firstRecursiveBundleIssue(in: childURL, prefix: relPath, fm: fm) {
+                return nested
+            }
+        }
+        return nil
     }
 }

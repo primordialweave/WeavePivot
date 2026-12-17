@@ -20,6 +20,12 @@ public struct SourceAppInfo: Sendable {
     public let bundleID: String
     public let displayName: String
     public let icon: NSImage?
+
+    public init(bundleID: String, displayName: String, icon: NSImage?) {
+        self.bundleID = bundleID
+        self.displayName = displayName
+        self.icon = icon
+    }
 }
 
 /// Main-actor cached resolver mapping recorded application bundle IDs to friendly display names
@@ -478,10 +484,39 @@ public enum ClipboardDragProviderFactory {
                 }
                 return nil
             }
-            if let plain = asset.readableText {
+            if asset.kind == .text || asset.kind == .link {
+                let fallbackPlain = asset.readableText
+                provider.registerDataRepresentation(
+                    forTypeIdentifier: UTType.utf8PlainText.identifier,
+                    visibility: .all
+                ) { completion in
+                    Task {
+                        do {
+                            let data = try await repository.readManagedBlob(id: blobID, fileExtension: ext)
+                            guard generation == ClipboardDragStaging.generation(for: directory) else {
+                                throw CancellationError()
+                            }
+                            let extracted: String? = switch ext.lowercased() {
+                            case "rtf": PasteboardMultiRepresentationParser.extractPlainTextFromRTF(data)
+                            case "html": PasteboardMultiRepresentationParser.extractPlainTextFromHTML(data)
+                            default: String(data: data, encoding: .utf8)
+                            }
+                            let resolved = (extracted?.isEmpty == false ? extracted : nil) ?? fallbackPlain
+                            guard let resolved, !resolved.isEmpty else {
+                                completion(nil, CocoaError(.fileReadCorruptFile))
+                                return
+                            }
+                            completion(Data(resolved.utf8), nil)
+                        } catch {
+                            completion(nil, error)
+                        }
+                    }
+                    return nil
+                }
+            } else if let plain = asset.readableText {
                 provider.registerObject(plain as NSString, visibility: .all)
             }
-            guard repository.mode != .memoryOnly else { return provider }
+            guard repository.mode != .memoryOnly, asset.kind != .text, asset.kind != .link else { return provider }
             provider.registerFileRepresentation(
                 forTypeIdentifier: UTType.fileURL.identifier,
                 fileOptions: [],
@@ -746,6 +781,8 @@ private final class ClipboardQuickLookItem: NSObject, QLPreviewItem, @unchecked 
 private final class ClipboardMemoryPreviewPanel: NSPanel {
     var dismissPreview: (() -> Void)?
 
+    override var canBecomeKey: Bool { true }
+
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 49 || event.keyCode == 53 {
             dismissPreview?()
@@ -757,14 +794,39 @@ private final class ClipboardMemoryPreviewPanel: NSPanel {
     override func close() {
         dismissPreview?()
     }
+
+    override func performClose(_ sender: Any?) {
+        dismissPreview?()
+    }
 }
 
-/// Presents file-backed Quick Look or a native in-memory preview, depending on the asset's repository.
+public enum ClipboardPreviewOrigin: Equatable, Sendable {
+    case workspace
+    case floatingStage
+}
+
+public struct ClipboardMemoryPreviewRequest {
+    public enum Content {
+        case text(String)
+        case image(NSImage)
+    }
+
+    public let content: Content
+    public let title: String
+    public let origin: ClipboardPreviewOrigin
+}
+
+/// Presents file-backed Quick Look or lets the app render a preview entirely in memory.
 @MainActor
 public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    public typealias MemoryPreviewRenderer = @MainActor (
+        ClipboardMemoryPreviewRequest, @escaping @MainActor () -> Void
+    ) -> NSView?
+
     public static let shared = ClipboardQuickLookController()
     public static weak var activeController: ClipboardQuickLookController?
 
+    public var memoryPreviewRenderer: MemoryPreviewRenderer?
     private let stagingDirectory: URL
     private var currentItems: [ClipboardQuickLookItem] = []
     private var stagedFileURLs: Set<URL> = []
@@ -842,21 +904,30 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         }
     }
 
-    public func present(asset: WeaveAsset, repository: SQLiteAssetRepository) async -> Bool {
+    public func present(
+        asset: WeaveAsset, repository: SQLiteAssetRepository, origin: ClipboardPreviewOrigin = .workspace
+    ) async -> Bool {
         guard !mistEnabled else { return false }
         previewGeneration &+= 1
         let generation = previewGeneration
         if usesMemoryPreview(asset: asset, repository: repository) {
-            guard let content = await makeMemoryPreviewView(for: asset, repository: repository),
-                  generation == previewGeneration else { return false }
+            guard let renderer = memoryPreviewRenderer,
+                  let content = await makeMemoryPreviewContent(for: asset, repository: repository),
+                  generation == previewGeneration, !Task.isCancelled, !mistEnabled else { return false }
+            let assetID = asset.id
+            let request = ClipboardMemoryPreviewRequest(content: content, title: asset.defaultDisplayTitle, origin: origin)
+            guard let view = renderer(request, { [weak self] in
+                guard let self, self.memoryAssetID == assetID else { return }
+                self.dismissMemoryPreview()
+            }) else { return false }
             if QLPreviewPanel.sharedPreviewPanelExists(), !currentItems.isEmpty {
                 QLPreviewPanel.shared()?.orderOut(nil)
             }
             currentItems = []
             let panel = memoryPanel ?? makeMemoryPreviewPanel()
-            memoryAssetID = asset.id
-            panel.title = asset.defaultDisplayTitle
-            panel.contentView = content
+            memoryAssetID = assetID
+            panel.title = request.title
+            panel.contentView = view
             panel.makeKeyAndOrderFront(nil)
             return true
         }
@@ -943,7 +1014,9 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         }
     }
 
-    public func toggle(asset: WeaveAsset, repository: SQLiteAssetRepository) async -> Bool {
+    public func toggle(
+        asset: WeaveAsset, repository: SQLiteAssetRepository, origin: ClipboardPreviewOrigin = .workspace
+    ) async -> Bool {
         guard !mistEnabled else { return false }
         if usesMemoryPreview(asset: asset, repository: repository),
            memoryAssetID == asset.id, memoryPanel?.isVisible == true {
@@ -959,7 +1032,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
             currentItems = []
             return true
         }
-        return await present(asset: asset, repository: repository)
+        return await present(asset: asset, repository: repository, origin: origin)
     }
 
     public func cleanUpStagedFiles() {
@@ -1027,43 +1100,42 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         repository.mode == .memoryOnly && !asset.payloadLocation.isExternalUserFile
     }
 
-    func makeMemoryPreviewView(for asset: WeaveAsset, repository: SQLiteAssetRepository) async -> NSView? {
+    func makeMemoryPreviewContent(
+        for asset: WeaveAsset, repository: SQLiteAssetRepository
+    ) async -> ClipboardMemoryPreviewRequest.Content? {
         if let text = asset.readableText {
-            let scrollView = NSTextView.scrollableTextView()
-            guard let textView = scrollView.documentView as? NSTextView else { return nil }
-            textView.string = text
-            textView.isEditable = false
-            textView.textContainerInset = NSSize(width: 20, height: 16)
-            textView.font = .systemFont(ofSize: NSFont.systemFontSize)
-            return scrollView
+            return .text(text)
         }
         guard asset.kind == .image,
               case .managedBlob(let blobID, let ext) = asset.payloadLocation,
               let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
               let image = NSImage(data: data) else { return nil }
-        let view = NSImageView(image: image)
-        view.imageScaling = .scaleProportionallyUpOrDown
-        view.setAccessibilityLabel(asset.defaultDisplayTitle)
-        return view
+        return .image(image)
     }
 
     private func makeMemoryPreviewPanel() -> ClipboardMemoryPreviewPanel {
         let panel = ClipboardMemoryPreviewPanel(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 420),
-            styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+            styleMask: [.borderless, .resizable, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
         panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.minSize = CGSize(width: 300, height: 180)
         panel.hidesOnDeactivate = false
         panel.center()
-        panel.dismissPreview = { [weak self] in
-            guard let self else { return }
-            self.previewGeneration &+= 1
-            self.hideMemoryPreview()
-        }
+        panel.dismissPreview = { [weak self] in self?.dismissMemoryPreview() }
         memoryPanel = panel
         return panel
+    }
+
+    private func dismissMemoryPreview() {
+        previewGeneration &+= 1
+        hideMemoryPreview()
     }
 
     private func hideMemoryPreview() {

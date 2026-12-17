@@ -3,8 +3,7 @@ import WeavePluginKit
 
 enum ShellL10n {
     private static let pluginTablePrefixes = [
-        "clipboard.", "capture.", "flow.", "desk.",
-        "plugin.", "calendar.", "media.", "island.",
+        "clipboard.", "capture.", "desk.", "plugin.",
     ]
 
     /// Routes localization keys to their domain String Catalog (`*.xcstrings`) in O(1)
@@ -13,6 +12,10 @@ enum ShellL10n {
         if key.hasPrefix("settings.") { return "Settings" }
         if key.hasPrefix("toolbox.") { return "Toolbox" }
         if key.hasPrefix("gallery.") { return "Gallery" }
+        if key.hasPrefix("flow.") { return "Flow" }
+        if key.hasPrefix("zhiwei.") { return "Zhiwei" }
+        if key.hasPrefix("media.") { return "Media" }
+        if key.hasPrefix("calendar.") { return "Calendar" }
         for prefix in pluginTablePrefixes where key.hasPrefix(prefix) {
             return "Plugins"
         }

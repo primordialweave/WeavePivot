@@ -18,6 +18,46 @@ import XCTest
 
 extension IslandStageTests {
     @MainActor
+    func testNotchedIslandCollarStaysAtScreenTopWhenCompartmentCanvasGrows() throws {
+        _ = NSApplication.shared
+        let screen = notchedScreen(midXHalfPoint: true)
+        let initial = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded, on: screen, expandedContent: .activity(taskCount: 0, hasActiveQueue: false)
+        ))
+        let taller = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded, on: screen, expandedContent: .plugin(preferredWidth: 548, preferredHeight: 360)
+        ))
+        XCTAssertGreaterThan(taller.panelFrame.height, initial.panelFrame.height)
+
+        let host = IslandStageHost(localize: { $0 }, onOpenHub: {}, onOpenSettings: {})
+        host.context.state = .expanded
+        host.layout = initial
+        host.reduceMotion = true
+        host.reduceTransparency = true
+        host.islandPreferences.companionMode = .classic
+
+        let panel = IslandPanel(frame: initial.panelFrame)
+        defer { panel.orderOut(nil) }
+        let container = IslandHostContainerView(
+            rootView: AnyView(IslandStageView(host: host)), callbacks: IslandPanelCallbacks()
+        )
+        panel.contentView = container
+        container.layoutSubtreeIfNeeded()
+
+        // Model the intermediate frame: AppKit has resized, while the silhouette is still at its old size.
+        panel.setFrame(taller.panelFrame, display: false)
+        container.layoutSubtreeIfNeeded()
+        XCTAssertEqual(panel.frame.maxY, screen.screenFrame.maxY, accuracy: 0.01)
+        XCTAssertEqual(container.bounds.height, taller.panelFrame.height, accuracy: 0.01)
+
+        let bitmap = try XCTUnwrap(container.bitmapImageRepForCachingDisplay(in: container.bounds))
+        container.cacheDisplay(in: container.bounds, to: bitmap)
+        let collar = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 1)?.usingColorSpace(.sRGB))
+        XCTAssertGreaterThanOrEqual(collar.alphaComponent, 0.99)
+        XCTAssertLessThanOrEqual(max(collar.redComponent, collar.greenComponent, collar.blueComponent), 0.01)
+    }
+
+    @MainActor
     func testWeaveWeftTakeDownAndUndoPreserveManagedPayloadAndDeskScope() async throws {
         let blobStore = try ManagedBlobStore(mode: .memoryOnly)
         let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
@@ -190,6 +230,30 @@ extension IslandStageTests {
                 primaryScreenHeight: 982,
                 axFullScreen: false,
                 frontmostWindowRects: [CGRect(x: 0, y: 0, width: 1512, height: 982)]
+            )
+        )
+        // Non-notched/external display with auto-hidden menu bar (topBarGap == 0) must NOT false-positive
+        // when the frontmost window is a normal desktop window.
+        let externalFrame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let autoHiddenMenuBarVisible = CGRect(x: 0, y: 64, width: 1920, height: 1016)
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: externalFrame,
+                visibleFrame: autoHiddenMenuBarVisible,
+                safeAreaTop: 0,
+                primaryScreenHeight: 1080,
+                axFullScreen: false,
+                frontmostWindowRects: [CGRect(x: 100, y: 120, width: 1200, height: 800)]
+            )
+        )
+        XCTAssertFalse(
+            WeaveWeftFullScreenDetector.evaluateFullScreen(
+                screenFrame: externalFrame,
+                visibleFrame: autoHiddenMenuBarVisible,
+                safeAreaTop: 0,
+                primaryScreenHeight: 1080,
+                axFullScreen: nil,
+                frontmostWindowRects: [CGRect(x: 100, y: 120, width: 1200, height: 800)]
             )
         )
     }
@@ -793,6 +857,47 @@ extension IslandStageTests {
     }
 
     @MainActor
+    func testWeftShareSelectionUsesOriginalPayloadOnceAndBlocksInvalidatedActions() throws {
+        @MainActor final class Authorization {
+            var isAllowed = true
+        }
+        let authorization = Authorization()
+        var sent: [[String]] = []
+        let targets: @MainActor ([Any]) -> [WeaveWeftSharingSession.Target] = { _ in
+            [.init(title: "Synthetic service", perform: { payload in
+                sent.append(payload.compactMap { $0 as? String })
+            })]
+        }
+        let active = WeaveWeftSharingSession(
+            items: ["Synthetic original"],
+            resolveTargets: targets,
+            canShare: { _ in authorization.isAllowed }
+        ) { _ in }
+        let entry = try XCTUnwrap(active.entries(title: "Share via", emptyMessage: "None").last)
+        guard case let .action(_, _, _, _, _, _, chooseTarget) = entry.kind else {
+            return XCTFail("The sharing selector must provide an executable row for the resolved service.")
+        }
+        XCTAssertTrue(sent.isEmpty)
+        authorization.isAllowed = false
+        chooseTarget()
+        XCTAssertTrue(sent.isEmpty)
+        authorization.isAllowed = true
+        chooseTarget()
+        chooseTarget()
+        XCTAssertEqual(sent, [["Synthetic original"]])
+
+        let closed = WeaveWeftSharingSession(items: ["Obsolete fixture"], resolveTargets: targets) { _ in }
+        let obsoleteEntry = try XCTUnwrap(closed.entries(title: "Share via", emptyMessage: "None").last)
+        guard case let .action(_, _, _, _, _, _, staleAction) = obsoleteEntry.kind else {
+            return XCTFail("Expected an actionable row before closing the selector.")
+        }
+        closed.close()
+        staleAction()
+        XCTAssertTrue(closed.entries(title: "Share via", emptyMessage: "None").isEmpty)
+        XCTAssertEqual(sent, [["Synthetic original"]])
+    }
+
+    @MainActor
     func testWeftAndIslandRetainedSearchKeepInstantHitsDuringDebounceAndInvertShiftFormat() async throws {
         let weftHost = WeaveWeftHost(haptics: SilentTestHaptics())
         let richData = Data("<b>Styled</b>".utf8)
@@ -1006,7 +1111,7 @@ extension IslandStageTests {
             .folioSlipcase(fileCount: 2)
         )
 
-        // 8. Archive package -> Sealed archive casket (`封缄锦匣`)
+        // 8. Archive package -> Sealed archive casket (`八棱封缄宝匣`)
         let zipFile = WeaveAsset(
             kind: .file,
             scopes: [.deskResident],
@@ -1014,6 +1119,24 @@ extension IslandStageTests {
             contentFingerprint: "file-zip-1"
         )
         XCTAssertEqual(WeftArtifactClassifier.classify(zipFile, isDirectoryOverride: false), .sealedArchiveCasket(extensionLabel: "ZIP"))
+
+        // 8B. Video file -> Film reel light-box (`影戏胶片光匣`)
+        let videoFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/WeavePivot-Demo.mp4"),
+            contentFingerprint: "file-video-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(videoFile, isDirectoryOverride: false), .filmReelFrame(extensionLabel: "MP4"))
+
+        // 8C. Audio file -> Acoustic vinyl jade disc (`律吕黑胶玉盘`)
+        let audioFile = WeaveAsset(
+            kind: .file,
+            scopes: [.deskResident],
+            payloadLocation: .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/Guqin-Flow.flac"),
+            contentFingerprint: "file-audio-1"
+        )
+        XCTAssertEqual(WeftArtifactClassifier.classify(audioFile, isDirectoryOverride: false), .acousticJadeDisc(extensionLabel: "FLAC"))
 
         // 9. Legacy AppearancePreferences JSON without `weftCardStyle` migrates safely to `.artifact`.
         let legacyAppearanceJSON = """
@@ -1025,7 +1148,7 @@ extension IslandStageTests {
         let decodedAppearance = try JSONDecoder().decode(AppearancePreferences.self, from: legacyAppearanceJSON)
         XCTAssertEqual(decodedAppearance.weftCardStyle, .artifact)
 
-        // 10. Smoke-render all 8 sculpted forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
+        // 10. Smoke-render all 10 sculpted forms + Mist Shield veil in both Celadon Light and Obsidian Dark.
         let renderSamples: [(WeaveAsset, WeftArtifactForm)] = [
             (capture, .scrollPainting(isScreenshot: true)),
             (richText, .xuanPaperNote(isRichText: true)),
@@ -1035,7 +1158,9 @@ extension IslandStageTests {
             (docFile, .threadBoundFolio(isDirectory: true)),
             (multiFileBundle, .folioSlipcase(fileCount: 3)),
             (twoFileBundle, .folioSlipcase(fileCount: 2)),
-            (zipFile, .sealedArchiveCasket(extensionLabel: "ZIP"))
+            (zipFile, .sealedArchiveCasket(extensionLabel: "ZIP")),
+            (videoFile, .filmReelFrame(extensionLabel: "MP4")),
+            (audioFile, .acousticJadeDisc(extensionLabel: "FLAC"))
         ]
         XCTAssertEqual(Set(renderSamples.map(\.1.kind)), Set(WeftArtifactKind.allCases))
         for scheme in [ColorScheme.light, ColorScheme.dark] {
