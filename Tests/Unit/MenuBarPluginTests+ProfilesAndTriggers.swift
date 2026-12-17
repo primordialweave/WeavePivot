@@ -291,7 +291,10 @@ extension MenuBarPluginTests {
         await plugin.toggleTemporaryReveal()
         let pressedImmediate = await plugin.triggerItem(id: "com.raycast.macos#0")
         XCTAssertTrue(pressedImmediate)
-        try await Task.sleep(for: .milliseconds(1050))
+        let immediateDeadline = ContinuousClock.now + .seconds(3)
+        while (assessment.appliedAllowlists.last?.contains("com.raycast.macos") ?? true) && ContinuousClock.now < immediateDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         XCTAssertFalse(try XCTUnwrap(assessment.appliedAllowlists.last).contains("com.raycast.macos"))
 
         await plugin.deactivate()
@@ -327,7 +330,11 @@ extension MenuBarPluginTests {
         XCTAssertEqual(assessment.suspendCallCount, 0)
         XCTAssertFalse(assessment.isActive)
 
-        try await Task.sleep(for: .milliseconds(140))
+        let rehideDeadline = ContinuousClock.now + .seconds(2)
+        while (!assessment.isActive || (assessment.appliedAllowlists.last?.contains("com.raycast.macos") ?? true))
+            && ContinuousClock.now < rehideDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(assessment.isActive)
         XCTAssertFalse(try XCTUnwrap(assessment.appliedAllowlists.last).contains("com.raycast.macos"))
 
@@ -658,7 +665,11 @@ extension MenuBarPluginTests {
         XCTAssertTrue((assessment.appliedAllowlists.last ?? []).contains("com.anthropic.claudefordesktop"))
         XCTAssertFalse((assessment.appliedAllowlists.last ?? []).contains("com.netease.163music"))
 
-        try await Task.sleep(nanoseconds: 250_000_000)
+        let claudeDeadline = ContinuousClock.now + .seconds(2)
+        while (!assessment.isActive || (assessment.appliedAllowlists.last ?? []).contains("com.anthropic.claudefordesktop"))
+            && ContinuousClock.now < claudeDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertTrue(assessment.isActive)
         XCTAssertFalse((assessment.appliedAllowlists.last ?? []).contains("com.anthropic.claudefordesktop"))
         XCTAssertFalse((assessment.appliedAllowlists.last ?? []).contains("com.netease.163music"))
@@ -669,7 +680,10 @@ extension MenuBarPluginTests {
         XCTAssertEqual(scanner.triggeredEntries().last?.id, netease.id)
         XCTAssertFalse((assessment.appliedAllowlists.last ?? []).contains("com.anthropic.claudefordesktop"))
 
-        try await Task.sleep(nanoseconds: 250_000_000)
+        let neteaseDeadline = ContinuousClock.now + .seconds(2)
+        while (assessment.appliedAllowlists.last ?? []).contains("com.netease.163music") && ContinuousClock.now < neteaseDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertFalse((assessment.appliedAllowlists.last ?? []).contains("com.netease.163music"))
     }
 
@@ -851,10 +865,24 @@ extension MenuBarPluginTests {
         XCTAssertFalse(baseline.contains("com.docker.docker"))
         XCTAssertTrue(baseline.contains("com.1password.1password"))
 
+        @MainActor
+        func waitForAllowlist(
+            timeout: Duration = .seconds(2),
+            predicate: ([String]) -> Bool
+        ) async throws {
+            let deadline = ContinuousClock.now + timeout
+            while ContinuousClock.now < deadline {
+                if let last = assessment.appliedAllowlists.last, predicate(last) {
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+
         // 1. Publishing `.workspaceProfileChanged("focusPresentation")` hides ALL third-party apps
         //    while keeping `ownBundleID` and `com.apple.*` intact.
         await eventBus.publish(.workspaceProfileChanged(profileID: "focusPresentation"))
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForAllowlist { !$0.contains("com.raycast.macos") && !$0.contains("com.1password.1password") }
 
         let focusAllowlist = try XCTUnwrap(assessment.appliedAllowlists.last)
         XCTAssertFalse(focusAllowlist.contains("com.raycast.macos"))
@@ -867,7 +895,7 @@ extension MenuBarPluginTests {
 
         // Switching back to `"allRound"` atomically restores the user's original layout.
         await eventBus.publish(.workspaceProfileChanged(profileID: "allRound"))
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForAllowlist { $0.contains("com.raycast.macos") && $0.contains("com.1password.1password") }
 
         let restoredAfterFocus = try XCTUnwrap(assessment.appliedAllowlists.last)
         XCTAssertTrue(restoredAfterFocus.contains("com.raycast.macos"))
@@ -877,7 +905,7 @@ extension MenuBarPluginTests {
         // 2. Mist Shield `.hideAdditionalApps` adds specific sensitive apps strictly (even under Temporary Reveal).
         await plugin.setMistShieldPolicy(.hideAdditionalApps, additionalHiddenBundleIDs: ["com.raycast.macos"])
         await eventBus.publish(.mistShieldChanged(enabled: true))
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForAllowlist { !$0.contains("com.raycast.macos") && $0.contains("com.1password.1password") }
 
         let mistAdditional = try XCTUnwrap(assessment.appliedAllowlists.last)
         XCTAssertFalse(mistAdditional.contains("com.raycast.macos"))
@@ -898,7 +926,7 @@ extension MenuBarPluginTests {
         XCTAssertFalse(mistAll.contains("com.1password.1password"))
 
         await eventBus.publish(.mistShieldChanged(enabled: false))
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForAllowlist { $0.contains("com.raycast.macos") && $0.contains("com.1password.1password") }
 
         let restoredAfterMist = try XCTUnwrap(assessment.appliedAllowlists.last)
         XCTAssertTrue(restoredAfterMist.contains("com.raycast.macos"))

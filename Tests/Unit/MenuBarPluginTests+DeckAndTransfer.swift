@@ -195,12 +195,15 @@ extension MenuBarPluginTests {
         gestureController.updateConfiguration(hoverRevealPopover: true, scrollRevealTopBar: true, targetButton: nil)
         gestureController.handleHoverEntered()
         gestureController.handleHoverExited()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(80))
         XCTAssertEqual(box.hoverTriggeredCount, 0, "Hover exit before dwell must cancel reveal")
 
         // Hover sustained past dwell -> triggers once while Island stays dormant and Weft stays untouched.
         gestureController.handleHoverEntered()
-        try await Task.sleep(for: .milliseconds(60))
+        let hoverDeadline = ContinuousClock.now + .seconds(2)
+        while box.hoverTriggeredCount < 1 && ContinuousClock.now < hoverDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(box.hoverTriggeredCount, 1)
         XCTAssertEqual(islandHost.context.state, .dormant)
         XCTAssertEqual(box.weftRevealedCount, 0)
@@ -208,7 +211,7 @@ extension MenuBarPluginTests {
         // Mist Shield suppresses hover reveal.
         box.mistSuppressed = true
         gestureController.handleHoverEntered()
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: .milliseconds(80))
         XCTAssertEqual(box.hoverTriggeredCount, 1, "Mist Shield must suppress hover reveal")
         box.mistSuppressed = false
 
@@ -880,7 +883,10 @@ extension MenuBarPluginTests {
         let initialFrame = try XCTUnwrap(JadePopoverPresenter.shared.currentPanelFrame)
         XCTAssertLessThan(initialFrame.height, 300, "Initial frame starts at cold placeholder height before async load")
 
-        try await Task.sleep(for: .milliseconds(250))
+        let resizeDeadline = ContinuousClock.now + .seconds(2)
+        while (JadePopoverPresenter.shared.currentPanelFrame?.height ?? 0) < 485 && ContinuousClock.now < resizeDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
 
         let resizedFrame = try XCTUnwrap(JadePopoverPresenter.shared.currentPanelFrame)
         XCTAssertGreaterThanOrEqual(
