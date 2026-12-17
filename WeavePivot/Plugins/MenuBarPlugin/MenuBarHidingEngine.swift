@@ -289,7 +289,7 @@ public final class MenuBarClockClickBridge {
 
     private var globalMouseMonitor: Any?
     private var clockSessionTask: Task<Void, Never>?
-    private var isHandlingClockSession: Bool = false
+    public private(set) var isHandlingClockSession: Bool = false
 
     private let onSuspendRequested: @MainActor () -> Void
     private let onResumeRequested: @MainActor () async -> Void

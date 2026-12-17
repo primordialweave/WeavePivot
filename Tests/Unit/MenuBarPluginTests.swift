@@ -713,6 +713,15 @@ final class MenuBarPluginTests: XCTestCase {
             }
         )
 
+        @MainActor
+        func waitUntilBridgeIdle(timeout: Duration = .seconds(2)) async throws {
+            let deadline = ContinuousClock.now + timeout
+            while bridge.isHandlingClockSession && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(bridge.isHandlingClockSession, "Clock click bridge session should finish within timeout")
+        }
+
         // 1. Clicking Wi-Fi, Battery, Control Center, and Siri must NEVER suspend Assessment Mode.
         for systemIconX: CGFloat in [1278, 1304, 1335, 1365, 1498] {
             bridge.handleGlobalLeftClick(
@@ -721,7 +730,7 @@ final class MenuBarPluginTests: XCTestCase {
                 visibleFrame: visibleFrame,
                 primaryScreenHeight: 982
             )
-            try await Task.sleep(for: .milliseconds(25))
+            try await waitUntilBridgeIdle()
         }
         XCTAssertEqual(suspendCount, 0, "Clicking Wi-Fi/Battery/Control Center/Siri must never lift Assessment Mode")
         XCTAssertTrue(counters.replayPoints.isEmpty)
@@ -735,7 +744,7 @@ final class MenuBarPluginTests: XCTestCase {
             visibleFrame: visibleFrame,
             primaryScreenHeight: 982
         )
-        try await Task.sleep(for: .milliseconds(25))
+        try await waitUntilBridgeIdle()
         XCTAssertEqual(suspendCount, 0)
 
         // 3. Clicking the Clock while Notification Center is ALREADY open must NOT lift Assessment Mode
@@ -747,7 +756,7 @@ final class MenuBarPluginTests: XCTestCase {
             visibleFrame: visibleFrame,
             primaryScreenHeight: 982
         )
-        try await Task.sleep(for: .milliseconds(35))
+        try await waitUntilBridgeIdle()
         XCTAssertEqual(suspendCount, 0, "Closing an already-open Notification Center must never lift Assessment Mode")
         XCTAssertTrue(counters.replayPoints.isEmpty)
         XCTAssertEqual(resumeCount, 0)
@@ -760,7 +769,7 @@ final class MenuBarPluginTests: XCTestCase {
             visibleFrame: visibleFrame,
             primaryScreenHeight: 982
         )
-        try await Task.sleep(for: .milliseconds(40))
+        try await waitUntilBridgeIdle()
         XCTAssertEqual(suspendCount, 0, "Native Notification Center toggle must not suspend Assessment Mode")
         XCTAssertTrue(counters.replayPoints.isEmpty)
 
@@ -776,7 +785,7 @@ final class MenuBarPluginTests: XCTestCase {
             visibleFrame: visibleFrame,
             primaryScreenHeight: 982
         )
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitUntilBridgeIdle()
         XCTAssertEqual(suspendCount, 1)
         XCTAssertEqual(counters.agentPingCount, 1)
         XCTAssertEqual(counters.replayPoints, [CGPoint(x: clockQuartzFrame.midX, y: clockQuartzFrame.midY)])
