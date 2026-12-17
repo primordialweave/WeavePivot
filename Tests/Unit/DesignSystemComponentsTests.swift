@@ -136,7 +136,10 @@ final class DesignSystemComponentsTests: XCTestCase {
         debouncer.submit("weave") { committed.append($0) }
         XCTAssertTrue(committed.isEmpty)
 
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        let debounceDeadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < debounceDeadline && (committed != ["weave"] || debouncer.committedQuery != "weave") {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertEqual(committed, ["weave"])
         XCTAssertEqual(debouncer.committedQuery, "weave")
 

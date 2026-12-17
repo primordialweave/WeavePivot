@@ -240,6 +240,8 @@ final class WeftScrollPerformanceTests: XCTestCase {
         )
         host.updateAssets([card])
         host.reveal(on: NSScreen.main ?? NSScreen.screens.first, openSearch: false, ignoreFullScreenCheck: true)
+        // CI VMs may enable system Reduce Motion; disable it here to verify full gravity free-fall.
+        host.reduceMotion = false
         await Task.yield()
 
         host.takeDown(card)

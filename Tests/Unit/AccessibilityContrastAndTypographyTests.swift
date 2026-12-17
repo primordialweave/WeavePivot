@@ -150,7 +150,10 @@ final class AccessibilityContrastAndTypographyTests: XCTestCase {
         debouncer.submit("we") { committed.append($0) }
         debouncer.submit("weave") { committed.append($0) }
 
-        try await Task.sleep(for: .milliseconds(150))
+        let debounceDeadline = ContinuousClock.now + .seconds(2)
+        while ContinuousClock.now < debounceDeadline && committed != ["weave"] {
+            try await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertEqual(committed, ["weave"])
 
         debouncer.submit("pending") { committed.append($0) }

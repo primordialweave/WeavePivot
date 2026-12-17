@@ -30,7 +30,7 @@ public final class WeaveWeftHost {
     public private(set) var appearancePreferences: AppearancePreferences = .defaults
     public private(set) var resolvedColorScheme: ColorScheme = .light
     public private(set) var mistEnabled = false
-    public private(set) var reduceMotion = false {
+    public internal(set) var reduceMotion = false {
         didSet {
             if reduceMotion && !oldValue {
                 pendingWheelFrame?.clearImpulse()

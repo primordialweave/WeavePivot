@@ -215,7 +215,11 @@ extension IslandStageTests {
         host.setWeftVisible(true)
         XCTAssertTrue(host.isWeftVisible)
         let weftOpen = host.layout
-        XCTAssertEqual(weftOpen.islandRect.width, resting.islandRect.width, accuracy: 0.5)
+        // On notched displays the dormant collar preserves its resting footprint while Weft is open;
+        // on notchless displays the detached floating pill yields its live wing (120 pt) so Golden Weft
+        // owns the below-menu-bar band, then restores `resting` on dismiss.
+        let expectedWeftOpenWidth: CGFloat = resting.mode == .notchFused ? resting.islandRect.width : 120
+        XCTAssertEqual(weftOpen.islandRect.width, expectedWeftOpenWidth, accuracy: 0.5)
         XCTAssertEqual(weftOpen.islandRect.height, resting.islandRect.height, accuracy: 0.5)
 
         movePointer(to: outside)
