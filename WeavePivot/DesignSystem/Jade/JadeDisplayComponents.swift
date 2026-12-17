@@ -614,6 +614,8 @@ public struct JadeTagPill: View {
     public var icon: JadeIconName? = nil
     public var material: JadeMaterial? = nil
     public var emphasis: Emphasis = .soft
+    public var compact: Bool = false
+    public var maxWidth: CGFloat? = nil
     public var onRemove: (() -> Void)? = nil
 
     public init(
@@ -621,12 +623,16 @@ public struct JadeTagPill: View {
         icon: JadeIconName? = nil,
         material: JadeMaterial? = nil,
         emphasis: Emphasis = .soft,
+        compact: Bool = false,
+        maxWidth: CGFloat? = nil,
         onRemove: (() -> Void)? = nil
     ) {
         self.title = title
         self.icon = icon
         self.material = material
         self.emphasis = emphasis
+        self.compact = compact
+        self.maxWidth = maxWidth
         self.onRemove = onRemove
     }
 
@@ -636,11 +642,11 @@ public struct JadeTagPill: View {
 
     public var body: some View {
         let fg = foregroundColor
-        HStack(spacing: 4.5) {
+        HStack(spacing: compact ? 3.5 : 4.5) {
             if let icon {
                 JadeIcon(
                     name: icon,
-                    size: 13.5,
+                    size: compact ? 11.5 : 13.5,
                     style: emphasis == .prominent ? .engraved : .duoJade,
                     material: activeMaterial,
                     monochromeColor: emphasis == .prominent ? fg : nil
@@ -648,19 +654,21 @@ public struct JadeTagPill: View {
             }
 
             Text(title)
-                .font(JadeTypography.micro)
+                .font(compact ? .system(size: 10.5, weight: .medium) : JadeTypography.micro)
                 .foregroundStyle(fg)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: maxWidth, alignment: .leading)
 
             if let onRemove {
                 Button(action: onRemove) {
                     JadeIcon(
                         name: .xmark,
-                        size: 10.5,
+                        size: compact ? 9.5 : 10.5,
                         style: .engraved,
                         monochromeColor: fg.opacity(0.82)
                     )
-                    .frame(width: 16, height: 16)
+                    .frame(width: compact ? 14 : 16, height: compact ? 14 : 16)
                     .background(fg.opacity(0.10), in: Circle())
                     .contentShape(Circle())
                 }
@@ -669,9 +677,9 @@ public struct JadeTagPill: View {
                 .accessibilityLabel(title)
             }
         }
-        .padding(.leading, icon == nil ? 9.5 : 7.5)
-        .padding(.trailing, onRemove == nil ? 9.5 : 6)
-        .padding(.vertical, 4)
+        .padding(.leading, icon == nil ? (compact ? 7 : 9.5) : (compact ? 5.5 : 7.5))
+        .padding(.trailing, onRemove == nil ? (compact ? 7 : 9.5) : (compact ? 4.5 : 6))
+        .padding(.vertical, compact ? 2.5 : 4)
         .background { backgroundSurface }
     }
 

@@ -312,6 +312,19 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Aggregated custom tag frequency entry for tag-cloud filtering (`CLP-20`).
+public struct AssetTagCount: Sendable, Equatable, Hashable, Identifiable {
+    public let tag: String
+    public let count: Int
+
+    public var id: String { tag.lowercased() }
+
+    public init(tag: String, count: Int) {
+        self.tag = tag
+        self.count = max(0, count)
+    }
+}
+
 public struct AssetQuery: Sendable, Equatable {
     public var scope: RetentionScope?
     public var kind: AssetKind?
@@ -324,10 +337,22 @@ public struct AssetQuery: Sendable, Equatable {
     public var smartGroupBit: Int?
     /// Inclusive lower bound on `updated_at` for SQLite-pushed time filters such as Today (`CLP-P0-02`).
     public var updatedSince: Date?
-    /// Exact case-insensitive custom tag filter pushed down to SQLite (`CLP-P0-02`).
+    /// Exact case-insensitive single custom tag filter pushed down to SQLite (`CLP-P0-02`).
     public var tag: String?
+    /// Case-insensitive multi-tag intersection (AND) filter pushed down to SQLite (`CLP-20`).
+    public var tags: [String]
     /// Custom Pinboard UUID filter pushed down to SQLite `json_each(board_ids_json)` (`CLP-P1-01`).
     public var boardID: UUID?
+
+    /// Normalized union of `tag` and `tags` evaluated with case-insensitive AND semantics.
+    public var effectiveTags: [String] {
+        var combined: [String] = []
+        if let tag {
+            combined.append(tag)
+        }
+        combined.append(contentsOf: tags)
+        return WeaveAsset.normalizedTags(combined)
+    }
 
     public init(
         scope: RetentionScope? = nil,
@@ -340,6 +365,7 @@ public struct AssetQuery: Sendable, Equatable {
         smartGroupBit: Int? = nil,
         updatedSince: Date? = nil,
         tag: String? = nil,
+        tags: [String] = [],
         boardID: UUID? = nil
     ) {
         self.scope = scope
@@ -352,6 +378,7 @@ public struct AssetQuery: Sendable, Equatable {
         self.smartGroupBit = smartGroupBit
         self.updatedSince = updatedSince
         self.tag = tag
+        self.tags = WeaveAsset.normalizedTags(tags)
         self.boardID = boardID
     }
 }
@@ -384,6 +411,25 @@ extension WeaveAsset {
             }
             let name = URL(fileURLWithPath: lastKnownPath).lastPathComponent
             return name.isEmpty ? lastKnownPath : name
+        }
+    }
+
+    /// Clean payload preview text without prepended alias/tag search tokens (`CLP-20`).
+    /// Keeps `defaultSearchableText` intact for FTS5 indexing while giving preview surfaces pure content.
+    public var previewBodyText: String {
+        switch payloadLocation {
+        case .inlineText(let text):
+            return String(text.prefix(65_536))
+        case .managedBlob(_, let fileExtension):
+            if let plainText, !plainText.isEmpty {
+                return String(plainText.prefix(65_536))
+            }
+            return "\(kind.rawValue.uppercased()) (\(fileExtension))"
+        case .externalReference(_, let lastKnownPath):
+            if isMultiFileBundle {
+                return String(bundledFilePaths.joined(separator: "\n").prefix(65_536))
+            }
+            return lastKnownPath
         }
     }
 

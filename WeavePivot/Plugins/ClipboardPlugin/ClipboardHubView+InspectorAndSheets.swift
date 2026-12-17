@@ -30,12 +30,12 @@ extension ClipboardHubView {
     }
 
     var inspectorColumn: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let asset = selectedAsset {
+        let activeAsset = selectedAsset
+        return VStack(alignment: .leading, spacing: 12) {
+            if let asset = activeAsset {
                 let cacheMatches = cachedInspectorAssetID == asset.id
                 let contextHint: AssetContextHint? = cacheMatches ? cachedInspectorHint : nil
                 let isMasked = store.mistEnabled && !isInspectorPeeking
-                let copied = copiedAssetID == asset.id
                 let sourceInfo = (cacheMatches ? cachedInspectorSourceInfo : nil)
                     ?? SourceAppInfo(bundleID: asset.sourceBundleID ?? "", displayName: localize("app.name"), icon: nil)
 
@@ -125,7 +125,38 @@ extension ClipboardHubView {
                 .padding(-scrollBleed)
                 .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                VStack(spacing: 10) {
+                    JadeIcon(name: .clipboard, size: 36, style: .relief)
+                    Text(localize("clipboard.empty.title"))
+                        .font(JadeTypography.sectionHeader)
+                        .foregroundStyle(JadePalette.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
+            if !store.mistEnabled && !store.availableTagCounts.isEmpty {
+                JadeTagCloud(
+                    title: localize("clipboard.tags.section"),
+                    tags: store.availableTagCounts,
+                    selectedTags: store.selectedTags,
+                    clearTitle: localize("clipboard.tags.clearFilter"),
+                    onToggleTag: { tag in
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            store.toggleTagFilter(tag)
+                        }
+                    },
+                    onClearTags: {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            store.clearSelectedTags()
+                        }
+                    }
+                )
+            }
+
+            if let asset = activeAsset {
+                let copied = copiedAssetID == asset.id
                 // Unified 5-button circular carved jade inspector action dock (hover shows JadeTooltip)
                 JadeInspectorActionDock {
                     JadeCaptionAction(
@@ -186,15 +217,6 @@ extension ClipboardHubView {
                         openQuickLook(for: asset)
                     }
                 }
-            } else {
-                VStack(spacing: 10) {
-                    JadeIcon(name: .clipboard, size: 36, style: .relief)
-                    Text(localize("clipboard.empty.title"))
-                        .font(JadeTypography.sectionHeader)
-                        .foregroundStyle(JadePalette.muted)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(14)
@@ -204,7 +226,7 @@ extension ClipboardHubView {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: selectedAsset?.id)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: activeAsset?.id)
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isInspectorPeeking)
     }
 
@@ -893,7 +915,7 @@ private struct ClipboardInspectorPreviewCard: View {
             focusedBundlePath: focusedBundlePath,
             isMasked: isMasked,
             displayTitle: asset.preferredDisplayTitle,
-            displayBody: asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText,
+            displayBody: asset.previewBodyText.isEmpty ? asset.defaultDisplayTitle : asset.previewBodyText,
             fileFallbackIcon: isMasked ? .mistVeil : JadeIconName.forAsset(asset),
             onOpenURL: { url in
                 guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WeavePluginKit
 import WeaveKernelCore
 import WeaveServices
 import WeaveDesignSystem
@@ -170,32 +171,6 @@ extension ClipboardHubView {
                             }
                         }
                         .padding(4)
-                        .jadeSurface(.inset, radius: 14)
-                    }
-
-                    // Custom tags (`CLP-20`) — hidden under Mist Shield to avoid leaking user labels (`MT-21`)
-                    if !store.mistEnabled && !store.availableTags.isEmpty {
-                        JadeSectionHeader(localize("clipboard.tags.section"), showsRule: true)
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(store.availableTags.prefix(showsAllTags ? store.availableTags.count : 8), id: \.self) { tag in
-                                let isSelected = store.selectedTag?.caseInsensitiveCompare(tag) == .orderedSame
-                                JadePill(
-                                    "#\(tag)",
-                                    selected: isSelected,
-                                    emphasis: isSelected ? .prominent : .soft,
-                                    height: 26,
-                                    horizontalPadding: 10,
-                                    fontSize: 12
-                                ) {
-                                    store.selectedTag = isSelected ? nil : tag
-                                }
-                            }
-                            if !showsAllTags && store.availableTags.count > 8 {
-                                JadePill(localize("clipboard.filter.showAllTags"), height: 28) { showsAllTags = true }
-                            }
-                        }
-                        .padding(6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .jadeSurface(.inset, radius: 14)
                     }
 
@@ -381,45 +356,6 @@ extension ClipboardHubView {
                 fixedWidth: 132
             )
 
-            if !store.mistEnabled, let activeBundle = store.effectiveSourceBundleID {
-                let info = SourceAppMetadataResolver.shared.resolve(bundleID: activeBundle, fallbackName: activeBundle)
-                JadeTagPill(
-                    title: info.displayName,
-                    icon: store.followFrontmostApp ? .sourceApp : nil,
-                    emphasis: .soft
-                ) {
-                    if store.followFrontmostApp {
-                        store.followFrontmostApp = false
-                    } else {
-                        store.selectedSourceBundleID = nil
-                    }
-                }
-            }
-
-            if !store.mistEnabled, let group = store.selectedSmartGroup {
-                JadeTagPill(title: localize(group.localizationKey), icon: group.jadeIcon, emphasis: .soft) {
-                    store.selectedSmartGroup = nil
-                }
-            }
-
-            if !store.mistEnabled, let boardID = store.selectedBoardID,
-               let board = store.pinboards.first(where: { $0.id == boardID }) {
-                JadeTagPill(
-                    title: board.name,
-                    icon: JadeIconName.resolve(board.iconName, fallback: .bookmark),
-                    material: JadeMaterial(rawValue: board.materialRaw) ?? .celadonJade,
-                    emphasis: .soft
-                ) {
-                    store.selectedBoardID = nil
-                }
-            }
-
-            if !store.mistEnabled, let tag = store.selectedTag {
-                JadeTagPill(title: "#\(tag)", emphasis: .soft) {
-                    store.selectedTag = nil
-                }
-            }
-
             Spacer(minLength: 0)
 
             JadeIconGroup(radius: 19) {
@@ -513,6 +449,71 @@ extension ClipboardHubView {
                 }
             }
         }
+    }
+
+    var activeFilterBoard: ClipboardPinboard? {
+        guard !store.mistEnabled, let boardID = store.selectedBoardID else { return nil }
+        return store.pinboards.first(where: { $0.id == boardID })
+    }
+
+    var hasActiveFilterChips: Bool {
+        guard !store.mistEnabled else { return false }
+        return store.effectiveSourceBundleID != nil
+            || store.selectedSmartGroup != nil
+            || activeFilterBoard != nil
+            || !store.selectedTags.isEmpty
+    }
+
+    var activeFilterChipsRow: some View {
+        JadeWrapLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            if let activeBundle = store.effectiveSourceBundleID {
+                let info = SourceAppMetadataResolver.shared.resolve(bundleID: activeBundle, fallbackName: activeBundle)
+                JadeTagPill(
+                    title: info.displayName,
+                    icon: store.followFrontmostApp ? .sourceApp : nil,
+                    emphasis: .soft
+                ) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        if store.followFrontmostApp {
+                            store.followFrontmostApp = false
+                        } else {
+                            store.selectedSourceBundleID = nil
+                        }
+                    }
+                }
+            }
+
+            if let group = store.selectedSmartGroup {
+                JadeTagPill(title: localize(group.localizationKey), icon: group.jadeIcon, emphasis: .soft) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        store.selectedSmartGroup = nil
+                    }
+                }
+            }
+
+            if let board = activeFilterBoard {
+                JadeTagPill(
+                    title: board.name,
+                    icon: JadeIconName.resolve(board.iconName, fallback: .bookmark),
+                    material: JadeMaterial(rawValue: board.materialRaw) ?? .celadonJade,
+                    emphasis: .soft
+                ) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        store.selectedBoardID = nil
+                    }
+                }
+            }
+
+            ForEach(store.selectedTags, id: \.self) { tag in
+                JadeTagPill(title: "#\(tag)", emphasis: .soft) {
+                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                        store.removeSelectedTag(tag)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
     }
 
     func naturalLanguagePlanStrip(_ plan: ClipboardNLSearchPlan) -> some View {

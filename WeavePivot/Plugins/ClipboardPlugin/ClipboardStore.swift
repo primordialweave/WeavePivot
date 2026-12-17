@@ -104,6 +104,7 @@ public final class ClipboardStore {
     public internal(set) var smartGroupCounts: [ClipboardSmartGroup: Int] = [:]
     public internal(set) var boardCounts: [UUID: Int] = [:]
     public internal(set) var availableSourceApps: [SourceAppCount] = []
+    public internal(set) var availableTagCounts: [AssetTagCount] = []
     public internal(set) var availableTags: [String] = []
     public internal(set) var totalClipboardCount: Int = 0
     public internal(set) var pinnedClipboardCount: Int = 0
@@ -153,10 +154,50 @@ public final class ClipboardStore {
             if selectedSmartGroup != oldValue { scheduleHistoryReload() }
         }
     }
-    public var selectedTag: String? = nil {
+    /// Ordered multi-select tag filters evaluated with case-insensitive AND semantics (`CLP-20`).
+    public var selectedTags: [String] = [] {
         didSet {
-            if selectedTag != oldValue { scheduleHistoryReload() }
+            let normalized = WeaveAsset.normalizedTags(selectedTags)
+            if normalized != selectedTags {
+                selectedTags = normalized
+                return
+            }
+            if selectedTags != oldValue { scheduleHistoryReload() }
         }
+    }
+
+    /// Single-tag convenience bridge backed by `selectedTags` for backward compatibility.
+    public var selectedTag: String? {
+        get { selectedTags.first }
+        set {
+            if let value = newValue?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                selectedTags = [value]
+            } else {
+                selectedTags = []
+            }
+        }
+    }
+
+    public func isTagSelected(_ tag: String) -> Bool {
+        selectedTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
+    public func toggleTagFilter(_ tag: String) {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if isTagSelected(trimmed) {
+            selectedTags.removeAll { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
+        } else {
+            selectedTags = WeaveAsset.normalizedTags(selectedTags + [trimmed])
+        }
+    }
+
+    public func removeSelectedTag(_ tag: String) {
+        selectedTags.removeAll { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
+    public func clearSelectedTags() {
+        selectedTags = []
     }
     public var pinnedOnly: Bool = false {
         didSet {

@@ -618,7 +618,7 @@ extension ClipboardStore {
         quickLookController.setMistEnabled(enabled)
         if !enabled {
             let needsFilterRefresh = !searchQuery.isEmpty
-                || selectedTag != nil
+                || !selectedTags.isEmpty
                 || selectedSourceBundleID != nil
                 || followFrontmostApp
                 || selectedSmartGroup != nil
@@ -640,7 +640,7 @@ extension ClipboardStore {
         clearSmartSuggestion()
         activeNLSearchPlan = nil
         let hadActiveFilter = !searchQuery.isEmpty
-            || selectedTag != nil
+            || !selectedTags.isEmpty
             || selectedSourceBundleID != nil
             || followFrontmostApp
             || selectedSmartGroup != nil
@@ -648,7 +648,7 @@ extension ClipboardStore {
         if hadActiveFilter {
             suppressFilterReload = true
             searchQuery = ""
-            selectedTag = nil
+            selectedTags = []
             selectedSourceBundleID = nil
             followFrontmostApp = false
             selectedSmartGroup = nil
@@ -975,6 +975,7 @@ extension ClipboardStore {
         items.removeAll()
         recentClipboard.removeAll()
         availableSourceApps.removeAll()
+        availableTagCounts.removeAll()
         availableTags.removeAll()
         boardCounts.removeAll()
         allCountsByKind.removeAll()

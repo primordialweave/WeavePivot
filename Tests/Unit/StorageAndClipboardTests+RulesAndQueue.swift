@@ -1033,4 +1033,73 @@ extension StorageAndClipboardTests {
         XCTAssertEqual(try Data(contentsOf: wrongType), pngData)
         XCTAssertEqual(try Data(contentsOf: symlink), pngData)
     }
+
+    @MainActor
+    func testClipboardStoreMultiSelectTagIntersectionCountsAndPruning() async throws {
+        let repo = SQLiteAssetRepository.makeMemoryFallback()
+        let board = NSPasteboard(name: NSPasteboard.Name("test.clip.multitag.\(UUID().uuidString)"))
+        defer {
+            board.releaseGlobally()
+            Task { await repo.close() }
+        }
+        let store = ClipboardStore(repository: repo, broker: PasteboardBroker(board: board))
+
+        let both = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Prompt + Review"),
+            contentFingerprint: "clip-multitag-both",
+            tags: ["提示词", "代码审查"]
+        ))
+        let onlyPrompt = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Prompt only"),
+            contentFingerprint: "clip-multitag-prompt",
+            tags: ["提示词"]
+        ))
+        let onlyReview = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Review only"),
+            contentFingerprint: "clip-multitag-review",
+            tags: ["代码审查"]
+        ))
+
+        await store.reload()
+        XCTAssertEqual(Set(store.availableTagCounts), [AssetTagCount(tag: "代码审查", count: 2), AssetTagCount(tag: "提示词", count: 2)])
+
+        // Multi-select toggles accumulate and match via AND intersection.
+        store.toggleTagFilter("提示词")
+        await store.reload()
+        XCTAssertEqual(store.selectedTags, ["提示词"])
+        XCTAssertEqual(store.selectedTag, "提示词")
+        XCTAssertEqual(Set(store.items.map(\.id)), [both.id, onlyPrompt.id])
+
+        store.toggleTagFilter("代码审查")
+        await store.reload()
+        XCTAssertEqual(store.selectedTags, ["提示词", "代码审查"])
+        XCTAssertEqual(store.items.map(\.id), [both.id])
+
+        // Removing one tag widens back to the remaining tag.
+        store.removeSelectedTag("提示词")
+        await store.reload()
+        XCTAssertEqual(store.selectedTags, ["代码审查"])
+        XCTAssertEqual(Set(store.items.map(\.id)), [both.id, onlyReview.id])
+
+        // Clearing tags restores full history while keeping tag cloud counts intact.
+        store.clearSelectedTags()
+        await store.reload()
+        XCTAssertTrue(store.selectedTags.isEmpty)
+        XCTAssertEqual(store.items.count, 3)
+
+        // Removing the sole tag from all items prunes it from active selection on reload.
+        await store.addTag("临时", to: both)
+        store.toggleTagFilter("临时")
+        await store.reload()
+        XCTAssertEqual(store.items.map(\.id), [both.id])
+        await store.removeTag("临时", from: both)
+        XCTAssertTrue(store.selectedTags.isEmpty)
+        XCTAssertEqual(store.items.count, 3)
+    }
 }

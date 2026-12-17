@@ -101,7 +101,6 @@ public struct ClipboardHubView: View {
     @State var sourceExclusion: ClipboardSourceExclusion?
     @State var confirmSourceHistoryRemoval = false
     @State var sourceHistoryCount: Int?
-    @State var showsAllTags = false
     @State var showsAllSources = false
     @State var selectedAssetID: UUID?
     @State var selectedAssetIDs: Set<UUID> = []
@@ -188,7 +187,7 @@ public struct ClipboardHubView: View {
     var hasActiveFilter: Bool {
         store.pinnedOnly || store.selectedKind != nil || store.selectedSourceBundleID != nil ||
             store.followFrontmostApp ||
-            store.selectedSmartGroup != nil || store.selectedTag != nil || store.selectedBoardID != nil ||
+            store.selectedSmartGroup != nil || !store.selectedTags.isEmpty || store.selectedBoardID != nil ||
             !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 

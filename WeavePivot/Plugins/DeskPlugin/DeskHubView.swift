@@ -65,6 +65,7 @@ public struct DeskHubView: View {
 
     private struct DeskHydrationResetKey: Equatable {
         let kind: AssetKind?
+        let selectedTags: [String]
         let isSortReversed: Bool
         let searchText: String
         let showsMissingReferences: Bool
@@ -74,6 +75,7 @@ public struct DeskHubView: View {
     private var hydrationResetKey: DeskHydrationResetKey {
         DeskHydrationResetKey(
             kind: store.selectedKind,
+            selectedTags: store.selectedTags,
             isSortReversed: store.isSortReversed,
             searchText: store.searchText,
             showsMissingReferences: store.showsMissingReferences,
@@ -206,6 +208,9 @@ public struct DeskHubView: View {
         .onJadeWarmTabActiveChange(initial: true) { active in
             if active {
                 Task {
+                    if store.hasLoadedOnce {
+                        await store.refreshAvailableTags()
+                    }
                     await store.scanMissingExternalReferences()
                     await store.scanStaleUnpinnedAssets()
                 }
@@ -349,6 +354,11 @@ public struct DeskHubView: View {
         VStack(alignment: .leading, spacing: 9) {
             showcaseToolbar
 
+            if !store.mistEnabled && !store.selectedTags.isEmpty {
+                activeFilterChipsRow
+                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+            }
+
             if !store.mistEnabled,
                store.missingExternalCount > 0,
                dismissedMissingCount != store.missingExternalCount {
@@ -382,6 +392,7 @@ public struct DeskHubView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.selectedTags)
         .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
         .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.staleUnpinnedCount)
         .onAppear {
@@ -403,6 +414,18 @@ public struct DeskHubView: View {
                 reduceMotion: reduceMotion
             )
         }
+    }
+
+    var activeFilterChipsRow: some View {
+        JadeWrapLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+            ForEach(store.selectedTags, id: \.self) { tag in
+                JadeTagPill(title: "#\(tag)", emphasis: .soft) {
+                    Task { await store.removeSelectedTag(tag) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 2)
     }
 
     var showcaseToolbar: some View {
@@ -800,21 +823,36 @@ public struct DeskHubView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .jadeMorphArcFlight(progress: morphProgress, side: dir * 15, lift: -7)
 
-                    Text(isList ? rowDetail(asset, model: model) : model.visibleMetadata(isPeeking: false))
-                        .jadeMorphTypography(
-                            progress: morphProgress,
-                            fromSize: 12.0 * uiScale,
-                            toSize: 13.5 * uiScale,
-                            weight: .regular,
-                            trackFrom: 0.05,
-                            trackTo: 0
-                        )
-                        .foregroundStyle(JadePalette.muted)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .jadeMorphArcFlight(progress: morphProgress, side: dir * 19, lift: -5)
+                    HStack(spacing: 5) {
+                        Text(isList ? rowDetail(asset, model: model) : model.visibleMetadata(isPeeking: false))
+                            .jadeMorphTypography(
+                                progress: morphProgress,
+                                fromSize: 12.0 * uiScale,
+                                toSize: 13.5 * uiScale,
+                                weight: .regular,
+                                trackFrom: 0.05,
+                                trackTo: 0
+                            )
+                            .foregroundStyle(JadePalette.muted)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        if isList && !store.mistEnabled && !asset.tags.isEmpty {
+                            HStack(spacing: 4) {
+                                ForEach(asset.tags.prefix(3), id: \.self) { tag in
+                                    JadeTagPill(title: "#\(tag)", emphasis: .soft, compact: true, maxWidth: 92)
+                                }
+                                if asset.tags.count > 3 {
+                                    JadeTagPill(title: "+\(asset.tags.count - 3)", emphasis: .neutral, compact: true)
+                                }
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .jadeMorphArcFlight(progress: morphProgress, side: dir * 19, lift: -5)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .allowsHitTesting(false)

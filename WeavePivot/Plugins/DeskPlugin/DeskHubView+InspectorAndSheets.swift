@@ -12,12 +12,10 @@ extension DeskHubView {
     // MARK: - Right Card: Detail Inspector (`26.4%` Unified Width)
 
     var detailCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let asset = inspectedAsset {
+        let activeAsset = inspectedAsset
+        return VStack(alignment: .leading, spacing: 12) {
+            if let asset = activeAsset {
                 let model = makeTileModel(for: asset)
-                let copied = copiedAssetID == asset.id
-                let revealURL = store.mistEnabled ? nil : store.resolveExternalFileURL(for: asset)
-
                 let isInspectorMasked = store.mistEnabled && !isStagePeeking
 
                 HStack(spacing: 6) {
@@ -126,7 +124,35 @@ extension DeskHubView {
                 .padding(-scrollBleed)
                 .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                VStack(spacing: 10) {
+                    JadeIcon(name: .desk, size: 36, style: .relief)
+                    Text(localize("desk.preview.noSelection"))
+                        .font(JadeTypography.sectionHeader)
+                        .foregroundStyle(JadePalette.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
+            if !store.mistEnabled && !store.availableTagCounts.isEmpty {
+                JadeTagCloud(
+                    title: localize("clipboard.tags.section"),
+                    tags: store.availableTagCounts,
+                    selectedTags: store.selectedTags,
+                    clearTitle: localize("clipboard.tags.clearFilter"),
+                    onToggleTag: { tag in
+                        Task { await store.toggleTagFilter(tag) }
+                    },
+                    onClearTags: {
+                        Task { await store.clearSelectedTags() }
+                    }
+                )
+            }
+
+            if let asset = activeAsset {
+                let copied = copiedAssetID == asset.id
+                let revealURL = store.mistEnabled ? nil : store.resolveExternalFileURL(for: asset)
                 // Unified 5-button circular carved jade inspector action dock (hover shows JadeTooltip)
                 JadeInspectorActionDock {
                     JadeCaptionAction(
@@ -208,15 +234,6 @@ extension DeskHubView {
                     }
                     .disabled(store.mistEnabled)
                 }
-            } else {
-                VStack(spacing: 10) {
-                    JadeIcon(name: .desk, size: 36, style: .relief)
-                    Text(localize("desk.preview.noSelection"))
-                        .font(JadeTypography.sectionHeader)
-                        .foregroundStyle(JadePalette.muted)
-                        .multilineTextAlignment(.center)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(14)
@@ -226,9 +243,9 @@ extension DeskHubView {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectedAsset?.id)
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: activeAsset?.id)
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isStagePeeking)
-        .onChange(of: inspectedAsset?.id) { _, _ in
+        .onChange(of: activeAsset?.id) { _, _ in
             focusedBundleFilePath = nil
         }
         .onChange(of: store.mistEnabled) { _, enabled in
@@ -241,7 +258,7 @@ extension DeskHubView {
     @ViewBuilder
     func inspectorArtifactPreview(for asset: WeaveAsset, model: AssetTileModel, height: CGFloat, isPeeking: Bool) -> some View {
         let isMasked = store.mistEnabled && !isPeeking
-        let rawBody = asset.defaultSearchableText.isEmpty ? model.title : asset.defaultSearchableText
+        let rawBody = asset.previewBodyText.isEmpty ? model.title : asset.previewBodyText
         let paths = asset.allExternalFilePaths
         let activeFocusedPath = (!isMasked && asset.isMultiFileBundle) ? focusedBundleFilePath : nil
         DeskInspectorPreviewCard(
@@ -451,7 +468,7 @@ extension DeskHubView {
 
     @ViewBuilder
     var emptyWorkspace: some View {
-        let isFiltered = store.selectedKind != nil || !store.searchText.isEmpty || store.revealedAssetIDs != nil
+        let isFiltered = store.selectedKind != nil || !store.searchText.isEmpty || store.revealedAssetIDs != nil || !store.selectedTags.isEmpty
         VStack(spacing: 10) {
             JadeIcon(name: isFiltered ? .search : .desk, size: 36, style: .relief)
             Text(emptyDiscoveryTitle(filtered: isFiltered))
@@ -735,7 +752,12 @@ extension DeskHubView {
         }
         let summary = model.visibleSummary(isPeeking: false)
         let detail = summary.hasPrefix(model.title) ? String(summary.dropFirst(model.title.count)) : summary
-        let snippet = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let snippet = detail
+            .prefix(240)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
         if asset.kind == .text && !snippet.isEmpty { return "\(model.metadataText) · \(snippet)" }
         return "\(kindTitle(for: asset.kind)) · \(model.metadataText) · \(relativeTime)"
     }
@@ -792,7 +814,7 @@ extension DeskHubView {
             id: asset.id,
             kind: asset.kind,
             title: asset.preferredDisplayTitle,
-            summary: asset.defaultSearchableText,
+            summary: asset.previewBodyText,
             metadataText: isExternal ? "\(localize("desk.badge.zeroCopy")) · \(formattedSize)" : formattedSize,
             isExternalReference: isExternal,
             isMissingSource: asset.sourceAvailability == .missingExternalFile,

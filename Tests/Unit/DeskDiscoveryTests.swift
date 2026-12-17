@@ -605,5 +605,89 @@ final class DeskDiscoveryTests: XCTestCase {
         XCTAssertEqual(localizedValue(plugins, key: "desk.preview.externalRef", lang: "en"), "Linked Original File")
         XCTAssertEqual(localizedValue(plugins, key: "desk.preview.managedCopy", lang: "zh-Hans"), "织枢本地副本")
         XCTAssertEqual(localizedValue(plugins, key: "desk.preview.managedCopy", lang: "en"), "Saved in WeavePivot")
+        XCTAssertEqual(localizedValue(plugins, key: "clipboard.tags.clearFilter", lang: "zh-Hans"), "清除标签筛选")
+        XCTAssertEqual(localizedValue(plugins, key: "clipboard.tags.clearFilter", lang: "en"), "Clear Tag Filters")
+    }
+
+    func testDeskStoreMultiSelectTagCloudIntersectionPruningAndMistShield() async throws {
+        let repo = SQLiteAssetRepository.makeMemoryFallback()
+        let store = DeskStore(repository: repo, taskEngine: TaskEngine())
+        defer { Task { await repo.close() } }
+
+        let now = Date()
+        let first = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("Swift prompt checklist"),
+            contentFingerprint: "desk-tag-1",
+            createdAt: now.addingTimeInterval(-30),
+            updatedAt: now.addingTimeInterval(-30),
+            tags: ["提示词", "代码审查"]
+        ))
+        let second = try await repo.upsert(WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText("Prompt template"),
+            contentFingerprint: "desk-tag-2",
+            createdAt: now.addingTimeInterval(-20),
+            updatedAt: now.addingTimeInterval(-20),
+            tags: ["提示词"]
+        ))
+        let third = try await repo.upsert(WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+            contentFingerprint: "desk-tag-3",
+            createdAt: now.addingTimeInterval(-10),
+            updatedAt: now.addingTimeInterval(-10),
+            tags: ["代码审查", "设计稿"]
+        ))
+
+        await store.reload()
+        XCTAssertEqual(store.items.count, 3)
+        XCTAssertEqual(store.availableTagCounts.count, 3)
+        XCTAssertEqual(Set(store.availableTagCounts.prefix(2)), [AssetTagCount(tag: "代码审查", count: 2), AssetTagCount(tag: "提示词", count: 2)])
+        XCTAssertEqual(store.availableTagCounts.last, AssetTagCount(tag: "设计稿", count: 1))
+
+        // Multi-select tag filtering narrows by AND intersection.
+        await store.toggleTagFilter("提示词")
+        XCTAssertEqual(store.selectedTags, ["提示词"])
+        XCTAssertEqual(Set(store.items.map(\.id)), [first.id, second.id])
+
+        await store.toggleTagFilter("代码审查")
+        XCTAssertEqual(store.selectedTags, ["提示词", "代码审查"])
+        XCTAssertEqual(store.items.map(\.id), [first.id])
+
+        // Adding a disjoint third tag yields an empty intersection while keeping the tag cloud populated.
+        await store.toggleTagFilter("设计稿")
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(store.availableTagCounts.count, 3)
+
+        // Removing tags restores matching items; kind filter composes with selected tags.
+        await store.removeSelectedTag("提示词")
+        XCTAssertEqual(store.selectedTags, ["代码审查", "设计稿"])
+        XCTAssertEqual(store.items.map(\.id), [third.id])
+
+        await store.setFilter(kind: .text)
+        XCTAssertTrue(store.items.isEmpty)
+        await store.setFilter(kind: .image)
+        XCTAssertEqual(store.items.map(\.id), [third.id])
+
+        // Removing the last asset carrying a selected tag prunes that tag from selection automatically.
+        await store.setFilter(kind: nil)
+        await store.removeAssets(ids: [third.id])
+        XCTAssertEqual(store.selectedTags, ["代码审查"])
+        XCTAssertEqual(store.items.map(\.id), [first.id])
+
+        // Mist Shield wipes selected tags immediately and ignores programmatic tag filters (zero oracle).
+        store.setMistEnabled(true)
+        XCTAssertTrue(store.selectedTags.isEmpty)
+        XCTAssertTrue(store.items.isEmpty)
+        await store.reload()
+        XCTAssertEqual(store.items.count, 2)
+
+        store.selectedTags = ["提示词"]
+        await store.reload()
+        XCTAssertEqual(store.items.count, 2)
     }
 }

@@ -13,6 +13,11 @@ extension ClipboardHubView {
         VStack(alignment: .leading, spacing: 9) {
             historyToolbar
 
+            if hasActiveFilterChips {
+                activeFilterChipsRow
+                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+            }
+
             if !store.mistEnabled,
                store.searchMode == .naturalLanguage,
                let plan = store.activeNLSearchPlan,
@@ -78,6 +83,7 @@ extension ClipboardHubView {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: hasActiveFilterChips)
         .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.captureState)
         .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.pasteQueue.isActive || !store.pasteQueue.isEmpty)
         .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
@@ -177,7 +183,7 @@ extension ClipboardHubView {
         let pinnedOnly: Bool
         let selectedBoardID: UUID?
         let selectedSmartGroup: ClipboardSmartGroup?
-        let selectedTag: String?
+        let selectedTags: [String]
         let selectedSourceBundleID: String?
     }
 
@@ -189,7 +195,7 @@ extension ClipboardHubView {
             pinnedOnly: store.pinnedOnly,
             selectedBoardID: store.selectedBoardID,
             selectedSmartGroup: store.selectedSmartGroup,
-            selectedTag: store.selectedTag,
+            selectedTags: store.selectedTags,
             selectedSourceBundleID: store.effectiveSourceBundleID
         )
     }
@@ -658,19 +664,18 @@ extension ClipboardHubView {
                             .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .frame(minWidth: 0, alignment: .leading)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         if isList && !isRowMasked && !asset.tags.isEmpty {
-                            ForEach(asset.tags.prefix(2), id: \.self) { tag in
-                                Text("#\(tag)")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(JadePalette.deep)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: 88, alignment: .leading)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(JadePalette.jade.opacity(0.14), in: Capsule())
+                            HStack(spacing: 4) {
+                                ForEach(asset.tags.prefix(3), id: \.self) { tag in
+                                    JadeTagPill(title: "#\(tag)", emphasis: .soft, compact: true, maxWidth: 92)
+                                }
+                                if asset.tags.count > 3 {
+                                    JadeTagPill(title: "+\(asset.tags.count - 3)", emphasis: .neutral, compact: true)
+                                }
                             }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
