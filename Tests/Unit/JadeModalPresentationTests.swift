@@ -80,6 +80,128 @@ final class JadeModalPresentationTests: XCTestCase {
         XCTAssertFalse(isPresented)
     }
 
+    func testCachedJadePopoverSuspendsWarmTabActivityOnSwitchDismissAndEviction() async throws {
+        let owner = makeOwner()
+        owner.setFrame(CGRect(x: 120, y: 120, width: 520, height: 360), display: false)
+        let anchorA = NSView(frame: CGRect(x: 40, y: 240, width: 80, height: 28))
+        let anchorB = NSView(frame: CGRect(x: 180, y: 240, width: 80, height: 28))
+        owner.contentView?.addSubview(anchorA)
+        owner.contentView?.addSubview(anchorB)
+        owner.orderFront(nil)
+
+        let tokenA = UUID()
+        let tokenB = UUID()
+        let presenter = JadePopoverPresenter.shared
+        defer {
+            presenter.dismiss(animated: false)
+            presenter.releaseCache(token: tokenA)
+            presenter.releaseCache(token: tokenB)
+            owner.orderOut(nil)
+        }
+
+        var transitionsA: [Bool] = []
+        var transitionsB: [Bool] = []
+
+        presenter.presentOrUpdate(
+            token: tokenA,
+            from: anchorA,
+            preferredEdge: .bottom,
+            accentMaterial: .celadonJade,
+            content: Text("Popover A")
+                .frame(width: 180, height: 90)
+                .onJadeWarmTabActiveChange(initial: true) { active in
+                    transitionsA.append(active)
+                },
+            onDismiss: {}
+        )
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenA), true)
+        try await waitUntil { transitionsA.last == true }
+
+        // Switching to Popover B must immediately deactivate cached Popover A so offscreen animations/tasks stop.
+        presenter.presentOrUpdate(
+            token: tokenB,
+            from: anchorB,
+            preferredEdge: .bottom,
+            accentMaterial: .celadonJade,
+            content: Text("Popover B")
+                .frame(width: 180, height: 90)
+                .onJadeWarmTabActiveChange(initial: true) { active in
+                    transitionsB.append(active)
+                },
+            onDismiss: {}
+        )
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenA), false)
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenB), true)
+        try await waitUntil { transitionsA.last == false && transitionsB.last == true }
+
+        // Dismissing the floating popover must deactivate all cached hosts.
+        presenter.dismiss(animated: false)
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenA), false)
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenB), false)
+        try await waitUntil { transitionsB.last == false }
+
+        // Re-opening Popover A reuses the warm cache and resumes its activity.
+        presenter.presentOrUpdate(
+            token: tokenA,
+            from: anchorA,
+            preferredEdge: .bottom,
+            accentMaterial: .celadonJade,
+            content: Text("Popover A")
+                .frame(width: 180, height: 90)
+                .onJadeWarmTabActiveChange(initial: true) { active in
+                    transitionsA.append(active)
+                },
+            onDismiss: {}
+        )
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenA), true)
+        XCTAssertEqual(presenter.cachedActivityIsActive(for: tokenB), false)
+        try await waitUntil { transitionsA.last == true }
+
+        presenter.releaseCache(token: tokenA)
+        XCTAssertNil(presenter.cachedActivityIsActive(for: tokenA))
+        XCTAssertEqual(transitionsA.last, false)
+    }
+
+    func testOnJadeWarmTabActiveChangeAlwaysInvokesLatestClosureAfterRerender() {
+        struct DynamicActivityProbeView: View {
+            let label: String
+            let onTransition: @MainActor (String, Bool) -> Void
+
+            var body: some View {
+                Text(label)
+                    .onJadeWarmTabActiveChange { active in
+                        onTransition(label, active)
+                    }
+            }
+        }
+
+        let activity = JadeWarmTabSlotActivity(isActive: true)
+        var recorded: [(String, Bool)] = []
+        let hosting = NSHostingView(
+            rootView: DynamicActivityProbeView(label: "initial") { label, active in
+                recorded.append((label, active))
+            }
+            .environment(\.jadeWarmTabActivity, activity)
+        )
+        let window = makeOwner()
+        window.contentView = hosting
+        hosting.frame = CGRect(x: 0, y: 0, width: 120, height: 40)
+        hosting.layoutSubtreeIfNeeded()
+
+        // Re-render with updated state while warm slot is hidden, then reactivate.
+        activity.setActive(false)
+        hosting.rootView = DynamicActivityProbeView(label: "updated") { label, active in
+            recorded.append((label, active))
+        }
+        .environment(\.jadeWarmTabActivity, activity)
+        hosting.layoutSubtreeIfNeeded()
+
+        activity.setActive(true)
+        XCTAssertEqual(recorded.last?.0, "updated", "Warm tab reactivation must invoke the latest closure, not the stale initial mount closure")
+        XCTAssertEqual(recorded.last?.1, true)
+        window.orderOut(nil)
+    }
+
     private func makeOwner() -> NSWindow {
         _ = NSApplication.shared
         let window = NSWindow(

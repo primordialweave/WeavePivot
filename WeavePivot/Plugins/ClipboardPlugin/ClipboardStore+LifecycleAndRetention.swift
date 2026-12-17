@@ -174,7 +174,11 @@ extension ClipboardStore {
     }
 
     public func togglePin(_ asset: WeaveAsset) async {
-        _ = try? await repository(for: asset).setPinned(id: asset.id, pinned: !asset.isPinned)
+        _ = try? await repository(for: asset).setPinned(
+            id: asset.id,
+            pinned: !asset.isPinnedInClipboard,
+            in: .clipboardHistory
+        )
         await reload()
     }
 
@@ -214,7 +218,7 @@ extension ClipboardStore {
             plainText: asset.plainText,
             contentFingerprint: asset.contentFingerprint,
             sourceBundleID: asset.sourceBundleID,
-            isPinned: asset.isPinned,
+            isPinned: false,
             sourceAvailability: asset.sourceAvailability,
             byteCount: asset.byteCount,
             createdAt: asset.createdAt,
@@ -1009,13 +1013,13 @@ extension ClipboardStore {
     func publishSearchCatalog(clipboard: [WeaveAsset], desk: [WeaveAsset]) {
         let now = Date()
         // Reserve capacity for both groups even when one outnumbers the search catalog.
-        func searchCandidates(_ assets: [WeaveAsset]) -> [WeaveAsset] {
-            let loose = assets.filter { !$0.isPinned }
-            let pinned = assets.filter(\.isPinned)
+        func searchCandidates(_ assets: [WeaveAsset], in scope: RetentionScope) -> [WeaveAsset] {
+            let loose = assets.filter { !$0.isPinned(in: scope) }
+            let pinned = assets.filter { $0.isPinned(in: scope) }
             let looseCount = min(loose.count, max(20, 40 - pinned.count))
             return Array(pinned.prefix(40 - looseCount)) + loose.prefix(looseCount)
         }
-        let clipboardHits = searchCandidates(clipboard).map { asset in
+        let clipboardHits = searchCandidates(clipboard, in: .clipboardHistory).map { asset in
             IslandSearchItem(
                 id: asset.id.uuidString,
                 group: .clipboard,
@@ -1025,7 +1029,7 @@ extension ClipboardStore {
                 timeLabel: Self.relativeTimeLabel(for: asset.updatedAt, now: now, localize: localize)
             )
         }
-        let deskHits = searchCandidates(desk).map { asset in
+        let deskHits = searchCandidates(desk, in: .deskResident).map { asset in
             IslandSearchItem(
                 id: asset.id.uuidString,
                 group: .desk,

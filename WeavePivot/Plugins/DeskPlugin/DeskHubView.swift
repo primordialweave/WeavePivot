@@ -499,7 +499,7 @@ public struct DeskHubView: View {
             JadePill(
                 localize("component.cleanup.missing.cleanNow"),
                 icon: .broom,
-                selected: true,
+                emphasis: .prominent,
                 height: 28,
                 horizontalPadding: 11
             ) {
@@ -537,7 +537,7 @@ public struct DeskHubView: View {
             JadePill(
                 localize("component.cleanup.stale.cleanNow"),
                 icon: .broom,
-                selected: true,
+                emphasis: .prominent,
                 height: 28,
                 horizontalPadding: 11
             ) {
@@ -843,20 +843,20 @@ public struct DeskHubView: View {
                         Task { await store.togglePin(asset) }
                     } label: {
                         JadeIcon(
-                            name: asset.isPinned ? .pinFilled : .pin,
+                            name: asset.isPinnedInDesk ? .pinFilled : .pin,
                             size: isList ? 20 : 17,
-                            style: asset.isPinned ? .relief : .duoJade,
-                            material: asset.isPinned ? .cinnabarRed : nil
+                            style: asset.isPinnedInDesk ? .relief : .duoJade,
+                            material: asset.isPinnedInDesk ? .cinnabarRed : nil
                         )
                         .frame(width: isList ? 30 : 27, height: isList ? 32 : 28)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.90))
                     .jadeTooltip(
-                        localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                        icon: asset.isPinned ? .pinFilled : .pin
+                        localize(asset.isPinnedInDesk ? "component.asset.unpin" : "component.asset.pin"),
+                        icon: asset.isPinnedInDesk ? .pinFilled : .pin
                     )
-                    .accessibilityLabel(localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"))
+                    .accessibilityLabel(localize(asset.isPinnedInDesk ? "component.asset.unpin" : "component.asset.pin"))
                 }
                 .jadeMorphArcFlight(progress: morphProgress, side: dir * 23, lift: -4)
             }

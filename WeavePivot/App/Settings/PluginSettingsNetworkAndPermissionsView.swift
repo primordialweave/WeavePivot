@@ -220,7 +220,7 @@ struct PluginNetworkAccessSection: View {
                             JadePill(
                                 controller.text("settings.plugin.network.auditClear"),
                                 icon: .trash,
-                                emphasis: .soft,
+                                emphasis: .destructiveSoft,
                                 height: 26,
                                 horizontalPadding: 9
                             ) {

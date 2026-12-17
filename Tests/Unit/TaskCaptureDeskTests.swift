@@ -1192,6 +1192,26 @@ final class TaskCaptureDeskTests: XCTestCase {
             extension: "heic"
         )
         XCTAssertEqual(formatted, "Shot_Foo-Bar-App_1920x1080.heic")
+
+        // AX hover inspector must refuse zero or own PID even off the main thread (prevents in-process
+        // HIServices short-circuit into @MainActor CaptureSelectionOverlayCanvasView.hitTest).
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        XCTAssertNil(
+            CaptureAXElementInspector.elementFrameGlobalPoints(
+                at: CGPoint(x: 400, y: 400),
+                primaryDisplayHeight: 1080,
+                targetPID: 0,
+                excludingPID: ownPID
+            )
+        )
+        XCTAssertNil(
+            CaptureAXElementInspector.elementFrameGlobalPoints(
+                at: CGPoint(x: 400, y: 400),
+                primaryDisplayHeight: 1080,
+                targetPID: ownPID,
+                excludingPID: ownPID
+            )
+        )
     }
 
     func testPro12ToolsVectorDocumentHitTestCurvedArrowCloneStepCounterAndRender() throws {

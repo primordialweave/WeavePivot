@@ -6,15 +6,19 @@ import WeavePluginKit
 
 // MARK: - Sculpted 3D Jade Pill Button
 
-/// Capsule button carved in three distinct jade finishes:
-/// - `.prominent`: Luminous 3D cabochon accent jade (`帝王绿翡翠` by default)
-/// - `.soft`: Translucent ice celadon jade (`冰种青玉`)
-/// - `.regular`: Plump waxy mutton-fat white jade (`羊脂白玉`)
+/// Capsule button carved in five semantic jade finishes:
+/// - `.prominent`: Primary CTA — luminous 3D cabochon accent jade (`帝王绿翡翠` by default; max 1 per panel/dialog)
+/// - `.regular`: Secondary action — plump waxy mutton-fat white jade (`羊脂白玉`, e.g. Cancel / Close / secondary CTA)
+/// - `.soft`: Quiet utility action — translucent ice celadon jade (`冰种青玉`, e.g. Copy / Paste / inline tools)
+/// - `.destructiveSoft`: Destructive entry — translucent cinnabar wash (`淡朱砂`, e.g. Clear / Reset / Uninstall trigger)
+/// - `.destructive`: Destructive confirmation — solid 3D cabochon cinnabar jade (`朱砂红`, e.g. Confirm Delete / Confirm Reset)
 public struct JadePill: View {
     public enum Emphasis {
         case regular
         case prominent
         case soft
+        case destructiveSoft
+        case destructive
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -27,6 +31,7 @@ public struct JadePill: View {
 
     private let title: String
     private let icon: JadeIconName?
+    private let isToggleSelected: Bool
     private let emphasis: Emphasis
     private let materialOverride: JadeMaterial?
     private let height: CGFloat
@@ -49,6 +54,7 @@ public struct JadePill: View {
     ) {
         self.title = title
         self.icon = icon
+        self.isToggleSelected = selected
         self.emphasis = selected ? .prominent : (emphasis ?? .regular)
         self.materialOverride = material
         self.height = height
@@ -58,18 +64,22 @@ public struct JadePill: View {
         self.action = action
     }
 
-    private var isSelected: Bool { emphasis == .prominent }
-    private var activeMaterial: JadeMaterial { materialOverride ?? accentMaterial }
+    private var isSolidCabochon: Bool { emphasis == .prominent || emphasis == .destructive }
+    private var isDestructiveTone: Bool { emphasis == .destructive || emphasis == .destructiveSoft }
+    private var activeMaterial: JadeMaterial {
+        if isDestructiveTone { return .cinnabarRed }
+        return materialOverride ?? accentMaterial
+    }
 
     private var labelFont: Font {
         if let fontSize {
-            return .system(size: fontSize, weight: isSelected ? .semibold : .medium)
+            return .system(size: fontSize, weight: isSolidCabochon ? .semibold : .medium)
         }
         if height <= 30 {
             let compactSize = max(11.5, min(13.5, height * 0.46))
-            return .system(size: compactSize, weight: isSelected ? .semibold : .medium)
+            return .system(size: compactSize, weight: isSolidCabochon ? .semibold : .medium)
         }
-        return isSelected ? .system(size: 15.5 * typography.uiScale, weight: .semibold) : typography.control
+        return isSolidCabochon ? .system(size: 15.5 * typography.uiScale, weight: .semibold) : typography.control
     }
 
     private var iconSize: CGFloat {
@@ -84,9 +94,9 @@ public struct JadePill: View {
                     JadeIcon(
                         name: icon,
                         size: iconSize,
-                        style: isSelected ? .engraved : .duoJade,
+                        style: isSolidCabochon ? .engraved : .duoJade,
                         material: activeMaterial,
-                        monochromeColor: isSelected ? foregroundColor : nil
+                        monochromeColor: isSolidCabochon ? foregroundColor : nil
                     )
                 }
                 Text(title)
@@ -102,6 +112,7 @@ public struct JadePill: View {
             .background { backgroundSurface }
             .contentShape(Capsule())
             .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
         }
         .buttonStyle(JadePressableStyle())
         .focused($isFocused)
@@ -109,25 +120,27 @@ public struct JadePill: View {
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: emphasis)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(isToggleSelected ? .isSelected : [])
     }
 
     private var foregroundColor: Color {
         if surfacePalette == .obsidianGold {
             let tone: JadeObsidianSculptedSurface<Capsule>.Tone = switch emphasis {
-            case .prominent: .prominent
-            case .soft: .soft
+            case .prominent, .destructive: .prominent
+            case .soft, .destructiveSoft: .soft
             case .regular: .regular
             }
             return JadeObsidianSculptedSurface<Capsule>.foregroundColor(
                 for: tone,
-                tint: materialOverride,
+                tint: isDestructiveTone ? .cinnabarRed : materialOverride,
                 hovered: isHovered
             )
         }
         switch emphasis {
         case .prominent: return activeMaterial.resolvedSpec(for: colorScheme).foreground
+        case .destructive: return JadeMaterial.cinnabarRed.resolvedSpec(for: colorScheme).foreground
         case .soft: return activeMaterial.resolvedSoftSelectionSpec(for: colorScheme).foreground
+        case .destructiveSoft: return JadeMaterial.cinnabarRed.resolvedSoftSelectionSpec(for: colorScheme).foreground
         case .regular: return JadePalette.ink
         }
     }
@@ -136,14 +149,14 @@ public struct JadePill: View {
     private var backgroundSurface: some View {
         if surfacePalette == .obsidianGold {
             let tone: JadeObsidianSculptedSurface<Capsule>.Tone = switch emphasis {
-            case .prominent: .prominent
-            case .soft: .soft
+            case .prominent, .destructive: .prominent
+            case .soft, .destructiveSoft: .soft
             case .regular: .regular
             }
             JadeObsidianSculptedSurface(
                 shape: Capsule(),
                 tone: tone,
-                tint: materialOverride,
+                tint: isDestructiveTone ? .cinnabarRed : materialOverride,
                 hovered: isHovered
             )
         } else {
@@ -156,12 +169,28 @@ public struct JadePill: View {
                     elevation: 1.05
                 )
 
+            case .destructive:
+                JadeStoneSurface(
+                    shape: Capsule(),
+                    material: .cinnabarRed,
+                    hovered: isHovered,
+                    elevation: 1.05
+                )
+
             case .soft:
                 JadeStoneSurface(
                     shape: Capsule(),
                     spec: activeMaterial.resolvedSoftSelectionSpec(for: colorScheme),
                     hovered: isHovered,
                     elevation: 0.90
+                )
+
+            case .destructiveSoft:
+                JadeStoneSurface(
+                    shape: Capsule(),
+                    spec: JadeMaterial.cinnabarRed.resolvedSoftSelectionSpec(for: colorScheme),
+                    hovered: isHovered,
+                    elevation: 0.88
                 )
 
             case .regular:
@@ -261,9 +290,9 @@ public struct JadeSegmentedControl: View {
                     .frame(height: height)
                     .contentShape(Capsule())
                     .environment(\.jadeIconHovered, isHovered)
+                    .environment(\.jadeIconSuppressLocalHover, true)
                 }
                 .buttonStyle(.plain)
-                .jadeCursor(.pointer)
                 .focusEffectDisabled()
                 .disabled(disabledIndices.contains(index))
                 .opacity(disabledIndices.contains(index) ? 0.48 : 1)
@@ -936,7 +965,7 @@ public struct JadeSlider: View {
                 }
             }
             .frame(height: 22)
-            .jadeCursor(isDragging ? .grabbing : .grab)
+            .jadeCursor(.grabbing, isActive: isDragging)
             .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
             .focusable()
             .focused($isTrackFocused)
@@ -1096,7 +1125,6 @@ public struct JadeSwitchToggleStyle: ToggleStyle {
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .focused($isFocused)
             .jadeFocusRing(isFocused, in: Capsule(), outset: 2)
             .accessibilityLabel { _ in configuration.label }
@@ -1184,7 +1212,6 @@ public struct JadeCheckboxToggleStyle: ToggleStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .focused($isFocused)
             .jadeFocusRing(isFocused, in: RoundedRectangle(cornerRadius: 8, style: .continuous), outset: 2)
             .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
@@ -1376,7 +1403,6 @@ private struct JadeDropdownMenuList: View {
                     .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
                 .buttonStyle(.plain)
-                .jadeCursor(.pointer)
                 .focusEffectDisabled()
                 .onHover { hovering in
                     hoveredOption = hovering ? option : (hoveredOption == option ? nil : hoveredOption)

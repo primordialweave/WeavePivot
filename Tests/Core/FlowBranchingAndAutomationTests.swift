@@ -532,4 +532,32 @@ final class FlowBranchingAndAutomationTests: XCTestCase {
             XCTAssertLessThanOrEqual(metrics.unionBounds.maxY, 12.5 + 18.1, "\(icon.rawValue) clips bottom")
         }
     }
+
+    func testWorkflowPersistenceStoreQuarantinesCorruptFileAndRecoversCleanly() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("wp-workflow-corrupt-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let fileURL = dir.appendingPathComponent("workflows.json")
+        let corruptPayload = Data("{not valid json!!!".utf8)
+        try corruptPayload.write(to: fileURL)
+
+        let store = WorkflowPersistenceStore(mode: .persistent(fileURL: fileURL))
+        XCTAssertTrue(store.didRecoverFromCorruptFile)
+        XCTAssertEqual(store.current.workflows.map(\.id), PersistedWorkflowState().workflows.map(\.id))
+
+        let quarantineURL = dir.appendingPathComponent("workflows.json.corrupt")
+        XCTAssertTrue(fm.fileExists(atPath: quarantineURL.path))
+        XCTAssertEqual(try Data(contentsOf: quarantineURL), corruptPayload)
+
+        let freshWorkflow = SerialWorkflowDefinition(
+            name: "Recovered Flow",
+            steps: [WorkflowStepTemplate.cleanText.makeDefaultStep()]
+        )
+        try store.save(PersistedWorkflowState(workflows: [freshWorkflow]))
+        let reloaded = WorkflowPersistenceStore(mode: .persistent(fileURL: fileURL))
+        XCTAssertFalse(reloaded.didRecoverFromCorruptFile)
+        XCTAssertEqual(reloaded.current.workflows.map(\.id), [freshWorkflow.id])
+    }
 }

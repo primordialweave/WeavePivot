@@ -149,15 +149,35 @@ public enum BrowserAudioTitleParser {
         return (cleaned.isEmpty ? fallbackSourceName : cleaned, fallbackSourceName)
     }
 
+    private static let axIPCQueue = DispatchQueue(
+        label: "com.willxue.pw.weavepivot.media.axtitle",
+        qos: .utility
+    )
+    private static let axMessagingTimeoutSeconds: Float = 0.2
+
+    /// Offloads passive Accessibility window-title IPC off the Swift cooperative thread pool onto a
+    /// dedicated utility queue with bounded Mach messaging timeout.
+    public static func passiveWindowTitleAsync(for pid: pid_t) async -> String? {
+        guard pid > 0, AXIsProcessTrusted() else { return nil }
+        return await withCheckedContinuation { continuation in
+            axIPCQueue.async {
+                continuation.resume(returning: passiveWindowTitle(for: pid))
+            }
+        }
+    }
+
     /// Reads the focused or first window title of a process ONLY if Accessibility is already granted (zero prompts).
     public static func passiveWindowTitle(for pid: pid_t) -> String? {
         guard pid > 0, AXIsProcessTrusted() else { return nil }
         let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, axMessagingTimeoutSeconds)
 
         var focusedWindow: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedWindow) == .success,
-           let winRef = focusedWindow {
+           let winRef = focusedWindow,
+           CFGetTypeID(winRef) == AXUIElementGetTypeID() {
             let windowElement = unsafeDowncast(winRef, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(windowElement, axMessagingTimeoutSeconds)
             if let title = axTitle(of: windowElement) {
                 return title
             }
@@ -167,6 +187,7 @@ public enum BrowserAudioTitleParser {
         if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue) == .success,
            let windows = windowsValue as? [AXUIElement] {
             for win in windows {
+                AXUIElementSetMessagingTimeout(win, axMessagingTimeoutSeconds)
                 if let title = axTitle(of: win) {
                     return title
                 }
@@ -699,6 +720,32 @@ public enum PlayerAccessibilityMetadataReader {
         )
     }
 
+    private static let axIPCQueue = DispatchQueue(
+        label: "com.willxue.pw.weavepivot.media.axmetadata",
+        qos: .utility
+    )
+    private static let axMessagingTimeoutSeconds: Float = 0.2
+
+    /// Offloads blocking `AXUIElement` player metadata traversal off Swift's cooperative thread pool
+    /// onto a dedicated utility `DispatchQueue` with bounded Mach IPC timeouts.
+    public static func readMetadataAsync(
+        pid: pid_t,
+        bundleID: String,
+        fallbackAppName: String
+    ) async -> ParsedMetadata? {
+        guard pid > 0 else { return nil }
+        return await withCheckedContinuation { continuation in
+            axIPCQueue.async {
+                let result = readMetadata(
+                    pid: pid,
+                    bundleID: bundleID,
+                    fallbackAppName: fallbackAppName
+                )
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
     /// Reads real track title, artist, elapsed time, and total duration from a running desktop player
     /// using 100% public macOS APIs (`AXUIElement` when already trusted + `CGWindowListCopyWindowInfo` fallback).
     public static func readMetadata(
@@ -711,6 +758,7 @@ public enum PlayerAccessibilityMetadataReader {
 
         if AXIsProcessTrusted() {
             let appElement = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(appElement, axMessagingTimeoutSeconds)
 
             // Chromium/CEF players (NetEase Cloud Music 3.x, Chrome, ego lite, Arc) lazily populate
             // their AXWebArea only once the public `AXManualAccessibility` flag is enabled.
@@ -726,6 +774,7 @@ public enum PlayerAccessibilityMetadataReader {
             let windows = axWindows(of: appElement)
             var bestBottomBar: ParsedMetadata?
             for window in windows {
+                AXUIElementSetMessagingTimeout(window, axMessagingTimeoutSeconds)
                 guard let frame = axFrame(of: window), frame.width >= 160, frame.height >= 40 else {
                     continue
                 }
@@ -863,13 +912,17 @@ public enum PlayerAccessibilityMetadataReader {
         var result: [AXUIElement] = []
         var focusedRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-           let winRef = focusedRef {
-            result.append(unsafeDowncast(winRef, to: AXUIElement.self))
+           let winRef = focusedRef,
+           CFGetTypeID(winRef) == AXUIElementGetTypeID() {
+            let win = unsafeDowncast(winRef, to: AXUIElement.self)
+            AXUIElementSetMessagingTimeout(win, axMessagingTimeoutSeconds)
+            result.append(win)
         }
         var windowsRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
            let all = windowsRef as? [AXUIElement] {
             for win in all where !result.contains(where: { CFEqual($0, win) }) {
+                AXUIElementSetMessagingTimeout(win, axMessagingTimeoutSeconds)
                 result.append(win)
             }
         }
@@ -893,6 +946,7 @@ public enum PlayerAccessibilityMetadataReader {
             let (element, depth) = queue[head]
             head += 1
             visited += 1
+            AXUIElementSetMessagingTimeout(element, axMessagingTimeoutSeconds)
 
             let role = axStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? ""
             let frame = axFrame(of: element)
@@ -958,16 +1012,19 @@ public enum PlayerAccessibilityMetadataReader {
     ) -> (title: String, artist: String?)? {
         var extrasRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElement, "AXExtrasMenuBar" as CFString, &extrasRef) == .success,
-              let barRef = extrasRef else {
+              let barRef = extrasRef,
+              CFGetTypeID(barRef) == AXUIElementGetTypeID() else {
             return nil
         }
         let bar = unsafeDowncast(barRef, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(bar, axMessagingTimeoutSeconds)
         var childrenRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(bar, kAXChildrenAttribute as CFString, &childrenRef) == .success,
               let items = childrenRef as? [AXUIElement] else {
             return nil
         }
         for item in items.prefix(8) {
+            AXUIElementSetMessagingTimeout(item, axMessagingTimeoutSeconds)
             if let text = axBestText(of: item),
                let parsed = parseNonGenericWindowTitle(text, fallbackAppName: fallbackAppName, normalizedAppName: normalizedAppName) {
                 return parsed
@@ -1031,7 +1088,9 @@ public enum PlayerAccessibilityMetadataReader {
         guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &posRef) == .success,
               AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
               let posVal = posRef,
-              let sizeVal = sizeRef else {
+              let sizeVal = sizeRef,
+              CFGetTypeID(posVal) == AXValueGetTypeID(),
+              CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
             return nil
         }
         var point = CGPoint.zero
@@ -1197,6 +1256,20 @@ public enum PlayerAccessibilityPlaybackModeController {
         return nil
     }
 
+    private static let axModeQueue = DispatchQueue(
+        label: "com.willxue.pw.weavepivot.media.axmode",
+        qos: .utility
+    )
+
+    public static func readPlaybackModeAsync(pid: pid_t) async -> JadeMediaPlaybackMode? {
+        guard pid > 0, AXIsProcessTrusted() else { return nil }
+        return await withCheckedContinuation { continuation in
+            axModeQueue.async {
+                continuation.resume(returning: readPlaybackMode(pid: pid))
+            }
+        }
+    }
+
     @discardableResult
     public static func setPlaybackMode(_ mode: JadeMediaPlaybackMode, pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
@@ -1267,20 +1340,26 @@ public enum PlayerAccessibilityPlaybackModeController {
 
     // MARK: - Bounded AXMenuBar Inspection
 
+    private static let axMessagingTimeoutSeconds: Float = 0.8
+
     private static func collectModeMenuItems(pid: pid_t) -> [ResolvedMenuItem] {
         let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, 0.8)
+        AXUIElementSetMessagingTimeout(appElement, axMessagingTimeoutSeconds)
         var menuBarRef: CFTypeRef?
         let mbErr = AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef)
-        guard mbErr == .success, let menuBarVal = menuBarRef else {
+        guard mbErr == .success,
+              let menuBarVal = menuBarRef,
+              CFGetTypeID(menuBarVal) == AXUIElementGetTypeID() else {
             logger.notice("AX menuBar fetch failed pid=\(pid, privacy: .public) axErr=\(mbErr.rawValue, privacy: .public)")
             return []
         }
         let menuBar = unsafeDowncast(menuBarVal, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(menuBar, axMessagingTimeoutSeconds)
         var results: [ResolvedMenuItem] = []
 
         func inspectMenu(_ menu: AXUIElement, parentTitle: String?, depth: Int) {
             guard depth <= 3 else { return }
+            AXUIElementSetMessagingTimeout(menu, axMessagingTimeoutSeconds)
             for item in axChildren(of: menu).prefix(48) {
                 let itemTitle = axTitle(of: item)
                 let submenus = axChildren(of: item)
@@ -1310,10 +1389,14 @@ public enum PlayerAccessibilityPlaybackModeController {
     }
 
     private static func axChildren(of element: AXUIElement) -> [AXUIElement] {
+        AXUIElementSetMessagingTimeout(element, axMessagingTimeoutSeconds)
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &ref) == .success,
               let children = ref as? [AXUIElement] else {
             return []
+        }
+        for child in children {
+            AXUIElementSetMessagingTimeout(child, axMessagingTimeoutSeconds)
         }
         return children
     }

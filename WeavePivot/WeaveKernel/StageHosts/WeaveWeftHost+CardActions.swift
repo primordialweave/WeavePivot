@@ -227,7 +227,7 @@ extension WeaveWeftHost {
     }
 
     public func togglePin(_ asset: WeaveAsset) {
-        undoStack.append(.toggledPin(assetID: asset.id, previousPinned: asset.isPinned))
+        undoStack.append(.toggledPin(assetID: asset.id, previousPinned: asset.isPinnedInClipboard))
         retainsKeyForPendingUndo = true
         syncPanelKeyboardOwnership()
         haptics.perform(.alignment, reduceMotion: reduceMotion)
@@ -237,7 +237,7 @@ extension WeaveWeftHost {
     }
 
     public func takeDown(_ asset: WeaveAsset) {
-        if asset.isPinned {
+        if asset.isPinnedInClipboard {
             togglePin(asset)
             return
         }
@@ -343,7 +343,7 @@ extension WeaveWeftHost {
         }
         switch last {
         case .toggledPin(let assetID, let previousPinned):
-            if let item = allAssets.first(where: { $0.id == assetID }), item.isPinned != previousPinned {
+            if let item = allAssets.first(where: { $0.id == assetID }), item.isPinnedInClipboard != previousPinned {
                 Task { await onTogglePin?(item) }
             }
         case .hiddenFromWeft(let ids):
@@ -801,8 +801,8 @@ extension WeaveWeftHost {
         }
         JadeMenuEntry.divider(id: "weft.ctx.1.\(asset.id)")
         JadeMenuEntry.item(
-            text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
-            icon: asset.isPinned ? .pinFilled : .pin
+            text(asset.isPinnedInClipboard ? "component.asset.unpin" : "weft.action.pin"),
+            icon: asset.isPinnedInClipboard ? .pinFilled : .pin
         ) { [weak self] in
             self?.togglePin(asset)
         }

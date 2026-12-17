@@ -136,17 +136,21 @@ final class ShellAppDelegate: NSObject, NSApplicationDelegate {
     private func beginAsyncTermination(_ sender: NSApplication) {
         guard !terminationScheduled else { return }
         terminationScheduled = true
+        var watchdogTask: Task<Void, Never>?
         let finishTermination: @MainActor () -> Void = { [weak self] in
             guard let self, !self.terminationReplied else { return }
             self.terminationReplied = true
+            watchdogTask?.cancel()
+            watchdogTask = nil
             sender.reply(toApplicationShouldTerminate: true)
+        }
+        watchdogTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            finishTermination()
         }
         Task { @MainActor [controller] in
             await controller.cleanUpAsync()
-            finishTermination()
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
             finishTermination()
         }
     }

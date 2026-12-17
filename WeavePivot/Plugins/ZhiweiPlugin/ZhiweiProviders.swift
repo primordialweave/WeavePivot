@@ -1,3 +1,4 @@
+import AppKit
 import AudioToolbox
 import CoreAudio
 import CoreGraphics
@@ -61,8 +62,27 @@ public protocol ZhiweiDisplayProviding: Sendable {
 // MARK: - 1. Live Public IOKit Power Provider
 
 public final class LiveIOKitPowerProvider: @unchecked Sendable, ZhiweiPowerProviding {
+    private final class CallbackBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var owner: LiveIOKitPowerProvider?
+
+        init(owner: LiveIOKitPowerProvider) {
+            self.owner = owner
+        }
+
+        func invalidate() {
+            lock.withLock { owner = nil }
+        }
+
+        func invoke() {
+            let target = lock.withLock { owner }
+            target?.emitCurrent()
+        }
+    }
+
     private let lock = NSLock()
     private var runLoopSource: CFRunLoopSource?
+    private var callbackBox: CallbackBox?
     private var lowPowerObserver: NSObjectProtocol?
     private var onChange: (@Sendable (ZhiweiPowerSnapshot) -> Void)?
 
@@ -85,17 +105,23 @@ public final class LiveIOKitPowerProvider: @unchecked Sendable, ZhiweiPowerProvi
         ) { [weak self] _ in
             self?.emitCurrent()
         }
-        let context = Unmanaged.passUnretained(self).toOpaque()
+        let box = CallbackBox(owner: self)
+        let retainedContext = Unmanaged.passRetained(box).toOpaque()
         let source = IOPSNotificationCreateRunLoopSource({ ctx in
             guard let ctx else { return }
-            let provider = Unmanaged<LiveIOKitPowerProvider>.fromOpaque(ctx).takeUnretainedValue()
-            provider.emitCurrent()
-        }, context)?.takeRetainedValue()
+            let box = Unmanaged<CallbackBox>.fromOpaque(ctx).takeUnretainedValue()
+            box.invoke()
+        }, retainedContext)?.takeRetainedValue()
+
+        if source == nil {
+            Unmanaged<CallbackBox>.fromOpaque(retainedContext).release()
+        }
 
         lock.withLock {
             self.onChange = onChange
             self.lowPowerObserver = observer
             self.runLoopSource = source
+            self.callbackBox = source != nil ? box : nil
         }
         if let source {
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
@@ -103,20 +129,36 @@ public final class LiveIOKitPowerProvider: @unchecked Sendable, ZhiweiPowerProvi
     }
 
     public func stopObserving() {
-        let (source, observer): (CFRunLoopSource?, NSObjectProtocol?) = lock.withLock {
+        let (source, box, observer): (CFRunLoopSource?, CallbackBox?, NSObjectProtocol?) = lock.withLock {
             let s = runLoopSource
+            let b = callbackBox
             let o = lowPowerObserver
             runLoopSource = nil
+            callbackBox = nil
             lowPowerObserver = nil
             onChange = nil
-            return (s, o)
+            return (s, b, o)
         }
-        if let source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            CFRunLoopSourceInvalidate(source)
-        }
+        box?.invalidate()
         if let observer {
             NotificationCenter.default.removeObserver(observer)
+        }
+        if source != nil || box != nil {
+            nonisolated(unsafe) let sourceToRemove = source
+            let teardown: @Sendable () -> Void = {
+                if let sourceToRemove {
+                    CFRunLoopRemoveSource(CFRunLoopGetMain(), sourceToRemove, .commonModes)
+                    CFRunLoopSourceInvalidate(sourceToRemove)
+                }
+                if let box {
+                    Unmanaged.passUnretained(box).release()
+                }
+            }
+            if Thread.isMainThread {
+                teardown()
+            } else {
+                DispatchQueue.main.async(execute: teardown)
+            }
         }
     }
 
@@ -746,563 +788,5 @@ public final class LiveCoreMediaIOCameraProvider: @unchecked Sendable, ZhiweiCam
             return false
         }
         return running != 0
-    }
-}
-
-// MARK: - 4. Live Public Downloads Monitor Provider (Read-Only Non-Destructive)
-
-public final class LiveDownloadsMonitorProvider: @unchecked Sendable, ZhiweiDownloadProviding {
-    private struct TrackedPartial {
-        let partialName: String
-        let finalFileName: String
-        let browserLabel: String
-        let lastBytes: Int64
-        let lastSampleAt: Date
-    }
-
-    private final class TrackedNSProgress: @unchecked Sendable {
-        let key: String
-        let progress: Progress
-        var observations: [NSKeyValueObservation] = []
-        var observation: ZhiweiProgressObservation
-        var lastSampleBytes: Int64
-        var lastSampleAt: Date
-        var lastEmitAt: Date
-
-        init(key: String, progress: Progress, initialObservation: ZhiweiProgressObservation, now: Date) {
-            self.key = key
-            self.progress = progress
-            self.observation = initialObservation
-            self.lastSampleBytes = initialObservation.bytesCompleted ?? 0
-            self.lastSampleAt = now
-            self.lastEmitAt = .distantPast
-        }
-    }
-
-    private let lock = NSLock()
-    private let queue = DispatchQueue(label: "com.willxue.pw.weavepivot.zhiwei.downloads", qos: .utility)
-    private let downloadsURL: URL
-    private var source: DispatchSourceFileSystemObject?
-    private var progressSubscriber: Any?
-    private var activeProgressBoxes: [ObjectIdentifier: TrackedNSProgress] = [:]
-    private var activePulseTask: Task<Void, Never>?
-    private var debounceTask: Task<Void, Never>?
-    private var trackedPartials: [String: TrackedPartial] = [:]
-    private var knownRegularFiles: Set<String> = []
-    private var hasBaselineScan = false
-    private var fsActiveEntries: [ZhiweiDownloadEntry] = []
-    private var activeEntries: [ZhiweiDownloadEntry] = []
-    private var completedEntries: [ZhiweiDownloadEntry] = []
-    private var onChange: (@Sendable ([ZhiweiDownloadEntry], ZhiweiDownloadEntry?) -> Void)?
-    private var isObserving = false
-
-    public init(
-        downloadsURL: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-    ) {
-        self.downloadsURL = downloadsURL
-    }
-
-    deinit {
-        stopObserving()
-    }
-
-    public func currentEntries() -> [ZhiweiDownloadEntry] {
-        retryObservingIfNeeded()
-        return lock.withLock { activeEntries + completedEntries }
-    }
-
-    public func startObserving(onChange: @escaping @Sendable ([ZhiweiDownloadEntry], ZhiweiDownloadEntry?) -> Void) {
-        stopObserving()
-        lock.withLock {
-            self.onChange = onChange
-            self.isObserving = true
-            self.hasBaselineScan = false
-            self.knownRegularFiles.removeAll()
-            self.trackedPartials.removeAll()
-            self.fsActiveEntries.removeAll()
-        }
-        attachProgressSubscriberIfNeeded()
-        attachDirectorySourceIfNeeded(notifyCompletionOnInitialScan: false)
-    }
-
-    private func retryObservingIfNeeded() {
-        let (needsFS, needsProgress) = lock.withLock { (isObserving && source == nil, isObserving && progressSubscriber == nil) }
-        if needsProgress {
-            attachProgressSubscriberIfNeeded()
-        }
-        if needsFS {
-            attachDirectorySourceIfNeeded(notifyCompletionOnInitialScan: false)
-        }
-    }
-
-    private func attachProgressSubscriberIfNeeded() {
-        let alreadyAttached = lock.withLock { !isObserving || progressSubscriber != nil }
-        guard !alreadyAttached else { return }
-        let subscriber = Progress.addSubscriber(forFileURL: downloadsURL) { [weak self] progress in
-            guard let self else { return nil }
-            let boxID = ObjectIdentifier(progress)
-            let now = Date()
-            let initialObs = Self.buildProgressObservation(for: progress, key: String(UInt(bitPattern: boxID)), previous: nil, now: now)
-            let box = TrackedNSProgress(
-                key: String(UInt(bitPattern: boxID)),
-                progress: progress,
-                initialObservation: initialObs,
-                now: now
-            )
-            let fractionObs = progress.observe(\.fractionCompleted, options: [.new]) { [weak self, weak box] prog, _ in
-                guard let self, let box else { return }
-                self.handleProgressUpdate(boxID: boxID, box: box, progress: prog)
-            }
-            let completedObs = progress.observe(\.completedUnitCount, options: [.new]) { [weak self, weak box] prog, _ in
-                guard let self, let box else { return }
-                self.handleProgressUpdate(boxID: boxID, box: box, progress: prog)
-            }
-            let totalObs = progress.observe(\.totalUnitCount, options: [.new]) { [weak self, weak box] prog, _ in
-                guard let self, let box else { return }
-                self.handleProgressUpdate(boxID: boxID, box: box, progress: prog)
-            }
-            let fileURLObs = progress.observe(\.fileURL, options: [.new]) { [weak self, weak box] prog, _ in
-                guard let self, let box else { return }
-                self.handleProgressUpdate(boxID: boxID, box: box, progress: prog, forceEmit: true)
-            }
-            box.observations = [fractionObs, completedObs, totalObs, fileURLObs]
-
-            let shouldEmit: Bool = self.lock.withLock {
-                guard self.isObserving else { return false }
-                self.activeProgressBoxes[boxID] = box
-                return true
-            }
-            if shouldEmit {
-                self.recomputeMergedEntriesAndNotify(newlyCompleted: nil)
-            } else {
-                box.observations.forEach { $0.invalidate() }
-                box.observations.removeAll()
-                return nil
-            }
-
-            return { [weak self] in
-                guard let self else { return }
-                let removed: TrackedNSProgress? = self.lock.withLock {
-                    self.activeProgressBoxes.removeValue(forKey: boxID)
-                }
-                removed?.observations.forEach { $0.invalidate() }
-                removed?.observations.removeAll()
-                self.recomputeMergedEntriesAndNotify(newlyCompleted: nil)
-                self.scheduleScan()
-            }
-        }
-        let installed: Bool = lock.withLock {
-            guard isObserving, progressSubscriber == nil else { return false }
-            progressSubscriber = subscriber
-            return true
-        }
-        if !installed {
-            Progress.removeSubscriber(subscriber)
-        }
-    }
-
-    private func handleProgressUpdate(
-        boxID: ObjectIdentifier,
-        box: TrackedNSProgress,
-        progress: Progress,
-        forceEmit: Bool = false
-    ) {
-        let now = Date()
-        let shouldNotify: Bool = lock.withLock {
-            guard isObserving, activeProgressBoxes[boxID] === box else { return false }
-            let prevObs = box.observation
-            let updated = Self.buildProgressObservation(for: progress, key: box.key, previous: box, now: now)
-            box.observation = updated
-            if let bytes = updated.bytesCompleted {
-                box.lastSampleBytes = bytes
-                box.lastSampleAt = now
-            }
-            let elapsed = now.timeIntervalSince(box.lastEmitAt)
-            let fractionDelta = abs((updated.fractionCompleted ?? 0) - (prevObs.fractionCompleted ?? 0))
-            let nameChanged = updated.fileName != prevObs.fileName
-            let finishedEdge = (updated.fractionCompleted ?? 0) >= 0.999 && (prevObs.fractionCompleted ?? 0) < 0.999
-            guard forceEmit || nameChanged || finishedEdge || elapsed >= 0.12 || fractionDelta >= 0.04 else {
-                return false
-            }
-            box.lastEmitAt = now
-            return true
-        }
-        if shouldNotify {
-            recomputeMergedEntriesAndNotify(newlyCompleted: nil)
-        }
-    }
-
-    private static func buildProgressObservation(
-        for progress: Progress,
-        key: String,
-        previous: TrackedNSProgress?,
-        now: Date
-    ) -> ZhiweiProgressObservation {
-        let fileURL = progress.fileURL ?? (progress.userInfo[.fileURLKey] as? URL)
-        let rawName = fileURL?.lastPathComponent ?? ""
-        let opKind = progress.fileOperationKind ?? (progress.userInfo[.fileOperationKindKey] as? Progress.FileOperationKind)
-        let operationLabel: String? = switch opKind {
-        case .copying: "Finder"
-        case .receiving: "AirDrop"
-        default: nil
-        }
-
-        let rawTotal = progress.totalUnitCount
-        let rawCompleted = progress.completedUnitCount
-        // Distinguish real byte counts (>= 1024) from abstract percentage scales (e.g. 0...100).
-        let usesByteUnits = rawTotal >= 1024 || rawCompleted >= 1024
-        let bytesCompleted: Int64? = usesByteUnits ? max(0, rawCompleted) : nil
-        let bytesTotal: Int64? = (usesByteUnits && rawTotal > 0) ? rawTotal : nil
-
-        let fraction: Double? = {
-            if rawTotal > 0 {
-                return min(1.0, max(0.0, Double(rawCompleted) / Double(rawTotal)))
-            }
-            if !progress.isIndeterminate {
-                let f = progress.fractionCompleted
-                if f.isFinite && f >= 0 {
-                    return min(1.0, max(0.0, f))
-                }
-            }
-            return nil
-        }()
-
-        var rate: Double? = (progress.throughput ?? (progress.userInfo[.throughputKey] as? Int)).flatMap { $0 > 0 ? Double($0) : nil }
-        if rate == nil, let bytesCompleted, let previous {
-            let dt = now.timeIntervalSince(previous.lastSampleAt)
-            let delta = bytesCompleted - previous.lastSampleBytes
-            if dt >= 0.12 && delta > 0 {
-                rate = Double(delta) / dt
-            } else {
-                rate = previous.observation.bytesPerSecond
-            }
-        }
-
-        return ZhiweiProgressObservation(
-            id: key,
-            fileURL: fileURL,
-            fileName: rawName,
-            operationLabel: operationLabel,
-            bytesCompleted: bytesCompleted,
-            bytesTotal: bytesTotal,
-            fractionCompleted: fraction,
-            bytesPerSecond: rate
-        )
-    }
-
-    private func recomputeMergedEntriesAndNotify(newlyCompleted: ZhiweiDownloadEntry?) {
-        let now = Date()
-        let (combined, handler, changed): ([ZhiweiDownloadEntry], (@Sendable ([ZhiweiDownloadEntry], ZhiweiDownloadEntry?) -> Void)?, Bool) = lock.withLock {
-            let oldCombined = activeEntries + completedEntries
-            let progressObs = activeProgressBoxes.values.map(\.observation)
-            activeEntries = ZhiweiDownloadParser.mergeActiveEntries(
-                filesystemEntries: fsActiveEntries,
-                progressObservations: progressObs,
-                downloadsDirectoryURL: downloadsURL,
-                now: now
-            )
-            let all = activeEntries + completedEntries
-            return (all, onChange, all != oldCombined || newlyCompleted != nil)
-        }
-        if changed {
-            handler?(combined, newlyCompleted)
-        }
-    }
-
-    private func attachDirectorySourceIfNeeded(notifyCompletionOnInitialScan: Bool) {
-        let fd = Darwin.open(downloadsURL.path, O_EVTONLY)
-        guard fd >= 0 else { return }
-        let dirSource = DispatchSource.makeFileSystemObjectSource(
-            fileDescriptor: fd,
-            eventMask: [.write, .rename, .extend, .delete],
-            queue: queue
-        )
-        dirSource.setEventHandler { [weak self] in
-            self?.scheduleScan()
-        }
-        dirSource.setCancelHandler {
-            Darwin.close(fd)
-        }
-        let installed: Bool = lock.withLock {
-            guard isObserving, source == nil else { return false }
-            self.source = dirSource
-            return true
-        }
-        guard installed else {
-            dirSource.cancel()
-            return
-        }
-        dirSource.resume()
-        scanDirectory(notifyCompletion: notifyCompletionOnInitialScan)
-    }
-
-    public func stopObserving() {
-        let (dirSource, subscriber, progressBoxes, pulse, debounce): (
-            DispatchSourceFileSystemObject?,
-            Any?,
-            [TrackedNSProgress],
-            Task<Void, Never>?,
-            Task<Void, Never>?
-        ) = lock.withLock {
-            isObserving = false
-            onChange = nil
-            hasBaselineScan = false
-            knownRegularFiles.removeAll()
-            trackedPartials.removeAll()
-            fsActiveEntries.removeAll()
-            let s = source
-            let sub = progressSubscriber
-            let boxes = Array(activeProgressBoxes.values)
-            let p = activePulseTask
-            let d = debounceTask
-            source = nil
-            progressSubscriber = nil
-            activeProgressBoxes.removeAll()
-            activePulseTask = nil
-            debounceTask = nil
-            return (s, sub, boxes, p, d)
-        }
-        pulse?.cancel()
-        debounce?.cancel()
-        dirSource?.cancel()
-        for box in progressBoxes {
-            box.observations.forEach { $0.invalidate() }
-            box.observations.removeAll()
-        }
-        if let subscriber {
-            Progress.removeSubscriber(subscriber)
-        }
-    }
-
-    public func clearCompleted() -> [ZhiweiDownloadEntry] {
-        let (entries, handler): ([ZhiweiDownloadEntry], (@Sendable ([ZhiweiDownloadEntry], ZhiweiDownloadEntry?) -> Void)?) = lock.withLock {
-            completedEntries.removeAll()
-            return (activeEntries, onChange)
-        }
-        handler?(entries, nil)
-        return entries
-    }
-
-    private func scheduleScan() {
-        lock.withLock {
-            debounceTask?.cancel()
-            debounceTask = Task.detached(priority: .utility) { [weak self] in
-                try? await Task.sleep(for: .milliseconds(50))
-                guard let self, !Task.isCancelled else { return }
-                self.scanDirectory(notifyCompletion: true)
-            }
-        }
-    }
-
-    private func scanDirectory(notifyCompletion: Bool) {
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(
-            at: downloadsURL,
-            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return
-        }
-
-        let now = Date()
-        var currentPartialNames = Set<String>()
-        var currentPartialFinalNames = Set<String>()
-        var regularFiles: [String: URL] = [:]
-        var nextActive: [ZhiweiDownloadEntry] = []
-        let (previousPartials, previousKnownRegular, didBaseline) = lock.withLock {
-            (trackedPartials, knownRegularFiles, hasBaselineScan)
-        }
-        var updatedPartials: [String: TrackedPartial] = [:]
-
-        for url in urls {
-            let name = url.lastPathComponent
-            if name == ".DS_Store" || name == ".localized" { continue }
-            guard let match = ZhiweiDownloadParser.classifyPartialFileName(name) else {
-                regularFiles[name] = url
-                continue
-            }
-            currentPartialNames.insert(name)
-
-            var displayName = match.finalFileName
-            var bytesCompleted: Int64 = 0
-            var bytesTotal: Int64? = nil
-
-            if match.isSafariBundle {
-                let plistURL = url.appendingPathComponent("Info.plist")
-                if let plistData = try? Data(contentsOf: plistURL),
-                   let parsed = ZhiweiDownloadParser.parseSafariDownloadPlist(data: plistData, fallbackFileName: match.finalFileName) {
-                    displayName = parsed.fileName
-                    bytesCompleted = parsed.bytesCompleted
-                    bytesTotal = parsed.bytesTotal
-                }
-                if bytesCompleted == 0 {
-                    bytesCompleted = Self.safariBundleInnerPayloadBytes(at: url)
-                }
-            } else {
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey])
-                bytesCompleted = Int64(values?.fileSize ?? 0)
-            }
-
-            currentPartialFinalNames.insert(displayName)
-            currentPartialFinalNames.insert(match.finalFileName)
-
-            var rate: Double? = nil
-            if let prev = previousPartials[name] {
-                let dt = now.timeIntervalSince(prev.lastSampleAt)
-                let delta = bytesCompleted - prev.lastBytes
-                if dt >= 0.12 && delta > 0 {
-                    rate = Double(delta) / dt
-                }
-            }
-
-            updatedPartials[name] = TrackedPartial(
-                partialName: name,
-                finalFileName: displayName,
-                browserLabel: match.browserLabel,
-                lastBytes: bytesCompleted,
-                lastSampleAt: now
-            )
-
-            nextActive.append(
-                ZhiweiDownloadEntry(
-                    id: "active:\(name)",
-                    fileName: displayName,
-                    browserLabel: match.browserLabel,
-                    bytesCompleted: bytesCompleted,
-                    bytesTotal: bytesTotal,
-                    bytesPerSecond: rate,
-                    isCompleted: false,
-                    targetURL: url,
-                    updatedAt: now
-                )
-            )
-        }
-
-        var newlyCompleted: ZhiweiDownloadEntry? = nil
-        var newCompletions: [ZhiweiDownloadEntry] = []
-        let stableRegularNames = Set(regularFiles.keys.filter { !currentPartialFinalNames.contains($0) })
-
-        if notifyCompletion && didBaseline {
-            var matchedNames = Set<String>()
-            var disappearedFallbackBrowser: String? = nil
-
-            // Pass 1: Direct partial-to-final match (Safari `.download`, Firefox `.part`, named `.crdownload`).
-            for (partialName, prev) in previousPartials where !currentPartialNames.contains(partialName) {
-                if let candidateURL = regularFiles[prev.finalFileName],
-                   !currentPartialFinalNames.contains(prev.finalFileName) {
-                    let values = try? candidateURL.resourceValues(forKeys: [.fileSizeKey])
-                    let finalSize = Int64(values?.fileSize ?? Int(prev.lastBytes))
-                    let completed = ZhiweiDownloadEntry(
-                        id: "done:\(prev.finalFileName):\(Int(now.timeIntervalSince1970 * 1000))",
-                        fileName: prev.finalFileName,
-                        browserLabel: prev.browserLabel,
-                        bytesCompleted: max(finalSize, prev.lastBytes),
-                        bytesTotal: max(finalSize, prev.lastBytes),
-                        bytesPerSecond: nil,
-                        isCompleted: true,
-                        targetURL: candidateURL,
-                        updatedAt: now
-                    )
-                    matchedNames.insert(prev.finalFileName)
-                    newCompletions.append(completed)
-                } else {
-                    disappearedFallbackBrowser = disappearedFallbackBrowser ?? prev.browserLabel
-                }
-            }
-
-            // Pass 2: Newly appeared regular files (catches Chromium `Unconfirmed *.crdownload` renames & fast <50ms downloads).
-            var newlyAppearedCandidates: [(name: String, url: URL, size: Int64, modDate: Date)] = []
-            for name in stableRegularNames where !previousKnownRegular.contains(name) && !matchedNames.contains(name) {
-                guard let url = regularFiles[name] else { continue }
-                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey])
-                let isDir = values?.isDirectory ?? false
-                let size = Int64(values?.fileSize ?? 0)
-                if !isDir && size == 0 { continue }
-                newlyAppearedCandidates.append((name, url, size, values?.contentModificationDate ?? now))
-            }
-            newlyAppearedCandidates.sort { $0.modDate > $1.modDate }
-            for item in newlyAppearedCandidates {
-                let completed = ZhiweiDownloadEntry(
-                    id: "done:\(item.name):\(Int(now.timeIntervalSince1970 * 1000))",
-                    fileName: item.name,
-                    browserLabel: disappearedFallbackBrowser,
-                    bytesCompleted: item.size,
-                    bytesTotal: item.size > 0 ? item.size : nil,
-                    bytesPerSecond: nil,
-                    isCompleted: true,
-                    targetURL: item.url,
-                    updatedAt: now
-                )
-                newCompletions.append(completed)
-            }
-            newlyCompleted = newCompletions.first
-        }
-
-        nextActive.sort { $0.fileName.localizedCaseInsensitiveCompare($1.fileName) == .orderedAscending }
-
-        let (combined, handler, changed): ([ZhiweiDownloadEntry], (@Sendable ([ZhiweiDownloadEntry], ZhiweiDownloadEntry?) -> Void)?, Bool) = lock.withLock {
-            let oldCombined = activeEntries + completedEntries
-            trackedPartials = updatedPartials
-            knownRegularFiles = stableRegularNames
-            hasBaselineScan = true
-            fsActiveEntries = nextActive
-            let progressObs = activeProgressBoxes.values.map(\.observation)
-            activeEntries = ZhiweiDownloadParser.mergeActiveEntries(
-                filesystemEntries: fsActiveEntries,
-                progressObservations: progressObs,
-                downloadsDirectoryURL: downloadsURL,
-                now: now
-            )
-            if !newCompletions.isEmpty {
-                let existingNames = Set(newCompletions.map(\.fileName))
-                completedEntries.removeAll { existingNames.contains($0.fileName) }
-                completedEntries.insert(contentsOf: newCompletions, at: 0)
-                if completedEntries.count > 5 {
-                    completedEntries = Array(completedEntries.prefix(5))
-                }
-            }
-            if fsActiveEntries.isEmpty {
-                activePulseTask?.cancel()
-                activePulseTask = nil
-            } else if activePulseTask == nil && isObserving {
-                startActiveDownloadRefreshLocked()
-            }
-            let all = activeEntries + completedEntries
-            return (all, onChange, all != oldCombined || newlyCompleted != nil)
-        }
-
-        if changed {
-            handler?(combined, newlyCompleted)
-        }
-    }
-
-    private static func safariBundleInnerPayloadBytes(at bundleURL: URL) -> Int64 {
-        guard let children = try? FileManager.default.contentsOfDirectory(
-            at: bundleURL,
-            includingPropertiesForKeys: [.fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return 0
-        }
-        var total: Int64 = 0
-        for child in children where child.lastPathComponent != "Info.plist" {
-            let size = (try? child.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-            total += Int64(max(0, size))
-        }
-        return total
-    }
-
-    private func startActiveDownloadRefreshLocked() {
-        activePulseTask?.cancel()
-        activePulseTask = Task.detached(priority: .utility) { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(350))
-                guard let self, !Task.isCancelled else { break }
-                let stillActive = self.lock.withLock { self.isObserving && !self.trackedPartials.isEmpty }
-                guard stillActive else { break }
-                self.scanDirectory(notifyCompletion: true)
-            }
-        }
     }
 }

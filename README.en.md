@@ -30,8 +30,9 @@ Primordial Weave builds WeavePivot in Swift 6, SwiftUI, and AppKit with zero thi
 | Capture | Capture starts region selection via `⇧⌘6` by default, alongside window capture, scrolling stitch capture, and `MP4` or `GIF` screen recording. Built-in tools run on-device Vision OCR, non-destructive annotation, sensitive-text redaction, and desktop pinning. |
 | Desk | Desk stages text, images, links, and file references in grid or list views with cross-app drag and drop through `NSItemProvider`. Desk isolates managed cache files and preserves external user file references, so removing items or clearing Desk never deletes external source files. |
 | Flow and toolbox | Flow runs preset and user-configured sequential workflows with static port type checking, per-step timeouts, retry controls, and execution logs. The local toolbox inspects and extracts `zlib` ZIP archives with path-traversal checks, converts images via `ImageIO`, and provides local developer utilities. |
+| Lianxing and Zhiwei | Lianxing (`builtin.menubar`) organizes macOS menu-bar items with an Island tray and per-app visibility controls; Zhiwei (`builtin.zhiwei`) surfaces live hardware HUDs (volume, display brightness, keyboard backlight), battery and Bluetooth headset levels, provenance-verified downloads tracking, focus timers, and local AI Coding Agent approval workflows in Island. |
 
-The Liquid Celadon Glass interface ships 213 programmatic icons and 5 domain string catalogs covering 2,322 keys in Simplified Chinese and English. Visual appearance and motion adapt to macOS Light and Dark modes, Reduce Motion, Reduce Transparency, and Increase Contrast. See the [design system documentation](docs/design/DESIGN_SYSTEM.md) for component and token rules.
+The Liquid Celadon Glass interface ships 242 programmatic icons and 10 domain string catalogs covering 2,996 keys in Simplified Chinese and English. Visual appearance and motion adapt to macOS Light and Dark modes, Reduce Motion, Reduce Transparency, and Increase Contrast. See the [design system documentation](docs/design/DESIGN_SYSTEM.md) for component and token rules.
 
 ## System requirements and installation
 
@@ -119,13 +120,13 @@ python3 scripts/wp.py package --dmg --zip --stable-alias
 
 ## Architecture
 
-`Package.swift` enforces a 14-module unidirectional directed acyclic graph with 6 core layers and 8 isolated built-in plugins. Every build configuration treats compiler warnings as errors. The core layers consist of `WeavePluginKit`, `WeaveKernelCore`, `WeaveServices`, `WeaveDesignSystem`, `WeaveFlowEngine`, and `WeaveMediaUI`. Built-in plugins cannot import sibling plugin modules.
+`Package.swift` enforces a 16-module unidirectional directed acyclic graph with 6 core layers and 10 isolated built-in plugins (plus 3 standalone ObjC helper targets). Every build configuration treats compiler warnings as errors. The core layers consist of `WeavePluginKit`, `WeaveKernelCore`, `WeaveServices`, `WeaveDesignSystem`, `WeaveFlowEngine`, and `WeaveMediaUI`. Built-in plugins cannot import sibling plugin modules.
 
 The Xcode project defines three targets: the `WeavePivot` host application, the `WeavePivotTests` test bundle, and `WeaveJSCWorker`, which runs JavaScriptCore plugin scripts inside a separate App Sandbox process. See the [repository structure contract](docs/engineering/REPOSITORY_STRUCTURE.md), [system architecture](docs/engineering/ARCHITECTURE.md), [plugin architecture](docs/engineering/PLUGIN_ARCHITECTURE.md), and [engineering workflow guide](docs/engineering/GITHUB_WORKFLOW.md) for module boundaries and CI pipelines.
 
 ## Verification status
 
-On a GitHub-hosted macOS 26 runner, `main` passed 40 static engineering rules, 47 SwiftPM unit tests, 596 native XCTest cases, 74 native smoke checks, and Universal Release build, code-signature, and `WeaveJSCWorker` App Sandbox checks. The [GitHub Actions verification run](https://github.com/primordialweave/WeavePivot/actions/runs/48044685349) publishes the logs and artifacts, and the [test plan](docs/engineering/TEST_PLAN.md) defines the test scope.
+On a GitHub-hosted macOS 26 runner, `main` passed static engineering rules (currently 49 active rules on the repository), SwiftPM core unit tests, native XCTest cases, native smoke checks, and Universal Release build, code-signature, and `WeaveJSCWorker` App Sandbox checks. The [GitHub Actions verification run](https://github.com/primordialweave/WeavePivot/actions/runs/48044685349) publishes historical logs and artifacts, and the [test plan](docs/engineering/TEST_PLAN.md) defines the test scope.
 
 Three verification items remain pending: Apple Developer ID signing and notarization stapling, physical Intel `x86_64` hardware testing, and full manual VoiceOver walkthroughs under macOS accessibility settings.
 
@@ -133,8 +134,8 @@ Three verification items remain pending: Apple Developer ID signing and notariza
 
 | Release | Scope |
 | --- | --- |
-| V0.1 | This milestone delivers Island, Weft, Clipboard history, region Capture, Desk staging, and cross-app drag and drop. The current release baseline is `0.1.0`. |
-| V0.2 | This milestone adds user-facing Flow presets, path-safe ZIP inspection and extraction, non-destructive image conversion, and workspace profiles. |
+| V0.1 | This milestone delivers Island, Weft, Clipboard history, region Capture, Desk staging, and cross-app drag and drop. |
+| V0.2 | This milestone adds user-facing Flow presets, path-safe ZIP inspection and extraction, non-destructive image conversion, menu-bar management, and workspace profiles. The current release baseline is `0.2.0`. |
 | V0.3 | This milestone adds configurable sequential workflows with static port type checking, per-step timeouts, failure retries, and redacted execution history. |
 | V1.0+ | Future releases target large-library performance tuning, full manual accessibility verification, notarized Developer ID distribution, and external plugin distribution. |
 

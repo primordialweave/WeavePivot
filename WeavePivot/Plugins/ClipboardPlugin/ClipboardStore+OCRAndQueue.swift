@@ -297,8 +297,12 @@ extension ClipboardStore {
                     title: asset.defaultDisplayTitle,
                     searchText: asset.defaultSearchableText
                 )
-                if pinned && !upserted.isPinned {
-                    saved = (try? await targetRepo.setPinned(id: upserted.id, pinned: true)) ?? upserted
+                if pinned && !upserted.isPinnedInClipboard {
+                    saved = (try? await targetRepo.setPinned(
+                        id: upserted.id,
+                        pinned: true,
+                        in: .clipboardHistory
+                    )) ?? upserted
                 } else {
                     saved = upserted
                 }
@@ -320,7 +324,7 @@ extension ClipboardStore {
     ) async -> WeaveAsset? {
         guard !newText.isEmpty else { return nil }
         if saveAsNew {
-            return await createSnippet(text: newText, pinned: asset.isPinned)
+            return await createSnippet(text: newText, pinned: asset.isPinnedInClipboard)
         }
         let previousText = asset.readableText
         let data = Data(newText.utf8)

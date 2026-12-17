@@ -699,7 +699,6 @@ extension FlowHubView {
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
-        .jadeCursor(.pointer)
         .jadeTooltip(fullTitle)
         .accessibilityLabel(fullTitle)
         .accessibilityValue(count > 0 ? "\(count)" : localize("a11y.disclosure.collapsed"))

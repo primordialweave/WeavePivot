@@ -896,13 +896,14 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public func togglePin(_ asset: WeaveAsset) async {
-        let nextPinned = !asset.isPinned
+        let nextPinned = !asset.isPinnedInDesk
         do {
-            _ = try await repository.setPinned(id: asset.id, pinned: nextPinned)
+            let updated = try await repository.setPinned(id: asset.id, pinned: nextPinned, in: .deskResident)
             if nextPinned {
                 staleUnpinnedAssetIDs.remove(asset.id)
             } else if let days = unpinnedCleanupReminderDays,
-                      Self.isStaleUnpinned(asset, olderThanDays: days) {
+                      let current = updated,
+                      Self.isStaleUnpinned(current, olderThanDays: days) {
                 staleUnpinnedAssetIDs.insert(asset.id)
             }
             await reload()
@@ -993,7 +994,7 @@ public final class DeskStore: CaptureDeskBacking {
         }
         let liveByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
         let unpinnedIDs = Set(assets.compactMap { dragged -> UUID? in
-            let isPinned = liveByID[dragged.id]?.isPinned ?? dragged.isPinned
+            let isPinned = liveByID[dragged.id]?.isPinnedInDesk ?? dragged.isPinnedInDesk
             return isPinned ? nil : dragged.id
         })
         guard !unpinnedIDs.isEmpty else { return 0 }
@@ -1004,37 +1005,36 @@ public final class DeskStore: CaptureDeskBacking {
     /// Removes Desk ownership, preserving any clipboard history and external user files.
     public func removeAssets(ids: Set<UUID>, purgeDragStagedFiles: Bool = true) async {
         guard !ids.isEmpty else { return }
-        var removedBlobIDs: Set<UUID> = []
+        var deskOnlyBlobIDs: Set<UUID> = []
         var deletedAssets: [WeaveAsset] = []
-        var stagedIDs = ids
         for item in items where ids.contains(item.id) {
             if let blobID = item.payloadLocation.ownedBlobID {
-                removedBlobIDs.insert(blobID)
-                stagedIDs.insert(blobID)
-            }
-        }
-        for item in captureItems where ids.contains(item.id) {
-            if let blobID = item.payloadLocation.ownedBlobID {
-                removedBlobIDs.insert(blobID)
-                stagedIDs.insert(blobID)
+                deskOnlyBlobIDs.insert(blobID)
             }
         }
         do {
             deletedAssets = try await repository.remove(ids: ids, from: .deskResident)
-            removedBlobIDs.formUnion(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
-            stagedIDs.formUnion(removedBlobIDs)
         } catch {
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
-        for id in ids {
+        let deletedIDs = Set(deletedAssets.map(\.id))
+        let deletedBlobIDs = Set(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
+        for id in deletedIDs {
             thumbnails.removeValue(forKey: id)
         }
         missingExternalAssetIDs.subtract(ids)
         staleUnpinnedAssetIDs.subtract(ids)
-        quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
-        if purgeDragStagedFiles && !removedBlobIDs.isEmpty {
-            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs, stagingDirectory: dragStagingDirectory)
-            try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+        if !deletedIDs.isEmpty || !deletedBlobIDs.isEmpty {
+            quickLookController.purgeStagedFiles(matchingIDs: deletedIDs.union(deletedBlobIDs))
+        }
+        if purgeDragStagedFiles {
+            let deskStagedBlobs = deskOnlyBlobIDs.union(deletedBlobIDs)
+            if !deskStagedBlobs.isEmpty {
+                try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: deskStagedBlobs, stagingDirectory: dragStagingDirectory)
+            }
+            if !deletedBlobIDs.isEmpty {
+                try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: deletedBlobIDs)
+            }
         }
         if !deletedAssets.isEmpty {
             await thumbnailService?.removeThumbnails(for: deletedAssets)
@@ -1064,35 +1064,23 @@ public final class DeskStore: CaptureDeskBacking {
         let targetRepo = repository
         let writeToken = beginRepositoryWrite(on: targetRepo)
         defer { endRepositoryWrite(writeToken) }
-        var removedBlobIDs: Set<UUID> = []
         var deletedAssets: [WeaveAsset] = []
-        var stagedIDs = ids
-        for item in items where ids.contains(item.id) {
-            if let blobID = item.payloadLocation.ownedBlobID {
-                removedBlobIDs.insert(blobID)
-                stagedIDs.insert(blobID)
-            }
-        }
-        for item in captureItems where ids.contains(item.id) {
-            if let blobID = item.payloadLocation.ownedBlobID {
-                removedBlobIDs.insert(blobID)
-                stagedIDs.insert(blobID)
-            }
-        }
         do {
             deletedAssets = try await targetRepo.remove(ids: ids, from: .captureHistory)
-            removedBlobIDs.formUnion(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
-            stagedIDs.formUnion(removedBlobIDs)
         } catch {
             lastErrorMessage = LogRedactor.redact(error.localizedDescription)
         }
-        for id in ids {
+        let deletedIDs = Set(deletedAssets.map(\.id))
+        let deletedBlobIDs = Set(deletedAssets.compactMap { $0.payloadLocation.ownedBlobID })
+        for id in deletedIDs {
             thumbnails.removeValue(forKey: id)
         }
-        quickLookController.purgeStagedFiles(matchingIDs: stagedIDs)
-        if !removedBlobIDs.isEmpty {
-            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs, stagingDirectory: dragStagingDirectory)
-            try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: removedBlobIDs)
+        if !deletedIDs.isEmpty || !deletedBlobIDs.isEmpty {
+            quickLookController.purgeStagedFiles(matchingIDs: deletedIDs.union(deletedBlobIDs))
+        }
+        if !deletedBlobIDs.isEmpty {
+            try? await DeskDragProviderFactory.clearStagedFiles(removingBlobIDs: deletedBlobIDs, stagingDirectory: dragStagingDirectory)
+            try? await ClipboardDragProviderFactory.clearStagedFiles(removingBlobIDs: deletedBlobIDs)
         }
         if !deletedAssets.isEmpty {
             await thumbnailService?.removeThumbnails(for: deletedAssets)

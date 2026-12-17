@@ -983,20 +983,17 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     }
 
     private static func loadContributionsManifest(from bundleURL: URL) -> ExternalPluginContributionsManifest {
-        let url = bundleURL.appendingPathComponent("contributions.json", isDirectory: false)
-        guard let values = WeaveBoundaryDiagnostics.run(
-            domain: .jsc,
-            operation: "runtime.statContributions",
-            suppressNotFound: true,
-            { try url.resourceValues(forKeys: [.isSymbolicLinkKey, .fileSizeKey]) }
-        ),
-              values.isSymbolicLink != true,
-              (values.fileSize ?? 0) <= 256 * 1024,
-              let data = WeaveBoundaryDiagnostics.run(
+        guard let data = WeaveBoundaryDiagnostics.run(
                 domain: .jsc,
                 operation: "runtime.readContributions",
                 suppressNotFound: true,
-                { try Data(contentsOf: url) }
+                {
+                    try POSIXAtomicFileStore.readRegularFile(
+                        fileName: "contributions.json",
+                        inDirectory: bundleURL,
+                        maxBytes: 256 * 1024
+                    )
+                }
               ),
               let decoded = WeaveBoundaryDiagnostics.run(
                 domain: .jsc,

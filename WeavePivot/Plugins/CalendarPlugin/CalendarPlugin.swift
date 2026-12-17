@@ -341,12 +341,22 @@ private actor CalendarPluginStateActor {
         authState: CalendarAuthorizationState,
         eventCount: Int,
         nextMeetingURL: String?,
-        meetingURLs: [String: String]
+        meetingURLs: [String: String],
+        replaceMeetingURLs: Bool = true
     ) {
         lastAuthorizationState = authState
         lastEventCount = eventCount
         lastNextMeetingURL = nextMeetingURL
-        meetingURLsByEventID = meetingURLs
+        if replaceMeetingURLs {
+            meetingURLsByEventID = meetingURLs
+        } else {
+            for (eventID, url) in meetingURLs {
+                meetingURLsByEventID[eventID] = url
+            }
+            if meetingURLsByEventID.count > 512 {
+                meetingURLsByEventID = meetingURLs
+            }
+        }
     }
 
     func config() -> ConfigSnapshot {
@@ -369,7 +379,7 @@ private actor CalendarPluginStateActor {
     }
 
     func meetingURL(forEventID eventID: String) -> String? {
-        meetingURLsByEventID[eventID] ?? lastNextMeetingURL
+        meetingURLsByEventID[eventID]
     }
 }
 
@@ -636,23 +646,15 @@ public final class CalendarPlugin: @unchecked Sendable,
             )
 
             let upcomingWindow = fetched.filter { $0.endDate > now && $0.startDate <= lookaheadEnd }
-            let nextMeeting = upcomingWindow.first(where: { !$0.isAllDay && $0.meetingURLString != nil })
-                ?? fetched.first(where: { $0.endDate > now && $0.meetingURLString != nil })
-            var urlMap: [String: String] = [:]
-            for item in fetched {
-                if let url = item.meetingURLString {
-                    urlMap[item.id] = url
-                }
-            }
-
-            await stateActor.recordRender(
-                authState: auth,
-                eventCount: upcomingWindow.count,
-                nextMeetingURL: nextMeeting?.meetingURLString,
-                meetingURLs: urlMap
-            )
 
             if hostActions.isMistEnabled() {
+                await stateActor.recordRender(
+                    authState: auth,
+                    eventCount: upcomingWindow.count,
+                    nextMeetingURL: nil,
+                    meetingURLs: [:],
+                    replaceMeetingURLs: true
+                )
                 let nextTimed = upcomingWindow.first(where: { !$0.isAllDay })
                 let safeETA = nextTimed.map { formatCountdown(for: $0, now: now, compact: false) }
                 let model = buildDeckModel(
@@ -674,6 +676,23 @@ public final class CalendarPlugin: @unchecked Sendable,
                     revision: cfg.revision
                 )
             }
+
+            let nextMeeting = upcomingWindow.first(where: { !$0.isAllDay && $0.meetingURLString != nil })
+                ?? fetched.first(where: { $0.endDate > now && $0.meetingURLString != nil })
+            var urlMap: [String: String] = [:]
+            for item in fetched {
+                if let url = item.meetingURLString {
+                    urlMap[item.id] = url
+                }
+            }
+
+            await stateActor.recordRender(
+                authState: auth,
+                eventCount: upcomingWindow.count,
+                nextMeetingURL: nextMeeting?.meetingURLString,
+                meetingURLs: urlMap,
+                replaceMeetingURLs: needsMonthGrid
+            )
 
             let model = buildDeckModel(
                 layout: layout,
@@ -747,7 +766,8 @@ public final class CalendarPlugin: @unchecked Sendable,
         }
 
         if actionID == "calendar.copyMeetingLink" {
-            if let url = await stateActor.currentNextMeetingURL() {
+            if !hostActions.isMistEnabled(),
+               let url = await stateActor.currentNextMeetingURL() {
                 _ = await context?.services?.pasteboard?.writeText(url, currentHostOnly: false)
                 await context?.services?.feedback?.showToast(
                     message: hostActions.localize("calendar.toast.linkCopied"),
@@ -763,13 +783,15 @@ public final class CalendarPlugin: @unchecked Sendable,
         }
 
         if actionID.hasPrefix("calendar.copyMeetingLink.") {
-            let eventID = String(actionID.dropFirst("calendar.copyMeetingLink.".count))
-            if let url = await stateActor.meetingURL(forEventID: eventID) {
-                _ = await context?.services?.pasteboard?.writeText(url, currentHostOnly: false)
-                await context?.services?.feedback?.showToast(
-                    message: hostActions.localize("calendar.toast.linkCopied"),
-                    tone: .success
-                )
+            if !hostActions.isMistEnabled() {
+                let eventID = String(actionID.dropFirst("calendar.copyMeetingLink.".count))
+                if let url = await stateActor.meetingURL(forEventID: eventID) {
+                    _ = await context?.services?.pasteboard?.writeText(url, currentHostOnly: false)
+                    await context?.services?.feedback?.showToast(
+                        message: hostActions.localize("calendar.toast.linkCopied"),
+                        tone: .success
+                    )
+                }
             }
             return await renderIslandWidget(
                 widgetID: widgetID,
@@ -780,18 +802,20 @@ public final class CalendarPlugin: @unchecked Sendable,
         }
 
         if actionID == "calendar.joinMeeting" || actionID.hasPrefix("calendar.joinMeeting.") {
-            let targetString: String?
-            if actionID.hasPrefix("calendar.joinMeeting.") {
-                let eventID = String(actionID.dropFirst("calendar.joinMeeting.".count))
-                targetString = await stateActor.meetingURL(forEventID: eventID)
-            } else {
-                targetString = await stateActor.currentNextMeetingURL()
-            }
-            if let raw = targetString,
-               let url = URL(string: raw),
-               url.scheme?.lowercased() == "https" {
-                hostActions.openURL(url)
-                await context?.services?.feedback?.performHaptic(.confirmation)
+            if !hostActions.isMistEnabled() {
+                let targetString: String?
+                if actionID.hasPrefix("calendar.joinMeeting.") {
+                    let eventID = String(actionID.dropFirst("calendar.joinMeeting.".count))
+                    targetString = await stateActor.meetingURL(forEventID: eventID)
+                } else {
+                    targetString = await stateActor.currentNextMeetingURL()
+                }
+                if let raw = targetString,
+                   let url = URL(string: raw),
+                   url.scheme?.lowercased() == "https" {
+                    hostActions.openURL(url)
+                    await context?.services?.feedback?.performHaptic(.confirmation)
+                }
             }
             return await renderIslandWidget(
                 widgetID: widgetID,

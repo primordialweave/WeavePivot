@@ -211,8 +211,7 @@ private struct GalleryConfirmExample: View {
             JadePill(
                 text(entries.isEmpty ? "gallery.present.restoreExamples" : "gallery.present.clearExamples"),
                 icon: entries.isEmpty ? .plus : .trash,
-                emphasis: entries.isEmpty ? .soft : .prominent,
-                material: entries.isEmpty ? nil : .cinnabarRed,
+                emphasis: entries.isEmpty ? .soft : .destructiveSoft,
                 height: 32
             ) {
                 if entries.isEmpty { entries = ["A", "B", "C"] } else { open = true }

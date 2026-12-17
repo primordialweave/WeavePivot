@@ -72,7 +72,7 @@ struct ToolboxOCRWorkbenchView: View {
                             .font(JadeTypography.label)
                         Spacer(minLength: 0)
                         if !store.ocrSourceURLs.isEmpty || !store.ocrSourceEntries.isEmpty {
-                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                                 store.ocrSourceURLs.removeAll()
                                 store.ocrSourceEntries.removeAll()
                             }
@@ -130,7 +130,7 @@ struct ToolboxOCRWorkbenchView: View {
                         if store.isRunningOCR {
                             JadeSpinner(size: 16)
                         }
-                        JadePill(localize("toolbox.ocr.run"), icon: .ocr, selected: true, height: 36, horizontalPadding: 15) {
+                        JadePill(localize("toolbox.ocr.run"), icon: .ocr, emphasis: .prominent, height: 36, horizontalPadding: 15) {
                             Task { await store.runBatchOCR() }
                         }
                         .disabled(store.isRunningOCR || (store.ocrSourceURLs.isEmpty && store.ocrSourceEntries.isEmpty))
@@ -167,7 +167,7 @@ struct ToolboxOCRWorkbenchView: View {
                             JadePill(localize("capture.action.copy"), icon: .copy, emphasis: .soft, height: 32, horizontalPadding: 11) {
                                 bridge.copyText(activeOutputText)
                             }
-                            JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, selected: true, height: 32, horizontalPadding: 12) {
+                            JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, emphasis: .prominent, height: 32, horizontalPadding: 12) {
                                 Task {
                                     if await store.publishTextToDesk(activeOutputText, title: localize("toolbox.tool.ocr.title")) != nil {
                                         bridge.showToast(localize("toolbox.toast.savedToDesk"), false)
@@ -245,7 +245,7 @@ struct ToolboxImageConvertWorkbenchView: View {
                             Task { await store.addDeskImageForConversion(asset) }
                         }
                         if totalInputs > 0 {
-                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                                 store.selectedImageURLs.removeAll()
                                 store.selectedImageDeskEntries.removeAll()
                             }
@@ -365,7 +365,7 @@ struct ToolboxImageConvertWorkbenchView: View {
                         }
                         .disabled(totalInputs == 0)
 
-                        JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
+                        JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                             Task { @MainActor in
                                 if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                     _ = await store.convertAllSelectedImages(exportFolder: dir)

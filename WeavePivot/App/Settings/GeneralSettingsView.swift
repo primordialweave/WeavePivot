@@ -268,7 +268,7 @@ struct GeneralSettingsView: View {
                     JadePill(
                         controller.text("settings.general.backup.resetDefaults"),
                         icon: .revertOriginal,
-                        emphasis: .soft,
+                        emphasis: .destructiveSoft,
                         height: 32
                     ) {
                         showingResetConfirm = true

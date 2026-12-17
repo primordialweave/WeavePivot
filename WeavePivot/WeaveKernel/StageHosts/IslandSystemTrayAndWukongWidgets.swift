@@ -94,7 +94,6 @@ struct IslandSystemTrayMiniTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -126,7 +125,6 @@ struct IslandSystemTrayMiniTile: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(JadePressableStyle(scale: 0.96))
-            .jadeCursor(.pointer)
             .focusEffectDisabled()
             .onHover { hovering in
                 withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -252,7 +250,6 @@ struct IslandSystemTrayMiniTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -276,7 +273,6 @@ struct IslandSystemTrayMiniTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
     }
 
@@ -333,7 +329,6 @@ struct IslandSystemTrayMiniTile: View {
             .contentShape(RoundedRectangle(cornerRadius: compact ? 8.5 : 9.5, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -404,7 +399,6 @@ struct IslandSystemTrayMiniTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -600,7 +594,6 @@ struct IslandSystemWukongStageTile: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.94))
-                .jadeCursor(.pointer)
                 .focusEffectDisabled()
                 .onHover { hovering in
                     withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: effectiveReduceMotion)) {
@@ -629,7 +622,6 @@ struct IslandSystemWukongStageTile: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.93))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: effectiveReduceMotion)) {
@@ -708,7 +700,6 @@ struct IslandSystemWukongStageTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.95))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: effectiveReduceMotion)) {

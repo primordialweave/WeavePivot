@@ -215,7 +215,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                         JadePill(
                             controller.text("settings.plugins.customProfile.save"),
                             icon: .save,
-                            selected: true,
+                            emphasis: .prominent,
                             height: 32,
                             horizontalPadding: 11
                         ) {
@@ -300,8 +300,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                             JadePill(
                                 controller.text("settings.plugins.confirmUninstall"),
                                 icon: .trash,
-                                emphasis: .prominent,
-                                material: .cinnabarRed,
+                                emphasis: .destructive,
                                 height: 28,
                                 horizontalPadding: 10
                             ) {
@@ -609,7 +608,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                         JadePill(
                             controller.text("settings.plugins.capabilityDiff.approveAndInstall"),
                             icon: .checkCircle,
-                            selected: true,
+                            emphasis: .prominent,
                             height: 30,
                             horizontalPadding: 12
                         ) {
@@ -680,8 +679,7 @@ struct PluginsAndMarketplaceSettingsView: View {
                     JadePill(
                         controller.text("settings.plugins.catalog.importSigned"),
                         icon: .importFile,
-                        selected: true,
-                        emphasis: .soft,
+                        emphasis: .prominent,
                         height: 34,
                         horizontalPadding: 13
                     ) {

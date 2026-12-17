@@ -2,6 +2,9 @@ import AppKit
 import ApplicationServices
 import Foundation
 import os
+#if canImport(WeaveKernelCore)
+import WeaveKernelCore
+#endif
 import WeaveMenuBarAssessmentBridge
 
 /// Protocol wrapping the isolated macOS 27+ `MenuBarClientCore` assessment backend (`ADR-033`).
@@ -152,8 +155,9 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
         }
 
         guard generation == expectedGen else {
-            // Superseded, suspended, or cleared while awaiting XPC callback — caller/lifecycle already took over.
-            return .success(())
+            // Superseded, suspended, or cleared while awaiting XPC callback — signal cancellation so callers
+            // do not enter the `.success` branch or re-arm `clockBridge` on stale state.
+            return .failure(CancellationError())
         }
 
         timeoutTask?.cancel()
@@ -169,7 +173,8 @@ public final class LiveMenuBarAssessmentController: MenuBarAssessmentControlling
             return .success(())
         case .failure(let error):
             // Strict fail-open: release BOTH pending and active tokens so nothing is stranded.
-            Self.logger.error("Assessment activation failed (fail-open): \(error.localizedDescription, privacy: .public)")
+            let detail = LogRedactor.redact(error.localizedDescription)
+            Self.logger.error("Assessment activation failed (fail-open): \(detail, privacy: .public)")
             clear()
             return .failure(error)
         }

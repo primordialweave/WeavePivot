@@ -217,7 +217,7 @@ public struct CaptureStudioStyleStrip: View {
 
                 JadePill(
                     localize("capture.crop.cancel"),
-                    emphasis: .soft,
+                    emphasis: .regular,
                     height: 24,
                     horizontalPadding: 9
                 ) {
@@ -231,7 +231,7 @@ public struct CaptureStudioStyleStrip: View {
                 JadePill(
                     localize("capture.crop.apply"),
                     icon: .check,
-                    selected: true,
+                    emphasis: .prominent,
                     height: 24,
                     horizontalPadding: 10
                 ) {

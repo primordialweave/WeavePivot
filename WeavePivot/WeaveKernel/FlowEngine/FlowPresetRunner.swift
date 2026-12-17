@@ -122,7 +122,9 @@ public enum AssetPayloadReader {
             let lhs = ranks[$0.asset.id] ?? Int.max
             let rhs = ranks[$1.asset.id] ?? Int.max
             if lhs != rhs { return lhs < rhs }
-            if $0.asset.isPinned != $1.asset.isPinned { return $0.asset.isPinned }
+            if $0.asset.isPinned(in: $0.scope) != $1.asset.isPinned(in: $1.scope) {
+                return $0.asset.isPinned(in: $0.scope)
+            }
             if $0.asset.updatedAt != $1.asset.updatedAt { return $0.asset.updatedAt > $1.asset.updatedAt }
             return $0.asset.id.uuidString < $1.asset.id.uuidString
         }

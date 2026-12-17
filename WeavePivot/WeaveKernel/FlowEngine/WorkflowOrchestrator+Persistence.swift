@@ -18,6 +18,7 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
 
     public static let maxHistoryCount = 50
     public let mode: Mode
+    public let didRecoverFromCorruptFile: Bool
     private let stateLock = NSRecursiveLock()
     private var _current: PersistedWorkflowState
 
@@ -29,7 +30,9 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
 
     public init(mode: Mode) {
         self.mode = mode
-        self._current = Self.load(mode: mode)
+        let loaded = Self.load(mode: mode)
+        self._current = loaded.state
+        self.didRecoverFromCorruptFile = loaded.recoveredFromCorrupt
     }
 
     public static func defaultFileURL() -> URL {
@@ -82,7 +85,7 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
         _current = sanitized
     }
 
-    private static func load(mode: Mode) -> PersistedWorkflowState {
+    private static func load(mode: Mode) -> (state: PersistedWorkflowState, recoveredFromCorrupt: Bool) {
         guard case .persistent(let fileURL) = mode,
               let data = WeaveBoundaryDiagnostics.run(
                 domain: .workflow,
@@ -90,13 +93,36 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
                 suppressNotFound: true,
                 { try POSIXAtomicFileStore.readRegularFile(at: fileURL, maxBytes: 4 * 1024 * 1024) }
               ) else {
-            return PersistedWorkflowState()
+            return (PersistedWorkflowState(), false)
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "persistence.decodeWorkflows") {
+        if let decoded = WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "persistence.decodeWorkflows", {
             try decoder.decode(PersistedWorkflowState.self, from: data)
-        } ?? PersistedWorkflowState()
+        }) {
+            return (decoded, false)
+        }
+        // Preserve corrupt bytes beside `workflows.json` before falling back so future saves cannot erase user data (`P2-8`).
+        // Avoid clobbering an existing `.corrupt` backup and only unlink the corrupt `workflows.json` after quarantine succeeds.
+        var quarantineSucceeded = false
+        if !data.isEmpty {
+            let primaryCorruptURL = fileURL.appendingPathExtension("corrupt")
+            let corruptURL: URL
+            if FileManager.default.fileExists(atPath: primaryCorruptURL.path) {
+                let stamp = Int64(Date().timeIntervalSince1970 * 1000)
+                corruptURL = fileURL.appendingPathExtension("corrupt.\(stamp)")
+            } else {
+                corruptURL = primaryCorruptURL
+            }
+            if WeaveBoundaryDiagnostics.run(domain: .workflow, operation: "persistence.quarantineCorruptWorkflows", {
+                try POSIXAtomicFileStore.writeAtomic(data, to: corruptURL)
+                return true
+            }) == true {
+                quarantineSucceeded = true
+                try? FileManager.default.removeItem(at: fileURL)
+            }
+        }
+        return (PersistedWorkflowState(), quarantineSucceeded)
     }
 }
 

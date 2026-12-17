@@ -464,7 +464,6 @@ struct IslandTransientPulseActionStripView: View {
                         }
                         .buttonStyle(JadePressableStyle(scale: 0.94))
                         .focusEffectDisabled()
-                        .jadeCursor(.pointer)
                     }
                 }
                 .fixedSize(horizontal: true, vertical: false)

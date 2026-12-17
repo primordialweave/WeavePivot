@@ -206,6 +206,24 @@ private final class NDJSONLineBuffer: @unchecked Sendable {
 /// - **Graceful teardown**: automatically shuts down after `15s` of silence, on `stop()`, and in `isolated deinit`.
 /// - **Circuit breaker**: 3 unexpected exits within 60s pause the bridge for 5 minutes and fall back to public APIs.
 public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
+    /// Minimal allowlisted environment for the `/usr/bin/perl` MediaRemote bridge subprocess (`P2-2`).
+    /// Strips `PERL5OPT`, `PERL5LIB`, `PERLLIB`, `PERL5DB`, `DYLD_*`, and unrelated inherited variables.
+    nonisolated static func sanitizedChildEnvironment(
+        from base: [String: String]
+    ) -> [String: String] {
+        let allowedKeys = ["HOME", "TMPDIR", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE"]
+        var env: [String: String] = [
+            "PATH": "/usr/bin:/bin",
+            "WP_MR_ACTION": "stream"
+        ]
+        for key in allowedKeys {
+            if let value = base[key], !value.isEmpty {
+                env[key] = value
+            }
+        }
+        return env
+    }
+
     private static let perlExecutablePath = "/usr/bin/perl"
     private static let perlBootstrapScript = """
     use strict;
@@ -445,9 +463,7 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
         proc.executableURL = URL(fileURLWithPath: Self.perlExecutablePath)
         proc.arguments = ["-MDynaLoader", "-e", Self.perlBootstrapScript, dylibPath]
 
-        var env = ProcessInfo.processInfo.environment
-        env["WP_MR_ACTION"] = "stream"
-        proc.environment = env
+        proc.environment = Self.sanitizedChildEnvironment(from: ProcessInfo.processInfo.environment)
 
         let inPipe = Pipe()
         let outPipe = Pipe()

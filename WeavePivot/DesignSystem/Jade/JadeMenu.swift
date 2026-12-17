@@ -641,7 +641,6 @@ struct JadeMenuSurface: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .focusEffectDisabled()
             .disabled(!isEnabled)
             .onHover { hovering in
@@ -703,7 +702,6 @@ struct JadeMenuSurface: View {
                 .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .focusEffectDisabled()
             .disabled(!isEnabled || children.isEmpty)
             .onHover { hovering in

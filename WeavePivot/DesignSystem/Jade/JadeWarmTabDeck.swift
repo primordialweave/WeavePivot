@@ -63,21 +63,44 @@ public extension EnvironmentValues {
     @Entry var jadeWarmTabActivity: JadeWarmTabSlotActivity? = nil
 }
 
+@MainActor
+private final class JadeWarmTabActionBox {
+    var action: @MainActor (Bool) -> Void
+
+    init(_ action: @escaping @MainActor (Bool) -> Void) {
+        self.action = action
+    }
+}
+
 private struct JadeWarmTabActiveChangeModifier: ViewModifier {
     @Environment(\.jadeWarmTabActivity) private var activity
     let initial: Bool
     let action: @MainActor (Bool) -> Void
     @State private var token: UUID?
+    @State private var actionBox: JadeWarmTabActionBox
+
+    init(initial: Bool, action: @escaping @MainActor (Bool) -> Void) {
+        self.initial = initial
+        self.action = action
+        _actionBox = State(initialValue: JadeWarmTabActionBox(action))
+    }
 
     func body(content: Content) -> some View {
-        content
+        // Keep the indirection box pointing at the latest SwiftUI-evaluated closure so warm reactivation
+        // always observes fresh models and @Environment values without triggering body invalidation.
+        actionBox.action = action
+        return content
             .onAppear {
+                let box = actionBox
+                box.action = action
                 if let activity {
                     if token == nil {
-                        token = activity.subscribe(initial: initial, action)
+                        token = activity.subscribe(initial: initial) { active in
+                            box.action(active)
+                        }
                     }
                 } else if initial {
-                    action(true)
+                    box.action(true)
                 }
             }
             .onDisappear {
@@ -528,7 +551,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             stageView.autoresizingMask = []
 
             let activity = JadeWarmTabSlotActivity(isActive: true)
-            let hostingView = NSHostingView(
+            let hostingView = JadeFirstMouseHostingView(
                 rootView: JadeWarmTabSlotWrapper(
                     activity: activity,
                     content: pageBuilder(activeKey)
@@ -686,7 +709,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         stageView.autoresizingMask = []
 
         let activity = JadeWarmTabSlotActivity(isActive: false)
-        let hostingView = NSHostingView(
+        let hostingView = JadeFirstMouseHostingView(
             rootView: JadeWarmTabSlotWrapper(
                 activity: activity,
                 content: pageBuilder(key)

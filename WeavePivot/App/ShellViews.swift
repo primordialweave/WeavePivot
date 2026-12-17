@@ -1026,8 +1026,7 @@ private struct ShellSidebarNavItem: View {
                     JadeIcon(
                         name: icon,
                         size: 25,
-                        style: selected || isHovered ? .relief : .duoJade,
-                        active: isHovered
+                        style: selected ? .relief : .duoJade
                     )
                     .frame(width: 48, height: 44)
                 } else {
@@ -1035,8 +1034,7 @@ private struct ShellSidebarNavItem: View {
                         JadeIcon(
                             name: icon,
                             size: 27,
-                            style: selected || isHovered ? .relief : .duoJade,
-                            active: isHovered
+                            style: selected ? .relief : .duoJade
                         )
                         .frame(width: 29)
 
@@ -1056,6 +1054,8 @@ private struct ShellSidebarNavItem: View {
                     .frame(height: 47)
                 }
             }
+            .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
             .foregroundStyle(selected ? selectedInk : JadePalette.ink)
             .background {
                 if selected {
@@ -1072,7 +1072,7 @@ private struct ShellSidebarNavItem: View {
             .contentShape(RoundedRectangle(cornerRadius: compact ? 14 : 15, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))
-        .onHover { isHovered = $0 }
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])

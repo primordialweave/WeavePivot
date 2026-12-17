@@ -255,6 +255,26 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         }
         let trashHoverBounds = JadeIconScene.forIcon(.trash, progress: 1.0).contentBounds
         XCTAssertGreaterThanOrEqual(trashHoverBounds.minY, -2.0, "Trash lid clips top canvas edge at t=1: \(trashHoverBounds)")
+
+        // 8. Verify unified smooth live curve prevents front-loaded 4.55x snapping on direct-progress icons
+        XCTAssertEqual(JadeIconGeo.unifiedSmoothProgress(0), 0, accuracy: 1e-6)
+        XCTAssertEqual(JadeIconGeo.unifiedSmoothProgress(1), 1, accuracy: 1e-6)
+        var prevUnified: CGFloat = -1
+        var maxUnifiedSlope: CGFloat = 0
+        let sampleSteps = 50
+        for step in 0...sampleSteps {
+            let u = CGFloat(step) / CGFloat(sampleSteps)
+            let y = JadeIconGeo.unifiedSmoothProgress(u)
+            XCTAssertGreaterThanOrEqual(y, prevUnified, "unifiedSmoothProgress must be monotonic at u=\(u)")
+            if step > 0 {
+                maxUnifiedSlope = max(maxUnifiedSlope, (y - prevUnified) * CGFloat(sampleSteps))
+            }
+            prevUnified = y
+        }
+        XCTAssertLessThan(maxUnifiedSlope, 1.50, "unifiedSmoothProgress slope must stay calm (got \(maxUnifiedSlope))")
+        XCTAssertEqual(JadeIcon.sceneProgress(for: .saveToDesk, linearTime: 0.25), JadeIconGeo.unifiedSmoothProgress(0.25), accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.sceneProgress(for: .bell, linearTime: 0.25), JadeIconGeo.rease(0.25), accuracy: 1e-6)
+        XCTAssertEqual(JadeIcon.sceneProgress(for: .flow, linearTime: 0.25), JadeIconGeo.rease(0.25), accuracy: 1e-6)
     }
 
     func testJadeIconInspectorFilterSnippetAndRenderingProofs() throws {
@@ -1421,5 +1441,78 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
         pumpMainRunLoop(seconds: 0.05)
         XCTAssertEqual(cancelledURLs, [])
         XCTAssertEqual(JadeFileDialog.testingActiveDialogCount, 0)
+    }
+
+    @MainActor
+    func testJadeTextInputFocusCoordinatorOutsideClickDecisionAndButtonEmphases() throws {
+        // 1. Outside-click resignation rules for text inputs
+        let inputRect = CGRect(x: 40, y: 120, width: 220, height: 34)
+        XCTAssertFalse(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 100, y: 135),
+                activeContainerRect: inputRect,
+                hitViewIsTextInput: false
+            ),
+            "Clicking inside the active input container (including padding/clear button) must not resign focus"
+        )
+        XCTAssertTrue(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 320, y: 135),
+                activeContainerRect: inputRect,
+                hitViewIsTextInput: false
+            ),
+            "Clicking outside onto a non-input view must resign focus"
+        )
+        XCTAssertFalse(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 320, y: 135),
+                activeContainerRect: inputRect,
+                hitViewIsTextInput: true
+            ),
+            "Clicking directly onto another editable text input lets AppKit transfer focus without double-resign"
+        )
+        XCTAssertTrue(
+            JadeTextInputFocusCoordinator.shouldResignFirstResponder(
+                eventLocationInWindow: CGPoint(x: 10, y: 10),
+                activeContainerRect: .zero,
+                hitViewIsTextInput: false
+            ),
+            "Empty fallback rect must still resign when clicking non-input area"
+        )
+
+        // 2. Five-tier JadePill.Emphasis (prominent / regular / soft / destructiveSoft / destructive) renders cleanly
+        let emphases: [JadePill.Emphasis] = [.prominent, .regular, .soft, .destructiveSoft, .destructive]
+        for emphasis in emphases {
+            for (scheme, palette) in [
+                (ColorScheme.light, JadeSurfacePalette.celadon),
+                (ColorScheme.dark, JadeSurfacePalette.celadon),
+                (ColorScheme.dark, JadeSurfacePalette.obsidianGold)
+            ] {
+                let pill = JadePill("Action", icon: .trash, emphasis: emphasis) {}
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.jadeSurfacePalette, palette)
+                    .padding(6)
+                let renderer = ImageRenderer(content: pill)
+                renderer.scale = 1
+                let cg = try XCTUnwrap(renderer.cgImage, "Failed to render JadePill emphasis=\(emphasis)")
+                XCTAssertGreaterThan(cg.width, 20)
+                XCTAssertGreaterThan(cg.height, 20)
+            }
+        }
+
+        // 3. Settings icon renders consistently across relief/duoJade and hover progress without structural identity swap
+        for style in [JadeIconStyle.duoJade, .relief] {
+            for progress in [0.0, 0.5, 1.0] {
+                let icon = JadeIcon(name: .settings, size: 22, style: style)
+                    .environment(\.jadeIconHovered, progress > 0)
+                    .environment(\.jadeIconSuppressLocalHover, true)
+                    .environment(\.jadeIconPreviewProgress, progress)
+                let renderer = ImageRenderer(content: icon)
+                renderer.scale = 2
+                let cg = try XCTUnwrap(renderer.cgImage, "Failed to render .settings style=\(style) p=\(progress)")
+                XCTAssertGreaterThan(cg.width, 30)
+                XCTAssertGreaterThan(cg.height, 30)
+            }
+        }
     }
 }

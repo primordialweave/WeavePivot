@@ -839,14 +839,19 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             hostActions.onLiveStateChanged()
         default:
             if actionID.hasPrefix(ActionID.agentApprovePrefix) {
-                let requestID = String(actionID.dropFirst(ActionID.agentApprovePrefix.count))
-                handleAgentApprovalAction(requestID: requestID, decision: .allow)
+                // Never allow blind approval while Mist Shield hides the project, tool, and command context.
+                if !hostActions.isMistEnabled() {
+                    let requestID = String(actionID.dropFirst(ActionID.agentApprovePrefix.count))
+                    handleAgentApprovalAction(requestID: requestID, decision: .allow)
+                }
             } else if actionID.hasPrefix(ActionID.agentDenyPrefix) {
                 let requestID = String(actionID.dropFirst(ActionID.agentDenyPrefix.count))
                 handleAgentApprovalAction(requestID: requestID, decision: .deny)
             } else if actionID.hasPrefix(ActionID.agentFocusPrefix) {
-                let sessionID = String(actionID.dropFirst(ActionID.agentFocusPrefix.count))
-                handleAgentFocusAction(sessionID: sessionID)
+                if !hostActions.isMistEnabled() {
+                    let sessionID = String(actionID.dropFirst(ActionID.agentFocusPrefix.count))
+                    handleAgentFocusAction(sessionID: sessionID)
+                }
             } else if actionID.hasPrefix(ActionID.volumeOpenPrefix) {
                 let volID = String(actionID.dropFirst(ActionID.volumeOpenPrefix.count))
                 if let url = volumeURL(forID: volID) {

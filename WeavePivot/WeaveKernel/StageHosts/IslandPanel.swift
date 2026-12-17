@@ -460,7 +460,6 @@ struct IslandShelfDragOverlay: NSViewRepresentable {
         nsView.onTap = onTap
         nsView.onBeginDrag = onBeginDrag
         nsView.onEndDrag = onEndDrag
-        nsView.syncCursorRegion()
     }
 }
 
@@ -480,34 +479,16 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        syncCursorRegion()
-    }
-
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             didStartDrag = false
-            JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+            JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
         }
         super.viewWillMove(toWindow: newWindow)
     }
 
-    func syncCursorRegion() {
-        guard window != nil else {
-            JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
-            return
-        }
-        JadeActiveCursorCoordinator.shared.registerRegion(
-            token: cursorToken,
-            view: self,
-            style: didStartDrag ? .grabbing : .grab,
-            warmTabActivity: warmTabActivity
-        )
-    }
-
     isolated deinit {
-        JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
+        JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
     }
 
     override func isAccessibilityElement() -> Bool { true }

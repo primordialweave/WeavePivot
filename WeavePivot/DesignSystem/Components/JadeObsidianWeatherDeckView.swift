@@ -20,7 +20,9 @@ public struct JadeObsidianWeatherDeckView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
 
+    @State private var isSurfaceActive = true
     @State private var ambientRunning = false
 
     public init(
@@ -87,13 +89,18 @@ public struct JadeObsidianWeatherDeckView: View {
         .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: model.condition)
         .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: model.locationName)
         .onAppear {
-            ambientRunning = !reduceMotion
+            isSurfaceActive = warmTabActivity.isActive
+            ambientRunning = isSurfaceActive && !reduceMotion
         }
         .onDisappear {
             ambientRunning = false
         }
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            isSurfaceActive = active
+            ambientRunning = active && !reduceMotion
+        }
         .onChange(of: reduceMotion) { _, newValue in
-            ambientRunning = !newValue
+            ambientRunning = isSurfaceActive && !newValue
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(
@@ -803,7 +810,6 @@ public struct JadeObsidianWeatherDeckView: View {
                 label
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .focusEffectDisabled()
         } else {
             label

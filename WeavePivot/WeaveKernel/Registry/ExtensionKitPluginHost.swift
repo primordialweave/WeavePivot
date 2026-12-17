@@ -676,12 +676,17 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         let inspection = WeaveBoundaryDiagnostics.run(domain: .xpc, operation: "load.inspectBundle") {
             try ExtensionKitBundleInspector.inspect(bundleURL: bundleURL)
         }
-        let contribURL = bundleURL.appendingPathComponent("contributions.json", isDirectory: false)
         let contributions = WeaveBoundaryDiagnostics.run(
             domain: .xpc,
             operation: "load.readContributions",
             suppressNotFound: true,
-            { try Data(contentsOf: contribURL) }
+            {
+                try POSIXAtomicFileStore.readRegularFile(
+                    fileName: "contributions.json",
+                    inDirectory: bundleURL,
+                    maxBytes: 256 * 1024
+                )
+            }
         ).flatMap { data in
             WeaveBoundaryDiagnostics.run(domain: .xpc, operation: "load.decodeContributions") {
                 try JSONDecoder().decode(ExternalPluginContributionsManifest.self, from: data)

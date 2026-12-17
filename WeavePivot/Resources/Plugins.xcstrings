@@ -5091,6 +5091,54 @@
         }
       }
     },
+    "clipboard.remove.confirmScope": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove \"%@\" from Clipboard history? Items already collected in Desk or Captures will remain there."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认将“%@”从剪贴板历史中移除？已收入织台或保留在截图中的副本不受影响。"
+          }
+        }
+      }
+    },
+    "clipboard.remove.confirmScopeCount": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %lld selected items from Clipboard history? Items already collected in Desk or Captures will remain there."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认将选中的 %lld 项从剪贴板历史中移除？已收入织台或保留在截图中的副本不受影响。"
+          }
+        }
+      }
+    },
+    "clipboard.remove.confirmTitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete Clipboard Item"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除剪贴板记录"
+          }
+        }
+      }
+    },
     "clipboard.resume": {
       "localizations": {
         "en": {

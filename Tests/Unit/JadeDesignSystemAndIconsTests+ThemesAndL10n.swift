@@ -45,7 +45,7 @@ extension JadeDesignSystemAndIconsTests {
         for scheme in [ColorScheme.light, ColorScheme.dark] {
             let prefs = AppearancePreferences(
                 themeMode: scheme == .dark ? .obsidianDark : .celadonLight,
-                backdropStyle: scheme == .dark ? .celadonGlaze : .landscape,
+                backdropStyle: scheme == .dark ? .jadeRipples : .landscape,
                 surfaceTranslucency: scheme == .dark ? .solid : .warm,
                 density: scheme == .dark ? .compact : .standard,
                 cornerSoftness: scheme == .dark ? .crisp : .plush,
@@ -745,7 +745,7 @@ extension JadeDesignSystemAndIconsTests {
         controller.setAccentMaterial(.amberHoney)
         controller.updateAppearance { prefs in
             prefs.themeMode = .obsidianDark
-            prefs.backdropStyle = .bamboo
+            prefs.backdropStyle = .silkVeil
             prefs.surfaceTranslucency = .solid
             prefs.density = .compact
             prefs.cornerSoftness = .plush

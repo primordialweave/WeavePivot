@@ -217,7 +217,7 @@ final class JadeModalPresenter {
         }
 
         dismiss()
-        let hosting = NSHostingView(rootView: request.makeSurface(close))
+        let hosting = JadeFirstMouseHostingView(rootView: request.makeSurface(close))
         let panel = JadeModalPanel(title: "", size: hosting.fittingSize)
         panel.isFloatingPanel = false
         panel.isMovable = false

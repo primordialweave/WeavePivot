@@ -261,8 +261,7 @@ struct PrivacyPermissionsSettingsView: View {
                         JadePill(
                             controller.text("settings.privacy.confirmRevokeAllNetwork"),
                             icon: .shield,
-                            emphasis: .prominent,
-                            material: .cinnabarRed,
+                            emphasis: .destructive,
                             height: 26,
                             horizontalPadding: 10
                         ) {
@@ -271,7 +270,7 @@ struct PrivacyPermissionsSettingsView: View {
                         }
                         JadePill(
                             controller.text("component.action.cancel"),
-                            emphasis: .soft,
+                            emphasis: .regular,
                             height: 26,
                             horizontalPadding: 10
                         ) {
@@ -281,7 +280,7 @@ struct PrivacyPermissionsSettingsView: View {
                         JadePill(
                             controller.text("settings.privacy.revokeAllNetwork"),
                             icon: .shield,
-                            emphasis: .soft,
+                            emphasis: .destructiveSoft,
                             height: 26,
                             horizontalPadding: 10
                         ) {

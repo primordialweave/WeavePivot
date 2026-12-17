@@ -56,7 +56,7 @@ struct ToolboxStructuredDataWorkbenchView: View {
                         fixedWidth: 96
                     )
 
-                    JadePill(localize("toolbox.data.convert"), icon: .dataConvert, selected: true, height: 33, horizontalPadding: 12) {
+                    JadePill(localize("toolbox.data.convert"), icon: .dataConvert, emphasis: .prominent, height: 33, horizontalPadding: 12) {
                         store.runConvertStructuredData()
                     }
                     JadePill(localize("toolbox.data.prettify"), icon: .jsonBraces, emphasis: .soft, height: 33, horizontalPadding: 11) {
@@ -218,7 +218,7 @@ struct ToolboxCodecWorkbenchView: View {
                                 maxWidth: 470
                             )
                             Spacer(minLength: 0)
-                            JadePill(localize("toolbox.codec.encode"), icon: .arrowRight, selected: true, height: 33, horizontalPadding: 12) {
+                            JadePill(localize("toolbox.codec.encode"), icon: .arrowRight, emphasis: .prominent, height: 33, horizontalPadding: 12) {
                                 store.runEncodeCodec()
                             }
                             JadePill(localize("toolbox.codec.decode"), icon: .base64Decode, emphasis: .soft, height: 33, horizontalPadding: 12) {
@@ -291,7 +291,7 @@ struct ToolboxCodecWorkbenchView: View {
                                     }
                                 }
                                 Spacer()
-                                JadePill(localize("toolbox.codec.decodeImage"), icon: .eye, selected: true, height: 33, horizontalPadding: 12) {
+                                JadePill(localize("toolbox.codec.decodeImage"), icon: .eye, emphasis: .prominent, height: 33, horizontalPadding: 12) {
                                     store.decodeCodecDataURI()
                                 }
                             }
@@ -364,7 +364,7 @@ struct ToolboxCodecWorkbenchView: View {
                                 }
                                 .disabled(store.codecDecodedImage == nil)
 
-                                JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, selected: true, height: 32, horizontalPadding: 12) {
+                                JadePill(localize("toolbox.action.saveDesk"), icon: .saveToDesk, emphasis: .prominent, height: 32, horizontalPadding: 12) {
                                     guard let decoded = store.codecDecodedImage else { return }
                                     Task {
                                         if await store.publishBinaryAssetToDesk(
@@ -415,7 +415,7 @@ struct ToolboxJWTWorkbenchView: View {
                                 store.decodeJWT()
                             }
                         }
-                        JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 31, horizontalPadding: 10) {
+                        JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 31, horizontalPadding: 10) {
                             store.jwtInput = ""
                             store.jwtSecret = ""
                             store.decodeJWT()
@@ -648,7 +648,7 @@ struct ToolboxTextRedactorWorkbenchView: View {
                         HStack {
                             JadeSectionHeader(localize("toolbox.redact.cleanOutput"), showsRule: false)
                             Spacer()
-                            JadePill(localize("capture.action.copy"), icon: .copy, selected: true, height: 29, horizontalPadding: 11) {
+                            JadePill(localize("capture.action.copy"), icon: .copy, emphasis: .prominent, height: 29, horizontalPadding: 11) {
                                 bridge.copyText(sanitizedText)
                             }
                             .disabled(sanitizedText.isEmpty)
@@ -922,7 +922,7 @@ struct ToolboxQRBarcodeWorkbenchView: View {
                     }
                     .disabled(generatedCG == nil)
 
-                    JadePill(localize("toolbox.action.exportFile"), icon: .export, selected: true, height: 33, horizontalPadding: 12) {
+                    JadePill(localize("toolbox.action.exportFile"), icon: .export, emphasis: .prominent, height: 33, horizontalPadding: 12) {
                         guard let cg = generatedCG, let png = CaptureFlowImageService.encodePNG(cg) else { return }
                         Task { @MainActor in
                             switch await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-QR.png", allowedType: .png) {
@@ -1013,7 +1013,7 @@ struct ToolboxQRBarcodeWorkbenchView: View {
                                 NSWorkspace.shared.open(url)
                             }
                         }
-                        JadePill(localize("capture.action.copy"), icon: .copy, selected: true, height: 30, horizontalPadding: 10) {
+                        JadePill(localize("capture.action.copy"), icon: .copy, emphasis: .prominent, height: 30, horizontalPadding: 10) {
                             bridge.copyText(code.payload)
                         }
                     }
@@ -1082,7 +1082,7 @@ struct ToolboxColorWorkbenchView: View {
                                 monospaced: true,
                                 height: 34
                             )
-                            JadePill(localize("toolbox.color.eyedropper"), icon: .eyedropper, selected: true, height: 34, horizontalPadding: 12) {
+                            JadePill(localize("toolbox.color.eyedropper"), icon: .eyedropper, emphasis: .prominent, height: 34, horizontalPadding: 12) {
                                 pickScreenColor()
                             }
                         }

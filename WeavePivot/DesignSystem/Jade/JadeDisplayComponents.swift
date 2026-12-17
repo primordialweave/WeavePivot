@@ -9,6 +9,7 @@ import WeavePluginKit
 public struct JadeGlyph: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var parentHovered
+    @Environment(\.jadeIconSuppressLocalHover) private var suppressLocalHover
     @State private var localHovered = false
 
     private let icon: JadeIconName
@@ -55,6 +56,7 @@ public struct JadeGlyph: View {
             pulse: pulse
         )
         .environment(\.jadeIconHovered, isHovered)
+        .environment(\.jadeIconSuppressLocalHover, true)
         .frame(width: size, height: size)
         .background {
             ZStack {
@@ -64,7 +66,9 @@ public struct JadeGlyph: View {
                     .padding(1)
             }
         }
-        .onHover { JadeScrollActivity.shared.applyHover($0, to: &localHovered) }
+        .modifier(JadeOptionalHoverModifier(enabled: !suppressLocalHover) {
+            JadeScrollActivity.shared.applyHover($0, to: &localHovered)
+        })
         .accessibilityHidden(true)
     }
 }
@@ -339,6 +343,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
             }
             .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
         }
         .buttonStyle(JadePressableStyle(scale: 0.985))
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
@@ -1032,7 +1037,13 @@ public struct JadeSpinner: View {
 
     @Environment(\.jadeAccentMaterial) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @State private var isSurfaceActive = true
     @State private var spinning = false
+
+    private var shouldSpin: Bool {
+        isSurfaceActive && !reduceMotion
+    }
 
     public var body: some View {
         let color = tint ?? accent.spec.body
@@ -1053,17 +1064,24 @@ public struct JadeSpinner: View {
                 )
                 .rotationEffect(.degrees(spinning ? 360 : 0))
                 .animation(
-                    reduceMotion ? nil : .linear(duration: 0.85).repeatForever(autoreverses: false),
+                    spinning ? .linear(duration: 0.85).repeatForever(autoreverses: false) : nil,
                     value: spinning
                 )
         }
         .frame(width: size, height: size)
         .onAppear {
-            guard !reduceMotion else { return }
-            spinning = true
+            isSurfaceActive = warmTabActivity.isActive
+            spinning = shouldSpin
         }
         .onDisappear {
             spinning = false
+        }
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            isSurfaceActive = active
+            spinning = active && !reduceMotion
+        }
+        .onChange(of: reduceMotion) { _, newValue in
+            spinning = isSurfaceActive && !newValue
         }
         .accessibilityHidden(true)
     }
@@ -1086,10 +1104,12 @@ public struct JadeSkeleton: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @State private var isSurfaceActive = true
     @State private var animating = false
 
     private var shouldAnimate: Bool {
-        !reduceMotion && !forceOpaqueFallback
+        isSurfaceActive && !reduceMotion && !forceOpaqueFallback
     }
 
     public var body: some View {
@@ -1119,8 +1139,15 @@ public struct JadeSkeleton: View {
                 shape.strokeBorder(.white.opacity(0.5), lineWidth: 0.6)
             }
             .frame(maxWidth: width == nil ? .infinity : width, minHeight: height, maxHeight: height)
-            .onAppear { animating = shouldAnimate }
+            .onAppear {
+                isSurfaceActive = warmTabActivity.isActive
+                animating = shouldAnimate
+            }
             .onDisappear { animating = false }
+            .onJadeWarmTabActiveChange(initial: true) { active in
+                isSurfaceActive = active
+                animating = active && !reduceMotion && !forceOpaqueFallback
+            }
             .onChange(of: reduceMotion) { _, _ in animating = shouldAnimate }
             .onChange(of: forceOpaqueFallback) { _, _ in animating = shouldAnimate }
             .accessibilityHidden(true)

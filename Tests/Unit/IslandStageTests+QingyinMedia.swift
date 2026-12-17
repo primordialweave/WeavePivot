@@ -1239,4 +1239,36 @@ extension IslandStageTests {
         let resolved = await pingProvider.currentSnapshot(preferredPlayer: nil)
         XCTAssertEqual(resolved.state, .idle, "System alert daemons, duplex calls, and <3s web pings must keep Island idle")
     }
+
+    func testMediaRemoteBridgeSanitizedEnvironmentStripsPerlAndDyldInjectionVars() {
+        let hostileEnv: [String: String] = [
+            "HOME": "/Users/fixture",
+            "TMPDIR": "/var/folders/fixture",
+            "USER": "fixture",
+            "LANG": "en_US.UTF-8",
+            "PATH": "/tmp/attacker:/usr/bin:/bin",
+            "PERL5OPT": "-Mstrict -e 'system(\"id\")'",
+            "PERL5LIB": "/tmp/evil-perl",
+            "PERLLIB": "/tmp/evil-perl-legacy",
+            "PERL5DB": "BEGIN { system('id') }",
+            "DYLD_INSERT_LIBRARIES": "/tmp/evil.dylib",
+            "DYLD_LIBRARY_PATH": "/tmp/evil-libs",
+            "AWS_SECRET_ACCESS_KEY": "do-not-leak"
+        ]
+
+        let sanitized = MediaRemoteBridgeClient.sanitizedChildEnvironment(from: hostileEnv)
+        XCTAssertEqual(sanitized["HOME"], "/Users/fixture")
+        XCTAssertEqual(sanitized["TMPDIR"], "/var/folders/fixture")
+        XCTAssertEqual(sanitized["USER"], "fixture")
+        XCTAssertEqual(sanitized["LANG"], "en_US.UTF-8")
+        XCTAssertEqual(sanitized["PATH"], "/usr/bin:/bin")
+        XCTAssertEqual(sanitized["WP_MR_ACTION"], "stream")
+        XCTAssertNil(sanitized["PERL5OPT"])
+        XCTAssertNil(sanitized["PERL5LIB"])
+        XCTAssertNil(sanitized["PERLLIB"])
+        XCTAssertNil(sanitized["PERL5DB"])
+        XCTAssertNil(sanitized["DYLD_INSERT_LIBRARIES"])
+        XCTAssertNil(sanitized["DYLD_LIBRARY_PATH"])
+        XCTAssertNil(sanitized["AWS_SECRET_ACCESS_KEY"])
+    }
 }

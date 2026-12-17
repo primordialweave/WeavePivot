@@ -103,21 +103,18 @@ struct DesignSystemIconsView: View {
     let text: (String) -> String
     var onCopySnippet: ((String) -> Void)? = nil
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeLanguage) private var language
     @State private var styleIndex = 0
     @State private var query = ""
     @State private var filter = JadeIconFilter()
     @State private var selectedIcon: JadeIconName = .brand
-    @State private var hydratedIconLimit: Int = Self.iconHydrationPlan.initialCount
     @State private var snapshotCache = AtlasSnapshotCache()
 
-    private static let iconHydrationPlan = JadeProgressiveHydrationPlan(
-        initialCount: 18,
-        batchSize: 18,
-        initialDelayMilliseconds: 260,
-        batchIntervalMilliseconds: 24
-    )
+    private static let atlasGridColumns: [GridItem] = [
+        GridItem(.adaptive(minimum: 94, maximum: 136), spacing: 8, alignment: .top)
+    ]
 
     private struct FilterCacheKey: Equatable {
         let filter: JadeIconFilter
@@ -272,15 +269,7 @@ struct DesignSystemIconsView: View {
         let badges = snapshot.badges
         let empty = jade.isEmpty && brands.isEmpty && badges.isEmpty
         let inspectedIcon = jade.contains(selectedIcon) ? selectedIcon : (jade.first ?? selectedIcon)
-        let effectiveLimit = Self.iconHydrationPlan.clampedLimit(
-            currentLimit: hydratedIconLimit,
-            totalCount: jade.count
-        )
-        let visibleSections = JadeProgressiveHydrationPlan.sliceSections(
-            snapshot.groupedJade,
-            limit: effectiveLimit
-        )
-        let showsAuxiliarySections = effectiveLimit >= jade.count
+        let currentStyle = style
 
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
@@ -404,63 +393,79 @@ struct DesignSystemIconsView: View {
                 )
             }
 
-            ForEach(visibleSections, id: \.header) { section in
-                gallerySection(section.header.titleKey, items: section.items) { icon in
+            ForEach(snapshot.groupedJade, id: \.header) { section in
+                lazyGallerySection(section.header.titleKey, items: section.items) { icon in
                     let key = "designSystem.icon.\(icon.rawValue)"
                     let localizedTitle = snapshot.titlesByIcon[icon] ?? text(key)
                     let motionTitle = snapshot.motionTitlesByKind[icon.motionKind] ?? text(icon.motionKind.localizationKey)
-                    IconSpecimenTile(
+                    JadeIconAtlasTile(
+                        icon: icon,
+                        style: currentStyle,
                         title: localizedTitle,
+                        tooltipDetail: "\(icon.rawValue) · \(motionTitle) · \(icon.artifactMotif)",
                         identifier: key,
-                        isSelected: inspectedIcon == icon,
-                        onSelect: { selectedIcon = icon }
-                    ) {
-                        if style == .relief {
-                            JadeGlyph(icon, size: 48)
-                        } else {
-                            JadeIcon(name: icon, size: 40, style: style, useSemanticMaterial: true)
-                        }
+                        isSelected: inspectedIcon == icon
+                    ) { tapped in
+                        selectedIcon = tapped
                     }
-                    .jadeTooltip(
-                        localizedTitle,
-                        detail: "\(icon.rawValue) · \(motionTitle) · \(icon.artifactMotif)",
-                        icon: icon
-                    )
+                    .equatable()
                 }
             }
 
-            if showsAuxiliarySections {
-                gallerySection("designSystem.brandAssets", items: brands) { asset in
-                    let key = "designSystem.brand.\(asset.rawValue)"
-                    specimen(title: text(key), identifier: key) {
-                        asset.image
-                            .resizable()
-                            .scaledToFit()
-                            .foregroundStyle(JadePalette.ink)
-                            .frame(maxWidth: 92, maxHeight: 40)
-                    }
-                    .jadeTooltip(text(key), detail: asset.rawValue)
+            gallerySection("designSystem.brandAssets", items: brands) { asset in
+                let key = "designSystem.brand.\(asset.rawValue)"
+                specimen(title: text(key), identifier: key) {
+                    asset.image
+                        .resizable()
+                        .scaledToFit()
+                        .foregroundStyle(JadePalette.ink)
+                        .frame(maxWidth: 92, maxHeight: 40)
                 }
+                .jadeTooltip(text(key), detail: asset.rawValue)
+            }
 
-                gallerySection("designSystem.badges", items: badges) { badge in
-                    specimen(title: text(badge.titleKey), identifier: badge.titleKey) {
-                        badge.graphic
-                    }
-                    .jadeTooltip(text(badge.titleKey), detail: badge.searchIdentifier)
+            gallerySection("designSystem.badges", items: badges) { badge in
+                specimen(title: text(badge.titleKey), identifier: badge.titleKey) {
+                    badge.graphic
                 }
+                .jadeTooltip(text(badge.titleKey), detail: badge.searchIdentifier)
             }
         }
-        .jadeProgressiveHydration(
-            visibleLimit: $hydratedIconLimit,
-            totalCount: jade.count,
-            resetKey: snapshotKey,
-            plan: Self.iconHydrationPlan
-        )
+        .task(id: "\(currentStyle.rawValue)|\(colorScheme == .dark ? "d" : "l")|\(accentMaterial.rawValue)") {
+            JadeIconPrewarmer.prewarm(
+                icons: JadeIconName.allCases,
+                size: currentStyle == .relief ? 48 * 0.84 : 40,
+                style: currentStyle,
+                accentMaterial: accentMaterial,
+                useSemanticMaterial: true,
+                colorScheme: colorScheme,
+                budgetMilliseconds: 2.0,
+                pauseMilliseconds: 16
+            )
+        }
         .onChange(of: accentMaterial) { _, newAccent in
             if let selected = filter.material,
                !JadeIconFilter.populatedStones(accentMaterial: newAccent).contains(selected) {
                 filter.material = nil
             }
+        }
+    }
+
+    @ViewBuilder private func lazyGallerySection<Item: Hashable>(
+        _ titleKey: String, items: [Item], @ViewBuilder item: @escaping (Item) -> some View
+    ) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    JadeSectionHeader(text(titleKey), showsRule: true)
+                    JadeBadge(count: items.count, compact: true)
+                }
+                LazyVGrid(columns: Self.atlasGridColumns, spacing: 12) {
+                    ForEach(items, id: \.self, content: item)
+                }
+            }
+            .padding(16)
+            .jadeSurface(.card, radius: 18)
         }
     }
 
@@ -943,6 +948,80 @@ struct JadeIconInspectorCard: View {
             guard !Task.isCancelled else { return }
             copiedFeedback = false
         }
+    }
+}
+
+/// Equatable leaf tile for the 248-icon atlas so selecting an icon only re-evaluates the two
+/// changed tiles, and inner `JadeGlyph` / `JadeIcon` suppress duplicate hover tracking areas.
+private struct JadeIconAtlasTile: View, Equatable {
+    let icon: JadeIconName
+    let style: JadeIconStyle
+    let title: String
+    let tooltipDetail: String
+    let identifier: String
+    let isSelected: Bool
+    let onSelect: (JadeIconName) -> Void
+
+    @State private var isHovered = false
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.icon == rhs.icon
+            && lhs.style == rhs.style
+            && lhs.title == rhs.title
+            && lhs.tooltipDetail == rhs.tooltipDetail
+            && lhs.identifier == rhs.identifier
+            && lhs.isSelected == rhs.isSelected
+    }
+
+    var body: some View {
+        Button {
+            onSelect(icon)
+        } label: {
+            VStack(spacing: 6) {
+                Group {
+                    if style == .relief {
+                        JadeGlyph(icon, size: 48)
+                    } else {
+                        JadeIcon(name: icon, size: 40, style: style, useSemanticMaterial: true)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+                .environment(\.jadeIconHovered, isHovered)
+                .environment(\.jadeIconSuppressLocalHover, true)
+                .accessibilityHidden(true)
+
+                Text(title)
+                    .font(JadeTypography.caption)
+                    .foregroundStyle((isHovered || isSelected) ? JadePalette.ink : JadePalette.secondaryInk)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(JadePalette.celadonMist.opacity(0.82))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(JadePalette.jade.opacity(0.55), lineWidth: 1.0)
+                        }
+                } else if isHovered {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(JadePalette.celadonMist.opacity(0.68))
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
+        .jadeTooltip(title, detail: tooltipDetail, icon: icon)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier(identifier)
     }
 }
 

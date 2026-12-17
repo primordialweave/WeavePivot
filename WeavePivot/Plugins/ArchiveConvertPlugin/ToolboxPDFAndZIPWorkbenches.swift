@@ -76,7 +76,7 @@ struct ToolboxPDFWorkbenchView: View {
                         icon: .filePDF,
                         material: .cinnabarRed
                     )
-                    JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                    JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                         store.pdfPages.removeAll()
                     }
                 }
@@ -136,7 +136,7 @@ struct ToolboxPDFWorkbenchView: View {
                 }
                 .disabled(store.pdfPages.isEmpty)
 
-                JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
+                JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                     Task { @MainActor in
                         if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                             let out = await store.exportOrganizedPDF(toFolder: dir)
@@ -269,7 +269,7 @@ struct ToolboxPDFWorkbenchView: View {
                             if !res.isEmpty { bridge.showToast(localize("toolbox.toast.savedToDesk"), false) }
                         }
                     }
-                    JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 35, horizontalPadding: 14) {
+                    JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 35, horizontalPadding: 14) {
                         Task { @MainActor in
                             if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                 _ = await store.splitPDF(everyPage: false, toFolder: dir)
@@ -317,7 +317,7 @@ struct ToolboxPDFWorkbenchView: View {
                     }
                 }
                 if !store.pdfImageEntries.isEmpty {
-                    JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                    JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                         store.pdfImageEntries.removeAll()
                     }
                 }
@@ -369,7 +369,7 @@ struct ToolboxPDFWorkbenchView: View {
                 }
                 .disabled(store.pdfImageEntries.isEmpty)
 
-                JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
+                JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                     Task { @MainActor in
                         if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                             _ = await store.exportPDFImagesToPDF(toFolder: dir)
@@ -467,7 +467,7 @@ struct ToolboxPDFWorkbenchView: View {
                             if !res.isEmpty { bridge.showToast(localize("toolbox.toast.savedToDesk"), false) }
                         }
                     }
-                    JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
+                    JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                         Task { @MainActor in
                             if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                 _ = await store.renderPDFToImages(toFolder: dir)
@@ -624,7 +624,7 @@ struct ToolboxZIPWorkbenchView: View {
 
                     Spacer()
 
-                    JadePill(localize("toolbox.zip.extractFolder"), icon: .unarchive, selected: true, height: 36, horizontalPadding: 14) {
+                    JadePill(localize("toolbox.zip.extractFolder"), icon: .unarchive, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                         Task { @MainActor in
                             if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                                 let res = await store.extractArchiveToFolder(destinationRoot: dir)
@@ -662,7 +662,7 @@ struct ToolboxZIPWorkbenchView: View {
                     }
                 }
                 if !store.packSourceURLs.isEmpty {
-                    JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                    JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                         store.packSourceURLs.removeAll()
                     }
                 }
@@ -735,7 +735,7 @@ struct ToolboxZIPWorkbenchView: View {
                 }
                 .disabled(store.packSourceURLs.isEmpty)
 
-                JadePill(localize("toolbox.action.exportFolder"), icon: .export, selected: true, height: 36, horizontalPadding: 14) {
+                JadePill(localize("toolbox.action.exportFolder"), icon: .export, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                     Task { @MainActor in
                         if let dir = await ToolboxFileDialogHelpers.chooseFolder() {
                             if await store.packSelectedURLsToFolder(destinationRoot: dir) != nil {

@@ -580,18 +580,18 @@ final class FluidMotionStageTests: XCTestCase {
             let dark = (i % 2 == 1)
             let updated = store.updateAsyncPersist { prefs in
                 prefs.userSettings.appearance.themeMode = dark ? .obsidianDark : .celadonLight
-                prefs.userSettings.appearance.backdropStyle = dark ? .bamboo : .landscape
+                prefs.userSettings.appearance.backdropStyle = dark ? .silkVeil : .landscape
             }
             XCTAssertEqual(updated.userSettings.appearance.themeMode, dark ? .obsidianDark : .celadonLight)
         }
         XCTAssertEqual(store.current.userSettings.appearance.themeMode, .obsidianDark)
-        XCTAssertEqual(store.current.userSettings.appearance.backdropStyle, .bamboo)
+        XCTAssertEqual(store.current.userSettings.appearance.backdropStyle, .silkVeil)
 
         // Flushing drains all queued coalesced writes durably to disk.
         store.flushPendingPersistence()
         let reloaded = SettingsStore(mode: .persistent(fileURL: fileURL), legacyDefaults: nil)
         XCTAssertEqual(reloaded.current.userSettings.appearance.themeMode, .obsidianDark)
-        XCTAssertEqual(reloaded.current.userSettings.appearance.backdropStyle, .bamboo)
+        XCTAssertEqual(reloaded.current.userSettings.appearance.backdropStyle, .silkVeil)
     }
 
     func testCalloutShadowPaddingZeroOverlapForAllArrowEdges() {
@@ -1323,10 +1323,10 @@ final class FluidMotionStageTests: XCTestCase {
         islandRoot.wantsLayer = true
         islandPanel.contentView = islandRoot
 
-        let cardView = NSView(frame: NSRect(x: 20, y: 20, width: 160, height: 120))
-        let innerButton = NSView(frame: NSRect(x: 110, y: 10, width: 36, height: 28))
-        cardView.addSubview(innerButton)
-        islandRoot.addSubview(cardView)
+        let searchWell = NSView(frame: NSRect(x: 20, y: 20, width: 160, height: 120))
+        let resizeHandle = NSView(frame: NSRect(x: 110, y: 10, width: 36, height: 28))
+        searchWell.addSubview(resizeHandle)
+        islandRoot.addSubview(searchWell)
 
         let inactiveTabRegion = NSView(frame: NSRect(x: 20, y: 20, width: 160, height: 120))
         islandRoot.addSubview(inactiveTabRegion)
@@ -1336,38 +1336,50 @@ final class FluidMotionStageTests: XCTestCase {
         textView.isEditable = true
         islandRoot.addSubview(textView)
 
-        let cardToken = UUID()
-        let buttonToken = UUID()
+        let legacyButtonView = NSView(frame: NSRect(x: 200, y: 130, width: 80, height: 32))
+        islandRoot.addSubview(legacyButtonView)
+
+        let searchToken = UUID()
+        let resizeToken = UUID()
         let inactiveToken = UUID()
+        let legacyPointerToken = UUID()
+        let legacyGrabToken = UUID()
 
         islandPanel.orderFrontRegardless()
         defer { islandPanel.orderOut(nil) }
 
-        coordinator.registerRegion(token: cardToken, view: cardView, style: .grab)
-        coordinator.registerRegion(token: buttonToken, view: innerButton, style: .pointer)
+        // Plan A (macOS HIG KISS): `.pointer` and idle `.grab` normalize to `.automatic`
+        // and never register regions or attach window monitors.
+        coordinator.registerRegion(token: legacyPointerToken, view: legacyButtonView, style: .pointer)
+        coordinator.registerRegion(token: legacyGrabToken, view: legacyButtonView, style: .grab)
+        XCTAssertEqual(coordinator.activeMonitoredWindowCount, 0)
+        XCTAssertEqual(coordinator.registeredRegionCount, 0)
+
+        coordinator.registerRegion(token: searchToken, view: searchWell, style: .text)
+        coordinator.registerRegion(token: resizeToken, view: resizeHandle, style: .resizeHorizontal)
         coordinator.registerRegion(
             token: inactiveToken,
             view: inactiveTabRegion,
-            style: .resizeHorizontal,
+            style: .resizeVertical,
             warmTabActivity: inactiveActivity
         )
 
-        // Single shared monitor per panel regardless of how many cursor regions are mounted.
+        // Single shared monitor per panel regardless of how many semantic cursor regions are mounted.
         XCTAssertEqual(coordinator.activeMonitoredWindowCount, 1)
         XCTAssertEqual(coordinator.registeredRegionCount, 3)
 
-        // 1. Card body -> .grab (inactive warm-tab .resizeHorizontal region is ignored).
-        let cardPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 50, y: 80))
+        // 1. Search well -> .text (inactive warm-tab .resizeVertical region is ignored).
+        let searchPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 50, y: 80))
         XCTAssertEqual(
-            coordinator.resolveStyle(atScreenPoint: cardPoint, respectWindowServerTopmost: false),
-            .grab
+            coordinator.resolveStyle(atScreenPoint: searchPoint, respectWindowServerTopmost: false),
+            .text
         )
 
-        // 2. Inner button nested inside card -> .pointer outranks .grab.
-        let buttonPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 145, y: 40))
+        // 2. Inner resize handle nested inside search well -> .resizeHorizontal outranks .text.
+        let handlePoint = islandPanel.convertPoint(toScreen: NSPoint(x: 145, y: 40))
         XCTAssertEqual(
-            coordinator.resolveStyle(atScreenPoint: buttonPoint, respectWindowServerTopmost: false),
-            .pointer
+            coordinator.resolveStyle(atScreenPoint: handlePoint, respectWindowServerTopmost: false),
+            .resizeHorizontal
         )
 
         // 3. Bare editable NSTextView -> .text preserved automatically.
@@ -1377,11 +1389,11 @@ final class FluidMotionStageTests: XCTestCase {
             .text
         )
 
-        // 4. Empty interactive panel background -> .automatic (clean arrow inside panel).
+        // 4. Empty interactive panel background -> nil (releases panel cursor ownership so AppKit /
+        //    VisionKit / native controls keep full control without fighting `NSCursor.arrow.set()`).
         let emptyPoint = islandPanel.convertPoint(toScreen: NSPoint(x: 280, y: 180))
-        XCTAssertEqual(
-            coordinator.resolveStyle(atScreenPoint: emptyPoint, respectWindowServerTopmost: false),
-            .automatic
+        XCTAssertNil(
+            coordinator.resolveStyle(atScreenPoint: emptyPoint, respectWindowServerTopmost: false)
         )
 
         // 5. Outside panel bounds -> nil (never hijacks external app cursor).
@@ -1393,37 +1405,37 @@ final class FluidMotionStageTests: XCTestCase {
         // 6. Flipping `ignoresMouseEvents = true` or `alphaValue = 0` immediately drops cursor ownership.
         islandPanel.ignoresMouseEvents = true
         XCTAssertNil(
-            coordinator.resolveStyle(atScreenPoint: buttonPoint, respectWindowServerTopmost: false)
+            coordinator.resolveStyle(atScreenPoint: handlePoint, respectWindowServerTopmost: false)
         )
         islandPanel.ignoresMouseEvents = false
         islandPanel.alphaValue = 0
         XCTAssertNil(
-            coordinator.resolveStyle(atScreenPoint: buttonPoint, respectWindowServerTopmost: false)
+            coordinator.resolveStyle(atScreenPoint: handlePoint, respectWindowServerTopmost: false)
         )
         islandPanel.alphaValue = 1
 
-        // 7. Higher-level overlapping panel (e.g. JadeMenu above Island) wins at overlap coordinates.
-        let menuPanel = NSPanel(
+        // 7. Higher-level overlapping panel (e.g. Popover with text input above Island) wins at overlap coordinates.
+        let overlayPanel = NSPanel(
             contentRect: NSRect(x: 210, y: 210, width: 140, height: 140),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        menuPanel.isReleasedWhenClosed = false
-        menuPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 2)
-        let menuRoot = NSView(frame: NSRect(x: 0, y: 0, width: 140, height: 140))
-        let menuItem = NSView(frame: NSRect(x: 10, y: 10, width: 120, height: 120))
-        menuRoot.addSubview(menuItem)
-        menuPanel.contentView = menuRoot
-        menuPanel.orderFrontRegardless()
-        defer { menuPanel.orderOut(nil) }
+        overlayPanel.isReleasedWhenClosed = false
+        overlayPanel.level = NSWindow.Level(rawValue: islandPanel.level.rawValue + 2)
+        let overlayRoot = NSView(frame: NSRect(x: 0, y: 0, width: 140, height: 140))
+        let overlayResize = NSView(frame: NSRect(x: 10, y: 10, width: 120, height: 120))
+        overlayRoot.addSubview(overlayResize)
+        overlayPanel.contentView = overlayRoot
+        overlayPanel.orderFrontRegardless()
+        defer { overlayPanel.orderOut(nil) }
 
-        let menuToken = UUID()
-        coordinator.registerRegion(token: menuToken, view: menuItem, style: .pointer)
+        let overlayToken = UUID()
+        coordinator.registerRegion(token: overlayToken, view: overlayResize, style: .resizeVertical)
         XCTAssertEqual(coordinator.activeMonitoredWindowCount, 2)
         XCTAssertEqual(
-            coordinator.resolveStyle(atScreenPoint: cardPoint, respectWindowServerTopmost: false),
-            .pointer
+            coordinator.resolveStyle(atScreenPoint: searchPoint, respectWindowServerTopmost: false),
+            .resizeVertical
         )
 
         // 8. Active drag override (.grabbing) persists even outside panels and releases cleanly.

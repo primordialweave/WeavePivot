@@ -576,7 +576,6 @@ public struct JadePressableStyle: ButtonStyle {
             .scaleEffect(shouldScale ? scale : 1.0)
             .brightness(configuration.isPressed && isEnabled ? -0.02 : 0)
             .opacity(isEnabled ? (shouldDim ? 0.86 : 1.0) : 0.48)
-            .jadeCursor(.pointer)
             .animation(
                 JadeMotion.resolve(
                     configuration.isPressed
@@ -620,7 +619,9 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
         return ceil(outset + halo + 1)
     }
 
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -637,20 +638,38 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
     public func body(content: Content) -> some View {
         let highContrast = contrast == .increased
         let params = Self.resolvedParameters(highContrast: highContrast)
-        let strokeColor: Color = params.usesSystemFocusIndicator
-            ? Color(nsColor: .keyboardFocusIndicatorColor)
-            : accentMaterial.spec.body.opacity(0.90)
+        let ringColor: Color = {
+            if params.usesSystemFocusIndicator {
+                return Color(nsColor: .keyboardFocusIndicatorColor)
+            }
+            if surfacePalette == .obsidianGold {
+                return JadeObsidianPalette.champagne.opacity(0.95)
+            }
+            if colorScheme == .dark {
+                return accentMaterial.resolvedSpec(for: .dark).caustic.opacity(0.95)
+            }
+            return accentMaterial.spec.body.opacity(0.92)
+        }()
+        let glowColor: Color = {
+            if params.usesSystemFocusIndicator {
+                return .clear
+            }
+            if surfacePalette == .obsidianGold {
+                return JadeObsidianPalette.champagne.opacity(0.32)
+            }
+            return ringColor.opacity(colorScheme == .dark ? 0.34 : 0.28)
+        }()
         content
             .focusEffectDisabled()
             .overlay {
                 if isFocused {
                     shape
-                        .strokeBorder(strokeColor, lineWidth: params.lineWidth)
+                        .strokeBorder(ringColor, lineWidth: params.lineWidth)
                         .shadow(
-                            color: params.usesSystemFocusIndicator ? .clear : accentMaterial.spec.body.opacity(0.28),
+                            color: glowColor,
                             radius: params.shadowRadius
                         )
-                        .padding(-outset)
+                        .padding(outset > 0 ? -outset : 0)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }

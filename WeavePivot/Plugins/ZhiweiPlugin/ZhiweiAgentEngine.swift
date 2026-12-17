@@ -497,6 +497,7 @@ public struct ZhiweiAgentSessionEngine: Sendable {
         var lastDurationSeconds: TimeInterval?
         var lastEventID: String?
         var lastEmittedDoneEventID: String?
+        var isSocketBacked: Bool
         var updatedAt: Date
         var completedAt: Date?
 
@@ -556,6 +557,7 @@ public struct ZhiweiAgentSessionEngine: Sendable {
                 lastDurationSeconds: entry.durationSeconds,
                 lastEventID: entry.eventID,
                 lastEmittedDoneEventID: entry.phase == .done ? (entry.eventID ?? "baseline:\(entry.id)") : nil,
+                isSocketBacked: false,
                 updatedAt: entry.updatedAt,
                 completedAt: (entry.phase == .done || entry.phase == .error) ? entry.updatedAt : nil
             )
@@ -567,6 +569,7 @@ public struct ZhiweiAgentSessionEngine: Sendable {
         event: ZhiweiAgentHookEvent,
         frontmostBundleID: String?,
         suppressWhenFrontmost: Bool,
+        isSocketBacked: Bool = true,
         now: Date = Date()
     ) -> Reaction {
         pruneExpiredInPlace(now: now)
@@ -666,6 +669,7 @@ public struct ZhiweiAgentSessionEngine: Sendable {
             lastDurationSeconds: computedDuration,
             lastEventID: event.eventID ?? existing?.lastEventID,
             lastEmittedDoneEventID: existing?.lastEmittedDoneEventID,
+            isSocketBacked: isSocketBacked || (existing?.isSocketBacked ?? false),
             updatedAt: now,
             completedAt: (event.phase == .done || event.phase == .error) ? now : nil
         )
@@ -752,6 +756,7 @@ public struct ZhiweiAgentSessionEngine: Sendable {
                 event: synthEvent,
                 frontmostBundleID: frontmostBundleID,
                 suppressWhenFrontmost: suppressWhenFrontmost,
+                isSocketBacked: false,
                 now: now
             )
             if let pulse = reaction.pulseEntry, emittedPulse == nil || pulse.phase == .waitingApproval {
@@ -762,9 +767,9 @@ public struct ZhiweiAgentSessionEngine: Sendable {
             }
         }
 
-        // Only remove file-backed sessions that disappeared from a non-empty or explicit clear,
-        // while keeping socket-backed live approval sessions intact.
-        for (id, rec) in sessions where !incomingIDs.contains(id) && rec.pendingApprovalRequestID == nil {
+        // Only remove file-backed sessions that disappeared from disk snapshots; keep live AF_UNIX
+        // socket-backed sessions and pending interactive approvals intact across `agent-hooks/` scans.
+        for (id, rec) in sessions where !incomingIDs.contains(id) && !rec.isSocketBacked && rec.pendingApprovalRequestID == nil {
             if rec.phase != .done {
                 sessions.removeValue(forKey: id)
             }

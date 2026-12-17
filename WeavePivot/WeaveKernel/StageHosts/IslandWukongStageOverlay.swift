@@ -29,6 +29,13 @@ private final class WukongDisplayLinkHostView: NSView {
             }
         }
     }
+    var prefersHighFrameRate = true {
+        didSet {
+            if prefersHighFrameRate != oldValue {
+                syncDisplayLinkFrameRate()
+            }
+        }
+    }
     var onTick: ((TimeInterval) -> Void)?
 
     private var link: CADisplayLink?
@@ -63,12 +70,24 @@ private final class WukongDisplayLinkHostView: NSView {
         if link == nil {
             let targetProxy = WukongDisplayLinkProxy(owner: self)
             let created = self.displayLink(target: targetProxy, selector: #selector(WukongDisplayLinkProxy.step(_:)))
-            created.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            created.preferredFrameRateRange = preferredFrameRateRange
             created.add(to: .main, forMode: .common)
             proxy = targetProxy
             link = created
             lastTimestamp = nil
+        } else {
+            syncDisplayLinkFrameRate()
         }
+    }
+
+    private var preferredFrameRateRange: CAFrameRateRange {
+        prefersHighFrameRate
+            ? CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            : CAFrameRateRange(minimum: 20, maximum: 30, preferred: 24)
+    }
+
+    private func syncDisplayLinkFrameRate() {
+        link?.preferredFrameRateRange = preferredFrameRateRange
     }
 
     fileprivate func handleDisplayLink(_ sender: CADisplayLink) {
@@ -86,17 +105,20 @@ private final class WukongDisplayLinkHostView: NSView {
 
 private struct WukongVSyncDriver: NSViewRepresentable {
     let isRunning: Bool
+    let prefersHighFrameRate: Bool
     let onTick: (TimeInterval) -> Void
 
     func makeNSView(context: Context) -> WukongDisplayLinkHostView {
         let view = WukongDisplayLinkHostView(frame: .zero)
         view.onTick = onTick
+        view.prefersHighFrameRate = prefersHighFrameRate
         view.isRunning = isRunning
         return view
     }
 
     func updateNSView(_ nsView: WukongDisplayLinkHostView, context: Context) {
         nsView.onTick = onTick
+        nsView.prefersHighFrameRate = prefersHighFrameRate
         nsView.isRunning = isRunning
     }
 }
@@ -245,6 +267,8 @@ struct IslandWukongStageOverlay: View {
         return CGPoint(x: max(20, x), y: y)
     }
 
+    @State private var isLowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+
     var body: some View {
         let proj = projection
         let canAnimateContinuously = !reduceMotion
@@ -252,7 +276,7 @@ struct IslandWukongStageOverlay: View {
             && !host.isScreenAsleep
             && !host.isSessionInactive
             && !host.isPanelOccluded
-            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+            && !isLowPowerMode
         let audioActive = canAnimateContinuously
             && (proj.propForm == .audioWaveString
                 || (state != .expanded && host.isMediaPlaybackActive))
@@ -268,6 +292,7 @@ struct IslandWukongStageOverlay: View {
         let shouldTick = !reduceMotion
             && host.liveMonitoringEnabled
             && (motion.needsWukongVSyncTick || audioActive || liveExpressionActive)
+        let prefersHighFrameRate = motion.needsWukongVSyncTick
         let hasDormantWingsGeometry = layout.mode != .notchFused || layout.leftWingRect != nil
         let belowNotchProgress = (state == .dormant && !host.isWeftVisible && hasDormantWingsGeometry)
             ? IslandWingStatusView.belowNotchProgressIndicator(for: host)
@@ -279,7 +304,7 @@ struct IslandWukongStageOverlay: View {
         )
 
         ZStack(alignment: .topLeading) {
-            WukongVSyncDriver(isRunning: shouldTick) { dt in
+            WukongVSyncDriver(isRunning: shouldTick, prefersHighFrameRate: prefersHighFrameRate) { dt in
                 motion.stepWukongPhysics(
                     dt: dt,
                     isAudioWaveActive: audioActive,
@@ -288,6 +313,16 @@ struct IslandWukongStageOverlay: View {
             }
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
+            .onReceive(
+                NotificationCenter.default
+                    .publisher(for: .NSProcessInfoPowerStateDidChange)
+                    .receive(on: DispatchQueue.main)
+            ) { _ in
+                let next = ProcessInfo.processInfo.isLowPowerModeEnabled
+                if isLowPowerMode != next {
+                    isLowPowerMode = next
+                }
+            }
 
             if proj.showsSomersaultCloud {
                 let cloudSpan = min(124, max(60, liveIslandRect.width * 0.42))

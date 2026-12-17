@@ -49,7 +49,7 @@ final class CaptureAnnotationWindow: JadeUtilityPanel, NSWindowDelegate {
                 onCommitProject(updated, document)
             }
         )
-        let hosting = NSHostingView(
+        let hosting = JadeFirstMouseHostingView(
             rootView: JadeUtilityWindowContent(
                 title: title,
                 closeTitle: localize("component.action.cancel"),

@@ -968,7 +968,6 @@ private struct JadePinnedContentView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .accessibilityLabel(localize("capture.pin.a11y.unfold"))
         } else {
             ZStack(alignment: .topTrailing) {
@@ -978,7 +977,6 @@ private struct JadePinnedContentView: View {
                         JadePinLiveTextImageView(image: image, liveTextEnabled: model.isLiveTextEnabled)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(JadePalette.milky)
-                            .jadeCursor(.grab, isActive: !model.isLiveTextEnabled && !model.isClickThrough)
 
                     case .diffComparison(let beforeImage, let afterImage, _):
                         diffComparisonCanvas(before: beforeImage, after: afterImage)

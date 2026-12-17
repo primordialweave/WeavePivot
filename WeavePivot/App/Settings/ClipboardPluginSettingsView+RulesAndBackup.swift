@@ -213,7 +213,7 @@ extension ClipboardPluginSettingsView {
                 showingRuleEditorSheet = false
             }
             .keyboardShortcut(.cancelAction)
-            JadePill(controller.text("component.action.confirm"), selected: true, height: 32) {
+            JadePill(controller.text("component.action.confirm"), emphasis: .prominent, height: 32) {
                 guard let action = resolvedAction, hasCondition, regexValid else { return }
                 var updated = controller.settingsStore.current.userSettings
                 if let editID = editingRuleID,
@@ -303,7 +303,7 @@ extension ClipboardPluginSettingsView {
                 showingBackupExportSheet = false
             }
             .keyboardShortcut(.cancelAction)
-            JadePill(controller.text("settings.clipboard.backup.chooseFile"), icon: .export, selected: true, height: 32) {
+            JadePill(controller.text("settings.clipboard.backup.chooseFile"), icon: .export, emphasis: .prominent, height: 32) {
                 runBackupExport()
             }
             .keyboardShortcut(.defaultAction)
@@ -345,7 +345,7 @@ extension ClipboardPluginSettingsView {
                 showingBackupImportSheet = false
             }
             .keyboardShortcut(.cancelAction)
-            JadePill(controller.text("settings.clipboard.backup.chooseImport"), icon: .importFile, selected: true, height: 32) {
+            JadePill(controller.text("settings.clipboard.backup.chooseImport"), icon: .importFile, emphasis: .prominent, height: 32) {
                 runBackupImport()
             }
             .keyboardShortcut(.defaultAction)

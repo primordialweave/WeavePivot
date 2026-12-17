@@ -346,7 +346,7 @@ public struct ToolboxHubView: View {
             JadePill(
                 localize("toolbox.suggest.openNow"),
                 icon: .arrowRight,
-                selected: true,
+                emphasis: .prominent,
                 height: 30,
                 horizontalPadding: 12
             ) {
@@ -378,7 +378,7 @@ public struct ToolboxHubView: View {
             JadePill(
                 localize(suggestion.actionTitle),
                 icon: .arrowRight,
-                selected: true,
+                emphasis: .prominent,
                 height: 30,
                 horizontalPadding: 12
             ) {

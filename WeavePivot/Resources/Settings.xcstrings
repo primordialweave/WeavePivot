@@ -653,40 +653,6 @@
         }
       }
     },
-    "settings.appearance.backdrop.bamboo" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bamboo Mist"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "竹影留白"
-          }
-        }
-      }
-    },
-    "settings.appearance.backdrop.glaze" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Celadon Glaze"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "青瓷釉面"
-          }
-        }
-      }
-    },
     "settings.appearance.backdrop.gradient" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -704,6 +670,23 @@
         }
       }
     },
+    "settings.appearance.backdrop.jadeRipples" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jade Ripples"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "玉涧微澜"
+          }
+        }
+      }
+    },
     "settings.appearance.backdrop.landscape" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -717,6 +700,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "山水意境"
+          }
+        }
+      }
+    },
+    "settings.appearance.backdrop.silkVeil" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silk Veil"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "素绡织雾"
           }
         }
       }

@@ -5,13 +5,15 @@ import SwiftUI
 
 /// Unified semantic pointer vocabulary across WeavePivot (Weave Island, Golden Weft, and all Jade surfaces).
 ///
-/// Design principle: the cursor answers one immediate physical question before click:
-/// - `.automatic`: non-interactive surface or disabled control (never misleads with a clickable hand).
-/// - `.pointer`: click / toggle / navigate / open action (`NSCursor.pointingHand` / `.link`).
-/// - `.grab`: draggable card, rearrangeable widget, slider thumb, or outbound drag source (`NSCursor.openHand` / `.grabIdle`).
-/// - `.grabbing`: active drag / scrub in progress (`NSCursor.closedHand` / `.grabActive`).
-/// - `.text`: editable text input area (`NSCursor.iBeam` / `.horizontalText`).
-/// - `.resizeHorizontal` / `.resizeVertical`: split / timeline / edge resize handle.
+/// macOS-native KISS policy (Apple HIG):
+/// - Standard buttons, rows, tabs, pills, menus, and idle draggable cards keep the system default arrow
+///   (`.automatic`) so AppKit and SwiftUI never fight over `.pointingHand` / `.openHand`.
+/// - Only genuine semantic affordance changes activate custom cursors:
+///   - `.text`: editable text input area (`NSCursor.iBeam` / `.horizontalText`).
+///   - `.resizeHorizontal` / `.resizeVertical`: split / timeline / edge resize handle.
+///   - `.grabbing`: active drag / scrub in progress (`NSCursor.closedHand` / `.grabActive`).
+/// - `.pointer` and `.grab` remain part of the enum for source compatibility and pure resolver testing,
+///   and normalize to `.automatic` via `nativeEffectiveStyle` in `View.jadeCursor(_:isActive:)`.
 public enum JadeCursorStyle: String, Sendable, Equatable, Hashable, CaseIterable {
     case automatic
     case pointer
@@ -20,6 +22,18 @@ public enum JadeCursorStyle: String, Sendable, Equatable, Hashable, CaseIterable
     case text
     case resizeHorizontal
     case resizeVertical
+
+    /// Normalizes cursor styles to WeavePivot's macOS-native HIG policy:
+    /// buttons (`.pointer`) and idle draggable surfaces (`.grab`) remain `.automatic` (system arrow);
+    /// text entry, resize dividers, and active dragging preserve their distinct semantic cursors.
+    public var nativeEffectiveStyle: JadeCursorStyle {
+        switch self {
+        case .automatic, .pointer, .grab:
+            .automatic
+        case .grabbing, .text, .resizeHorizontal, .resizeVertical:
+            self
+        }
+    }
 
     /// Resolution priority when nested views overlap inside `.nonactivatingPanel` hosts.
     /// Active drag (`.grabbing`) wins over everything; inner clickable buttons (`.pointer`) beat
@@ -238,7 +252,8 @@ public final class JadeActiveCursorCoordinator {
         style: JadeCursorStyle,
         warmTabActivity: JadeWarmTabSlotActivity? = nil
     ) {
-        guard style != .automatic, let window = view.window else {
+        let effectiveStyle = style.nativeEffectiveStyle
+        guard effectiveStyle != .automatic, let window = view.window else {
             unregisterRegion(token: token)
             return
         }
@@ -250,13 +265,13 @@ public final class JadeActiveCursorCoordinator {
             return assigned
         }()
         let previousWindow = previous?.window
-        let styleChanged = previous?.style != style
+        let styleChanged = previous?.style != effectiveStyle
 
         regions[token] = RegionEntry(
             token: token,
             view: view,
             window: window,
-            style: style,
+            style: effectiveStyle,
             warmTabActivity: warmTabActivity,
             order: order
         )
@@ -266,7 +281,7 @@ public final class JadeActiveCursorCoordinator {
             pruneMonitorIfUnused(for: previousWindow)
         }
 
-        if style == .grabbing && warmTabActivity.isActive && view.jadeIsEffectivelyVisibleInHierarchy {
+        if effectiveStyle == .grabbing && warmTabActivity.isActive && view.jadeIsEffectivelyVisibleInHierarchy {
             setDragOverride(token: token, style: .grabbing)
             return
         } else if previous?.style == .grabbing {
@@ -296,7 +311,9 @@ public final class JadeActiveCursorCoordinator {
 
         if let oldWindow = removed.window {
             pruneMonitorIfUnused(for: oldWindow)
-            if oldWindow.isVisible && oldWindow.frame.contains(NSEvent.mouseLocation) {
+            if hadDragOverride || hasOwnedPanelCursor && !oldWindow.isVisible {
+                refreshForCurrentPointer()
+            } else if oldWindow.isVisible && oldWindow.frame.contains(NSEvent.mouseLocation) {
                 schedulePointerRefreshIfInside(oldWindow)
             } else if hasOwnedPanelCursor {
                 refreshForCurrentPointer()
@@ -309,11 +326,12 @@ public final class JadeActiveCursorCoordinator {
     // MARK: - Active Drag Overrides (Survive Leaving Originating Panel)
 
     public func setDragOverride(token: UUID, style: JadeCursorStyle) {
-        if style == .automatic {
+        let effectiveStyle = style.nativeEffectiveStyle
+        if effectiveStyle == .automatic {
             clearDragOverride(token: token)
             return
         }
-        let resolved = dragOverrides.upsert(token: token, style: style)
+        let resolved = dragOverrides.upsert(token: token, style: effectiveStyle)
         apply(resolved: resolved, forceApply: true)
     }
 
@@ -432,7 +450,7 @@ public final class JadeActiveCursorCoordinator {
         let resolved = resolveStyle(
             atScreenPoint: screenPoint,
             preferredWindow: preferredWindow,
-            respectWindowServerTopmost: preferredWindow == nil
+            respectWindowServerTopmost: true
         )
         apply(resolved: resolved, forceApply: forceApply)
     }
@@ -442,25 +460,30 @@ public final class JadeActiveCursorCoordinator {
         preferredWindow: NSWindow?,
         respectWindowServerTopmost: Bool
     ) -> NSWindow? {
-        if let preferredWindow, isWindowEligible(preferredWindow, containing: screenPoint) {
-            // Even when `preferredWindow` delivered an event, a higher-level tracked overlay panel
-            // (e.g. JadeMenu / JadePopover opened above Weave Island) takes precedence at overlap points.
-            let higherOverlay = eligibleTrackedWindows(containing: screenPoint).first { candidate in
-                candidate !== preferredWindow && candidate.level.rawValue > preferredWindow.level.rawValue
-            }
-            return higherOverlay ?? preferredWindow
-        }
-
         let eligible = eligibleTrackedWindows(containing: screenPoint)
-        guard !eligible.isEmpty else { return nil }
 
         if respectWindowServerTopmost {
             let topmostNumber = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
             if topmostNumber != 0 {
                 // If WindowServer reports a concrete topmost window at this screen point, only claim
-                // cursor ownership when that topmost window IS one of our tracked panels.
+                // cursor ownership when that topmost window IS one of our tracked panels — preventing
+                // occluded `.activeAlways` panels from hijacking the cursor over foreground windows.
+                if let preferredWindow,
+                   preferredWindow.windowNumber == topmostNumber,
+                   isWindowEligible(preferredWindow, containing: screenPoint) {
+                    return preferredWindow
+                }
                 return eligible.first { $0.windowNumber == topmostNumber }
             }
+        }
+
+        if let preferredWindow, isWindowEligible(preferredWindow, containing: screenPoint) {
+            // Even when `preferredWindow` delivered an event, a higher-level tracked overlay panel
+            // (e.g. JadeMenu / JadePopover opened above Weave Island) takes precedence at overlap points.
+            let higherOverlay = eligible.first { candidate in
+                candidate !== preferredWindow && candidate.level.rawValue > preferredWindow.level.rawValue
+            }
+            return higherOverlay ?? preferredWindow
         }
 
         return eligible.first
@@ -559,23 +582,32 @@ public final class JadeActiveCursorCoordinator {
             return .text
         }
 
-        return .automatic
+        // Release panel cursor ownership when hovering non-special areas so AppKit / VisionKit /
+        // native text selections keep full control of the cursor without fighting `NSCursor.arrow.set()`.
+        return nil
     }
 
     private func apply(resolved: JadeCursorStyle?, forceApply: Bool) {
         guard let style = resolved else {
             if hasOwnedPanelCursor {
+                let previousStyle = lastAppliedStyle
                 hasOwnedPanelCursor = false
                 lastAppliedStyle = .automatic
-                NSCursor.arrow.set()
+                if previousStyle != .automatic, NSCursor.current === previousStyle.nsCursor {
+                    NSCursor.arrow.set()
+                }
             }
             return
         }
 
-        if forceApply || !hasOwnedPanelCursor || style != lastAppliedStyle {
+        let targetCursor = style.nsCursor
+        if forceApply
+            || !hasOwnedPanelCursor
+            || style != lastAppliedStyle
+            || NSCursor.current !== targetCursor {
             hasOwnedPanelCursor = true
             lastAppliedStyle = style
-            style.nsCursor.set()
+            targetCursor.set()
         }
     }
 
@@ -851,7 +883,7 @@ private struct JadeCursorModifier: ViewModifier {
 
     private var effectiveStyle: JadeCursorStyle {
         guard isEnabled, isActive else { return .automatic }
-        return style
+        return style.nativeEffectiveStyle
     }
 
     @ViewBuilder
@@ -890,10 +922,10 @@ private struct JadeCursorModifier: ViewModifier {
 }
 
 public extension View {
-    /// Applies a unified WeavePivot semantic cursor that automatically respects `.disabled(...)`,
-    /// uses zero-overhead native `.pointerStyle(...)` in standard windows, and seamlessly stays active
-    /// inside `.nonactivatingPanel` surfaces (Weave Island, Golden Weft, JadeMenu, JadePopover, JadePin)
-    /// even when another app is focused.
+    /// Applies a semantic macOS-native cursor (`.text`, `.resizeHorizontal`, `.resizeVertical`,
+    /// or active `.grabbing`) that respects `.disabled(...)`, uses native `.pointerStyle(...)`
+    /// in standard windows, and stays active inside `.nonactivatingPanel` surfaces via
+    /// `JadeActiveCursorCoordinator`. Legacy `.pointer` / `.grab` values normalize to `.automatic`.
     func jadeCursor(_ style: JadeCursorStyle, isActive: Bool = true) -> some View {
         modifier(JadeCursorModifier(style: style, isActive: isActive))
     }

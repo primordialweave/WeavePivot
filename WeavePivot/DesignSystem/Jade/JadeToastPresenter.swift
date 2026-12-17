@@ -242,7 +242,7 @@ public final class JadeToastPresenter {
             existing.rootView = wrappedRoot
             hosting = existing
         } else {
-            let created = NSHostingView(rootView: wrappedRoot)
+            let created = JadeFirstMouseHostingView(rootView: wrappedRoot)
             created.sizingOptions = [.intrinsicContentSize]
             created.wantsLayer = true
             hostingView = created

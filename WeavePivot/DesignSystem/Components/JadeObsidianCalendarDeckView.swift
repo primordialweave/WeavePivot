@@ -589,7 +589,6 @@ public struct JadeObsidianCalendarDeckView: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .jadeCursor(.pointer)
                     }
                     monthNavArrow(.arrowLeft, actionID: model.prevMonthActionID, tooltipKey: "calendar.action.prevMonth", size: 20)
                     monthNavArrow(.arrowRight, actionID: model.nextMonthActionID, tooltipKey: "calendar.action.nextMonth", size: 20)
@@ -1061,7 +1060,6 @@ public struct JadeObsidianCalendarDeckView: View {
             .background(dayCellBackground(cell: cell, isHovered: isHovered, density: density))
         }
         .buttonStyle(.plain)
-        .jadeCursor(.pointer)
         .onHover { hovering in
             if hovering {
                 guard !JadeScrollActivity.shared.isScrolling else { return }
@@ -1185,7 +1183,6 @@ public struct JadeObsidianCalendarDeckView: View {
                 .padding(3)
         }
         .buttonStyle(.plain)
-        .jadeCursor(.pointer)
         .jadeTooltip(resolveText("calendar.action.today"))
     }
 

@@ -1,7 +1,7 @@
 # 织枢 WeavePivot — Swift 6 内核、服务、桥接与代码审查强制开发标准（Backend / Kernel Standard）
 
-> **文档状态**：正式强制标准（V2.0） · **最后更新**：2026-12-15 · **目标基线**：macOS 26.0+ · Swift 6 Strict Concurrency
-> **上位权威**：[AGENTS.md](../../AGENTS.md) · [DECISIONS.md（ADR-001～033）](../decisions/DECISIONS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) · [05-module-boundaries.md](../architecture/05-module-boundaries.md)
+> **文档状态**：正式强制标准（V2.1） · **最后更新**：2026-12-16 · **目标基线**：macOS 26.0+ · Swift 6 Strict Concurrency
+> **上位权威**：[AGENTS.md](../../AGENTS.md) · [DECISIONS.md（ADR-001～038）](../decisions/DECISIONS.md) · [ARCHITECTURE.md](ARCHITECTURE.md) · [REPOSITORY_STRUCTURE.md](REPOSITORY_STRUCTURE.md) · [05-module-boundaries.md](../architecture/05-module-boundaries.md)
 > **自动化门禁**：[scripts/check-engineering-standards.py](../../scripts/check-engineering-standards.py)（49 条全栈机检）与 `PluginContractsAndSettingsTests`
 >
 > **定位说明**：织枢默认 100% 本地离线运行，无远程云端后端；本标准规范应用内部全部非 UI 生产代码层、跨语言桥接与项目结构卫生——包括 **`WeavePluginKit/`（契约层）**、**`WeaveKernel/`（微内核、存储、权限、快捷键、网络代理、流程与任务引擎）**、**`WeaveServices/`（系统能力桥接）**、**`WeaveJSCWorker/`（沙盒扩展子进程）**、**`Helpers/*`（隔离 Objective-C 桥接）** 与 **`Plugins/*`（10 大物理隔离内置插件）**。

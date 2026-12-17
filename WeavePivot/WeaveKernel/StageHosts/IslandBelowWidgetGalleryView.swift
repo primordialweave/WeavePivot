@@ -432,7 +432,7 @@ private struct IslandGalleryTrueScaleCard: View {
             cardCanvasFrame = frame
         }
         .contentShape(cardShape)
-        .jadeCursor(isDraggingThis ? .grabbing : .grab)
+        .jadeCursor(.grabbing, isActive: isDraggingThis)
         .onTapGesture {
             withAnimation(IslandMotion.compartmentSwitch(
                 reduceMotion: reduceMotion,

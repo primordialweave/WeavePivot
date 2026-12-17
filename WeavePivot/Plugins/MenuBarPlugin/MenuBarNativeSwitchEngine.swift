@@ -3,7 +3,6 @@ import Foundation
 import os
 import WeavePluginKit
 import WeaveKernelCore
-import WeaveKernelCore
 
 /// Errors emitted by the macOS 27+ pure-public Control Center native switch engine (`ADR-037`).
 public enum MenuBarNativeSwitchError: Error, LocalizedError, Equatable, Sendable {
@@ -299,21 +298,29 @@ public enum MenuBarTrackedApplicationsCodec {
             throw MenuBarNativeSwitchError.malformedTrackedApplicationsPayload
         }
 
-        let sanitizedDesired = Set(desiredHidden.filter { bundleID in
-            !bundleID.isEmpty
-                && bundleID != ownBundleID
-                && !MenuBarAllowlist.isAppleProcess(bundleID)
-        })
+        let ownLowercased = ownBundleID.lowercased()
         let desiredByLowercased: [String: String] = Dictionary(
-            sanitizedDesired.map { ($0.lowercased(), $0) },
+            desiredHidden
+                .filter { bundleID in
+                    !bundleID.isEmpty
+                        && bundleID.lowercased() != ownLowercased
+                        && !MenuBarAllowlist.isAppleProcess(bundleID)
+                }
+                .sorted()
+                .map { ($0.lowercased(), $0) },
             uniquingKeysWith: { first, _ in first }
         )
+        let sanitizedDesired = Set(desiredByLowercased.values)
 
+        let parentByChildLowercased: [String: String] = Dictionary(
+            parentBundleIDByChild.map { ($0.key.lowercased(), $0.value) },
+            uniquingKeysWith: { first, _ in first }
+        )
         var desiredChildrenByParentLowercased: [String: Set<String>] = [:]
         for childID in sanitizedDesired {
-            if let parentID = parentBundleIDByChild[childID],
+            if let parentID = parentByChildLowercased[childID.lowercased()],
                !parentID.isEmpty,
-               parentID != ownBundleID,
+               parentID.lowercased() != ownLowercased,
                !MenuBarAllowlist.isAppleProcess(parentID)
             {
                 desiredChildrenByParentLowercased[parentID.lowercased(), default: []].insert(childID)
@@ -337,9 +344,10 @@ public enum MenuBarTrackedApplicationsCodec {
             {
                 seenCanonicalIDs.insert(canonicalID)
                 let existingMenuItemIDs = extractMenuItemBundleIDs(from: valDict)
-                let isProtected = canonicalID == ownBundleID
+                let existingMenuItemLowercased = Set(existingMenuItemIDs.map { $0.lowercased() })
+                let isProtected = canonicalID.lowercased() == ownLowercased
                     || MenuBarAllowlist.isAppleProcess(canonicalID)
-                    || existingMenuItemIDs.contains(ownBundleID)
+                    || existingMenuItemLowercased.contains(ownLowercased)
 
                 var matchedDesiredForEntry: Set<String> = []
                 if !isProtected {
@@ -371,7 +379,9 @@ public enum MenuBarTrackedApplicationsCodec {
                         entryMutated = true
                     }
                     if ensureMenuItemLocations(&valDict, includes: matchedDesiredForEntry) {
-                        let addedIDs = matchedDesiredForEntry.subtracting(existingMenuItemIDs)
+                        let addedIDs = Set(matchedDesiredForEntry.filter {
+                            !existingMenuItemLowercased.contains($0.lowercased())
+                        })
                         additions[canonicalID, default: []].formUnion(addedIDs)
                         let locations = (valDict["menuItemLocations"] as? [Any]) ?? []
                         for id in addedIDs {
@@ -421,7 +431,7 @@ public enum MenuBarTrackedApplicationsCodec {
 
         // Prune baseline keys whose trackedApplications entries were removed by macOS (e.g. app uninstalled).
         for baselineKey in Array(updatedBaseline.keys) where !seenCanonicalIDs.contains(baselineKey) {
-            if !sanitizedDesired.contains(baselineKey) {
+            if desiredByLowercased[baselineKey.lowercased()] == nil {
                 updatedBaseline.removeValue(forKey: baselineKey)
                 additions.removeValue(forKey: baselineKey)
                 originalCounts.removeValue(forKey: baselineKey)
@@ -491,11 +501,11 @@ public enum MenuBarTrackedApplicationsCodec {
               var locations = valDict["menuItemLocations"] as? [Any] else {
             return false
         }
-        var existingIDs = extractMenuItemBundleIDs(from: valDict)
+        var existingLowercased = Set(extractMenuItemBundleIDs(from: valDict).map { $0.lowercased() })
         var didMutate = false
-        for bundleID in requiredBundleIDs.sorted() where !existingIDs.contains(bundleID) {
+        for bundleID in requiredBundleIDs.sorted() where !existingLowercased.contains(bundleID.lowercased()) {
             locations.append(["bundle": ["_0": bundleID]])
-            existingIDs.insert(bundleID)
+            existingLowercased.insert(bundleID.lowercased())
             didMutate = true
         }
         if didMutate {
@@ -524,6 +534,12 @@ public enum MenuBarTrackedApplicationsCodec {
         untrackedBundleIDs: Set<String>
     ) {
         let sanitizedOverrides = sanitizeOverrides(overrides, ownBundleID: ownBundleID)
+        let overridesByLowercased: [String: (key: String, allowed: Bool)] = Dictionary(
+            sanitizedOverrides
+                .sorted(by: { $0.key < $1.key })
+                .map { ($0.key.lowercased(), (key: $0.key, allowed: $0.value)) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let obj = try PropertyListSerialization.propertyList(from: payload, options: [], format: nil)
         guard var flat = obj as? [Any], flat.count.isMultiple(of: 2) else {
             throw MenuBarNativeSwitchError.malformedTrackedApplicationsPayload
@@ -531,20 +547,20 @@ public enum MenuBarTrackedApplicationsCodec {
 
         var changedBundleIDs: Set<String> = []
         var previousValues: [String: Bool] = [:]
-        var foundBundleIDs: Set<String> = []
+        var foundLowercased: Set<String> = []
 
         var idx = 0
         while idx + 1 < flat.count {
             if let keyDict = flat[idx] as? [String: Any],
                let bundleID = (keyDict["bundle"] as? [String: Any])?["_0"] as? String,
-               let desiredAllowed = sanitizedOverrides[bundleID],
+               let match = overridesByLowercased[bundleID.lowercased()],
                var valDict = flat[idx + 1] as? [String: Any]
             {
-                foundBundleIDs.insert(bundleID)
+                foundLowercased.insert(bundleID.lowercased())
                 let currentAllowed = (valDict["isAllowed"] as? Bool) ?? true
                 previousValues[bundleID] = currentAllowed
-                if currentAllowed != desiredAllowed {
-                    valDict["isAllowed"] = desiredAllowed
+                if currentAllowed != match.allowed {
+                    valDict["isAllowed"] = match.allowed
                     flat[idx + 1] = valDict
                     changedBundleIDs.insert(bundleID)
                 }
@@ -552,7 +568,12 @@ public enum MenuBarTrackedApplicationsCodec {
             idx += 2
         }
 
-        let untracked = Set(sanitizedOverrides.keys).subtracting(foundBundleIDs)
+        let untracked = Set(
+            overridesByLowercased
+                .filter { !foundLowercased.contains($0.key) }
+                .values
+                .map(\.key)
+        )
         guard !changedBundleIDs.isEmpty else {
             return (payload, [], previousValues, untracked)
         }
@@ -601,11 +622,12 @@ public enum MenuBarTrackedApplicationsCodec {
 
     /// Blocks hiding WeavePivot itself or any `com.apple.*` process while still permitting restores (`true`).
     private static func sanitizeOverrides(_ overrides: [String: Bool], ownBundleID: String) -> [String: Bool] {
+        let ownLowercased = ownBundleID.lowercased()
         var result: [String: Bool] = [:]
         result.reserveCapacity(overrides.count)
         for (bundleID, desiredAllowed) in overrides {
             guard !bundleID.isEmpty else { continue }
-            if !desiredAllowed && (bundleID == ownBundleID || MenuBarAllowlist.isAppleProcess(bundleID)) {
+            if !desiredAllowed && (bundleID.lowercased() == ownLowercased || MenuBarAllowlist.isAppleProcess(bundleID)) {
                 continue
             }
             result[bundleID] = desiredAllowed
@@ -679,7 +701,7 @@ public struct DefaultsCLINativeSwitchTransport: MenuBarNativeSwitchPreferencesTr
         }.value
     }
 
-    private static func runProcessBlocking(
+    static func runProcessBlocking(
         executablePath: String,
         arguments: [String],
         stdinData: Data?,
@@ -716,6 +738,9 @@ public struct DefaultsCLINativeSwitchTransport: MenuBarNativeSwitchPreferencesTr
         } catch {
             throw MenuBarNativeSwitchError.commandFailed(status: -1, detail: error.localizedDescription)
         }
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
+        try? stdinPipe?.fileHandleForReading.close()
 
         let watchdog = DispatchWorkItem {
             guard process.isRunning else { return }
@@ -750,8 +775,17 @@ public struct DefaultsCLINativeSwitchTransport: MenuBarNativeSwitchPreferencesTr
         }
 
         if let stdinData, let stdinPipe {
-            stdinPipe.fileHandleForWriting.write(stdinData)
-            try? stdinPipe.fileHandleForWriting.close()
+            let writeHandle = stdinPipe.fileHandleForWriting
+            let writeFD = writeHandle.fileDescriptor
+            if writeFD >= 0 {
+                _ = fcntl(writeFD, F_SETNOSIGPIPE, 1)
+            }
+            defer { try? writeHandle.close() }
+            do {
+                try writeHandle.write(contentsOf: stdinData)
+            } catch {
+                // Child exited early or closed stdin (EPIPE); fall through so exit status + stderr report the failure.
+            }
         }
 
         process.waitUntilExit()
@@ -824,23 +858,78 @@ public final class LiveMenuBarNativeSwitchController: MenuBarNativeSwitchControl
         var baseline: [String: Bool]
         var addedLocations: [String: Set<String>]
         var originalLocationCounts: [String: [String: Int]]
+
+        private enum CodingKeys: String, CodingKey {
+            case baseline
+            case addedLocations
+            case originalLocationCounts
+        }
+
+        init(
+            baseline: [String: Bool],
+            addedLocations: [String: Set<String>],
+            originalLocationCounts: [String: [String: Int]]
+        ) {
+            self.baseline = baseline
+            self.addedLocations = addedLocations
+            self.originalLocationCounts = originalLocationCounts
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            baseline = try container.decode([String: Bool].self, forKey: .baseline)
+            addedLocations = try container.decodeIfPresent([String: Set<String>].self, forKey: .addedLocations) ?? [:]
+            originalLocationCounts = try container.decodeIfPresent([String: [String: Int]].self, forKey: .originalLocationCounts) ?? [:]
+        }
     }
 
     private static let recoveryFile = "native-switch-recovery.json"
+    private static let corruptRecoveryFile = "native-switch-recovery.corrupt.json"
     private var recoveryDirectory: (any PluginDataDirectoryBroker)?
     private var addedLocations: [String: Set<String>] = [:]
     private var originalLocationCounts: [String: [String: Int]] = [:]
     private var baseline: [String: Bool] = [:]
     private let requiresRecoveryStore: Bool
 
-    public func loadRecovery(from directory: (any PluginDataDirectoryBroker)?) async throws {
+    public func loadRecovery(from directory: (any PluginDataDirectoryBroker)?) async {
         recoveryDirectory = directory
-        guard let directory, try await directory.listFiles().contains(Self.recoveryFile) else { return }
-        let bytes = try await directory.readFile(relativePath: Self.recoveryFile)
-        let state = try JSONDecoder().decode(Recovery.self, from: bytes)
-        baseline = state.baseline
-        addedLocations = state.addedLocations
-        originalLocationCounts = state.originalLocationCounts
+        guard let directory else { return }
+        do {
+            guard try await directory.listFiles().contains(Self.recoveryFile) else { return }
+            let bytes = try await directory.readFile(relativePath: Self.recoveryFile)
+            do {
+                let state = try JSONDecoder().decode(Recovery.self, from: bytes)
+                baseline = state.baseline
+                addedLocations = state.addedLocations
+                originalLocationCounts = state.originalLocationCounts
+            } catch {
+                // Corrupt recovery JSON must not abort MenuBarPlugin activation (`P2-8`): quarantine and preserve
+                // any baseline already seeded from `menubar-state-v1.json`. Only delete the original once quarantined.
+                var quarantineSucceeded = bytes.isEmpty
+                if !bytes.isEmpty {
+                    do {
+                        try await directory.writeFile(bytes, relativePath: Self.corruptRecoveryFile)
+                        quarantineSucceeded = true
+                    } catch {
+                        Self.logger.error(
+                            "Failed to quarantine corrupt native switch recovery file: \(LogRedactor.redact(error.localizedDescription), privacy: .public)"
+                        )
+                    }
+                }
+                if quarantineSucceeded {
+                    try? await directory.deleteFile(relativePath: Self.recoveryFile)
+                }
+                addedLocations = [:]
+                originalLocationCounts = [:]
+                Self.logger.error(
+                    "Native switch recovery file was corrupt and has been quarantined: \(LogRedactor.redact(error.localizedDescription), privacy: .public)"
+                )
+            }
+        } catch {
+            Self.logger.error(
+                "Native switch recovery load failed: \(LogRedactor.redact(error.localizedDescription), privacy: .public)"
+            )
+        }
     }
 
     private func persistRecovery(_ state: Recovery) async throws {
@@ -873,12 +962,15 @@ public final class LiveMenuBarNativeSwitchController: MenuBarNativeSwitchControl
             MenuBarTrackedApplicationsCodec.runningEmbeddedParentBundleIDs()
         }
     ) {
-        self.expectedContainerURL = expectedContainerURL.standardizedFileURL
+        self.expectedContainerURL = expectedContainerURL.resolvingSymlinksInPath().standardizedFileURL
         self.transport = transport
         self.requiresRecoveryStore = preauthorizedContainerURL == nil || transport is DefaultsCLINativeSwitchTransport
         self.parentBundleIDProvider = parentBundleIDProvider
         if let preauthorizedContainerURL {
-            self.scopeBox.replace(with: preauthorizedContainerURL.standardizedFileURL, isSecurityScoped: false)
+            self.scopeBox.replace(
+                with: preauthorizedContainerURL.resolvingSymlinksInPath().standardizedFileURL,
+                isSecurityScoped: false
+            )
         }
     }
 
@@ -893,8 +985,8 @@ public final class LiveMenuBarNativeSwitchController: MenuBarNativeSwitchControl
             return .failure(MenuBarNativeSwitchError.invalidBookmark)
         }
 
-        let standardized = resolved.standardizedFileURL
-        guard standardized == expectedContainerURL else {
+        let canonicalResolved = resolved.resolvingSymlinksInPath().standardizedFileURL
+        guard canonicalResolved == expectedContainerURL else {
             Self.logger.warning("Rejected mismatched Control Center container bookmark")
             return .failure(MenuBarNativeSwitchError.invalidBookmark)
         }
@@ -963,9 +1055,10 @@ public final class LiveMenuBarNativeSwitchController: MenuBarNativeSwitchControl
             return .failure(MenuBarNativeSwitchError.authorizationRequired)
         }
 
+        let ownLowercased = ownBundleID.lowercased()
         let sanitizedDesired = Set(desiredHidden.filter { bundleID in
             !bundleID.isEmpty
-                && bundleID != ownBundleID
+                && bundleID.lowercased() != ownLowercased
                 && !MenuBarAllowlist.isAppleProcess(bundleID)
         })
 
@@ -1011,7 +1104,9 @@ public final class LiveMenuBarNativeSwitchController: MenuBarNativeSwitchControl
             var pending = previous
             pending.baseline.merge(next.baseline) { original, _ in original }
             pending.addedLocations.merge(next.addedLocations) { $0.union($1) }
-            pending.originalLocationCounts.merge(next.originalLocationCounts) { old, _ in old }
+            pending.originalLocationCounts.merge(next.originalLocationCounts) { oldCounts, newCounts in
+                oldCounts.merging(newCounts) { oldCount, _ in oldCount }
+            }
             if pending != previous {
                 try await persistRecovery(pending)
                 baseline = pending.baseline
@@ -1022,10 +1117,20 @@ public final class LiveMenuBarNativeSwitchController: MenuBarNativeSwitchControl
                 guard scopeBox.currentURL == containerURL else { throw MenuBarNativeSwitchError.authorizationRequired }
                 try await transport.importPreferencesPlist(reconciled.updatedPlistData, domainPath: domainPath)
             }
-            if next != pending { try await persistRecovery(next) }
+            // ControlCenter now holds `next`; update in-memory state immediately so a post-import
+            // recovery write failure cannot falsely report rollback or leave `baseline` stale (`P2-9`).
             baseline = next.baseline
             addedLocations = next.addedLocations
             originalLocationCounts = next.originalLocationCounts
+            if next != pending {
+                do {
+                    try await persistRecovery(next)
+                } catch {
+                    Self.logger.error(
+                        "Native switch post-import recovery persist failed: \(LogRedactor.redact(error.localizedDescription), privacy: .public)"
+                    )
+                }
+            }
 
             if !reconciled.changedBundleIDs.isEmpty || !reconciled.untrackedBundleIDs.isEmpty {
                 Self.logger.info(

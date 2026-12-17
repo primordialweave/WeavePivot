@@ -15,7 +15,8 @@ extension SQLiteAssetRepository {
             SELECT a.id, a.kind, a.scopes_mask, a.storage_kind, a.inline_text, a.blob_id, a.blob_ext,
                    a.bookmark_data, a.last_known_path, a.content_fingerprint, a.source_bundle_id,
                    a.is_pinned, a.source_availability, a.byte_count, a.created_at, a.updated_at,
-                   a.custom_alias, a.tags_json, a.bundled_file_paths_json, a.qr_payloads_json, a.board_ids_json
+                   a.custom_alias, a.tags_json, a.bundled_file_paths_json, a.qr_payloads_json, a.board_ids_json,
+                   a.pinned_scopes_mask
             FROM json_each(?) selected CROSS JOIN assets a ON a.id = selected.value
             WHERE (a.scopes_mask & ?) != 0 ORDER BY selected.key;
             """, on: db)

@@ -236,6 +236,128 @@ final class SchemaMigrationAndCompatibilityTests: XCTestCase {
         await repo.close()
     }
 
+    func testSQLiteV8ToV9MigrationBackfillsPinnedScopesMaskAndLegacyAssetJSONDecodes() async throws {
+        let root = try makeTempDirectory(label: "sqlite-v8-v9-migration")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let dbURL = root.appendingPathComponent("legacy-v8.sqlite")
+        let blobsDir = root.appendingPathComponent("blobs", isDirectory: true)
+        let sharedPinnedID = UUID()
+        let deskUnpinnedID = UUID()
+
+        // Create a real v8-shaped DB without `pinned_scopes_mask`.
+        var rawDB: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbURL.path, &rawDB), SQLITE_OK)
+        let v8SQL = """
+            CREATE TABLE assets (
+                id TEXT PRIMARY KEY NOT NULL,
+                kind TEXT NOT NULL,
+                scopes_mask INTEGER NOT NULL,
+                storage_kind TEXT NOT NULL,
+                inline_text TEXT,
+                blob_id TEXT,
+                blob_ext TEXT,
+                bookmark_data BLOB,
+                last_known_path TEXT,
+                title TEXT NOT NULL,
+                search_text TEXT NOT NULL,
+                content_fingerprint TEXT NOT NULL UNIQUE,
+                source_bundle_id TEXT,
+                is_pinned INTEGER NOT NULL DEFAULT 0,
+                source_availability TEXT NOT NULL DEFAULT 'available',
+                byte_count INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                ocr_text TEXT,
+                custom_alias TEXT,
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                bundled_file_paths_json TEXT NOT NULL DEFAULT '[]',
+                qr_payloads_json TEXT NOT NULL DEFAULT '[]',
+                smart_group TEXT NOT NULL DEFAULT 'all',
+                board_ids_json TEXT NOT NULL DEFAULT '[]',
+                capture_project_json TEXT,
+                original_blob_id TEXT,
+                original_blob_ext TEXT
+            );
+            CREATE VIRTUAL TABLE assets_fts USING fts5(
+                asset_id UNINDEXED,
+                title,
+                search_text,
+                tokenize = 'unicode61'
+            );
+            INSERT INTO assets (
+                id, kind, scopes_mask, storage_kind, inline_text, title, search_text,
+                content_fingerprint, is_pinned, byte_count, created_at, updated_at
+            ) VALUES (
+                '\(sharedPinnedID.uuidString)', 'text', 3, 'inline', 'legacy-pinned-shared',
+                'legacy-pinned-shared', 'legacy-pinned-shared', 'v8-fp-pinned', 1, 20, 1740000000.0, 1740000000.0
+            );
+            INSERT INTO assets (
+                id, kind, scopes_mask, storage_kind, inline_text, title, search_text,
+                content_fingerprint, is_pinned, byte_count, created_at, updated_at
+            ) VALUES (
+                '\(deskUnpinnedID.uuidString)', 'text', 2, 'inline', 'legacy-unpinned-desk',
+                'legacy-unpinned-desk', 'legacy-unpinned-desk', 'v8-fp-unpinned', 0, 20, 1740000100.0, 1740000100.0
+            );
+            INSERT INTO assets_fts (rowid, asset_id, title, search_text)
+            SELECT rowid, id, title, search_text FROM assets;
+            PRAGMA user_version = 8;
+            """
+        XCTAssertEqual(sqlite3_exec(rawDB, v8SQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close_v2(rawDB)
+
+        let blobStore = try ManagedBlobStore(mode: .persistent(rootURL: blobsDir))
+        let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
+
+        let version = try await repo.schemaVersion()
+        XCTAssertEqual(version, SQLiteAssetRepository.currentSchemaVersion)
+
+        let fetchedPinned = try await repo.asset(id: sharedPinnedID, in: .clipboardHistory)
+        let migratedPinned = try XCTUnwrap(fetchedPinned)
+        XCTAssertEqual(migratedPinned.scopes, [.clipboardHistory, .deskResident])
+        XCTAssertEqual(migratedPinned.pinnedScopes, [.clipboardHistory, .deskResident])
+        XCTAssertTrue(migratedPinned.isPinnedInClipboard)
+        XCTAssertTrue(migratedPinned.isPinnedInDesk)
+
+        let fetchedUnpinned = try await repo.asset(id: deskUnpinnedID, in: .deskResident)
+        let migratedUnpinned = try XCTUnwrap(fetchedUnpinned)
+        XCTAssertTrue(migratedUnpinned.pinnedScopes.isEmpty)
+        XCTAssertFalse(migratedUnpinned.isPinned)
+
+        // Legacy JSON payload lacking `pinnedScopes` must decode `isPinned: true` into `scopes`.
+        let legacyAssetJSON = Data(
+            """
+            {
+              "id": "\(UUID().uuidString)",
+              "kind": "text",
+              "scopes": ["clipboardHistory", "deskResident"],
+              "payloadLocation": {"inlineText": {"_0": "legacy-json"}},
+              "contentFingerprint": "legacy-json-fp",
+              "isPinned": true,
+              "sourceAvailability": "available",
+              "byteCount": 11,
+              "createdAt": 1740000000,
+              "updatedAt": 1740000000
+            }
+            """.utf8
+        )
+        let decodedLegacy = try JSONDecoder().decode(WeaveAsset.self, from: legacyAssetJSON)
+        XCTAssertEqual(decodedLegacy.pinnedScopes, [.clipboardHistory, .deskResident])
+        XCTAssertTrue(decodedLegacy.isPinnedInClipboard)
+        XCTAssertTrue(decodedLegacy.isPinnedInDesk)
+
+        // Round-trip encoding preserves per-scope `pinnedScopes` accurately.
+        var scopedAsset = decodedLegacy
+        scopedAsset.pinnedScopes = [.deskResident]
+        let reencoded = try JSONEncoder().encode(scopedAsset)
+        let decodedScoped = try JSONDecoder().decode(WeaveAsset.self, from: reencoded)
+        XCTAssertEqual(decodedScoped.pinnedScopes, [.deskResident])
+        XCTAssertFalse(decodedScoped.isPinnedInClipboard)
+        XCTAssertTrue(decodedScoped.isPinnedInDesk)
+
+        await repo.close()
+    }
+
     // MARK: - 3. Legacy UserSettings JSON Backward-Compatibility
 
     func testLegacyMinimalUserSettingsJSONDecodesBackwardCompatiblyWithSafeDefaults() throws {

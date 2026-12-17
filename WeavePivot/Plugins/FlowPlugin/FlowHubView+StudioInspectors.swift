@@ -216,7 +216,7 @@ extension FlowHubView {
 
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    JadePill(localize("flow.import.cancel"), emphasis: .soft, height: 32, horizontalPadding: 14) {
+                    JadePill(localize("flow.import.cancel"), emphasis: .regular, height: 32, horizontalPadding: 14) {
                         orchestrator.dismissImportReview()
                     }
                     .keyboardShortcut(.cancelAction)

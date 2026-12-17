@@ -389,7 +389,7 @@ public enum ClipboardTimelineGrouper {
         let startOfWeek = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday.addingTimeInterval(-7 * 86_400)
 
         for item in items {
-            if item.isPinned {
+            if item.isPinnedInClipboard {
                 pinned.append(item)
             } else if item.updatedAt >= startOfToday {
                 today.append(item)

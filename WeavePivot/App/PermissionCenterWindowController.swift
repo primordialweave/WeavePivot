@@ -575,7 +575,6 @@ struct PermissionCenterView: View {
                     )
                     .allowsHitTesting(false)
             )
-            .jadeCursor(.grab, isActive: !model.isDraggingAppIcon)
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {

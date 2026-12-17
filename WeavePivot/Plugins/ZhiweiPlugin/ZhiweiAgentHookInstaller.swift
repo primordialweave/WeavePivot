@@ -103,9 +103,25 @@ public struct ZhiweiAgentHookInstaller: Sendable {
 
     @discardableResult
     public func ensureBridgeScriptInstalled() throws -> URL {
-        try FileManager.default.createDirectory(at: hooksDirectoryURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: hooksDirectoryURL,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let dirFD = Darwin.open(hooksDirectoryURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dirFD >= 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        defer { Darwin.close(dirFD) }
+        var dirStat = stat()
+        guard Darwin.fstat(dirFD, &dirStat) == 0,
+              (dirStat.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+              dirStat.st_uid == Darwin.geteuid(),
+              Darwin.fchmod(dirFD, mode_t(0o700)) == 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         let scriptContent = Self.bridgeScriptSource(hooksDirectoryPath: hooksDirectoryURL.path)
-        try writeTextAtomically(scriptContent, to: bridgeScriptURL, permissions: 0o755)
+        try writeTextAtomically(scriptContent, to: bridgeScriptURL, permissions: 0o700)
         return bridgeScriptURL
     }
 
@@ -119,8 +135,8 @@ public struct ZhiweiAgentHookInstaller: Sendable {
         )
 
         var root: [String: Any] = [:]
-        if FileManager.default.fileExists(atPath: claudeSettingsURL.path) {
-            let existingData = try Data(contentsOf: claudeSettingsURL)
+        if Self.pathExistsOrIsSymlink(claudeSettingsURL) {
+            let existingData = try Self.readRegularFileData(at: claudeSettingsURL)
             try createOneTimeBackupIfNeeded(for: claudeSettingsURL, data: existingData)
             if !existingData.isEmpty {
                 guard let parsed = try JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
@@ -190,8 +206,8 @@ public struct ZhiweiAgentHookInstaller: Sendable {
     }
 
     public func uninstallClaudeCode() throws {
-        guard FileManager.default.fileExists(atPath: claudeSettingsURL.path) else { return }
-        let existingData = try Data(contentsOf: claudeSettingsURL)
+        guard Self.pathExistsOrIsSymlink(claudeSettingsURL) else { return }
+        let existingData = try Self.readRegularFileData(at: claudeSettingsURL)
         guard var root = try JSONSerialization.jsonObject(with: existingData) as? [String: Any] else {
             return
         }
@@ -235,19 +251,26 @@ public struct ZhiweiAgentHookInstaller: Sendable {
 
     private func updateCodexNotification(install: Bool) throws {
         let fm = FileManager.default
-        let exists = fm.fileExists(atPath: codexConfigURL.path)
+        let exists = Self.pathExistsOrIsSymlink(codexConfigURL)
         guard exists || install else { return }
-        let data = exists ? try Data(contentsOf: codexConfigURL) : Data()
+        let data = exists ? try Self.readRegularFileData(at: codexConfigURL) : Data()
         guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadCorruptFile) }
         let newline = text.range(of: "\r\n") == nil ? "\n" : "\r\n"
-        let assignment = try Self.notifyAssignment(in: text)
+        let managedLines: Set<String> = [
+            managedNotification(chained: true),
+            managedNotification(chained: false)
+        ]
+        let assignment = try Self.notifyAssignment(
+            in: text,
+            managedLinesForUninstall: install ? nil : managedLines
+        )
         let original = assignment.map { String(text[$0.range]) }
         let chained = original == managedNotification(chained: true)
         let managed = chained || original == managedNotification(chained: false)
         var replacement = ""
         if managed {
             if chained {
-                let saved = try Data(contentsOf: codexPreviousNotifyURL)
+                let saved = try Self.readRegularFileData(at: codexPreviousNotifyURL)
                 guard let object = try JSONSerialization.jsonObject(with: saved) as? [String: Any],
                       let line = object["originalLine"] as? String,
                       let parsed = try Self.notifyAssignment(in: line),
@@ -284,8 +307,8 @@ public struct ZhiweiAgentHookInstaller: Sendable {
             output = replacement + newline + text
         }
         if exists {
-            guard try Data(contentsOf: codexConfigURL) == data else { throw CocoaError(.fileWriteUnknown) }
-        } else if fm.fileExists(atPath: codexConfigURL.path) {
+            guard try Self.readRegularFileData(at: codexConfigURL) == data else { throw CocoaError(.fileWriteUnknown) }
+        } else if Self.pathExistsOrIsSymlink(codexConfigURL) {
             throw CocoaError(.fileWriteFileExists)
         }
         try writeTextAtomically(output, to: codexConfigURL)
@@ -293,27 +316,53 @@ public struct ZhiweiAgentHookInstaller: Sendable {
     }
 
     /// Recognize only an unambiguous top-level notify string array. Never rewrite a partial value.
-    private static func notifyAssignment(in text: String) throws -> (range: Range<String.Index>, argv: [String])? {
+    private static func notifyAssignment(
+        in text: String,
+        managedLinesForUninstall: Set<String>? = nil
+    ) throws -> (range: Range<String.Index>, argv: [String])? {
         let invalid = CocoaError(.fileReadCorruptFile)
-        // This bounded parser cannot distinguish assignments embedded inside TOML multiline
-        // strings. Fail closed so installation never edits string contents as live settings.
-        guard !text.contains("\"\"\"") && !text.contains("'''") else { throw invalid }
         var cursor = text.startIndex
         var found: (range: Range<String.Index>, argv: [String])?
+        var activeMultilineDelimiter: String?
         while cursor < text.endIndex {
             let start = cursor
             let end = text[start...].firstIndex(where: \.isNewline) ?? text.endIndex
-            let line = text[start..<end].trimmingCharacters(in: .whitespaces)
+            let rawLine = text[start..<end]
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
             cursor = end == text.endIndex ? end : text.index(after: end)
+
+            if let delimiter = activeMultilineDelimiter {
+                // Only reached in uninstall mode when skipping a top-level multiline string literal.
+                if Self.closesMultilineString(in: rawLine, delimiter: delimiter) {
+                    activeMultilineDelimiter = nil
+                }
+                continue
+            }
+
             if line.isEmpty || line.hasPrefix("#") { continue }
             if line.hasPrefix("[") {
                 break
             }
-            guard !line.contains("\"\"\""), !line.contains(String(repeating: "'", count: 3)) else { throw invalid }
-            guard let eq = text[start..<end].firstIndex(of: "=") else { continue }
-            let key = text[start..<eq].trimmingCharacters(in: .whitespaces)
+            if let opening = Self.firstMultilineDelimiter(in: rawLine) {
+                guard let managedLinesForUninstall else {
+                    // Fail closed during installation so a bounded parser never edits multiline string contents.
+                    throw invalid
+                }
+                if let existing = found, managedLinesForUninstall.contains(String(text[existing.range])) {
+                    break
+                }
+                if !Self.closesMultilineString(in: rawLine[opening.afterOpen...], delimiter: opening.delimiter) {
+                    activeMultilineDelimiter = opening.delimiter
+                }
+                continue
+            }
+            guard let eq = rawLine.firstIndex(of: "=") else { continue }
+            let key = rawLine[..<eq].trimmingCharacters(in: .whitespaces)
             guard ["notify", "'notify'", "\"notify\""].contains(key) else {
-                if key.hasPrefix("notify.") || key.contains("\\") { throw invalid }
+                if key.hasPrefix("notify.") || key.contains("\\") {
+                    if managedLinesForUninstall != nil { continue }
+                    throw invalid
+                }
                 continue
             }
             guard found == nil else { throw invalid }
@@ -355,6 +404,81 @@ public struct ZhiweiAgentHookInstaller: Sendable {
         return found
     }
 
+    /// Scans a TOML line outside single-line strings and `#` comments for a multiline string opener (`"""` or `'''`).
+    private static func firstMultilineDelimiter(
+        in line: Substring
+    ) -> (delimiter: String, afterOpen: Substring.Index)? {
+        let doubleDelim = "\"\"\""
+        let singleDelim = String(repeating: "'", count: 3)
+        var idx = line.startIndex
+        while idx < line.endIndex {
+            let ch = line[idx]
+            if ch == "#" {
+                return nil
+            }
+            if ch == "\"" {
+                if line[idx...].hasPrefix(doubleDelim) {
+                    let after = line.index(idx, offsetBy: 3)
+                    return (doubleDelim, after)
+                }
+                // Advance past a single-line basic string, respecting backslash escapes.
+                idx = line.index(after: idx)
+                while idx < line.endIndex {
+                    let inner = line[idx]
+                    idx = line.index(after: idx)
+                    if inner == "\\" {
+                        if idx < line.endIndex { idx = line.index(after: idx) }
+                    } else if inner == "\"" {
+                        break
+                    }
+                }
+                continue
+            }
+            if ch == "'" {
+                if line[idx...].hasPrefix(singleDelim) {
+                    let after = line.index(idx, offsetBy: 3)
+                    return (singleDelim, after)
+                }
+                // Advance past a single-line literal string (no escapes in TOML literal strings).
+                idx = line.index(after: idx)
+                while idx < line.endIndex {
+                    let inner = line[idx]
+                    idx = line.index(after: idx)
+                    if inner == "'" { break }
+                }
+                continue
+            }
+            idx = line.index(after: idx)
+        }
+        return nil
+    }
+
+    private static func closesMultilineString(in slice: Substring, delimiter: String) -> Bool {
+        if delimiter == String(repeating: "'", count: 3) {
+            return slice.range(of: delimiter) != nil
+        }
+        // Basic multiline string: ignore escaped quotes (`\"`).
+        var idx = slice.startIndex
+        var consecutiveQuotes = 0
+        while idx < slice.endIndex {
+            let ch = slice[idx]
+            if ch == "\\" {
+                consecutiveQuotes = 0
+                idx = slice.index(after: idx)
+                if idx < slice.endIndex { idx = slice.index(after: idx) }
+                continue
+            }
+            if ch == "\"" {
+                consecutiveQuotes += 1
+                if consecutiveQuotes >= 3 { return true }
+            } else {
+                consecutiveQuotes = 0
+            }
+            idx = slice.index(after: idx)
+        }
+        return false
+    }
+
     // MARK: - Helpers
 
     private static func stripWeavePivotEntries(from groups: [[String: Any]]) -> [[String: Any]] {
@@ -380,9 +504,11 @@ public struct ZhiweiAgentHookInstaller: Sendable {
 
     private func createOneTimeBackupIfNeeded(for targetURL: URL, data: Data) throws {
         let backupURL = URL(fileURLWithPath: targetURL.path + ".weavepivot.bak")
-        guard !FileManager.default.fileExists(atPath: backupURL.path) else { return }
-        try data.write(to: backupURL, options: .withoutOverwriting)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: backupURL.path)
+        do {
+            try Self.writeFileExclusively(data, to: backupURL, permissions: 0o600)
+        } catch let error as POSIXError where error.code == .EEXIST {
+            return
+        }
     }
 
     private func writeJSONObjectAtomically(_ obj: [String: Any], to url: URL, permissions: mode_t = 0o600) throws {
@@ -391,11 +517,97 @@ public struct ZhiweiAgentHookInstaller: Sendable {
     }
 
     private func writeTextAtomically(_ text: String, to url: URL, permissions: mode_t = 0o600) throws {
+        try Self.rejectSymlink(at: url)
         let tmpURL = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).tmp")
-        try Data(text.utf8).write(to: tmpURL, options: .withoutOverwriting)
-        defer { try? FileManager.default.removeItem(at: tmpURL) }
-        guard Darwin.chmod(tmpURL.path, permissions) == 0, Darwin.rename(tmpURL.path, url.path) == 0 else {
+        try Self.writeFileExclusively(Data(text.utf8), to: tmpURL, permissions: permissions)
+        defer { _ = Darwin.unlink(tmpURL.path) }
+        guard Darwin.rename(tmpURL.path, url.path) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private static func pathExistsOrIsSymlink(_ url: URL) -> Bool {
+        var st = stat()
+        return Darwin.lstat(url.path, &st) == 0
+    }
+
+    private static func rejectSymlink(at url: URL) throws {
+        var st = stat()
+        if Darwin.lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+            throw POSIXError(.ELOOP)
+        }
+    }
+
+    private static func readRegularFileData(at url: URL) throws -> Data {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        defer { _ = Darwin.close(fd) }
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard (st.st_mode & S_IFMT) == S_IFREG else {
+            throw POSIXError(.EINVAL)
+        }
+        var result = Data()
+        if st.st_size > 0 && st.st_size <= 16 * 1024 * 1024 {
+            result.reserveCapacity(Int(st.st_size))
+        }
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let n = buffer.withUnsafeMutableBytes { ptr in
+                Darwin.read(fd, ptr.baseAddress, ptr.count)
+            }
+            if n > 0 {
+                result.append(buffer, count: n)
+            } else if n == 0 {
+                break
+            } else if errno == EINTR {
+                continue
+            } else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        }
+        return result
+    }
+
+    private static func writeFileExclusively(_ data: Data, to url: URL, permissions: mode_t) throws {
+        let fd = Darwin.open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
+        guard fd >= 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        var closed = false
+        do {
+            if !data.isEmpty {
+                try data.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress else { return }
+                    var written = 0
+                    while written < raw.count {
+                        let n = Darwin.write(fd, base.advanced(by: written), raw.count - written)
+                        if n > 0 {
+                            written += n
+                        } else if n < 0 && errno == EINTR {
+                            continue
+                        } else {
+                            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                        }
+                    }
+                }
+            }
+            guard Darwin.fchmod(fd, permissions) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            let closeRC = Darwin.close(fd)
+            closed = true
+            guard closeRC == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } catch {
+            if !closed { _ = Darwin.close(fd) }
+            _ = Darwin.unlink(url.path)
+            throw error
         }
     }
 
@@ -404,9 +616,25 @@ public struct ZhiweiAgentHookInstaller: Sendable {
         return "'\(escaped)'"
     }
 
-    private static func escapeTOMLString(_ s: String) -> String {
-        s.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+    static func escapeTOMLString(_ s: String) -> String {
+        var out = ""
+        out.reserveCapacity(s.count)
+        for scalar in s.unicodeScalars {
+            switch scalar.value {
+            case 0x5C: out.append("\\\\")
+            case 0x22: out.append("\\\"")
+            case 0x08: out.append("\\b")
+            case 0x09: out.append("\\t")
+            case 0x0A: out.append("\\n")
+            case 0x0C: out.append("\\f")
+            case 0x0D: out.append("\\r")
+            case 0x00...0x1F, 0x7F:
+                out.append(String(format: "\\u%04X", scalar.value))
+            default:
+                out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
     }
 
     /// Zero-dependency `/usr/bin/perl` local bridge script (`IO::Socket::UNIX` + `JSON::PP`, base macOS).
@@ -419,6 +647,7 @@ public struct ZhiweiAgentHookInstaller: Sendable {
         # WeavePivot 知微 — Managed Local AI Coding Agent Bridge (AF_UNIX, Zero Network Ports, ADR-038)
         use strict;
         use warnings;
+        use File::Basename qw(dirname);
         use IO::Socket::UNIX;
         use JSON::PP qw(decode_json encode_json);
         use Time::HiRes qw(time);
@@ -490,44 +719,77 @@ public struct ZhiweiAgentHookInstaller: Sendable {
 
         my $sock_path = "$hooks_dir/agent.sock";
         my $ptr_file = "$hooks_dir/socket-path.txt";
-        if (open(my $pf, '<', $ptr_file)) {
-            my $line = <$pf>;
-            close($pf);
-            if (defined $line) {
-                $line =~ s/[\\r\\n]+$//;
-                $sock_path = $line if length($line) > 0;
+        my @pst = lstat($ptr_file);
+        if (@pst && -f _ && $pst[4] == $< && (($pst[2] & 0077) == 0)) {
+            if (open(my $pf, '<', $ptr_file)) {
+                my $line = <$pf>;
+                close($pf);
+                if (defined $line) {
+                    $line =~ s/[\\r\\n]+$//;
+                    $sock_path = $line if length($line) > 0;
+                }
             }
         }
 
-        if (-S $sock_path) {
+        my $sock_dir = dirname($sock_path);
+        my @dst = lstat($sock_dir);
+        my $dir_safe = (@dst && -d _ && $dst[4] == $< && (($dst[2] & 0077) == 0)) ? 1 : 0;
+        my @sst = lstat($sock_path);
+        my $sock_safe = (@sst && -S _ && $sst[4] == $< && (($sst[2] & 0077) == 0)) ? 1 : 0;
+
+        if ($dir_safe && $sock_safe) {
             my $sock = IO::Socket::UNIX->new(
                 Type    => SOCK_STREAM(),
                 Peer    => $sock_path,
                 Timeout => 1.5,
             );
             if ($sock) {
-                my $encoded = eval { encode_json($payload) } // '{}';
-                print $sock "$encoded\\n";
-                $sock->flush();
-                if ($approve) {
-                    my $resp = <$sock>;
-                    if (defined $resp && length($resp) > 0) {
-                        print STDOUT $resp;
+                # Verify peer kernel credentials via macOS SOL_LOCAL (0) / LOCAL_PEERCRED (0x001).
+                my $cred = getsockopt($sock, 0, 0x001);
+                my $peer_ok = 0;
+                if (defined $cred && length($cred) >= 8) {
+                    my ($cr_ver, $cr_uid) = unpack('L L', $cred);
+                    $peer_ok = ($cr_ver == 0 && $cr_uid == $<) ? 1 : 0;
+                }
+                if ($peer_ok) {
+                    my $encoded = eval { encode_json($payload) } // '{}';
+                    print $sock "$encoded\\n";
+                    $sock->flush();
+                    if ($approve) {
+                        my $resp = <$sock>;
+                        if (defined $resp && length($resp) > 0) {
+                            print STDOUT $resp;
+                        }
                     }
                 }
                 close($sock);
             }
         }
 
-        if ($chain_codex_file ne '' && -r $chain_codex_file) {
-            if (open(my $cf, '<', $chain_codex_file)) {
-                local $/ = undef;
-                my $ctext = <$cf> // '';
-                close($cf);
-                my $cobj = eval { decode_json($ctext) };
-                if (ref($cobj) eq 'HASH' && ref($cobj->{argv}) eq 'ARRAY' && @{$cobj->{argv}}) {
-                    my @cmd = (@{$cobj->{argv}}, @positional);
-                    exec(@cmd);
+        if ($chain_codex_file ne '') {
+            my @lst = lstat($chain_codex_file);
+            if (@lst && -f _ && $lst[4] == $< && ($lst[2] & 0077) == 0) {
+                if (open(my $cf, '<', $chain_codex_file)) {
+                    my @fst = stat($cf);
+                    if (@fst && $fst[0] == $lst[0] && $fst[1] == $lst[1] && -f _ && $fst[4] == $< && ($fst[2] & 0077) == 0) {
+                        local $/ = undef;
+                        my $ctext = <$cf> // '';
+                        close($cf);
+                        my $cobj = eval { decode_json($ctext) };
+                        if (ref($cobj) eq 'HASH' && ref($cobj->{argv}) eq 'ARRAY' && @{$cobj->{argv}}) {
+                            my @argv = @{$cobj->{argv}};
+                            my $valid = (defined $argv[0] && !ref($argv[0]) && length($argv[0]) > 0);
+                            for my $a (@argv) {
+                                $valid = 0 if !defined($a) || ref($a);
+                            }
+                            if ($valid) {
+                                my @cmd = (@argv, @positional);
+                                exec { $cmd[0] } @cmd;
+                            }
+                        }
+                    } else {
+                        close($cf);
+                    }
                 }
             }
         }

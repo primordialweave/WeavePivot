@@ -258,7 +258,7 @@ private final class FloatingPouchDropView: NSView {
         self.localize = localize
         self.onHoverChanged = onHoverChanged
         self.onFilesDropped = onFilesDropped
-        self.hostingView = NSHostingView(rootView: FloatingPouchBadgeView(isTargeted: false, title: localize("island.action.desk")))
+        self.hostingView = JadeFirstMouseHostingView(rootView: FloatingPouchBadgeView(isTargeted: false, title: localize("island.action.desk")))
         super.init(frame: frame)
         hostingView.frame = bounds
         hostingView.autoresizingMask = [.width, .height]

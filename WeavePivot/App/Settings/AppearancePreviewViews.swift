@@ -605,8 +605,8 @@ struct AppearancePreviewColumn: View {
         }
         let backdropName: String = switch appearance.backdropStyle {
         case .landscape: appearanceState.text("settings.appearance.backdrop.landscape")
-        case .bamboo: appearanceState.text("settings.appearance.backdrop.bamboo")
-        case .celadonGlaze: appearanceState.text("settings.appearance.backdrop.glaze")
+        case .silkVeil: appearanceState.text("settings.appearance.backdrop.silkVeil")
+        case .jadeRipples: appearanceState.text("settings.appearance.backdrop.jadeRipples")
         case .pureGradient: appearanceState.text("settings.appearance.backdrop.gradient")
         }
 

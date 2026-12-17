@@ -29,8 +29,8 @@ public enum AppearanceThemeMode: String, Codable, Sendable, CaseIterable, Identi
 
 public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identifiable {
     case landscape
-    case bamboo
-    case celadonGlaze
+    case silkVeil
+    case jadeRipples
     case pureGradient
 
     public var id: String { rawValue }
@@ -38,9 +38,9 @@ public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identi
     public var localizationKey: String {
         switch self {
         case .landscape: "settings.appearance.backdrop.landscape"
-        case .bamboo: "settings.appearance.backdrop.bamboo"
-        case .celadonGlaze: "settings.appearance.backdrop.celadonGlaze"
-        case .pureGradient: "settings.appearance.backdrop.pureGradient"
+        case .silkVeil: "settings.appearance.backdrop.silkVeil"
+        case .jadeRipples: "settings.appearance.backdrop.jadeRipples"
+        case .pureGradient: "settings.appearance.backdrop.gradient"
         }
     }
 
@@ -48,12 +48,28 @@ public enum WindowBackdropStyle: String, Codable, Sendable, CaseIterable, Identi
         switch self {
         case .landscape:
             isDark ? "bg-celadon-landscape-window-dark" : "bg-celadon-landscape-window-light"
-        case .bamboo:
-            isDark ? "bg-bamboo-window-dark" : "bg-bamboo-window-light"
-        case .celadonGlaze:
-            isDark ? "bg-celadon-glaze-window-dark" : "bg-celadon-glaze-window-light"
+        case .silkVeil:
+            isDark ? "bg-silk-veil-window-dark" : "bg-silk-veil-window-light"
+        case .jadeRipples:
+            isDark ? "bg-jade-ripples-window-dark" : "bg-jade-ripples-window-light"
         case .pureGradient:
             nil
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        switch raw {
+        case "landscape": self = .landscape
+        case "silkVeil", "bamboo": self = .silkVeil
+        case "jadeRipples", "celadonGlaze": self = .jadeRipples
+        case "pureGradient": self = .pureGradient
+        default:
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown WindowBackdropStyle raw value: \(raw)"
+            )
         }
     }
 }

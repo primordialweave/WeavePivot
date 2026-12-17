@@ -101,7 +101,6 @@ extension JadeInspectorArtifactPreviewCard {
                                                 .contentShape(Rectangle())
                                             }
                                             .buttonStyle(JadePressableStyle(scale: 0.97))
-                                            .jadeCursor(.pointer)
                                         } else {
                                             JadeAssetTitlePlaque(title: domain, size: .compact, maxWidth: plaqueWidth - 28)
                                         }
@@ -251,7 +250,7 @@ extension JadeInspectorArtifactPreviewCard {
                             if isMissingExternalFile, let missingSourceBadgeText {
                                 StatusBadge(kind: .missingSource, text: missingSourceBadgeText)
                                 if let relocateActionTitle, let onRelocate {
-                                    JadePill(relocateActionTitle, icon: .locateFile, selected: true, height: 32) {
+                                    JadePill(relocateActionTitle, icon: .locateFile, emphasis: .prominent, height: 32) {
                                         onRelocate()
                                     }
                                 }
@@ -653,7 +652,6 @@ extension JadeInspectorArtifactPreviewCard {
                                                     countBadge
                                                 }
                                                 .buttonStyle(JadePressableStyle(scale: 0.94))
-                                                .jadeCursor(.pointer)
                                             } else {
                                                 countBadge
                                             }
@@ -797,7 +795,7 @@ extension JadeInspectorArtifactPreviewCard {
                                     if isMissingExternalFile, let missingSourceBadgeText {
                                         StatusBadge(kind: .missingSource, text: missingSourceBadgeText)
                                         if let relocateActionTitle, let onRelocate {
-                                            JadePill(relocateActionTitle, icon: .locateFile, selected: true, height: 32) {
+                                            JadePill(relocateActionTitle, icon: .locateFile, emphasis: .prominent, height: 32) {
                                                 onRelocate()
                                             }
                                         }
@@ -873,7 +871,7 @@ extension JadeInspectorArtifactPreviewCard {
                 VStack(spacing: 8) {
                     StatusBadge(kind: .missingSource, text: missingSourceBadgeText)
                     if let relocateActionTitle, let onRelocate {
-                        JadePill(relocateActionTitle, icon: .locateFile, selected: true, height: 32) {
+                        JadePill(relocateActionTitle, icon: .locateFile, emphasis: .prominent, height: 32) {
                             onRelocate()
                         }
                     }
@@ -911,7 +909,7 @@ extension JadeInspectorArtifactPreviewCard {
                 VStack(spacing: 8) {
                     StatusBadge(kind: .missingSource, text: missingSourceBadgeText)
                     if let relocateActionTitle, let onRelocate {
-                        JadePill(relocateActionTitle, icon: .locateFile, selected: true, height: 32) {
+                        JadePill(relocateActionTitle, icon: .locateFile, emphasis: .prominent, height: 32) {
                             onRelocate()
                         }
                     }

@@ -49,7 +49,7 @@ extension ApplicationController {
     func wirePluginCallbacks() {
         let memoryPreview: ClipboardQuickLookController.MemoryPreviewRenderer = { [weak self] request, close in
             guard let self else { return nil }
-            let hosting = NSHostingView(rootView: JadeMemoryPreviewView(
+            let hosting = JadeFirstMouseHostingView(rootView: JadeMemoryPreviewView(
                 request: request,
                 closeTitle: self.text("component.window.close"),
                 onClose: close
@@ -158,8 +158,13 @@ extension ApplicationController {
         }
         islandHost.onShelfTogglePin = { [weak self] id, scope in
             guard let self, let asset = await self.clipboardStore.lookupAsset(id: id, preferredScope: scope) else { return }
-            await self.clipboardStore.togglePin(asset)
-            await self.deskStore.reload()
+            if scope == .deskResident {
+                await self.deskStore.togglePin(asset)
+                await self.clipboardStore.reload()
+            } else {
+                await self.clipboardStore.togglePin(asset)
+                await self.deskStore.reload()
+            }
             self.syncIslandShelf()
             self.syncWeftAssets()
         }
@@ -553,7 +558,7 @@ extension ApplicationController {
                     assetUUID: first.id,
                     kind: first.kind,
                     thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
-                    isPinned: first.isPinned
+                    isPinned: first.isPinnedInDesk
                 )
                 _ = self.voiceOverAnnouncer.announce(
                     self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
@@ -580,7 +585,7 @@ extension ApplicationController {
                     assetUUID: first.id,
                     kind: first.kind,
                     thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
-                    isPinned: first.isPinned
+                    isPinned: first.isPinnedInDesk
                 )
                 _ = self.voiceOverAnnouncer.announce(
                     self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
@@ -639,7 +644,7 @@ extension ApplicationController {
                     assetUUID: first.id,
                     kind: first.kind,
                     thumbnail: self.deskStore.thumbnails[first.id] ?? self.clipboardStore.thumbnails[first.id],
-                    isPinned: first.isPinned
+                    isPinned: first.isPinnedInDesk
                 )
                 _ = self.voiceOverAnnouncer.announce(
                     self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : first.defaultDisplayTitle
@@ -831,7 +836,7 @@ extension ApplicationController {
                     assetUUID: resolvedAsset.id,
                     kind: resolvedAsset.kind,
                     thumbnail: previewThumb,
-                    isPinned: resolvedAsset.isPinned
+                    isPinned: resolvedAsset.isPinnedInDesk
                 )
                 self.islandHost.triggerGoldRimPulse()
                 self.weftHost.triggerBreeze()

@@ -1179,6 +1179,9 @@ extension EnvironmentValues {
     @Entry public var jadeIconPreviewRetreating: Bool = false
     /// Optional optical diagnostics overlay (keylines, crosshair, content bounds) used by the Icon Inspector.
     @Entry public var jadeIconDiagnostics: JadeIconDiagnosticOptions = []
+    /// Suppresses per-icon `.onHover` tracking areas when an enclosing container already drives
+    /// `.environment(\.jadeIconHovered, ...)` across the icon's bounds (avoids redundant NSTrackingAreas).
+    @Entry public var jadeIconSuppressLocalHover: Bool = false
 }
 
 private struct JadeHoverTriggerModifier: ViewModifier {
@@ -1187,7 +1190,21 @@ private struct JadeHoverTriggerModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
             .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
+    }
+}
+
+struct JadeOptionalHoverModifier: ViewModifier {
+    let enabled: Bool
+    let onHover: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.onHover(perform: onHover)
+        } else {
+            content
+        }
     }
 }
 
@@ -1212,6 +1229,7 @@ public struct JadeIcon: View {
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeIconHovered) private var parentHovered
+    @Environment(\.jadeIconSuppressLocalHover) private var suppressLocalHover
     @Environment(\.jadeIconPreviewProgress) private var previewProgress
     @Environment(\.jadeIconPreviewAnimated) private var previewAnimated
     @Environment(\.jadeIconPreviewRetreating) private var previewRetreating
@@ -1271,10 +1289,39 @@ public struct JadeIcon: View {
     static let enterCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.46)
     /// Backward-compatible alias for `enterCurve`.
     static let motionCurve = enterCurve
-    /// Crisp 260 ms hover-out settle curve for persistent-end icons (`cubic-bezier(0.32, 0, 0.22, 1)`).
+    /// Crisp 260 ms hover-out settle curve for active luminescence (`cubic-bezier(0.32, 0, 0.22, 1)`).
     static let retreatCurve = Animation.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.26)
-    /// Tactile 320 ms jade-seal compression-release curve for explicit `pulse` clicks.
-    static let pulseCurve = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.32)
+    /// Unified 460 ms linear clock for live icon geometry so all 242 icons share one smooth tempo
+    /// via `sceneProgress(for:linearTime:)` without front-loaded `4.55×` snapping or retreat cliffs.
+    static let liveEnterCurve = Animation.linear(duration: 0.46)
+    /// Unified 280 ms linear clock for live persistent icon hover-out settle.
+    static let liveRetreatCurve = Animation.linear(duration: 0.28)
+    /// Smooth 340 ms jade-seal compression-release curve for explicit `pulse` clicks.
+    static let pulseCurve = Animation.timingCurve(0.25, 0.1, 0.25, 1.0, duration: 0.34)
+
+    /// Icons whose persistent path builders internally invert `rease` via `unease` helpers
+    /// (`span`, `bump`, `springSettle`, `dampedCosine`, `dampedWave`, `rattle`).
+    nonisolated static let persistentLinearHelperIcons: Set<JadeIconName> = [
+        .batteryCharge, .brightness, .calendar, .capsLock, .externalDrive,
+        .fileCode, .flask, .flow, .flowBranch, .flowFork, .focusQuiet,
+        .inputMethod, .list, .menuBarStars, .ocr, .quickNote, .sortFilter,
+        .stopwatch, .weaveIsland,
+    ]
+
+    /// Converts live linear animation time `u ∈ [0, 1]` into the scene's expected `progress` space:
+    /// - Icons using `unease`-based choreography receive `rease(u)` so `unease(rease(u)) == u`
+    ///   across both hover-in (460 ms) and hover-out (280 ms) with zero `retreatCurve` cliff.
+    /// - All other icons receive `unifiedSmoothProgress(u)` so their tempo matches the 460 ms
+    ///   smooth choreography instead of snapping 77% in the first 115 ms.
+    nonisolated public static func sceneProgress(for name: JadeIconName, linearTime: CGFloat) -> CGFloat {
+        let u = min(1, max(0, linearTime))
+        if u <= 0 { return 0 }
+        if u >= 1 { return 1 }
+        if name.motionKind.returnsToRestAtEnd || persistentLinearHelperIcons.contains(name) {
+            return JadeIconGeo.rease(u)
+        }
+        return JadeIconGeo.unifiedSmoothProgress(u)
+    }
 
     /// Wraps a monotonic cyclic `progress` counter (`0 -> 1 -> 2 -> ...`) into `[0, 1)` so cyclic
     /// icons settle seamlessly forward to rest on integer boundaries with zero backwards rewind.
@@ -1339,9 +1386,9 @@ public struct JadeIcon: View {
             guard previewAnimated else { return nil }
             return previewRetreating ? Self.retreatCurve : Self.enterCurve
         case .cyclic:
-            return Self.enterCurve
+            return Self.liveEnterCurve
         case .persistent:
-            return isEngaged ? Self.enterCurve : Self.retreatCurve
+            return isEngaged ? Self.liveEnterCurve : Self.liveRetreatCurve
         }
     }
 
@@ -1355,94 +1402,57 @@ public struct JadeIcon: View {
         return Self.pulseCurve
     }
 
-    private func triggerCyclicMotion(debounced: Bool) {
+    private func triggerCyclicMotion() {
         guard canvasMode == .cyclic else { return }
         let now = ContinuousClock.now
-        if debounced, let last = lastCycleTrigger, last.duration(to: now) < .milliseconds(220) {
+        if let last = lastCycleTrigger, last.duration(to: now) < .milliseconds(460) {
             return
         }
         lastCycleTrigger = now
         cycleCount += 1
     }
 
-    private var needsCompositeScalars: Bool {
-        pulseCount > 0 || active || previewProgress != nil
-    }
-
-    @ViewBuilder
-    private var iconCanvas: some View {
-        let base = JadeAnimatedIconCanvas(
-            name: name,
-            size: size,
-            displayScale: displayScale,
-            progress: canvasProgress,
-            activeGlow: targetActiveGlow,
-            pulsePhase: CGFloat(pulseCount),
-            wrapsCyclicProgress: canvasMode == .cyclic,
-            style: style,
-            material: resolvedMaterial,
-            monochromeColor: monochromeColor,
-            flat: flat,
-            strokeScale: strokeScale,
-            colorScheme: colorScheme,
-            diagnostics: diagnostics
-        )
-        if previewProgress != nil {
-            base
+    public var body: some View {
+        JadeAnimatableScalar(value: CGFloat(pulseCount)) { interpolatedPulse in
+            JadeAnimatableScalar(value: targetActiveGlow) { interpolatedActiveGlow in
+                JadeAnimatedIconCanvas(
+                    name: name,
+                    size: size,
+                    displayScale: displayScale,
+                    progress: canvasProgress,
+                    activeGlow: interpolatedActiveGlow,
+                    pulsePhase: interpolatedPulse,
+                    wrapsCyclicProgress: canvasMode == .cyclic,
+                    isPreview: canvasMode == .preview,
+                    style: style,
+                    material: resolvedMaterial,
+                    monochromeColor: monochromeColor,
+                    flat: flat,
+                    strokeScale: strokeScale,
+                    colorScheme: colorScheme,
+                    diagnostics: diagnostics
+                )
                 .id(CanvasIdentity(name: name, mode: canvasMode, resetToken: animationResetToken))
                 .animation(progressAnimation, value: canvasProgress)
-        } else {
-            base
-                .animation(progressAnimation, value: canvasProgress)
-        }
-    }
-
-    public var body: some View {
-        Group {
-            if needsCompositeScalars {
-                JadeAnimatableScalar(value: CGFloat(pulseCount)) { interpolatedPulse in
-                    JadeAnimatableScalar(value: targetActiveGlow) { interpolatedActiveGlow in
-                        JadeAnimatedIconCanvas(
-                            name: name,
-                            size: size,
-                            displayScale: displayScale,
-                            progress: canvasProgress,
-                            activeGlow: interpolatedActiveGlow,
-                            pulsePhase: interpolatedPulse,
-                            wrapsCyclicProgress: canvasMode == .cyclic,
-                            style: style,
-                            material: resolvedMaterial,
-                            monochromeColor: monochromeColor,
-                            flat: flat,
-                            strokeScale: strokeScale,
-                            colorScheme: colorScheme,
-                            diagnostics: diagnostics
-                        )
-                        .id(CanvasIdentity(name: name, mode: canvasMode, resetToken: animationResetToken))
-                        .animation(progressAnimation, value: canvasProgress)
-                    }
-                    .animation(activeAnimation, value: targetActiveGlow)
-                }
-                .animation(pulseAnimation, value: pulseCount)
-            } else {
-                iconCanvas
             }
+            .animation(activeAnimation, value: targetActiveGlow)
         }
+        .animation(pulseAnimation, value: pulseCount)
         .frame(width: size, height: size)
         .onChange(of: isEngaged) { oldValue, newValue in
             if !oldValue && newValue && !active {
-                triggerCyclicMotion(debounced: true)
+                triggerCyclicMotion()
             }
         }
         .onChange(of: active) { oldValue, newValue in
             if !oldValue && newValue {
-                triggerCyclicMotion(debounced: false)
+                triggerCyclicMotion()
             }
         }
         .onChange(of: pulse) { oldValue, newValue in
             guard oldValue != newValue else { return }
             pulseCount += 1
-            triggerCyclicMotion(debounced: false)
+            triggerCyclicMotion()
         }
         .onChange(of: name) { _, _ in
             cycleCount = 0
@@ -1453,9 +1463,9 @@ public struct JadeIcon: View {
                 animationResetToken += 1
             }
         }
-        .onHover { hovering in
+        .modifier(JadeOptionalHoverModifier(enabled: !suppressLocalHover) { hovering in
             JadeScrollActivity.shared.applyHover(hovering, to: &localHovered)
-        }
+        })
         .accessibilityHidden(true)
     }
 }
@@ -1920,6 +1930,7 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
     let activeGlow: CGFloat
     let pulsePhase: CGFloat
     let wrapsCyclicProgress: Bool
+    let isPreview: Bool
     let style: JadeIconStyle
     let material: JadeMaterial
     let monochromeColor: Color?
@@ -1934,9 +1945,12 @@ private struct JadeAnimatedIconCanvas: View, Animatable {
     }
 
     var body: some View {
-        let resolvedProgress = wrapsCyclicProgress
+        let linearU = wrapsCyclicProgress
             ? JadeIcon.wrappedCyclicProgress(progress)
             : min(1, max(0, progress))
+        let resolvedProgress = isPreview
+            ? min(1, max(0, progress))
+            : JadeIcon.sceneProgress(for: name, linearTime: linearU)
         let pulse = JadeIcon.pulseMetrics(for: pulsePhase)
         let activeIntensity = min(1.0, max(0.0, activeGlow + pulse.glowBoost))
         let isEndpointProgress = resolvedProgress == 0 || resolvedProgress == 1

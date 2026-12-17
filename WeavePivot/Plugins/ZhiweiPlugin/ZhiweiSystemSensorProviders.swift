@@ -273,8 +273,27 @@ public final class LiveNetworkPathProvider: @unchecked Sendable, ZhiweiNetworkPr
 // MARK: - 7. Live Public CoreGraphics External Display Provider (Phase 2, Zero TCC)
 
 public final class LiveDisplayConfigProvider: @unchecked Sendable, ZhiweiDisplayProviding {
+    private final class CallbackBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var owner: LiveDisplayConfigProvider?
+
+        init(owner: LiveDisplayConfigProvider) {
+            self.owner = owner
+        }
+
+        func invalidate() {
+            lock.withLock { owner = nil }
+        }
+
+        func invoke() {
+            let target = lock.withLock { owner }
+            target?.emitCurrent()
+        }
+    }
+
     private let lock = NSLock()
-    private var isRegistered = false
+    private var observationGeneration: UInt64 = 0
+    private var callbackBox: CallbackBox?
     private var onChange: (@Sendable (ZhiweiDisplaySnapshot) -> Void)?
 
     public init() {}
@@ -289,24 +308,51 @@ public final class LiveDisplayConfigProvider: @unchecked Sendable, ZhiweiDisplay
 
     public func startObserving(onChange: @escaping @Sendable (ZhiweiDisplaySnapshot) -> Void) {
         stopObserving()
-        let context = Unmanaged.passUnretained(self).toOpaque()
-        let status = CGDisplayRegisterReconfigurationCallback(Self.reconfigurationCallback, context)
-        lock.withLock {
+        let generation: UInt64 = lock.withLock {
+            self.observationGeneration &+= 1
             self.onChange = onChange
-            self.isRegistered = (status == .success)
+            return self.observationGeneration
+        }
+        let box = CallbackBox(owner: self)
+        let retainedContext = Unmanaged.passRetained(box).toOpaque()
+        let status = CGDisplayRegisterReconfigurationCallback(Self.reconfigurationCallback, retainedContext)
+        guard status == .success else {
+            Unmanaged<CallbackBox>.fromOpaque(retainedContext).release()
+            return
+        }
+        let installed: Bool = lock.withLock {
+            guard self.observationGeneration == generation else { return false }
+            self.callbackBox = box
+            return true
+        }
+        if !installed {
+            teardownCallbackBox(box)
         }
     }
 
     public func stopObserving() {
-        let shouldRemove: Bool = lock.withLock {
-            let was = isRegistered
-            isRegistered = false
+        let box: CallbackBox? = lock.withLock {
+            observationGeneration &+= 1
+            let b = callbackBox
+            callbackBox = nil
             onChange = nil
-            return was
+            return b
         }
-        if shouldRemove {
-            let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let box else { return }
+        teardownCallbackBox(box)
+    }
+
+    private func teardownCallbackBox(_ box: CallbackBox) {
+        box.invalidate()
+        let teardown: @Sendable () -> Void = {
+            let context = Unmanaged.passUnretained(box).toOpaque()
             CGDisplayRemoveReconfigurationCallback(Self.reconfigurationCallback, context)
+            Unmanaged.passUnretained(box).release()
+        }
+        if Thread.isMainThread {
+            teardown()
+        } else {
+            DispatchQueue.main.async(execute: teardown)
         }
     }
 
@@ -319,8 +365,8 @@ public final class LiveDisplayConfigProvider: @unchecked Sendable, ZhiweiDisplay
             || flags.contains(.disabledFlag)
             || flags.contains(.setMainFlag)
         guard relevant else { return }
-        let provider = Unmanaged<LiveDisplayConfigProvider>.fromOpaque(userInfo).takeUnretainedValue()
-        provider.emitCurrent()
+        let box = Unmanaged<CallbackBox>.fromOpaque(userInfo).takeUnretainedValue()
+        box.invoke()
     }
 
     private func emitCurrent() {

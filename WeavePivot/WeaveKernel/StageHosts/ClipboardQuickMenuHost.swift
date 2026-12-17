@@ -189,12 +189,12 @@ enum ClipboardQuickMenuCatalog {
                 let lhsRank = aliasRank(lhs.customAlias, needle: needle)
                 let rhsRank = aliasRank(rhs.customAlias, needle: needle)
                 if lhsRank != rhsRank { return lhsRank < rhsRank }
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+                if lhs.isPinnedInClipboard != rhs.isPinnedInClipboard { return lhs.isPinnedInClipboard && !rhs.isPinnedInClipboard }
                 return lhs.updatedAt > rhs.updatedAt
             }
         } else {
             candidates.sort { lhs, rhs in
-                if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+                if lhs.isPinnedInClipboard != rhs.isPinnedInClipboard { return lhs.isPinnedInClipboard && !rhs.isPinnedInClipboard }
                 return lhs.updatedAt > rhs.updatedAt
             }
         }
@@ -605,7 +605,7 @@ final class ClipboardQuickMenuHost {
             plainText: rendered,
             contentFingerprint: "template-expand-\(pending.asset.id.uuidString)",
             sourceBundleID: pending.asset.sourceBundleID,
-            isPinned: pending.asset.isPinned,
+            pinnedScopes: pending.asset.pinnedScopes,
             byteCount: Int64(rendered.utf8.count),
             customAlias: pending.asset.customAlias,
             tags: pending.asset.tags,
@@ -658,7 +658,7 @@ final class ClipboardQuickMenuHost {
         if let panel { return panel }
         let rootView = ClipboardQuickMenuView(host: self)
             .environment(\.jadeCursorActiveAlways, true)
-        let hosting = NSHostingView(rootView: rootView)
+        let hosting = JadeFirstMouseHostingView(rootView: rootView)
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         let created = ClipboardQuickMenuPanel(contentView: hosting)
@@ -886,7 +886,7 @@ struct ClipboardQuickMenuView: View {
                 JadePill(host.text("component.action.cancel"), height: 28, horizontalPadding: 10) {
                     host.cancelPendingTemplateFill()
                 }
-                JadePill(host.text("component.action.confirm"), selected: true, height: 28, horizontalPadding: 12) {
+                JadePill(host.text("component.action.confirm"), emphasis: .prominent, height: 28, horizontalPadding: 12) {
                     host.confirmPendingTemplateFill()
                 }
             }
@@ -966,7 +966,7 @@ struct ClipboardQuickMenuView: View {
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                         .foregroundStyle(JadePalette.secondaryInk)
                 }
-                if asset.isPinned {
+                if asset.isPinnedInClipboard {
                     JadeIcon(name: .pinFilled, size: 11, style: .duoJade, material: .amberHoney)
                 }
                 Text("⌘\(index + 1)")

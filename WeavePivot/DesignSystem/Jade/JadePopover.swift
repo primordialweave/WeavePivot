@@ -180,6 +180,7 @@ public final class JadePopoverPresenter {
 
     private struct CachedHost {
         let hosting: JadeCalloutHostingView<AnyView>
+        let activity: JadeWarmTabSlotActivity
         var lastUsedOrder: UInt64
     }
 
@@ -210,6 +211,7 @@ public final class JadePopoverPresenter {
     private var localKeyMonitor: Any?
     private var resignAppObserver: NSObjectProtocol?
     private var hostCloseObserver: NSObjectProtocol?
+    private var screenSleepObserver: NSObjectProtocol?
     private weak var monitoredHostWindow: NSWindow?
 
     public private(set) var isVisible = false
@@ -253,10 +255,22 @@ public final class JadePopoverPresenter {
             dismiss()
         }
         if let removed = cachedHosts.removeValue(forKey: token) {
+            removed.activity.setActive(false)
             if hostingView === removed.hosting {
                 hostingView = nil
             }
             removed.hosting.removeFromSuperview()
+        }
+    }
+
+    /// Exposes cached host activity state for unit tests verifying offscreen suspension.
+    internal func cachedActivityIsActive(for token: UUID) -> Bool? {
+        cachedHosts[token]?.activity.isActive
+    }
+
+    private func syncHostedActivity(activeToken: UUID?) {
+        for (token, entry) in cachedHosts {
+            entry.activity.setActive(token == activeToken)
         }
     }
 
@@ -312,6 +326,7 @@ public final class JadePopoverPresenter {
             ?? (resolvedPalette == .obsidianGold ? .dark : JadeAppearanceRuntime.shared.resolvedColorScheme)
         let resolvedTooltipStyle: JadeTooltipVisualStyle = resolvedPalette == .obsidianGold ? .obsidianGold : .celadonJade
         let surfaceMotion = self.surfaceMotion
+        let slotActivity = cachedHosts[token]?.activity ?? JadeWarmTabSlotActivity(isActive: false)
         let makeWrapped: @MainActor (JadeCalloutArrow, JadeCalloutShadowPadding) -> AnyView = { [weak self] arrow, padding in
             AnyView(
                 JadeFloatingSurfaceContainer(motion: surfaceMotion) {
@@ -342,6 +357,7 @@ public final class JadePopoverPresenter {
                 .environment(\.colorScheme, resolvedScheme)
                 .environment(\.jadeLanguage, language)
                 .environment(\.jadeCursorActiveAlways, true)
+                .environment(\.jadeWarmTabActivity, slotActivity)
                 .fontDesign(JadeAppearanceRuntime.shared.preferences.fontStyle.swiftUIDesign)
             )
         }
@@ -390,6 +406,7 @@ public final class JadePopoverPresenter {
             self.activeTargetScreen = nil
             self.isDynamicResizeScheduled = false
             self.isVisible = false
+            syncHostedActivity(activeToken: nil)
             if !reusingSameWindowMonitors {
                 removeMonitors()
             }
@@ -416,7 +433,12 @@ public final class JadePopoverPresenter {
         #endif
         let panel = ensurePanel()
         let stage = ensureStageView(on: panel)
-        let hosting = ensureHostingView(for: token, on: stage, rootView: makeWrapped(initialArrow, initialPadding))
+        let hosting = ensureHostingView(
+            for: token,
+            activity: slotActivity,
+            on: stage,
+            rootView: makeWrapped(initialArrow, initialPadding)
+        )
         #if DEBUG
         let tAfterHost = ProcessInfo.processInfo.systemUptime
         #endif
@@ -472,6 +494,7 @@ public final class JadePopoverPresenter {
         #endif
 
         isVisible = true
+        syncHostedActivity(activeToken: token)
         if !reusingSameWindowMonitors {
             installMonitors(for: window, fromMenuBar: fromMenuBar)
         }
@@ -505,6 +528,7 @@ public final class JadePopoverPresenter {
         lastPanelSize = .zero
         lastAnchorScreenRect = .zero
         isVisible = false
+        syncHostedActivity(activeToken: nil)
         removeMonitors()
         if animated {
             panel?.ignoresMouseEvents = true
@@ -647,6 +671,7 @@ public final class JadePopoverPresenter {
     /// `AttributeGraph` and window attachment warm without teardown/rebuild.
     private func ensureHostingView(
         for token: UUID,
+        activity: JadeWarmTabSlotActivity,
         on stage: JadeFloatingStageView,
         rootView: AnyView
     ) -> JadeCalloutHostingView<AnyView> {
@@ -670,12 +695,15 @@ public final class JadePopoverPresenter {
             self?.scheduleDynamicResizeIfNeeded(for: token)
         }
         stage.animContainer.addSubview(created)
-        cachedHosts[token] = CachedHost(hosting: created, lastUsedOrder: cacheClock)
+        cachedHosts[token] = CachedHost(hosting: created, activity: activity, lastUsedOrder: cacheClock)
         if cachedHosts.count > Self.maxCachedHosts {
             if let oldest = cachedHosts
                 .filter({ $0.key != token && $0.key != activeToken })
                 .min(by: { $0.value.lastUsedOrder < $1.value.lastUsedOrder })?.key {
-                cachedHosts.removeValue(forKey: oldest)?.hosting.removeFromSuperview()
+                if let evicted = cachedHosts.removeValue(forKey: oldest) {
+                    evicted.activity.setActive(false)
+                    evicted.hosting.removeFromSuperview()
+                }
             }
         }
         return created
@@ -767,6 +795,16 @@ public final class JadePopoverPresenter {
                 self?.dismiss()
             }
         }
+
+        screenSleepObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.screensDidSleepNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismiss(animated: false)
+            }
+        }
     }
 
     private func isEventInsideAnchor(_ event: NSEvent) -> Bool {
@@ -800,6 +838,10 @@ public final class JadePopoverPresenter {
         if let hostCloseObserver {
             NotificationCenter.default.removeObserver(hostCloseObserver)
             self.hostCloseObserver = nil
+        }
+        if let screenSleepObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(screenSleepObserver)
+            self.screenSleepObserver = nil
         }
     }
 }

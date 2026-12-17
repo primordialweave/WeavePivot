@@ -1080,15 +1080,15 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         default: nil
         }
 
-        let axReadPlaybackMode: JadeMediaPlaybackMode? = {
-            guard !bundleID.isEmpty,
-                  let target = mappedTarget,
-                  target == .neteaseMusic || target == .qqMusic || target == .vlc,
-                  let pid = Self.runningProcessIdentifier(forBundleID: bundleID) else {
-                return nil
-            }
-            return PlayerAccessibilityPlaybackModeController.readPlaybackMode(pid: pid)
-        }()
+        let axReadPlaybackMode: JadeMediaPlaybackMode?
+        if !bundleID.isEmpty,
+           let target = mappedTarget,
+           target == .neteaseMusic || target == .qqMusic || target == .vlc,
+           let pid = Self.runningProcessIdentifier(forBundleID: bundleID) {
+            axReadPlaybackMode = await PlayerAccessibilityPlaybackModeController.readPlaybackModeAsync(pid: pid)
+        } else {
+            axReadPlaybackMode = nil
+        }
 
         return MediaPlaybackSnapshot(
             player: mappedTarget ?? .systemAudio,

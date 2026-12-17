@@ -611,7 +611,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
                 )
             }
             .contentShape(cardShape)
-            .jadeCursor(isDraggingThis ? .grabbing : .grab, isActive: host.isBentoEditing)
+            .jadeCursor(.grabbing, isActive: host.isBentoEditing && isDraggingThis)
             .gesture(
                 DragGesture(minimumDistance: 4, coordinateSpace: .named("weave.island.bentoStage"))
                     .onChanged(onDragChanged)
@@ -657,7 +657,6 @@ private struct IslandBlackGoldBentoSlotCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .jadeCursor(.pointer)
                 .focusEffectDisabled()
                 .accessibilityLabel("\(idx + 1) / \(slot.stackWidgetIDs.count)")
             }

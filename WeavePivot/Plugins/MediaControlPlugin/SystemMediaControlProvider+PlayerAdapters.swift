@@ -70,7 +70,7 @@ extension SystemMediaControlProvider {
             var resolvedDuration: Double?
             var resolvedElapsed: Double?
 
-            if let axMeta = PlayerAccessibilityMetadataReader.readMetadata(
+            if let axMeta = await PlayerAccessibilityMetadataReader.readMetadataAsync(
                 pid: source.pid,
                 bundleID: source.bundleID,
                 fallbackAppName: source.appName
@@ -89,7 +89,7 @@ extension SystemMediaControlProvider {
             }
 
             if resolvedTitle.isEmpty,
-               let rawWin = BrowserAudioTitleParser.passiveWindowTitle(for: source.pid),
+               let rawWin = await BrowserAudioTitleParser.passiveWindowTitleAsync(for: source.pid),
                !rawWin.isEmpty,
                rawWin != "网易云音乐" && rawWin != "NeteaseMusic" {
                 let parts = rawWin.components(separatedBy: " - ")
@@ -148,7 +148,7 @@ extension SystemMediaControlProvider {
                     lyrics: lyrics,
                     supportsSeek: false,
                     supportsTransport: true,
-                    playbackMode: PlayerAccessibilityPlaybackModeController.readPlaybackMode(pid: source.pid)
+                    playbackMode: await PlayerAccessibilityPlaybackModeController.readPlaybackModeAsync(pid: source.pid)
                 )
             }
         }
@@ -160,7 +160,7 @@ extension SystemMediaControlProvider {
             var resolvedDuration: Double?
             var resolvedElapsed: Double?
 
-            if let axMeta = PlayerAccessibilityMetadataReader.readMetadata(
+            if let axMeta = await PlayerAccessibilityMetadataReader.readMetadataAsync(
                 pid: source.pid,
                 bundleID: source.bundleID,
                 fallbackAppName: source.appName
@@ -172,7 +172,7 @@ extension SystemMediaControlProvider {
             }
 
             if title == source.appName,
-               let rawWin = BrowserAudioTitleParser.passiveWindowTitle(for: source.pid),
+               let rawWin = await BrowserAudioTitleParser.passiveWindowTitleAsync(for: source.pid),
                !rawWin.isEmpty,
                rawWin != "QQ音乐" && rawWin != "QQMusic" {
                 let parts = rawWin.components(separatedBy: " - ")
@@ -228,7 +228,7 @@ extension SystemMediaControlProvider {
                 lyrics: lyrics,
                 supportsSeek: false,
                 supportsTransport: true,
-                playbackMode: PlayerAccessibilityPlaybackModeController.readPlaybackMode(pid: source.pid)
+                playbackMode: await PlayerAccessibilityPlaybackModeController.readPlaybackModeAsync(pid: source.pid)
             )
         }
 
@@ -237,13 +237,15 @@ extension SystemMediaControlProvider {
         // falling back to passive AX window/player metadata.
         if Self.knownBrowserBundleIDs.contains(source.bundleID) {
             let tabTitle = await passiveBrowserTabTitle(bundleID: source.bundleID, pid: source.pid)
-            let axMeta = (tabTitle == nil || tabTitle == source.appName)
-                ? PlayerAccessibilityMetadataReader.readMetadata(
+            let axMeta: PlayerAccessibilityMetadataReader.ParsedMetadata? = if tabTitle == nil || tabTitle == source.appName {
+                await PlayerAccessibilityMetadataReader.readMetadataAsync(
                     pid: source.pid,
                     bundleID: source.bundleID,
                     fallbackAppName: source.appName
                 )
-                : nil
+            } else {
+                nil
+            }
             let parsed = BrowserAudioTitleParser.parse(
                 rawTitle: tabTitle ?? axMeta?.title ?? source.appName,
                 fallbackSourceName: source.appName
@@ -280,12 +282,16 @@ extension SystemMediaControlProvider {
 
         // 5. Universal Fallback: ANY other audio-producing macOS app (IINA, Podcasts, Zoom, QuickTime, etc.).
         guard source.isOutputRunning else { return nil }
-        let axMeta = PlayerAccessibilityMetadataReader.readMetadata(
+        let axMeta = await PlayerAccessibilityMetadataReader.readMetadataAsync(
             pid: source.pid,
             bundleID: source.bundleID,
             fallbackAppName: source.appName
         )
-        let windowTitle = axMeta?.title ?? BrowserAudioTitleParser.passiveWindowTitle(for: source.pid)
+        let windowTitle: String? = if let axTitle = axMeta?.title {
+            axTitle
+        } else {
+            await BrowserAudioTitleParser.passiveWindowTitleAsync(for: source.pid)
+        }
         let resolvedTitle = (windowTitle?.isEmpty == false && windowTitle != source.appName)
             ? windowTitle!
             : source.appName
@@ -345,7 +351,7 @@ extension SystemMediaControlProvider {
                 if !cleaned.isEmpty { return cleaned }
             }
         }
-        return BrowserAudioTitleParser.passiveWindowTitle(for: pid)
+        return await BrowserAudioTitleParser.passiveWindowTitleAsync(for: pid)
     }
 
     // MARK: - Rich Scriptable Player Queries (Metadata + Progress + Artwork + Lyrics)

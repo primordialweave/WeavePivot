@@ -103,7 +103,7 @@ extension CaptureHubView {
                             .foregroundStyle(JadePalette.muted)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: 320)
-                        JadePill(localize("shortcut.action.captureRegion"), icon: .capture, selected: true, height: 38) {
+                        JadePill(localize("shortcut.action.captureRegion"), icon: .capture, emphasis: .prominent, height: 38) {
                             onStartCapture()
                         }
                     }

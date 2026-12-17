@@ -604,7 +604,7 @@ extension StorageAndClipboardTests {
 
         let repo = try SQLiteAssetRepository(mode: .persistent(databaseURL: dbURL), blobStore: blobStore)
         let version = try await repo.schemaVersion()
-        XCTAssertEqual(version, 7)
+        XCTAssertEqual(version, SQLiteAssetRepository.currentSchemaVersion)
 
         let counts = try await repo.smartGroupCounts(scope: .clipboardHistory)
         XCTAssertEqual(counts.code, 3)
@@ -1169,6 +1169,163 @@ extension StorageAndClipboardTests {
         XCTAssertNil(fetchedRemoved)
         let sawCancel = await ocr.completedWriteAttempt
         XCTAssertTrue(sawCancel)
+        await repo.close()
+    }
+
+    func testSnapshotPasteboardItemSkipsLowerPriorityAndPolicyDisabledRepresentations() throws {
+        final class CountingPasteboardItem: PasteboardItemInspecting {
+            let availableTypes: [String]
+            let storage: [String: Data]
+            private(set) var requestedTypes: [String] = []
+
+            init(availableTypes: [String], storage: [String: Data]) {
+                self.availableTypes = availableTypes
+                self.storage = storage
+            }
+
+            func data(forType typeIdentifier: String) -> Data? {
+                requestedTypes.append(typeIdentifier)
+                return storage[typeIdentifier]
+            }
+        }
+
+        // Valid 1x1 PNG bytes.
+        let pngData = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let hugeFakeTIFF = Data(repeating: 0xAA, count: 4 * 1024 * 1024)
+
+        let allEnabledPolicy = ClipboardCapturePolicy()
+
+        // 1. Valid higher-priority PNG must stop immediately without ever materializing lower-priority TIFF or text.
+        let multiImage = CountingPasteboardItem(
+            availableTypes: ["public.png", "public.tiff", "public.utf8-plain-text"],
+            storage: [
+                "public.png": pngData,
+                "public.tiff": hugeFakeTIFF,
+                "public.utf8-plain-text": Data("fallback".utf8)
+            ]
+        )
+        let snap1 = PasteboardBroker.snapshotPasteboardItem(
+            multiImage,
+            capturePolicy: allEnabledPolicy,
+            maxPayloadBytes: 10 * 1024 * 1024,
+            preservesBrowserHTML: false
+        )
+        XCTAssertEqual(multiImage.requestedTypes, ["public.png"], "Must not materialize TIFF or text once PNG succeeds")
+        let outcomes1 = PasteboardBroker.parseCapturedSnapshots(
+            items: [snap1],
+            maxPayloadBytes: 10 * 1024 * 1024,
+            preservesBrowserHTML: false,
+            capturePolicy: allEnabledPolicy,
+            sensitiveFilter: SensitiveContentFilter(isEnabled: false)
+        )
+        if case .payload(let parsed)? = outcomes1.first {
+            XCTAssertEqual(parsed.kind, .image)
+            XCTAssertEqual(parsed.contentType, "public.png")
+        } else {
+            XCTFail("Expected parsed PNG payload")
+        }
+
+        // 2. Policy-disabled image kind must materialize ZERO representations and reject as `.filteredByPolicy`.
+        let disabledImage = CountingPasteboardItem(
+            availableTypes: ["public.png", "public.tiff"],
+            storage: ["public.png": pngData, "public.tiff": hugeFakeTIFF]
+        )
+        var noImagesPolicy = ClipboardCapturePolicy()
+        noImagesPolicy.captureImages = false
+        let snap2 = PasteboardBroker.snapshotPasteboardItem(
+            disabledImage,
+            capturePolicy: noImagesPolicy,
+            maxPayloadBytes: 10 * 1024 * 1024,
+            preservesBrowserHTML: false
+        )
+        XCTAssertTrue(disabledImage.requestedTypes.isEmpty, "Disabled image policy must make zero data(forType:) calls")
+        let outcomes2 = PasteboardBroker.parseCapturedSnapshots(
+            items: [snap2],
+            maxPayloadBytes: 10 * 1024 * 1024,
+            preservesBrowserHTML: false,
+            capturePolicy: noImagesPolicy,
+            sensitiveFilter: SensitiveContentFilter(isEnabled: false)
+        )
+        XCTAssertEqual(outcomes2, [.rejected(.filteredByPolicy)])
+
+        // 3. Concealed sensitive pasteboard marker must materialize ZERO representations.
+        let concealed = CountingPasteboardItem(
+            availableTypes: ["org.nspasteboard.ConcealedType", "public.utf8-plain-text"],
+            storage: ["public.utf8-plain-text": Data("secret-password".utf8)]
+        )
+        let snap3 = PasteboardBroker.snapshotPasteboardItem(
+            concealed,
+            capturePolicy: allEnabledPolicy,
+            maxPayloadBytes: 10 * 1024 * 1024,
+            preservesBrowserHTML: false
+        )
+        XCTAssertTrue(concealed.requestedTypes.isEmpty, "Concealed pasteboard items must never materialize bytes")
+        let outcomes3 = PasteboardBroker.parseCapturedSnapshots(
+            items: [snap3],
+            maxPayloadBytes: 10 * 1024 * 1024,
+            preservesBrowserHTML: false,
+            capturePolicy: allEnabledPolicy,
+            sensitiveFilter: SensitiveContentFilter(isEnabled: false)
+        )
+        XCTAssertEqual(outcomes3, [.rejected(.sensitiveMarker)])
+    }
+
+    @MainActor
+    func testClipboardIsInDeskTracksCollectedStateAndDeskRemovalPreservesCaptureThumbnail() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let deskStore = DeskStore(repository: repo, taskEngine: TaskEngine(), thumbnailService: ThumbnailService(mode: .memoryOnly))
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let clipboardStore = ClipboardStore(
+            repository: repo,
+            broker: PasteboardBroker(board: board),
+            settings: .defaults,
+            deskRepository: repo
+        )
+
+        let pngData = try makeTinyPNGData(width: 24, height: 24)
+        let published = try await repo.publishManagedAssets([
+            .init(
+                asset: WeaveAsset(
+                    kind: .image,
+                    scopes: [.clipboardHistory, .captureHistory, .deskResident],
+                    payloadLocation: .managedBlob(blobID: UUID(), fileExtension: "png"),
+                    contentFingerprint: "shared-capture-desk-thumb",
+                    byteCount: Int64(pngData.count)
+                ),
+                title: "Shot.png",
+                searchText: "Shot.png",
+                blobData: pngData
+            )
+        ])
+        let asset = try XCTUnwrap(published.first)
+        await clipboardStore.reload()
+        await deskStore.reload()
+
+        // 1. Clipboard immediately reports collected state for an asset present in Desk.
+        XCTAssertTrue(clipboardStore.isInDesk(asset))
+
+        // 2. Seed thumbnail in DeskStore (shared by Captures sidebar), then remove from Desk ONLY.
+        let thumb = NSImage(size: NSSize(width: 24, height: 24))
+        deskStore.seedThumbnail(for: asset.id, image: thumb)
+        await deskStore.removeAssets(ids: [asset.id])
+        await clipboardStore.reload()
+
+        // Asset leaves Desk, remains in Capture history AND Clipboard history, and its sidebar thumbnail stays intact.
+        XCTAssertFalse(deskStore.items.contains(where: { $0.id == asset.id }))
+        XCTAssertTrue(deskStore.captureItems.contains(where: { $0.id == asset.id }))
+        XCTAssertTrue(clipboardStore.items.contains(where: { $0.id == asset.id }))
+        XCTAssertNotNil(deskStore.thumbnails[asset.id], "Removing from Desk must not wipe Capture sidebar thumbnail")
+        if let updatedClip = clipboardStore.items.first(where: { $0.id == asset.id }) {
+            XCTAssertFalse(clipboardStore.isInDesk(updatedClip))
+            await clipboardStore.promoteToDesk(updatedClip)
+            if let recollected = clipboardStore.items.first(where: { $0.id == asset.id }) {
+                XCTAssertTrue(clipboardStore.isInDesk(recollected))
+            } else {
+                XCTFail("Expected asset to remain in Clipboard after promoteToDesk")
+            }
+        }
         await repo.close()
     }
 }

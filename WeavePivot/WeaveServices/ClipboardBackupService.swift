@@ -334,7 +334,7 @@ public enum ClipboardBackupService {
                         kind: asset.kind,
                         createdAt: asset.createdAt,
                         updatedAt: asset.updatedAt,
-                        isPinned: asset.isPinned,
+                        isPinned: asset.isPinnedInClipboard,
                         inlineText: text,
                         plainText: asset.plainText,
                         blobBase64: nil,
@@ -360,7 +360,7 @@ public enum ClipboardBackupService {
                         kind: asset.kind,
                         createdAt: asset.createdAt,
                         updatedAt: asset.updatedAt,
-                        isPinned: asset.isPinned,
+                        isPinned: asset.isPinnedInClipboard,
                         inlineText: nil,
                         plainText: asset.plainText,
                         blobBase64: data.base64EncodedString(),
@@ -460,8 +460,12 @@ public enum ClipboardBackupService {
                 if combinedBoards != existing.boardIDs {
                     _ = try? await repository.updateBoardMembership(id: existing.id, boardIDs: combinedBoards)
                 }
-                if item.isPinned && !existing.isPinned {
-                    _ = try? await repository.setPinned(id: existing.id, pinned: true)
+                if item.isPinned && !existing.isPinnedInClipboard {
+                    _ = try? await repository.setPinned(
+                        id: existing.id,
+                        pinned: true,
+                        in: .clipboardHistory
+                    )
                 }
                 skippedDuplicate += 1
                 continue

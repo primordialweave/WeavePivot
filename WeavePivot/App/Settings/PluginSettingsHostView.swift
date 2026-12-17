@@ -540,7 +540,7 @@ private struct ZhiweiAgentIntegrationSettingsSection: View {
                 JadePill(
                     pText("zhiwei.agent.settings.uninstall"),
                     icon: .trash,
-                    emphasis: .soft,
+                    emphasis: .destructiveSoft,
                     height: 28,
                     horizontalPadding: 11
                 ) {
@@ -661,7 +661,7 @@ private struct MenuBarSettingsExtrasSection: View {
                     JadePill(
                         pText("plugin.menubar.settings.revokeNativeSwitch"),
                         icon: .trash,
-                        emphasis: .soft,
+                        emphasis: .destructiveSoft,
                         height: 30,
                         horizontalPadding: 12
                     ) {
@@ -896,8 +896,7 @@ struct SettingsSecretFieldRow: View {
             JadePill(
                 controller.text("settings.plugin.secret.save"),
                 icon: .check,
-                selected: !draftValue.isEmpty,
-                emphasis: .soft,
+                emphasis: draftValue.isEmpty ? .soft : .prominent,
                 height: 30,
                 horizontalPadding: 10
             ) {

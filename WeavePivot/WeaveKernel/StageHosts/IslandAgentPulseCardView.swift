@@ -76,7 +76,7 @@ struct IslandAgentPulseCardView: View {
                     .fixedSize(horizontal: true, vertical: false)
             }
 
-            statusBadge
+            statusBadge(isRedacted: isRedacted)
                 .fixedSize(horizontal: true, vertical: false)
                 .layoutPriority(1)
 
@@ -97,8 +97,8 @@ struct IslandAgentPulseCardView: View {
     }
 
     @ViewBuilder
-    private var statusBadge: some View {
-        let badgeInfo = resolvedBadge
+    private func statusBadge(isRedacted: Bool) -> some View {
+        let badgeInfo = resolvedBadge(isRedacted: isRedacted)
         JadeTagPill(
             title: badgeInfo.label,
             material: badgeInfo.material,
@@ -135,7 +135,8 @@ struct IslandAgentPulseCardView: View {
                 if isRedacted && action.id == "focus" {
                     EmptyView()
                 } else {
-                    actionPill(action: action, isFirst: index == 0)
+                    let isBlindApprovalBlocked = Self.isActionDisabledUnderMist(actionID: action.id, isRedacted: isRedacted)
+                    actionPill(action: action, isFirst: index == 0, isDisabled: isBlindApprovalBlocked)
                 }
             }
             Spacer(minLength: 0)
@@ -146,7 +147,7 @@ struct IslandAgentPulseCardView: View {
     }
 
     @ViewBuilder
-    private func actionPill(action: IslandTransientPulseAction, isFirst: Bool) -> some View {
+    private func actionPill(action: IslandTransientPulseAction, isFirst: Bool, isDisabled: Bool) -> some View {
         let icon = JadeIconName.resolve(action.iconName, fallback: .agentBot)
         let config = buttonConfig(for: action, isFirst: isFirst)
         JadeButton(
@@ -156,9 +157,24 @@ struct IslandAgentPulseCardView: View {
             size: .compact,
             tint: config.tint
         ) {
+            guard !isDisabled else { return }
             host.triggerTransientPulseAction(action)
         }
+        .disabled(isDisabled)
         .accessibilityIdentifier("island.transientPulse.agentCard.action.\(action.id)")
+    }
+
+    static func isActionDisabledUnderMist(actionID: String, isRedacted: Bool) -> Bool {
+        isRedacted && !IslandStageHost.mistSafeSensitivePulseActionIDs.contains(actionID)
+    }
+
+    static func resolvedWorkingBadgeLabel(toolName: String?, workingShort: String, isRedacted: Bool) -> String {
+        guard !isRedacted,
+              let trimmed = toolName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return workingShort
+        }
+        return trimmed
     }
 
     private var resolvedPreviewText: String? {
@@ -190,7 +206,7 @@ struct IslandAgentPulseCardView: View {
         }
     }
 
-    private var resolvedBadge: (label: String, material: JadeMaterial) {
+    private func resolvedBadge(isRedacted: Bool) -> (label: String, material: JadeMaterial) {
         switch card.phase {
         case .waitingApproval:
             switch card.riskLevel {
@@ -211,7 +227,14 @@ struct IslandAgentPulseCardView: View {
         case .error:
             return (host.text("zhiwei.agent.errorShort"), .cinnabarRed)
         case .thinking, .tool, .idle:
-            return (card.toolName ?? host.text("zhiwei.agent.workingShort"), .blueWater)
+            return (
+                Self.resolvedWorkingBadgeLabel(
+                    toolName: card.toolName,
+                    workingShort: host.text("zhiwei.agent.workingShort"),
+                    isRedacted: isRedacted
+                ),
+                .blueWater
+            )
         }
     }
 

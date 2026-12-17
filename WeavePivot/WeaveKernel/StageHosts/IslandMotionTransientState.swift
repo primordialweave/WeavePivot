@@ -258,14 +258,31 @@ final class IslandMotionTransientState {
         tailSpring.step(dt: dt)
         jellySpring.step(dt: dt)
 
-        wukongEyeX = eyeXSpring.value
-        wukongEyeY = eyeYSpring.value
-        wukongHeadX = headXSpring.value
-        wukongHeadY = headYSpring.value
-        wukongHeadTilt = headTiltSpring.value
-        wukongEarBounce = earSpring.value
-        wukongTailSway = tailSpring.value
-        wukongJellyOffset = jellySpring.value
+        let epsilon: CGFloat = 0.0005
+        if abs(wukongEyeX - eyeXSpring.value) > epsilon || (eyeXSpring.isSettled && wukongEyeX != eyeXSpring.value) {
+            wukongEyeX = eyeXSpring.value
+        }
+        if abs(wukongEyeY - eyeYSpring.value) > epsilon || (eyeYSpring.isSettled && wukongEyeY != eyeYSpring.value) {
+            wukongEyeY = eyeYSpring.value
+        }
+        if abs(wukongHeadX - headXSpring.value) > epsilon || (headXSpring.isSettled && wukongHeadX != headXSpring.value) {
+            wukongHeadX = headXSpring.value
+        }
+        if abs(wukongHeadY - headYSpring.value) > epsilon || (headYSpring.isSettled && wukongHeadY != headYSpring.value) {
+            wukongHeadY = headYSpring.value
+        }
+        if abs(wukongHeadTilt - headTiltSpring.value) > epsilon || (headTiltSpring.isSettled && wukongHeadTilt != headTiltSpring.value) {
+            wukongHeadTilt = headTiltSpring.value
+        }
+        if abs(wukongEarBounce - earSpring.value) > epsilon || (earSpring.isSettled && wukongEarBounce != earSpring.value) {
+            wukongEarBounce = earSpring.value
+        }
+        if abs(wukongTailSway - tailSpring.value) > epsilon || (tailSpring.isSettled && wukongTailSway != tailSpring.value) {
+            wukongTailSway = tailSpring.value
+        }
+        if abs(wukongJellyOffset - jellySpring.value) > epsilon || (jellySpring.isSettled && wukongJellyOffset != jellySpring.value) {
+            wukongJellyOffset = jellySpring.value
+        }
 
         if backflipRemaining > 0 {
             backflipRemaining = max(0, backflipRemaining - dt)

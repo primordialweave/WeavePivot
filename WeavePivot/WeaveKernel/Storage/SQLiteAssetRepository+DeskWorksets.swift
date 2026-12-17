@@ -65,7 +65,8 @@ extension SQLiteAssetRepository {
             SELECT a.id, kind, scopes_mask, storage_kind, inline_text, blob_id, blob_ext,
                    bookmark_data, last_known_path, content_fingerprint, source_bundle_id,
                    is_pinned, source_availability, byte_count, created_at, updated_at,
-                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json
+                   custom_alias, tags_json, bundled_file_paths_json, qr_payloads_json, board_ids_json,
+                   pinned_scopes_mask
             FROM desk_workset_members m JOIN assets a ON a.id = m.asset_id
             WHERE m.workset_id = ? AND (scopes_mask & \(Self.scopeBit(for: .deskResident))) != 0
             ORDER BY m.position;

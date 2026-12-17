@@ -694,10 +694,15 @@ public actor PluginRegistry {
         return deactivated
     }
 
-    /// Clean shutdown: deactivates all active/activating plugins in reverse registration order.
+    /// Clean shutdown: deactivates all active/activating plugins concurrently so slow teardowns do not serialize.
     public func deactivateAll() async {
-        for id in order.reversed() {
-            try? await performLifecycle(.deactivate(markDisabled: false, onlyIfActive: true), for: id)
+        let ids = Array(order.reversed())
+        await withTaskGroup(of: Void.self) { group in
+            for id in ids {
+                group.addTask {
+                    try? await self.performLifecycle(.deactivate(markDisabled: false, onlyIfActive: true), for: id)
+                }
+            }
         }
     }
 

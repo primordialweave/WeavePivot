@@ -109,17 +109,17 @@ struct DesignSystemSettingsPage: View {
         }
         .foregroundStyle(JadePalette.ink)
         .task(id: "\(colorScheme == .dark ? "d" : "l")|\(accentMaterial.rawValue)") {
-            try? await Task.sleep(for: .milliseconds(700), tolerance: .milliseconds(80))
+            try? await Task.sleep(for: .milliseconds(350), tolerance: .milliseconds(60))
             guard !Task.isCancelled else { return }
             JadeIconPrewarmer.prewarm(
-                icons: Array(JadeIconName.allCases.prefix(36)),
+                icons: JadeIconName.allCases,
                 size: 48 * 0.84,
                 style: .relief,
                 accentMaterial: accentMaterial,
                 useSemanticMaterial: true,
                 colorScheme: colorScheme,
                 budgetMilliseconds: 2.0,
-                pauseMilliseconds: 24
+                pauseMilliseconds: 16
             )
         }
     }

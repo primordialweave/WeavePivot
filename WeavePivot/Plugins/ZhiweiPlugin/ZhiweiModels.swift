@@ -264,6 +264,20 @@ public struct ZhiweiDownloadEntry: Sendable, Equatable, Identifiable {
         }
         return fractionOverride
     }
+
+    /// Semantic equality ignores volatile `updatedAt` scan timestamps so unchanged partial downloads
+    /// never cause continuous false-positive state diffs or UI churn.
+    public static func == (lhs: ZhiweiDownloadEntry, rhs: ZhiweiDownloadEntry) -> Bool {
+        lhs.id == rhs.id
+            && lhs.fileName == rhs.fileName
+            && lhs.browserLabel == rhs.browserLabel
+            && lhs.bytesCompleted == rhs.bytesCompleted
+            && lhs.bytesTotal == rhs.bytesTotal
+            && lhs.fractionOverride == rhs.fractionOverride
+            && lhs.bytesPerSecond == rhs.bytesPerSecond
+            && lhs.isCompleted == rhs.isCompleted
+            && lhs.targetURL == rhs.targetURL
+    }
 }
 
 /// Pure parsing & formatting helpers for `WeaveZhiweiPlugin`.
@@ -367,6 +381,119 @@ public enum ZhiweiDownloadParser {
             self.isSafariBundle = isSafariBundle
             self.isTemporaryUnconfirmedName = isTemporaryUnconfirmedName
         }
+    }
+
+    /// Parsed macOS `com.apple.quarantine` extended attribute (`flags;hex_timestamp;agent_name;uuid`).
+    public struct QuarantineInfo: Sendable, Equatable {
+        public let flags: String
+        public let timestamp: Date
+        public let agentName: String
+        public let uuid: String
+
+        public init(flags: String, timestamp: Date, agentName: String, uuid: String) {
+            self.flags = flags
+            self.timestamp = timestamp
+            self.agentName = agentName
+            self.uuid = uuid
+        }
+
+        /// Stable deduplication token shared by Finder duplicates or archives inheriting the same quarantine record.
+        public var dedupToken: String {
+            if !uuid.isEmpty {
+                return "uuid:\(uuid.lowercased())"
+            }
+            return "raw:\(flags.lowercased());\(Int64(timestamp.timeIntervalSince1970));\(agentName.lowercased())"
+        }
+    }
+
+    private static let localNonDownloadAgentTokens: [String] = [
+        "archive utility",
+        "归档实用工具",
+        "bomarchivehelper",
+        "the unarchiver",
+        "unarchiver",
+        "keka",
+        "betterzip",
+        "ezip",
+        "bandizip",
+        "maczip",
+        "finder",
+        "访达",
+        "ditto",
+        "unzip",
+    ]
+
+    /// Parses a macOS `com.apple.quarantine` UTF-8 string (`flags;hex_timestamp;agent_name[;uuid]`).
+    public static func parseQuarantineAttribute(_ raw: String) -> QuarantineInfo? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: ";", omittingEmptySubsequences: false)
+        guard parts.count >= 3 else { return nil }
+        let flags = String(parts[0]).trimmingCharacters(in: .whitespaces)
+        let hexTimestamp = String(parts[1]).trimmingCharacters(in: .whitespaces)
+        guard !flags.isEmpty, let epochSeconds = UInt64(hexTimestamp, radix: 16), epochSeconds > 0 else {
+            return nil
+        }
+        let agentName = String(parts[2]).trimmingCharacters(in: .whitespaces)
+        let uuid = parts.count >= 4 ? String(parts[3]).trimmingCharacters(in: .whitespaces) : ""
+        return QuarantineInfo(
+            flags: flags,
+            timestamp: Date(timeIntervalSince1970: TimeInterval(epochSeconds)),
+            agentName: agentName,
+            uuid: uuid
+        )
+    }
+
+    /// Returns true when the quarantine agent is a local archive/file-management tool rather than a network downloader.
+    public static func isLocalArchiveOrFileToolAgent(_ agentName: String) -> Bool {
+        let normalized = agentName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return false }
+        return localNonDownloadAgentTokens.contains { token in
+            normalized == token || normalized.contains(token)
+        }
+    }
+
+    /// Validates that a `com.apple.quarantine` record represents a genuinely fresh internet/AirDrop download.
+    public static func isFreshDownloadQuarantine(
+        _ info: QuarantineInfo,
+        now: Date = Date(),
+        maxAgeSeconds: TimeInterval = 30.0
+    ) -> Bool {
+        guard !isLocalArchiveOrFileToolAgent(info.agentName) else { return false }
+        let age = now.timeIntervalSince(info.timestamp)
+        return age >= -5.0 && age <= maxAgeSeconds
+    }
+
+    /// Normalizes a `com.apple.quarantine` agent name for compact display in the live downloads deck.
+    public static func normalizeQuarantineAgentLabel(_ agentName: String) -> String? {
+        let trimmed = agentName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isLocalArchiveOrFileToolAgent(trimmed) else { return nil }
+        switch trimmed.lowercased() {
+        case "sharingd", "airdrop": return "AirDrop"
+        case "google chrome", "chrome": return "Chrome"
+        case "microsoft edge", "edge": return "Edge"
+        case "brave browser", "brave": return "Brave"
+        case "safari": return "Safari"
+        case "firefox": return "Firefox"
+        case "arc": return "Arc"
+        case "opera": return "Opera"
+        default: return trimmed
+        }
+    }
+
+    /// Determines whether an `NSProgress` file operation inside `~/Downloads` represents a genuine download or receive
+    /// (excluding Finder local copying, duplicating, moving, or archive compression/extraction).
+    public static func shouldTrackProgressOperation(
+        kind: Progress.FileOperationKind?,
+        fileURL: URL?
+    ) -> Bool {
+        if let kind {
+            return kind == .downloading || kind == .receiving
+        }
+        if let fileName = fileURL?.lastPathComponent, !fileName.isEmpty {
+            return classifyPartialFileName(fileName) != nil
+        }
+        return false
     }
 
     /// Classifies a filename inside `~/Downloads` as an active browser partial download, if applicable.

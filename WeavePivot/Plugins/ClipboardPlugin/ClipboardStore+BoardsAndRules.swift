@@ -422,8 +422,12 @@ extension ClipboardStore {
                     current = updated
                 }
             case .pinItem:
-                if !current.isPinned,
-                   let updated = try? await targetRepository.setPinned(id: current.id, pinned: true) {
+                if !current.isPinnedInClipboard,
+                   let updated = try? await targetRepository.setPinned(
+                       id: current.id,
+                       pinned: true,
+                       in: .clipboardHistory
+                   ) {
                     current = updated
                 }
             case .applyTextTransform(let rawTransform):

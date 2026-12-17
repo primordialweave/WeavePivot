@@ -574,7 +574,7 @@ private struct CaptureRecordingHUDView: View {
             JadePill(
                 localize("capture.record.stop"),
                 icon: .stop,
-                selected: true,
+                emphasis: .prominent,
                 height: 30,
                 horizontalPadding: 11
             ) {

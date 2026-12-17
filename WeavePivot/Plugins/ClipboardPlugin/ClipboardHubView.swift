@@ -81,6 +81,7 @@ public struct ClipboardHubView: View {
     let openAssetWindowIDs: (@MainActor () -> Set<UUID>)?
 
     @State var pendingClear: PendingClear?
+    @State var pendingRemovalIDs: Set<UUID>?
     @State var errorNotice: ClipboardErrorNotice?
     @State var dismissedMissingCount: Int? = nil
 
@@ -301,6 +302,34 @@ public struct ClipboardHubView: View {
             copiedAssetID = nil
             transientFeedbackKey = nil
         }
+        .jadeModal(
+            isPresented: Binding(
+                get: { pendingRemovalIDs != nil },
+                set: { if !$0 { pendingRemovalIDs = nil } }
+            )
+        ) {
+            let count = pendingRemovalIDs?.count ?? 0
+            ConfirmSheet(
+                model: ConfirmSheetModel(
+                    title: localize("clipboard.remove.confirmTitle"),
+                    scopeSummary: count > 1
+                        ? String(format: localize("clipboard.remove.confirmScopeCount"), count)
+                        : localize("clipboard.remove.confirmScope"),
+                    externalFilesNotice: localize("component.confirm.externalSafe"),
+                    confirmTitle: localize("clipboard.action.delete"),
+                    cancelTitle: localize("component.action.cancel")
+                ),
+                safeCancelFocus: true,
+                onCancel: { pendingRemovalIDs = nil },
+                onConfirm: {
+                    let ids = pendingRemovalIDs ?? []
+                    pendingRemovalIDs = nil
+                    selectedAssetIDs.subtract(ids)
+                    Task { await store.removeBatch(ids) }
+                }
+            )
+            .padding(16)
+        }
         .jadeModal(item: $pendingClear) { request in
             let scopeKey = request.filter == .unpinned ? "clipboard.clear.scopeCount" : "clipboard.clear.scopeCountWithPinned"
             ConfirmSheet(
@@ -342,6 +371,7 @@ public struct ClipboardHubView: View {
         }
         .onChange(of: store.mistEnabled) { _, enabled in
             if enabled {
+                pendingRemovalIDs = nil
                 sourceExclusion = nil
                 boardEditorMode = nil
                 boardNameDraft = ""
@@ -367,7 +397,7 @@ public struct ClipboardHubView: View {
                     Text(filterTitle(for: asset.kind))
                         .font(JadeTypography.panelTitle)
                     Spacer()
-                    JadePill(localize("component.action.close"), selected: true, height: 34) {
+                    JadePill(localize("component.action.close"), emphasis: .regular, height: 34) {
                         previewSheetAsset = nil
                     }
                     .keyboardShortcut(.cancelAction)
@@ -397,19 +427,6 @@ public struct ClipboardHubView: View {
     }
 
     // MARK: - Helpers
-
-    func enrichedSizeSummary(for asset: WeaveAsset) -> String {
-        let baseSize = ClipboardStore.formattedByteCount(asset.byteCount)
-        if let text = asset.readableText {
-            let stats = AssetContextDetector.textStatistics(for: text)
-            let statsLabel = String(format: localize("clipboard.stats.text"), stats.characterCount, stats.lineCount)
-            return "\(baseSize) · \(statsLabel)"
-        }
-        if asset.kind == .image, let meta = store.imageMetadata[asset.id] {
-            return "\(meta.summaryLabel) · \(baseSize)"
-        }
-        return baseSize
-    }
 
     func beginEditing(_ asset: WeaveAsset, initialText: String) {
         editorDraftText = initialText

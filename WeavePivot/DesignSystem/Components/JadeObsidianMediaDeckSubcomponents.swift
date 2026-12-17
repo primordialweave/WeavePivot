@@ -230,10 +230,12 @@ struct MediaRhythmEqualizerPill: View {
     let champagneBright: Color
     let solidSurface: Color
 
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @State private var isSurfaceActive = true
     @State private var phase: Double = 0
 
     private var shouldAnimate: Bool {
-        isPlaying && animate && !reduceMotion
+        isSurfaceActive && isPlaying && animate && !reduceMotion
     }
 
     private var tickIdentity: String {
@@ -270,6 +272,12 @@ struct MediaRhythmEqualizerPill: View {
                 lineWidth: 0.5
             )
         )
+        .onAppear {
+            isSurfaceActive = warmTabActivity.isActive
+        }
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            isSurfaceActive = active
+        }
         .task(id: tickIdentity) {
             guard shouldAnimate else {
                 phase = 0
@@ -300,10 +308,16 @@ struct MediaRhythmWaveformBars: View {
     let champagneBright: Color
     let solidUnplayedFill: Color
 
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @State private var isSurfaceActive = true
     @State private var phase: Double = 0
 
+    private var shouldAnimate: Bool {
+        isSurfaceActive && isPlaying && !reduceMotion
+    }
+
     private var tickIdentity: String {
-        "\(isPlaying && !reduceMotion)|\(trackKey)"
+        "\(shouldAnimate)|\(trackKey)"
     }
 
     var body: some View {
@@ -349,8 +363,14 @@ struct MediaRhythmWaveformBars: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            isSurfaceActive = warmTabActivity.isActive
+        }
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            isSurfaceActive = active
+        }
         .task(id: tickIdentity) {
-            guard isPlaying && !reduceMotion else {
+            guard shouldAnimate else {
                 phase = 0
                 return
             }
@@ -368,7 +388,7 @@ struct MediaRhythmWaveformBars: View {
         isPlayed: Bool,
         distanceFromHead: Int
     ) -> Double {
-        guard isPlaying && !reduceMotion else { return base }
+        guard shouldAnimate else { return base }
         let idx = Double(index)
         let primaryBeat = sin(phase * 1.15 - idx * 0.42)
         let harmonicRipple = cos(phase * 2.05 + idx * 0.78)

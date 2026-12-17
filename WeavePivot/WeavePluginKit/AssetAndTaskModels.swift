@@ -62,7 +62,29 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
     public var plainText: String?
     public let contentFingerprint: String
     public var sourceBundleID: String?
-    public var isPinned: Bool
+    /// Scopes in which this asset is explicitly pinned (e.g. `.clipboardHistory` vs `.deskResident`).
+    /// Decoupling pin state per scope ensures pinning on Weave Desk does not lock clipboard retention
+    /// or occupy clipboard hotkeys, and vice versa.
+    public var pinnedScopes: Set<RetentionScope>
+    public var isPinned: Bool {
+        get { !pinnedScopes.isEmpty }
+        set {
+            pinnedScopes = newValue ? (scopes.isEmpty ? Set(RetentionScope.allCases) : scopes) : []
+        }
+    }
+
+    public func isPinned(in scope: RetentionScope) -> Bool {
+        pinnedScopes.contains(scope)
+    }
+
+    public var isPinnedInClipboard: Bool {
+        pinnedScopes.contains(.clipboardHistory)
+    }
+
+    public var isPinnedInDesk: Bool {
+        pinnedScopes.contains(.deskResident)
+    }
+
     public var sourceAvailability: SourceAvailability
     public let byteCount: Int64
     public let createdAt: Date
@@ -80,7 +102,7 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, scopes, payloadLocation, plainText, contentFingerprint
-        case sourceBundleID, isPinned, sourceAvailability, byteCount, createdAt, updatedAt
+        case sourceBundleID, isPinned, pinnedScopes, sourceAvailability, byteCount, createdAt, updatedAt
         case customAlias, tags, bundledFilePaths, detectedQRPayloads, boardIDs
     }
 
@@ -93,6 +115,7 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         contentFingerprint: String,
         sourceBundleID: String? = nil,
         isPinned: Bool = false,
+        pinnedScopes: Set<RetentionScope>? = nil,
         sourceAvailability: SourceAvailability = .available,
         byteCount: Int64 = 0,
         createdAt: Date = Date(),
@@ -110,7 +133,11 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         self.plainText = plainText
         self.contentFingerprint = contentFingerprint
         self.sourceBundleID = sourceBundleID
-        self.isPinned = isPinned
+        if let explicitPinnedScopes = pinnedScopes {
+            self.pinnedScopes = scopes.isEmpty ? explicitPinnedScopes : explicitPinnedScopes.intersection(scopes)
+        } else {
+            self.pinnedScopes = isPinned ? (scopes.isEmpty ? Set(RetentionScope.allCases) : scopes) : []
+        }
         self.sourceAvailability = sourceAvailability
         self.byteCount = max(0, byteCount)
         self.createdAt = createdAt
@@ -132,7 +159,12 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         self.plainText = try c.decodeIfPresent(String.self, forKey: .plainText)
         self.contentFingerprint = try c.decode(String.self, forKey: .contentFingerprint)
         self.sourceBundleID = try c.decodeIfPresent(String.self, forKey: .sourceBundleID)
-        self.isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        if let decodedPinnedScopes = try c.decodeIfPresent(Set<RetentionScope>.self, forKey: .pinnedScopes) {
+            self.pinnedScopes = self.scopes.isEmpty ? decodedPinnedScopes : decodedPinnedScopes.intersection(self.scopes)
+        } else {
+            let legacyPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+            self.pinnedScopes = legacyPinned ? (self.scopes.isEmpty ? Set(RetentionScope.allCases) : self.scopes) : []
+        }
         self.sourceAvailability = try c.decodeIfPresent(SourceAvailability.self, forKey: .sourceAvailability) ?? .available
         self.byteCount = max(0, try c.decodeIfPresent(Int64.self, forKey: .byteCount) ?? 0)
         self.createdAt = try c.decode(Date.self, forKey: .createdAt)
@@ -143,6 +175,28 @@ public struct WeaveAsset: Codable, Sendable, Equatable, Identifiable {
         self.bundledFilePaths = Self.normalizedOrderedPaths(try c.decodeIfPresent([String].self, forKey: .bundledFilePaths) ?? [])
         self.detectedQRPayloads = Self.normalizedQRPayloads(try c.decodeIfPresent([String].self, forKey: .detectedQRPayloads) ?? [])
         self.boardIDs = Self.normalizedBoardIDs(try c.decodeIfPresent([UUID].self, forKey: .boardIDs) ?? [])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(scopes, forKey: .scopes)
+        try c.encode(payloadLocation, forKey: .payloadLocation)
+        try c.encodeIfPresent(plainText, forKey: .plainText)
+        try c.encode(contentFingerprint, forKey: .contentFingerprint)
+        try c.encodeIfPresent(sourceBundleID, forKey: .sourceBundleID)
+        try c.encode(isPinned, forKey: .isPinned)
+        try c.encode(pinnedScopes, forKey: .pinnedScopes)
+        try c.encode(sourceAvailability, forKey: .sourceAvailability)
+        try c.encode(byteCount, forKey: .byteCount)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(customAlias, forKey: .customAlias)
+        try c.encode(tags, forKey: .tags)
+        try c.encode(bundledFilePaths, forKey: .bundledFilePaths)
+        try c.encode(detectedQRPayloads, forKey: .detectedQRPayloads)
+        try c.encode(boardIDs, forKey: .boardIDs)
     }
 
     public static func normalizedBoardIDs(_ raw: [UUID]) -> [UUID] {

@@ -1543,4 +1543,281 @@ extension IslandStageTests {
 
         await registry.deactivateAll()
     }
+
+    @MainActor
+    func testAgentPulseCardRedactsToolNameAndBlocksBlindApprovalUnderMistShield() async throws {
+        // 1. Working badge must never leak `toolName` when Mist Shield redaction is active.
+        XCTAssertEqual(
+            IslandAgentPulseCardView.resolvedWorkingBadgeLabel(toolName: "Bash", workingShort: "Working", isRedacted: true),
+            "Working"
+        )
+        XCTAssertEqual(
+            IslandAgentPulseCardView.resolvedWorkingBadgeLabel(toolName: "Bash", workingShort: "Working", isRedacted: false),
+            "Bash"
+        )
+        XCTAssertEqual(
+            IslandAgentPulseCardView.resolvedWorkingBadgeLabel(toolName: "   ", workingShort: "Working", isRedacted: false),
+            "Working"
+        )
+
+        // 2. Only strictly non-revealing deny/dismiss actions remain interactive under Mist Shield.
+        XCTAssertTrue(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "approve", isRedacted: true))
+        XCTAssertTrue(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "focus", isRedacted: true))
+        XCTAssertTrue(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "open", isRedacted: true))
+        XCTAssertFalse(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "deny", isRedacted: true))
+        XCTAssertFalse(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "dismiss", isRedacted: true))
+        XCTAssertFalse(IslandAgentPulseCardView.isActionDisabledUnderMist(actionID: "approve", isRedacted: false))
+
+        // 3. Defense-in-depth host gate blocks all non-safe actions on sensitive pulses while Mist Shield is on.
+        let host = IslandStageHost(
+            haptics: SilentTestHaptics(),
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {}
+        )
+        defer { host.shutDown() }
+
+        var triggeredActionIDs: [String] = []
+        host.onHandleTransientPulseAction = { _, action in
+            triggeredActionIDs.append(action.id)
+        }
+
+        let approveAction = IslandTransientPulseAction(id: "approve", title: "Allow", iconName: "check", actionID: "zhiwei.agent.approve.req-1")
+        let denyAction = IslandTransientPulseAction(id: "deny", title: "Deny", iconName: "close", actionID: "zhiwei.agent.deny.req-1")
+        let dismissAction = IslandTransientPulseAction(id: "dismiss", title: "Close", iconName: "close", actionID: "zhiwei.agent.dismiss")
+        let focusAction = IslandTransientPulseAction(id: "focus", title: "Jump", iconName: "externalLink", actionID: "zhiwei.agent.focus.sess-1")
+        let openAction = IslandTransientPulseAction(id: "open", title: "Open", iconName: "openExternal", actionID: "zhiwei.download.open.1")
+        let ejectAction = IslandTransientPulseAction(id: "eject", title: "Eject", iconName: "externalDrive", actionID: "zhiwei.volume.eject.1")
+        let revealAction = IslandTransientPulseAction(id: "reveal", title: "Reveal", iconName: "folderOpen", actionID: "zhiwei.download.reveal.1")
+        let sensitivePulse = IslandTransientPulse(
+            id: "zhiwei.agent.waiting",
+            pluginID: "builtin.zhiwei",
+            iconName: "bolt",
+            label: "Claude",
+            value: "rm -rf /tmp/demo",
+            durationSeconds: 30,
+            priority: 40,
+            isSensitive: true,
+            actions: [approveAction, denyAction, focusAction, dismissAction]
+        )
+
+        host.setMistEnabled(true)
+        host.presentTransientPulse(sensitivePulse)
+        for blocked in [approveAction, focusAction, openAction, ejectAction, revealAction] {
+            host.triggerTransientPulseAction(blocked)
+        }
+        await Task.yield()
+        XCTAssertTrue(triggeredActionIDs.isEmpty, "Mist Shield must fail-closed block all non-safe actions on sensitive pulses")
+        XCTAssertEqual(host.activeTransientPulse?.id, sensitivePulse.id)
+
+        host.triggerTransientPulseAction(dismissAction)
+        await Task.yield()
+        XCTAssertEqual(triggeredActionIDs, ["dismiss"])
+        XCTAssertNil(host.activeTransientPulse)
+
+        host.presentTransientPulse(sensitivePulse)
+        host.triggerTransientPulseAction(denyAction)
+        await Task.yield()
+        XCTAssertEqual(triggeredActionIDs, ["dismiss", "deny"])
+        XCTAssertNil(host.activeTransientPulse)
+
+        // With Mist Shield disabled, approve dispatches normally.
+        host.setMistEnabled(false)
+        host.presentTransientPulse(sensitivePulse)
+        host.triggerTransientPulseAction(approveAction)
+        await Task.yield()
+        XCTAssertEqual(triggeredActionIDs, ["dismiss", "deny", "approve"])
+    }
+
+    func testCalendarEventScopedMeetingURLDoesNotFallbackToUnrelatedNextMeeting() async throws {
+        final class ActionRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var openedURLs: [URL] = []
+            func recordURL(_ url: URL) { lock.withLock { openedURLs.append(url) } }
+            var urls: [URL] { lock.withLock { openedURLs } }
+        }
+        final class PasteboardCapture: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var copied: [String] = []
+            var copiedTexts: [String] { lock.withLock { copied } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { copied.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
+        }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_796_280_000)
+        let events = [
+            CalendarAgendaItem(
+                id: "ev-with-link",
+                title: "Design Sync",
+                startDate: fixedNow.addingTimeInterval(15 * 60),
+                endDate: fixedNow.addingTimeInterval(45 * 60),
+                isAllDay: false,
+                calendarTitle: "Work",
+                meetingURLString: "https://meet.example.com/design-sync"
+            ),
+            CalendarAgendaItem(
+                id: "ev-no-link",
+                title: "In-Person Coffee",
+                startDate: fixedNow.addingTimeInterval(90 * 60),
+                endDate: fixedNow.addingTimeInterval(120 * 60),
+                isAllDay: false,
+                calendarTitle: "Personal",
+                meetingURLString: nil
+            )
+        ]
+
+        let recorder = ActionRecorder()
+        let pasteboard = PasteboardCapture()
+        let plugin = CalendarPlugin(
+            provider: MockCalendarEventProvider(state: .authorized, events: events),
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { false },
+                localize: { $0 },
+                openURL: { recorder.recordURL($0) }
+            ),
+            nowProvider: { fixedNow }
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // Render first to populate `meetingURLsByEventID` and `lastNextMeetingURL`.
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+
+        // Event-scoped copy/join for an event with no meeting URL must NOT fall back to `ev-with-link`'s URL.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-no-link"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting.ev-no-link"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertTrue(pasteboard.copiedTexts.isEmpty, "Event without a meeting link must not copy another meeting's URL")
+        XCTAssertTrue(recorder.urls.isEmpty, "Event without a meeting link must not open another meeting's URL")
+
+        // Event-scoped action for an event that DOES have a link works normally.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-with-link"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.copiedTexts, ["https://meet.example.com/design-sync"])
+
+        // Unscoped next-meeting join still uses `lastNextMeetingURL`.
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(recorder.urls.map(\.absoluteString), ["https://meet.example.com/design-sync"])
+        await plugin.deactivate()
+    }
+
+    @MainActor
+    func testCalendarMistShieldBlocksMeetingURLActionsAndCompactRenderPreservesMonthGridURLs() async throws {
+        final class MistAndURLRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _mist = false
+            private var _urls: [URL] = []
+            var isMist: Bool { lock.withLock { _mist } }
+            var urls: [URL] { lock.withLock { _urls } }
+            func setMist(_ enabled: Bool) { lock.withLock { _mist = enabled } }
+            func recordURL(_ url: URL) { lock.withLock { _urls.append(url) } }
+        }
+        final class PasteboardCapture: @unchecked Sendable, PluginPasteboardBroker {
+            private let lock = NSLock()
+            private var texts: [String] = []
+            var copiedTexts: [String] { lock.withLock { texts } }
+            func readCurrentText() async -> String? { nil }
+            func writeText(_ text: String, currentHostOnly: Bool) async -> Bool {
+                lock.withLock { texts.append(text) }
+                return true
+            }
+            func writePNGImage(_ pngData: Data, currentHostOnly: Bool) async -> Bool { false }
+        }
+
+        let fixedNow = Date(timeIntervalSince1970: 1_770_000_000)
+        let futureEvent = CalendarAgendaItem(
+            id: "ev-future-grid",
+            title: "Next Week Review",
+            startDate: fixedNow.addingTimeInterval(4 * 86_400),
+            endDate: fixedNow.addingTimeInterval(4 * 86_400 + 3600),
+            calendarTitle: "Work",
+            meetingURLString: "https://meet.example.com/future-review"
+        )
+        let todayEvent = CalendarAgendaItem(
+            id: "ev-today",
+            title: "Today Standup",
+            startDate: fixedNow.addingTimeInterval(15 * 60),
+            endDate: fixedNow.addingTimeInterval(45 * 60),
+            calendarTitle: "Work",
+            meetingURLString: "https://meet.example.com/today-standup"
+        )
+        let recorder = MistAndURLRecorder()
+        let pasteboard = PasteboardCapture()
+        let plugin = CalendarPlugin(
+            provider: MockCalendarEventProvider(state: .authorized, events: [todayEvent, futureEvent]),
+            hostActions: CalendarPluginHostActions(
+                isMistEnabled: { recorder.isMist },
+                localize: { $0 },
+                openURL: { recorder.recordURL($0) }
+            ),
+            nowProvider: { fixedNow }
+        )
+        let ctx = PluginContext(
+            pluginID: CalendarPlugin.pluginID,
+            grantedCapabilities: [.pasteboardWrite],
+            optionalGrantedCapabilities: [.calendarRead],
+            kernelVersion: SemanticVersion(major: 1, minor: 0, patch: 0),
+            services: PluginContextServices(pasteboard: pasteboard)
+        )
+        try await plugin.activate(context: ctx)
+
+        // 1. Month-grid render caches both today and future event URLs; subsequent compact render must NOT wipe the future URL.
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .wide2x1, isCompartment: false, fieldValues: [:])
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink.ev-future-grid"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.copiedTexts, ["https://meet.example.com/future-review"])
+
+        // 2. Enabling Mist Shield clears cached URLs on render and blocks both copy and join actions.
+        recorder.setMist(true)
+        _ = await plugin.renderIslandWidget(widgetID: CalendarPlugin.widgetID, size: .canvas2x2, isCompartment: true, fieldValues: [:])
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.copyMeetingLink"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(pluginID: CalendarPlugin.pluginID, surfaceID: CalendarPlugin.widgetID, actionID: "calendar.joinMeeting.ev-today"),
+            widgetID: CalendarPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: true
+        )
+        XCTAssertEqual(pasteboard.copiedTexts.count, 1, "Mist Shield must block copying meeting links")
+        XCTAssertTrue(recorder.urls.isEmpty, "Mist Shield must block opening meeting links")
+
+        await plugin.deactivate()
+    }
 }

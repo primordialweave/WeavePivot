@@ -3,6 +3,13 @@ import Observation
 import QuartzCore
 import SwiftUI
 
+/// `NSHostingView` subclass that accepts first-mouse clicks so buttons and controls respond on the
+/// very first click even when the host window or `.nonactivatingPanel` is not currently key.
+@MainActor
+public final class JadeFirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// Plain AppKit stage view wrapping a SwiftUI `NSHostingView` inside an isolated `CALayer`-backed
 /// animation container so CoreAnimation `CASpringAnimation` transforms/opacity run purely on the
 /// WindowServer GPU without ever mutating `NSHostingView.layer` (which on macOS 26 triggers

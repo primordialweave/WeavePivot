@@ -983,7 +983,7 @@ enum ShellSmokeHarness {
                 && dottedMenu?.isTemplate == false
             controller.updateAppearance { prefs in
                 prefs.themeMode = .obsidianDark
-                prefs.backdropStyle = .bamboo
+                prefs.backdropStyle = .silkVeil
                 prefs.sidebarStyle = .compactIcons
                 prefs.weftLayoutStyle = .flat
                 prefs.detachedCapsulePosition = .trailing

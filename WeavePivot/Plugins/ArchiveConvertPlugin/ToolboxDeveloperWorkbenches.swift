@@ -77,7 +77,7 @@ struct ToolboxTextDiffWorkbenchView: View {
     private func controlBar(result: ToolboxDiffResult?) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                JadePill(localize("toolbox.diff.compareLatestTwo"), icon: .layoutSplit, selected: true, height: 32, horizontalPadding: 11) {
+                JadePill(localize("toolbox.diff.compareLatestTwo"), icon: .layoutSplit, emphasis: .prominent, height: 32, horizontalPadding: 11) {
                     let recent = bridge.recentClipboardTexts(2)
                     if recent.count >= 2 {
                         store.diffLeftText = recent[1]
@@ -104,7 +104,7 @@ struct ToolboxTextDiffWorkbenchView: View {
 
                 Spacer(minLength: 0)
 
-                JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                     store.diffLeftText = ""
                     store.diffRightText = ""
                 }
@@ -360,7 +360,7 @@ struct ToolboxTimestampCronWorkbenchView: View {
                     )
                     .frame(maxWidth: 380)
 
-                    JadePill(localize("toolbox.time.now"), icon: .refresh, selected: true, height: 34, horizontalPadding: 12) {
+                    JadePill(localize("toolbox.time.now"), icon: .refresh, emphasis: .prominent, height: 34, horizontalPadding: 12) {
                         store.setTimestampNow(isChinese: isChineseLocale)
                     }
 
@@ -813,7 +813,7 @@ struct ToolboxHashRandomWorkbenchView: View {
 
                     Spacer(minLength: 0)
 
-                    JadePill(localize("toolbox.random.regenerate"), icon: .refresh, selected: true, height: 33, horizontalPadding: 12) {
+                    JadePill(localize("toolbox.random.regenerate"), icon: .refresh, emphasis: .prominent, height: 33, horizontalPadding: 12) {
                         store.regenerateRandomSecrets()
                     }
                     JadePill(localize("toolbox.action.copyAll"), icon: .copy, emphasis: .soft, height: 33, horizontalPadding: 11) {
@@ -985,7 +985,7 @@ struct ToolboxRegexLabWorkbenchView: View {
                     material: result.totalMatchCount > 0 ? .imperialEmerald : .celadonJade
                 )
 
-                JadePill(localize("toolbox.regex.saveSensitive"), icon: .textRedact, selected: true, height: 34, horizontalPadding: 11) {
+                JadePill(localize("toolbox.regex.saveSensitive"), icon: .textRedact, emphasis: .prominent, height: 34, horizontalPadding: 11) {
                     if bridge.appendCustomSensitivePattern(store.regexPattern) {
                         bridge.showToast(localize("toolbox.regex.savedSensitive"), false)
                     } else {

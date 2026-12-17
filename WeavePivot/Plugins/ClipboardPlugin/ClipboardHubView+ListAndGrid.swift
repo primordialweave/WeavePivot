@@ -158,9 +158,7 @@ extension ClipboardHubView {
             Spacer(minLength: 0)
 
             JadeIconButton(icon: .trash, title: localize("clipboard.action.delete"), size: 30) {
-                let ids = selectedAssetIDs
-                selectedAssetIDs.removeAll()
-                Task { await store.removeBatch(ids) }
+                pendingRemovalIDs = selectedAssetIDs
             }
 
             JadePill(localize("component.action.cancel"), height: 28, horizontalPadding: 9) {
@@ -382,14 +380,11 @@ extension ClipboardHubView {
         .onKeyPress(keys: [.delete, .deleteForward]) { _ in
             guard isHistoryFocused, !store.mistEnabled else { return .ignored }
             if selectedAssetIDs.count > 1 {
-                let ids = selectedAssetIDs
-                selectedAssetIDs.removeAll()
-                Task { await store.removeBatch(ids) }
+                pendingRemovalIDs = selectedAssetIDs
                 return .handled
             }
             guard let selectedAsset else { return .ignored }
-            selectedAssetIDs.remove(selectedAsset.id)
-            Task { await store.remove(selectedAsset) }
+            pendingRemovalIDs = [selectedAsset.id]
             return .handled
         }
     }
@@ -709,20 +704,20 @@ extension ClipboardHubView {
                         Task { await store.togglePin(asset) }
                     } label: {
                         JadeIcon(
-                            name: asset.isPinned ? .pinFilled : .pin,
+                            name: asset.isPinnedInClipboard ? .pinFilled : .pin,
                             size: isList ? 20 : 17,
-                            style: asset.isPinned ? .relief : .duoJade,
-                            material: asset.isPinned ? .cinnabarRed : nil
+                            style: asset.isPinnedInClipboard ? .relief : .duoJade,
+                            material: asset.isPinnedInClipboard ? .cinnabarRed : nil
                         )
                         .frame(width: isList ? 30 : 27, height: isList ? 32 : 28)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.90))
                     .jadeTooltip(
-                        localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                        icon: asset.isPinned ? .pinFilled : .pin
+                        localize(asset.isPinnedInClipboard ? "component.asset.unpin" : "component.asset.pin"),
+                        icon: asset.isPinnedInClipboard ? .pinFilled : .pin
                     )
-                    .accessibilityLabel(localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"))
+                    .accessibilityLabel(localize(asset.isPinnedInClipboard ? "component.asset.unpin" : "component.asset.pin"))
                 }
                 .jadeMorphArcFlight(progress: morphProgress, side: dir * 23, lift: -4)
             }
@@ -847,7 +842,11 @@ extension ClipboardHubView {
             JadeMenuEntry.item(localize("desk.action.preview"), icon: .eye) {
                 openQuickLook(for: asset)
             }
-            JadeMenuEntry.item(localize("capture.action.collect"), icon: .saveToDesk) {
+            let inDesk = store.isInDesk(asset)
+            JadeMenuEntry.item(
+                localize(inDesk ? "island.result.collected" : "capture.action.collect"),
+                icon: inDesk ? .check : .saveToDesk
+            ) {
                 Task { await store.promoteToDesk(asset) }
             }
             JadeMenuEntry.item(localize("clipboard.queue.enqueue"), icon: .queue) {
@@ -890,8 +889,8 @@ extension ClipboardHubView {
                 }
             }
             JadeMenuEntry.item(
-                localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-                icon: asset.isPinned ? .pinFilled : .pin
+                localize(asset.isPinnedInClipboard ? "component.asset.unpin" : "component.asset.pin"),
+                icon: asset.isPinnedInClipboard ? .pinFilled : .pin
             ) {
                 Task { await store.togglePin(asset) }
             }
@@ -921,7 +920,7 @@ extension ClipboardHubView {
             }
             JadeMenuEntry.divider(id: "clip.ctx.2.\(asset.id)")
             JadeMenuEntry.item(localize("clipboard.action.delete"), icon: .trash, role: .destructive) {
-                Task { await store.remove(asset) }
+                pendingRemovalIDs = [asset.id]
             }
         }
     }

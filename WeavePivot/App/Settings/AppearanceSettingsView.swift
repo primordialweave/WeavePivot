@@ -316,7 +316,7 @@ struct AppearanceSettingsView: View {
                 JadePill(
                     controller.text("settings.appearance.resetDefaults"),
                     icon: .refresh,
-                    emphasis: .soft,
+                    emphasis: .destructiveSoft,
                     height: 34
                 ) {
                     controller.resetAppearanceToDefaults()
@@ -338,8 +338,8 @@ struct AppearanceSettingsView: View {
     private func backdropLabel(_ style: WindowBackdropStyle) -> String {
         switch style {
         case .landscape: controller.text("settings.appearance.backdrop.landscape")
-        case .bamboo: controller.text("settings.appearance.backdrop.bamboo")
-        case .celadonGlaze: controller.text("settings.appearance.backdrop.glaze")
+        case .silkVeil: controller.text("settings.appearance.backdrop.silkVeil")
+        case .jadeRipples: controller.text("settings.appearance.backdrop.jadeRipples")
         case .pureGradient: controller.text("settings.appearance.backdrop.gradient")
         }
     }

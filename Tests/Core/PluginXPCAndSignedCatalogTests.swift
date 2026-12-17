@@ -475,4 +475,65 @@ final class PluginXPCAndSignedCatalogTests: XCTestCase {
             XCTFail("Expected CLI-signed catalog to match real examples/weave-weather.weaveplugin, got \(match)")
         }
     }
+
+    func testPluginPackageValidatorRejectsNestedSymlinkAndSymlinkedContributionsJSON() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("weave-symlink-pkg-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let outsideSecret = tempRoot.appendingPathComponent("outside.txt")
+        try Data("outside-secret".utf8).write(to: outsideSecret)
+
+        let manifestJSON = """
+        {
+          "id": "com.test.symlink.audit",
+          "displayNameKey": "test.symlink",
+          "version": "1.0.0",
+          "minKernelVersion": "0.1.0",
+          "tier": "declarativeJS",
+          "requiredCapabilities": [],
+          "optionalCapabilities": [],
+          "entrypoint": "index.js"
+        }
+        """
+
+        // 1. Nested symlink inside a subdirectory must be rejected recursively.
+        let nestedBundle = tempRoot.appendingPathComponent("nested.weaveplugin", isDirectory: true)
+        let subDir = nestedBundle.appendingPathComponent("subdir", isDirectory: true)
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try Data(manifestJSON.utf8).write(to: nestedBundle.appendingPathComponent("manifest.json"))
+        try Data("module.exports = {};".utf8).write(to: nestedBundle.appendingPathComponent("index.js"))
+        try fm.createSymbolicLink(at: subDir.appendingPathComponent("escape.js"), withDestinationURL: outsideSecret)
+
+        let kernelVersion = SemanticVersion(major: 0, minor: 2, patch: 0)
+        let nestedReport = PluginPackageValidator.validate(
+            bundleURL: nestedBundle,
+            currentKernelVersion: kernelVersion,
+            allowedCapabilitiesByTier: [:]
+        )
+        XCTAssertEqual(nestedReport.issues, [.symlinkRejected("subdir/escape.js")])
+
+        // 2. Symlinked contributions.json must be rejected by both validator and O_NOFOLLOW regular-file reader.
+        let contribBundle = tempRoot.appendingPathComponent("contrib.weaveplugin", isDirectory: true)
+        try fm.createDirectory(at: contribBundle, withIntermediateDirectories: true)
+        try Data(manifestJSON.utf8).write(to: contribBundle.appendingPathComponent("manifest.json"))
+        try Data("module.exports = {};".utf8).write(to: contribBundle.appendingPathComponent("index.js"))
+        try fm.createSymbolicLink(at: contribBundle.appendingPathComponent("contributions.json"), withDestinationURL: outsideSecret)
+
+        let contribReport = PluginPackageValidator.validate(
+            bundleURL: contribBundle,
+            currentKernelVersion: kernelVersion,
+            allowedCapabilitiesByTier: [:]
+        )
+        XCTAssertEqual(contribReport.issues, [.symlinkRejected("contributions.json")])
+        XCTAssertThrowsError(
+            try POSIXAtomicFileStore.readRegularFile(
+                fileName: "contributions.json",
+                inDirectory: contribBundle,
+                maxBytes: 256 * 1024
+            ),
+            "O_NOFOLLOW reader must reject symlinked contributions.json"
+        )
+    }
 }

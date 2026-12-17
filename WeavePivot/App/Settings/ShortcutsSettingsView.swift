@@ -97,8 +97,7 @@ struct ShortcutsSettingsView: View {
                     JadePill(
                         controller.text("settings.shortcuts.confirmResetDefaults"),
                         icon: .refresh,
-                        emphasis: .prominent,
-                        material: .cinnabarRed,
+                        emphasis: .destructive,
                         height: 36
                     ) {
                         stopRecordingShortcut()
@@ -108,14 +107,14 @@ struct ShortcutsSettingsView: View {
                     }
                     JadePill(
                         controller.text("component.action.cancel"),
-                        emphasis: .soft,
+                        emphasis: .regular,
                         height: 36
                     ) {
                         pendingResetConfirmation = false
                     }
                 }
             } else {
-                JadePill(controller.text("settings.shortcuts.resetDefaults"), icon: .refresh, height: 36) {
+                JadePill(controller.text("settings.shortcuts.resetDefaults"), icon: .refresh, emphasis: .destructiveSoft, height: 36) {
                     stopRecordingShortcut()
                     pendingResetConfirmation = true
                 }

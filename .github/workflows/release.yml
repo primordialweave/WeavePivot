@@ -80,7 +80,7 @@ jobs:
           print(f"Release preflight OK: tag={info['tag']} version={info['baseVersion']} prerelease={info['prerelease']} draft={draft}")
           PY
 
-      - name: Run 40-Rule Engineering Standards Gate, Size Audit & CLI Self-Tests
+      - name: Run 49-Rule Engineering Standards Gate, Size Audit & CLI Self-Tests
         run: |
           python3 scripts/wp.py check --self-test
           python3 scripts/wp.py size-audit --strict
@@ -88,7 +88,7 @@ jobs:
           python3 scripts/wp.py plugin --self-test
 
   verify-swiftpm:
-    name: Clean SwiftPM 14-Module DAG & Core Tests
+    name: Clean SwiftPM 16-Module DAG & Core Tests
     runs-on: macos-26
     needs: preflight
     steps:
@@ -101,7 +101,7 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Verify SwiftPM 14-Module DAG & Headless Core Tests (Clean Debug & Release, 0 Warnings)
+      - name: Verify SwiftPM 16-Module DAG & Headless Core Tests (Clean Debug & Release, 0 Warnings)
         run: python3 scripts/wp.py verify --quick --clean --skip-stage1
 
   verify-xcode:

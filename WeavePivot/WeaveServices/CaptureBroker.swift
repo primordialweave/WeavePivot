@@ -764,6 +764,7 @@ public struct SystemScreenCaptureBroker: ScreenRegionCapturing {
             hints.append(
                 CaptureWindowHint(
                     windowID: windowID,
+                    ownerPID: pid,
                     ownerBundleID: bundleID,
                     ownerName: ownerName,
                     frameGlobalPoints: appKitRect,

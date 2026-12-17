@@ -117,21 +117,21 @@ struct AppUpdateDialog: View {
         case .available:
             cancelButton
             Spacer()
-            JadePill(localize("settings.update.download"), icon: .download, selected: true, height: 32) {
+            JadePill(localize("settings.update.download"), icon: .download, emphasis: .prominent, height: 32) {
                 updater.startDownload()
             }
             .accessibilityIdentifier("settings.update.download")
         case .downloading, .verifying:
             cancelButton
             Spacer()
-            JadePill(localize("settings.update.background"), emphasis: .soft, height: 32) {
+            JadePill(localize("settings.update.background"), emphasis: .regular, height: 32) {
                 updater.showsDialog = false
             }
             .accessibilityIdentifier("settings.update.background")
         case .installerReady(let url):
             closeButton
             Spacer()
-            JadePill(localize("settings.update.openInstaller"), icon: .folderOpen, selected: true, height: 32) {
+            JadePill(localize("settings.update.openInstaller"), icon: .folderOpen, emphasis: .prominent, height: 32) {
                 if FileManager.default.fileExists(atPath: url.path) && NSWorkspace.shared.open(url) {
                     updater.showsDialog = false
                 } else {
@@ -146,7 +146,7 @@ struct AppUpdateDialog: View {
         case .failed(let failure):
             closeButton
             Spacer()
-            JadePill(localize("settings.update.retry"), icon: .refresh, selected: true, height: 32) {
+            JadePill(localize("settings.update.retry"), icon: .refresh, emphasis: .prominent, height: 32) {
                 if failure == .check { updater.beginCheck() } else { updater.startDownload() }
             }
         case .installing, .restarting, .cancelling:
@@ -161,14 +161,14 @@ struct AppUpdateDialog: View {
     }
 
     private var cancelButton: some View {
-        JadePill(localize("component.action.cancel"), emphasis: .soft, height: 32) {
+        JadePill(localize("component.action.cancel"), emphasis: .regular, height: 32) {
             updater.cancelDialogOperation()
         }
         .keyboardShortcut(.cancelAction)
     }
 
     private var closeButton: some View {
-        JadePill(localize("settings.update.close"), emphasis: .soft, height: 32) {
+        JadePill(localize("settings.update.close"), emphasis: .regular, height: 32) {
             updater.showsDialog = false
         }
         .keyboardShortcut(.cancelAction)

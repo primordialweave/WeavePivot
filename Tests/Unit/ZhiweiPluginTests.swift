@@ -1376,6 +1376,26 @@ final class ZhiweiPluginTests: XCTestCase {
         motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false, isLiveExpressionActive: true)
         motion.snapWukongToDormantRest()
         XCTAssertEqual(motion.wukongLivePhase, 0)
+
+        // Once settled at rest, stepping physics must skip no-op @Observable mutations (no SwiftUI churn).
+        motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false, isLiveExpressionActive: false)
+        let didMutateObservableField = LockedBox<Bool>(false)
+        withObservationTracking {
+            _ = motion.wukongEyeX
+            _ = motion.wukongEyeY
+            _ = motion.wukongEyeForeshortening
+            _ = motion.wukongHeadX
+            _ = motion.wukongHeadY
+            _ = motion.wukongHeadTilt
+            _ = motion.wukongEarBounce
+            _ = motion.wukongTailSway
+            _ = motion.wukongAudioPhase
+            _ = motion.wukongLivePhase
+        } onChange: {
+            didMutateObservableField.mutate { $0 = true }
+        }
+        motion.stepWukongPhysics(dt: 1.0 / 60.0, isAudioWaveActive: false, isLiveExpressionActive: false)
+        XCTAssertFalse(didMutateObservableField.value, "Settled Wukong physics must not churn @Observable properties")
     }
 
     @MainActor

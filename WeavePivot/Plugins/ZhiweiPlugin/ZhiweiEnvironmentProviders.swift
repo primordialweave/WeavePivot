@@ -90,6 +90,7 @@ public protocol ZhiweiScreenShareProviding: Sendable {
 
 public final class LiveInputAndCapsLockProvider: @unchecked Sendable, ZhiweiInputProviding {
     private let lock = NSLock()
+    private var observationGeneration: UInt64 = 0
     private var tisObserver: NSObjectProtocol?
     private var globalFlagsMonitor: Any?
     private var localFlagsMonitor: Any?
@@ -116,7 +117,11 @@ public final class LiveInputAndCapsLockProvider: @unchecked Sendable, ZhiweiInpu
 
     public func startObserving(onChange: @escaping @Sendable (ZhiweiInputSnapshot) -> Void) {
         stopObserving()
-        lock.withLock { self.onChange = onChange }
+        let generation: UInt64 = lock.withLock {
+            self.observationGeneration &+= 1
+            self.onChange = onChange
+            return self.observationGeneration
+        }
 
         let observer = DistributedNotificationCenter.default().addObserver(
             forName: NSNotification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String),
@@ -126,11 +131,19 @@ public final class LiveInputAndCapsLockProvider: @unchecked Sendable, ZhiweiInpu
             self?.refreshFromMainThread()
         }
 
-        lock.withLock { self.tisObserver = observer }
+        let keepObserver: Bool = lock.withLock {
+            guard self.observationGeneration == generation else { return false }
+            self.tisObserver = observer
+            return true
+        }
+        if !keepObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            return
+        }
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let stillActive = self.lock.withLock { self.onChange != nil }
+            let stillActive = self.lock.withLock { self.observationGeneration == generation }
             guard stillActive else { return }
 
             let globalMon = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
@@ -141,7 +154,7 @@ public final class LiveInputAndCapsLockProvider: @unchecked Sendable, ZhiweiInpu
                 return event
             }
             let keep: Bool = self.lock.withLock {
-                guard self.onChange != nil else { return false }
+                guard self.observationGeneration == generation else { return false }
                 self.globalFlagsMonitor = globalMon
                 self.localFlagsMonitor = localMon
                 return true
@@ -155,8 +168,14 @@ public final class LiveInputAndCapsLockProvider: @unchecked Sendable, ZhiweiInpu
         }
     }
 
+    private struct MonitorTokenBox: @unchecked Sendable {
+        let globalMonitor: Any?
+        let localMonitor: Any?
+    }
+
     public func stopObserving() {
         let (observer, globalMon, localMon): (NSObjectProtocol?, Any?, Any?) = lock.withLock {
+            observationGeneration &+= 1
             let o = tisObserver
             let g = globalFlagsMonitor
             let l = localFlagsMonitor
@@ -169,11 +188,16 @@ public final class LiveInputAndCapsLockProvider: @unchecked Sendable, ZhiweiInpu
         if let observer {
             DistributedNotificationCenter.default().removeObserver(observer)
         }
-        if let globalMon {
-            NSEvent.removeMonitor(globalMon)
-        }
-        if let localMon {
-            NSEvent.removeMonitor(localMon)
+        guard globalMon != nil || localMon != nil else { return }
+        if Thread.isMainThread {
+            if let globalMon { NSEvent.removeMonitor(globalMon) }
+            if let localMon { NSEvent.removeMonitor(localMon) }
+        } else {
+            let box = MonitorTokenBox(globalMonitor: globalMon, localMonitor: localMon)
+            DispatchQueue.main.async {
+                if let globalMon = box.globalMonitor { NSEvent.removeMonitor(globalMon) }
+                if let localMon = box.localMonitor { NSEvent.removeMonitor(localMon) }
+            }
         }
     }
 

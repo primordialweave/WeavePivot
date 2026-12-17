@@ -19,7 +19,7 @@
 9. [路线 C：`ExtensionKit` 跨进程 `.appex` 插件骨架与 XPC 协议](#9-路线-cextensionkit-跨进程-appex-插件骨架与-xpc-协议)
 10. [系统外部入口：`weavepivot://` 深链与 macOS `AppIntents` 快捷指令](#10-系统外部入口weavepivot-深链与-macos-appintents-快捷指令)
 11. [生命周期治理、熔断隔离、安全模式与性能预算](#11-生命周期治理熔断隔离安全模式与性能预算)
-12. [测试、32 条全栈门禁与高频踩坑速查](#12-测试32-条全栈门禁与高频踩坑速查)
+12. [测试、49 条全栈门禁与高频踩坑速查](#12-测试49-条全栈门禁与高频踩坑速查)
 
 ---
 
@@ -64,7 +64,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | **`jscScript`** | 独立 `JSVirtualMachine` + 串行 `JSCScriptSandboxActor`（纯离线，无 Node / 无 WebView） | 文本处理、格式转换、织流步骤、工具箱微工具、快速社区扩展 | 100% 声明式液态青玉（`JadeDeclarativeViewSnapshot`） | 仅可访问 `weave` 桥接句柄，无文件系统/网络 API，单脚本上限 `1 MB` |
 | **`extensionKit`** | macOS `ExtensionFoundation` 独立 OS 进程（`.appex` + JSON-over-XPC） | 重计算、原生框架调用、独立崩溃隔离的第三方签名扩展 | 声明式青玉视图或 `EXHostViewController` 远程宿主场景 | 操作系统级进程沙盒；子进程崩溃仅标记 `.interrupted`，宿主零受影响 |
-| **`builtInCore`** | 进程内原生 Swift 6（仅官方核心包可用，外部 `.weaveplugin` 严禁声明） | 织台、剪贴板、截图、织流、工具箱 5 大核心模块 | 原生液态青玉 SwiftUI 组件（须通过 32 条门禁） | 编译期契约 + `CapabilityGate` + `BKD-03` 零跨插件耦合机检 |
+| **`builtInCore`** | 进程内原生 Swift 6（仅官方核心包可用，外部 `.weaveplugin` 严禁声明） | 织台、剪贴板、截图、织流、工具箱、速记、月令、清音、敛星、知微 10 大官方内置模块 | 原生液态青玉 SwiftUI 组件（须通过 49 条门禁） | 编译期 16 模块 DAG + `CapabilityGate` + `BKD-03` 零跨插件耦合机检 |
 
 ### 5 枚官方内置插件参考实现
 
@@ -834,12 +834,12 @@ public final class SampleBuiltInPlugin: @unchecked Sendable,
 
 ---
 
-## 12. 测试、32 条全栈门禁与高频踩坑速查
+## 12. 测试、49 条全栈门禁与高频踩坑速查
 
 ### 12.1 提交前必跑验收命令
 
 ```bash
-# 1. 32 条全栈工程规范自动化门禁（UI / 内核隔离 / 动效 / 测试卫生 / 双语完整度 / 缺图必生）
+# 1. 49 条全栈工程规范自动化门禁（UI / 内核隔离 / 动效 / 测试卫生 / 双语完整度 / 缺图必生 / 工程同步）
 python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py
 
 # 2. 隔离临时 DerivedData 全量单元测试（严禁污染默认 DerivedData）

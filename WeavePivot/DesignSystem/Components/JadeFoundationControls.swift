@@ -516,6 +516,7 @@ public struct JadeFoundationEditor: View {
     }
     @State private var error: String?
     @FocusState private var focused: Bool
+    @State private var appKitFocused: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.isEnabled) private var enabled
@@ -525,76 +526,94 @@ public struct JadeFoundationEditor: View {
     }
 
     public var body: some View {
-        let isFocused = focused
+        let isFocused = focused || appKitFocused
         let isObsidian = surfacePalette == .obsidianGold
+        let fieldShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
         VStack(alignment: .leading, spacing: 5) {
             Text(title).font(JadeTypography.captionMedium).foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
-            HStack(alignment: multiline ? .top : .center, spacing: 6) {
-                Group {
-                    if readOnly {
-                        Text(verbatim: value)
-                            .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
-                            .textSelection(.enabled)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else if multiline {
-                        TextEditor(text: $value)
-                            .foregroundStyle(JadePalette.ink(for: surfacePalette))
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 54)
-                    } else {
-                        TextField(placeholder, text: $value)
-                            .textFieldStyle(.plain)
-                            .foregroundStyle(JadePalette.ink(for: surfacePalette))
-                            .onSubmit { if validateValue() { onSubmit() } }
-                    }
-                }
+            editorContainer(isFocused: isFocused, fieldShape: fieldShape)
+            editorFootnote(isObsidian: isObsidian)
+        }
+        .onChange(of: isFocused) { was, now in if was && !now { _ = validateValue() } }
+        .onChange(of: value) { _, _ in if error != nil && !Self.hasMarkedText { error = validate(value) } }
+        .onChange(of: title) { _, _ in if error != nil && !Self.hasMarkedText { error = validate(value) } }
+        .onChange(of: focusRequest) { _, _ in focused = true; _ = validateValue() }
+    }
+
+    @ViewBuilder
+    private func editorContainer(isFocused: Bool, fieldShape: RoundedRectangle) -> some View {
+        HStack(alignment: multiline ? .top : .center, spacing: 6) {
+            inputField
                 .accessibilityLabel(title)
                 .accessibilityHint(error ?? help)
                 .font(JadeTypography.controlCompact)
                 .focusEffectDisabled()
                 .focused($focused)
 
-                if error != nil, !multiline {
-                    JadeIcon(name: .errorCircle, size: 16, style: .relief, material: .cinnabarRed)
-                        .accessibilityHidden(true)
-                }
-            }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .frame(minHeight: 35)
-            .jadeSurface(.inset, radius: 11)
-            .overlay {
-                if error != nil || isFocused {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(
-                            error != nil
-                                ? JadeMaterial.cinnabarRed.spec.deepEdge
-                                : (isObsidian ? JadeObsidianPalette.champagne : WeaveColorToken.borderJadeFocus.color),
-                            lineWidth: 1.5
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
-            .opacity(enabled ? 1 : 0.55)
-            if let error {
-                HStack(spacing: 5) {
-                    if multiline {
-                        JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
-                    }
-                    Text(error)
-                        .font(WeaveTypography.caption.font)
-                        .foregroundStyle(isObsidian ? JadeObsidianPalette.cinnabar : JadeMaterial.destructiveForeground(for: colorScheme))
-                }
-            } else if !help.isEmpty {
-                Text(help)
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(JadePalette.muted(for: surfacePalette))
+            if error != nil, !multiline {
+                JadeIcon(name: .errorCircle, size: 16, style: .relief, material: .cinnabarRed)
+                    .accessibilityHidden(true)
             }
         }
-        .onChange(of: focused) { was, now in if was && !now { _ = validateValue() } }
-        .onChange(of: value) { _, _ in if error != nil && !Self.hasMarkedText { error = validate(value) } }
-        .onChange(of: title) { _, _ in if error != nil && !Self.hasMarkedText { error = validate(value) } }
-        .onChange(of: focusRequest) { _, _ in focused = true; _ = validateValue() }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .frame(minHeight: 35)
+        .background(JadeTextFocusTracker(isFocused: $appKitFocused))
+        .jadeSurface(.inset, radius: 11, selected: isFocused && error == nil)
+        .jadeFocusRing(isFocused && error == nil, in: fieldShape, outset: 0)
+        .overlay {
+            if error != nil {
+                fieldShape
+                    .strokeBorder(JadeMaterial.cinnabarRed.spec.deepEdge, lineWidth: 1.6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(fieldShape)
+        .onTapGesture {
+            if !readOnly {
+                focused = true
+            }
+        }
+        .jadeCursor(readOnly ? .automatic : .text)
+        .opacity(enabled ? 1 : 0.55)
+    }
+
+    @ViewBuilder
+    private var inputField: some View {
+        if readOnly {
+            Text(verbatim: value)
+                .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if multiline {
+            TextEditor(text: $value)
+                .foregroundStyle(JadePalette.ink(for: surfacePalette))
+                .scrollContentBackground(.hidden)
+                .frame(minHeight: 54)
+        } else {
+            TextField(placeholder, text: $value)
+                .textFieldStyle(.plain)
+                .foregroundStyle(JadePalette.ink(for: surfacePalette))
+                .onSubmit { if validateValue() { onSubmit() } }
+        }
+    }
+
+    @ViewBuilder
+    private func editorFootnote(isObsidian: Bool) -> some View {
+        if let error {
+            HStack(spacing: 5) {
+                if multiline {
+                    JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
+                }
+                Text(error)
+                    .font(WeaveTypography.caption.font)
+                    .foregroundStyle(isObsidian ? JadeObsidianPalette.cinnabar : JadeMaterial.destructiveForeground(for: colorScheme))
+            }
+        } else if !help.isEmpty {
+            Text(help)
+                .font(WeaveTypography.caption.font)
+                .foregroundStyle(JadePalette.muted(for: surfacePalette))
+        }
     }
 
     private func validateValue() -> Bool {
@@ -650,11 +669,14 @@ public struct JadePreciseNumber: View {
     @State private var draft = ""
     @State private var invalid = false
     @FocusState private var focused: Bool
+    @State private var appKitFocused: Bool = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeSurfacePalette) private var surfacePalette
 
     public var body: some View {
+        let isFocused = focused || appKitFocused
         let isObsidian = surfacePalette == .obsidianGold
+        let fieldShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Text(label)
@@ -689,20 +711,25 @@ public struct JadePreciseNumber: View {
                     .padding(.horizontal, 7)
                     .frame(height: 28)
                     .background {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(isObsidian ? JadeObsidianPalette.wellBottom : JadePalette.milky.opacity(0.94))
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(
-                                        invalid
-                                            ? JadeMaterial.cinnabarRed.spec.deepEdge
-                                            : (focused
-                                                ? (isObsidian ? JadeObsidianPalette.champagne : WeaveColorToken.borderJadeFocus.color)
-                                                : (isObsidian ? JadeObsidianPalette.champagne.opacity(0.24) : JadePalette.deep.opacity(0.14))),
-                                        lineWidth: invalid || focused ? 1.4 : 0.8
-                                    )
-                            }
+                        ZStack {
+                            JadeTextFocusTracker(isFocused: $appKitFocused)
+                            fieldShape
+                                .fill(isObsidian ? JadeObsidianPalette.wellBottom : JadePalette.milky.opacity(0.94))
+                                .overlay {
+                                    fieldShape
+                                        .strokeBorder(
+                                            invalid
+                                                ? JadeMaterial.cinnabarRed.spec.deepEdge
+                                                : (isObsidian ? JadeObsidianPalette.champagne.opacity(0.24) : JadePalette.deep.opacity(0.14)),
+                                            lineWidth: invalid ? 1.5 : 0.8
+                                        )
+                                }
+                        }
                     }
+                    .jadeFocusRing(isFocused && !invalid, in: fieldShape, outset: 0)
+                    .contentShape(fieldShape)
+                    .onTapGesture { focused = true }
+                    .jadeCursor(.text)
 
                     JadeIconButton(icon: .plus, title: plusLabel, size: 28, standAlone: false) {
                         change(to: value + scale.step)
@@ -733,7 +760,7 @@ public struct JadePreciseNumber: View {
             )
         }
         .onAppear { draft = String(value) }
-        .onChange(of: focused) { was, now in if was && !now { commit() } }
+        .onChange(of: isFocused) { was, now in if was && !now { commit() } }
         .onChange(of: value) { _, number in draft = String(number); invalid = false }
     }
 

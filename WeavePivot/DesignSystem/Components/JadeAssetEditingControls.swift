@@ -52,6 +52,7 @@ public struct JadeAssetAnnotationControls<Tool: Hashable>: View {
 
     @State private var hoveredHex: UInt32?
     @FocusState private var isCaptionFocused: Bool
+    @State private var isCaptionAppKitFocused: Bool = false
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -97,7 +98,8 @@ public struct JadeAssetAnnotationControls<Tool: Hashable>: View {
                 }
             }
             if selection == textTool {
-                let captionFocused = isCaptionFocused
+                let captionFocused = isCaptionFocused || isCaptionAppKitFocused
+                let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
                 TextField(text("gallery.asset.annotation.caption"), text: $content)
                     .textFieldStyle(.plain)
                     .focusEffectDisabled()
@@ -105,8 +107,12 @@ public struct JadeAssetAnnotationControls<Tool: Hashable>: View {
                     .font(JadeTypography.controlCompact)
                     .padding(.horizontal, 11)
                     .padding(.vertical, 8)
+                    .background(JadeTextFocusTracker(isFocused: $isCaptionAppKitFocused))
                     .jadeSurface(.inset, radius: 11, selected: captionFocused)
-                    .jadeFocusRing(captionFocused, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .jadeFocusRing(captionFocused, in: shape, outset: 0)
+                    .contentShape(shape)
+                    .onTapGesture { isCaptionFocused = true }
+                    .jadeCursor(.text)
                     .accessibilityIdentifier("gallery.asset.annotation.caption")
             }
         }

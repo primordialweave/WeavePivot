@@ -322,14 +322,10 @@ extension ApplicationController {
         }
     }
 
-    /// Awaits asynchronous teardown (temp staging cleanup + plugin deactivation) before terminating the process.
+    /// Awaits asynchronous teardown (temp staging cleanup, plugin deactivation, and SQLite repository drain/close)
+    /// before terminating the process.
     func cleanUpAsync() async {
-        let pendingRepos = unmergedBootstrapRepositories
-        unmergedBootstrapRepositories.removeAll()
         performSynchronousCleanup()
-        for repo in pendingRepos {
-            await repo.close()
-        }
         if let existing = asyncCleanupTask {
             await existing.value
             return
@@ -391,17 +387,41 @@ extension ApplicationController {
     func makeAsyncCleanupTask() -> Task<Void, Never> {
         let isAutomated = automated
         let registry = pluginRegistry
+        let clipboardStore = self.clipboardStore
+        let deskStore = self.deskStore
         let strayRepos = unmergedBootstrapRepositories
         unmergedBootstrapRepositories.removeAll()
+
+        var seenRepoIDs = Set<ObjectIdentifier>()
+        var repositoriesToClose: [SQLiteAssetRepository] = []
+        let candidates: [SQLiteAssetRepository] = strayRepos + [
+            clipboardStore.repository,
+            clipboardStore.deskRepository,
+            deskStore.repository
+        ]
+        for repo in candidates {
+            if seenRepoIDs.insert(ObjectIdentifier(repo)).inserted {
+                repositoriesToClose.append(repo)
+            }
+        }
+
         return Task {
-            for repo in strayRepos {
+            await withTaskGroup(of: Void.self) { group in
+                if !isAutomated {
+                    group.addTask {
+                        try? await self.clearAllDeskDragStagingFiles()
+                        try? await self.clearAllClipboardDragStagingFiles()
+                    }
+                }
+                group.addTask {
+                    await registry.deactivateAll()
+                }
+            }
+            for repo in repositoriesToClose {
+                await clipboardStore.awaitInFlightWrites(on: repo)
+                await deskStore.awaitInFlightWrites(on: repo)
                 await repo.close()
             }
-            if !isAutomated {
-                try? await clearAllDeskDragStagingFiles()
-                try? await clearAllClipboardDragStagingFiles()
-            }
-            await registry.deactivateAll()
         }
     }
 

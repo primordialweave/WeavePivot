@@ -34,5 +34,5 @@ Run through this checklist before signing off any new or modified `JadeIconName`
   python3 scripts/wp.py icons --proof-dir /tmp/jade-icon-proof
   ```
 - [ ] Light, Obsidian Dark, `active: true` luminescence, `flat = true` (`Reduce Transparency`), and `.engraved` monochrome modes verified.
-- [ ] `python3 scripts/check-engineering-standards.py` reports **0 violations** (32 rules active) and `xcodebuild test` finishes with **0 failures & 0 Swift warnings**.
+- [ ] `python3 scripts/check-engineering-standards.py` reports **0 violations** (49 rules active) and `xcodebuild test` finishes with **0 failures & 0 Swift warnings**.
 - [ ] Temporary `/tmp/jade-icon-proof` directory deleted after inspection.

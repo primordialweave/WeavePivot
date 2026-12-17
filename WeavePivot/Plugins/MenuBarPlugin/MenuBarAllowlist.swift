@@ -10,7 +10,7 @@ public enum MenuBarAllowlist {
 
     /// System processes (`com.apple.*`) are exempt from automatic hiding.
     public static func isAppleProcess(_ bundleID: String) -> Bool {
-        bundleID.hasPrefix("com.apple.")
+        bundleID.lowercased().hasPrefix("com.apple.")
     }
 
     /// Returns whether holding a hiding restriction is actually needed right now.
@@ -22,10 +22,12 @@ public enum MenuBarAllowlist {
         temporarilyRevealedBundleIDs: Set<String>,
         ownBundleID: String
     ) -> Bool {
-        let effectiveHidden = hiddenBundleIDs
-            .subtracting(temporarilyRevealedBundleIDs)
-            .subtracting([ownBundleID])
-        return !runningBundleIDs.isDisjoint(with: effectiveHidden)
+        let revealedLower = Set(temporarilyRevealedBundleIDs.map { $0.lowercased() })
+        let ownLower = ownBundleID.lowercased()
+        let effectiveHiddenLower = Set(hiddenBundleIDs.map { $0.lowercased() })
+            .subtracting(revealedLower)
+            .subtracting([ownLower])
+        return runningBundleIDs.contains { effectiveHiddenLower.contains($0.lowercased()) }
     }
 
     /// Computes the monotonic sorted list of bundle identifiers permitted in the macOS top menu bar.
@@ -37,11 +39,23 @@ public enum MenuBarAllowlist {
         temporarilyRevealedBundleIDs: Set<String>,
         ownBundleID: String
     ) -> [String] {
-        var allowed = runningBundleIDs.union(knownBundleIDs)
-        allowed.subtract(hiddenBundleIDs)
-        allowed.formUnion(temporarilyRevealedBundleIDs)
-        allowed.insert(ownBundleID)
-        return allowed.sorted()
+        let hiddenLower = Set(hiddenBundleIDs.map { $0.lowercased() })
+        var allowedByLower: [String: String] = [:]
+        for id in runningBundleIDs.union(knownBundleIDs).sorted() {
+            let lower = id.lowercased()
+            guard !hiddenLower.contains(lower) else { continue }
+            if allowedByLower[lower] == nil {
+                allowedByLower[lower] = id
+            }
+        }
+        for id in temporarilyRevealedBundleIDs.sorted() {
+            let lower = id.lowercased()
+            if allowedByLower[lower] == nil {
+                allowedByLower[lower] = id
+            }
+        }
+        allowedByLower[ownBundleID.lowercased()] = ownBundleID
+        return allowedByLower.values.sorted()
     }
 
     /// Decides whether a newly launched application should be auto-collected into `hiddenBundleIDs`.
@@ -54,10 +68,11 @@ public enum MenuBarAllowlist {
         pinnedVisibleBundleIDs: Set<String> = []
     ) -> Bool {
         guard autoHideNewApps else { return false }
-        guard !bundleID.isEmpty, bundleID != ownBundleID else { return false }
+        let lower = bundleID.lowercased()
+        guard !lower.isEmpty, lower != ownBundleID.lowercased() else { return false }
         guard !isAppleProcess(bundleID) else { return false }
-        guard !pinnedVisibleBundleIDs.contains(bundleID) else { return false }
-        return !knownBundleIDs.contains(bundleID)
+        guard !pinnedVisibleBundleIDs.contains(where: { $0.lowercased() == lower }) else { return false }
+        return !knownBundleIDs.contains(where: { $0.lowercased() == lower })
     }
 
     /// Evaluates the effective engine for the given OS version, user preference, install eligibility,

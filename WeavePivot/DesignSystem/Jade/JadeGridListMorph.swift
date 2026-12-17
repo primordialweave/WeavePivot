@@ -816,7 +816,6 @@ public struct JadeLayoutModeSwitch: View {
             .environment(\.jadeIconHovered, isHovered.wrappedValue)
         }
         .buttonStyle(.plain)
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             var flag = isHovered.wrappedValue
@@ -850,7 +849,6 @@ public struct JadeLayoutMorphPressStyle: ButtonStyle {
             .scaleEffect(shouldScale ? scale : 1.0)
             .brightness(configuration.isPressed && isEnabled ? -0.015 : 0)
             .opacity(isEnabled ? (shouldDim ? 0.88 : 1.0) : 0.48)
-            .jadeCursor(.pointer)
             .animation(
                 JadeMotion.resolveSpring(
                     JadeMotion.Hero.layoutMorphPressSpring,

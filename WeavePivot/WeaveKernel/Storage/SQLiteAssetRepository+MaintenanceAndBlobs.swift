@@ -34,10 +34,16 @@ extension SQLiteAssetRepository {
                         guard asset.scopes.contains(scope) else { continue }
                         let remainingScopes = asset.scopes.subtracting([scope])
                         if !remainingScopes.isEmpty {
-                            let update = try prepare("UPDATE assets SET scopes_mask = ? WHERE id = ?;", on: db)
+                            let remainingPinned = asset.pinnedScopes.intersection(remainingScopes)
+                            let update = try prepare(
+                                "UPDATE assets SET scopes_mask = ?, pinned_scopes_mask = ?, is_pinned = ? WHERE id = ?;",
+                                on: db
+                            )
                             defer { sqlite3_finalize(update) }
                             bindInt64(Int64(Self.encodeScopes(remainingScopes)), at: 1, in: update)
-                            bindText(id.uuidString, at: 2, in: update)
+                            bindInt64(Int64(Self.encodeScopes(remainingPinned)), at: 2, in: update)
+                            bindInt64(remainingPinned.isEmpty ? 0 : 1, at: 3, in: update)
+                            bindText(id.uuidString, at: 4, in: update)
                             try stepDone(update, on: db)
                             if reportScopeRemovals { deleted.append(asset) }
                             continue
@@ -49,7 +55,10 @@ extension SQLiteAssetRepository {
                         deletedOriginalBlobs.append((project.originalBlobID, project.originalBlobExtension))
                     }
 
-                    let delFTS = try prepare("DELETE FROM assets_fts WHERE asset_id = ?;", on: db)
+                    let delFTS = try prepare(
+                        "DELETE FROM assets_fts WHERE rowid = (SELECT rowid FROM assets WHERE id = ?);",
+                        on: db
+                    )
                     defer { sqlite3_finalize(delFTS) }
                     bindText(id.uuidString, at: 1, in: delFTS)
                     try stepDone(delFTS, on: db)
@@ -162,7 +171,13 @@ extension SQLiteAssetRepository {
 
                 // Preserve items also retained in Weave Desk or Recent Captures by removing only the clipboard bit.
                 let stripStmt = try prepare(
-                    "UPDATE assets SET scopes_mask = (scopes_mask & ?) WHERE (scopes_mask & ?) != 0 AND (scopes_mask & ?) != 0;",
+                    """
+                    UPDATE assets
+                    SET scopes_mask = (scopes_mask & ?1),
+                        pinned_scopes_mask = (pinned_scopes_mask & ?1),
+                        is_pinned = CASE WHEN (pinned_scopes_mask & ?1) != 0 THEN 1 ELSE 0 END
+                    WHERE (scopes_mask & ?2) != 0 AND (scopes_mask & ?3) != 0;
+                    """,
                     on: db
                 )
                 defer { sqlite3_finalize(stripStmt) }
@@ -171,9 +186,9 @@ extension SQLiteAssetRepository {
                 bindInt64(Int64(preservedMask), at: 3, in: stripStmt)
                 try stepDone(stripStmt, on: db)
 
-                // Delete FTS + asset rows belonging exclusively to clipboardHistory.
+                // Delete FTS + asset rows belonging exclusively to clipboardHistory using O(log N) rowid lookup.
                 let deleteFTSStmt = try prepare(
-                    "DELETE FROM assets_fts WHERE asset_id IN (SELECT id FROM assets WHERE (scopes_mask & ?) != 0 AND (scopes_mask & ?) = 0);",
+                    "DELETE FROM assets_fts WHERE rowid IN (SELECT rowid FROM assets WHERE (scopes_mask & ?) != 0 AND (scopes_mask & ?) = 0);",
                     on: db
                 )
                 defer { sqlite3_finalize(deleteFTSStmt) }
@@ -256,8 +271,10 @@ extension SQLiteAssetRepository {
     }
 
     private nonisolated static func compactClipboardHistoryRaw(on db: OpaquePointer) throws {
-        // Rebuild live pages after FTS compaction, then remove older WAL frames.
+        // Rebuild live pages after FTS compaction, realign FTS rowids (since VACUUM renumbers
+        // implicit rowids on tables without INTEGER PRIMARY KEY), then truncate older WAL frames.
         try executeStatic("VACUUM;", on: db)
+        try realignFTSRowidsStatic(on: db, insideTransaction: false)
         var logFrames: Int32 = -1
         var checkpointedFrames: Int32 = -1
         let status = sqlite3_wal_checkpoint_v2(
@@ -300,7 +317,7 @@ extension SQLiteAssetRepository {
         try await withTrackedWrite {
             let candidates = try await clipboardRetentionCandidates(settings: settings, now: now)
             return try await removeAssets(ids: Set(candidates.keys), from: .clipboardHistory, reportScopeRemovals: true) { asset in
-                !asset.isPinned && asset.boardIDs.isEmpty && asset.scopes.contains(.clipboardHistory) && candidates[asset.id] == asset.updatedAt
+                !asset.isPinned(in: .clipboardHistory) && asset.boardIDs.isEmpty && asset.scopes.contains(.clipboardHistory) && candidates[asset.id] == asset.updatedAt
             }
         }
     }
@@ -312,7 +329,7 @@ extension SQLiteAssetRepository {
             """
             SELECT MIN(updated_at)
             FROM assets
-            WHERE (scopes_mask & ?) != 0 AND is_pinned = 0 AND (board_ids_json IS NULL OR board_ids_json = '[]');
+            WHERE (scopes_mask & ?1) != 0 AND (pinned_scopes_mask & ?1) = 0 AND (board_ids_json IS NULL OR board_ids_json = '[]');
             """,
             on: db
         )
@@ -384,7 +401,7 @@ extension SQLiteAssetRepository {
         let statement = try prepare(
             """
             SELECT id, updated_at,
-                   CASE WHEN is_pinned != 0 OR (board_ids_json IS NOT NULL AND board_ids_json != '[]') THEN 1 ELSE 0 END,
+                   CASE WHEN (pinned_scopes_mask & ?1) != 0 OR (board_ids_json IS NOT NULL AND board_ids_json != '[]') THEN 1 ELSE 0 END,
                    CASE WHEN scopes_mask = ?1 AND storage_kind = 'blob' THEN byte_count ELSE 0 END
             FROM assets
             WHERE (scopes_mask & ?1) != 0
@@ -431,7 +448,11 @@ extension SQLiteAssetRepository {
 
             let assetCount = try scalarCount("SELECT COUNT(*) FROM assets;", on: db)
             let ftsCount = try scalarCount("SELECT COUNT(*) FROM assets_fts;", on: db)
-            var integrityOK = (assetCount == ftsCount)
+            let alignedCount = try scalarCount(
+                "SELECT COUNT(*) FROM assets a INNER JOIN assets_fts f ON a.rowid = f.rowid AND a.id = f.asset_id;",
+                on: db
+            )
+            var integrityOK = (assetCount == ftsCount && assetCount == alignedCount)
             if integrityOK {
                 do {
                     try execute("INSERT INTO assets_fts(assets_fts) VALUES('integrity-check');", on: db)
@@ -446,8 +467,8 @@ extension SQLiteAssetRepository {
                 try execute("DELETE FROM assets_fts;", on: db)
                 try execute(
                     """
-                    INSERT INTO assets_fts(asset_id, title, search_text)
-                    SELECT id, title,
+                    INSERT INTO assets_fts(rowid, asset_id, title, search_text)
+                    SELECT rowid, id, title,
                            CASE WHEN pinyin_search IS NOT NULL AND pinyin_search != ''
                                 THEN search_text || char(10) || pinyin_search
                                 ELSE search_text END

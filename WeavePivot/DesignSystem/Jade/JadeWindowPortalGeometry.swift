@@ -486,12 +486,12 @@ public protocol JadePortalStageProviding: AnyObject {
 /// `CALayer` without mutating `NSHostingView.layer` or triggering SwiftUI re-layout.
 @MainActor
 public final class JadePortalHostingContainerController<Content: View>: NSViewController, JadePortalStageProviding {
-    private let hostingController: NSHostingController<Content>
+    private let hostingView: JadeFirstMouseHostingView<Content>
     public let portalAnimStageView = NSView(frame: .zero)
 
     public init(rootView: Content) {
-        self.hostingController = NSHostingController(rootView: rootView)
-        self.hostingController.sizingOptions = []
+        self.hostingView = JadeFirstMouseHostingView(rootView: rootView)
+        self.hostingView.sizingOptions = []
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -511,11 +511,9 @@ public final class JadePortalHostingContainerController<Content: View>: NSViewCo
         portalAnimStageView.wantsLayer = true
         portalAnimStageView.autoresizesSubviews = true
 
-        addChild(hostingController)
-        let hostedView = hostingController.view
-        hostedView.frame = portalAnimStageView.bounds
-        hostedView.autoresizingMask = [.width, .height]
-        portalAnimStageView.addSubview(hostedView)
+        hostingView.frame = portalAnimStageView.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        portalAnimStageView.addSubview(hostingView)
         root.addSubview(portalAnimStageView)
         self.view = root
     }

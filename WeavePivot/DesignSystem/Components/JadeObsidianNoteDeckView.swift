@@ -305,6 +305,7 @@ public struct JadeObsidianNoteDeckView: View {
             )
             .frame(maxWidth: .infinity)
             .frame(height: compact ? 16 : 18)
+            .jadeCursor(.text)
 
             Button {
                 if canSubmit {

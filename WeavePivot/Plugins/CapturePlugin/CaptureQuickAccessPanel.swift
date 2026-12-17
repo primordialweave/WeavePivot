@@ -534,26 +534,13 @@ private final class CaptureDraggableThumbNSView: NSView, NSDraggingSource {
 
     isolated deinit {
         JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
-        JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil {
-            JadeActiveCursorCoordinator.shared.registerRegion(
-                token: cursorToken,
-                view: self,
-                style: .grab
-            )
-        }
-    }
-
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil {
             JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
-            JadeActiveCursorCoordinator.shared.unregisterRegion(token: cursorToken)
         }
         super.viewWillMove(toWindow: newWindow)
     }

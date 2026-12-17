@@ -18,7 +18,9 @@ public struct JadeObsidianMediaDeckView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeWarmTabActivity) private var warmTabActivity
 
+    @State private var isSurfaceActive = true
     @State private var liveClockDate: Date = Date()
     @State private var localScrubFraction: Double?
     @State private var isScrubbing = false
@@ -152,9 +154,12 @@ public struct JadeObsidianMediaDeckView: View {
         isShowingLyrics && model.lyrics.contains(where: { $0.time != nil })
     }
 
+    private var shouldRunLiveTick: Bool {
+        isSurfaceActive && isPlaying && (hasPlaybackClock || !model.lyrics.isEmpty)
+    }
+
     private var liveTickIdentity: String {
-        let shouldTick = isPlaying && (hasPlaybackClock || !model.lyrics.isEmpty)
-        return "\(shouldTick)|\(needsTimedLyricsClock)|\(model.title)|\(model.positionCapturedAtEpoch ?? 0)"
+        "\(shouldRunLiveTick)|\(needsTimedLyricsClock)|\(model.title)|\(model.positionCapturedAtEpoch ?? 0)"
     }
 
     public var body: some View {
@@ -173,6 +178,17 @@ public struct JadeObsidianMediaDeckView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.jadeSurfacePalette, .obsidianGold)
         .onAppear {
+            isSurfaceActive = warmTabActivity.isActive
+            syncVinylSpin()
+        }
+        .onJadeWarmTabActiveChange(initial: true) { active in
+            isSurfaceActive = active
+            if active {
+                liveClockDate = Date()
+            } else {
+                isScrubbing = false
+                clearLocalScrub()
+            }
             syncVinylSpin()
         }
         .onChange(of: model.artworkBase64) { _, newValue in
@@ -204,9 +220,14 @@ public struct JadeObsidianMediaDeckView: View {
         .onDisappear {
             isScrubbing = false
             clearLocalScrub()
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                vinylSpinning = false
+            }
         }
         .task(id: liveTickIdentity) {
-            guard isPlaying && (hasPlaybackClock || !model.lyrics.isEmpty) else { return }
+            guard shouldRunLiveTick else { return }
             liveClockDate = Date()
             let interval: Duration = needsTimedLyricsClock ? .milliseconds(500) : .seconds(1)
             while !Task.isCancelled {
@@ -238,11 +259,17 @@ public struct JadeObsidianMediaDeckView: View {
     }
 
     private func syncVinylSpin() {
-        let shouldSpin = isPlaying && !reduceMotion
+        let shouldSpin = isSurfaceActive && isPlaying && !reduceMotion
         guard shouldSpin != vinylSpinning else { return }
         if shouldSpin {
             withAnimation(.linear(duration: 14).repeatForever(autoreverses: false)) {
                 vinylSpinning = true
+            }
+        } else if !isSurfaceActive {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                vinylSpinning = false
             }
         } else {
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -1096,7 +1123,7 @@ public struct JadeObsidianMediaDeckView: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .jadeCursor(isScrubbing ? .grabbing : .grab, isActive: interactive)
+                .jadeCursor(.grabbing, isActive: interactive && isScrubbing)
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in

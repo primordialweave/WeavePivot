@@ -114,7 +114,7 @@ extension FlowHubView {
                 JadePill(
                     localize("flow.action.run"),
                     icon: .play,
-                    selected: true,
+                    emphasis: .prominent,
                     height: 36,
                     horizontalPadding: 15
                 ) {
@@ -493,7 +493,6 @@ extension FlowHubView {
         .frame(maxWidth: 520)
         .jadeSurface(.card, radius: 18, selected: isSelected)
         .jadeHoverTrigger()
-        .jadeCursor(.grab)
         .draggable(step.id.uuidString) {
             HStack(spacing: 8) {
                 JadeGlyph(icon(for: step.kind), size: 28)

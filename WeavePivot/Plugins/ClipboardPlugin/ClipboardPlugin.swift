@@ -434,7 +434,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
                     pluginID: Self.pluginID,
                     title: entry.title,
                     subtitle: subtitle,
-                    iconName: entry.asset.isPinned ? "pinFilled" : "clipboard",
+                    iconName: entry.asset.isPinnedInClipboard ? "pinFilled" : "clipboard",
                     categoryLabel: hostActions.localize("island.action.clipboard"),
                     score: entry.directMatch ? 0.88 : 0.74
                 )

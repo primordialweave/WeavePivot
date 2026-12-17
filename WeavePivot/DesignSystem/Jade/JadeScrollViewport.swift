@@ -1,11 +1,20 @@
 import AppKit
+import Observation
 import SwiftUI
+
+/// Isolated observable holder for scroll geometry so 60–120 Hz scroll ticks ONLY invalidate
+/// `JadeScrollThumb` and never re-evaluate `JadeScrollViewport.body` or its child `content`.
+@Observable
+@MainActor
+private final class JadeScrollViewportStore {
+    var metrics = JadeScrollMetrics(viewport: 0, content: 0, offset: 0)
+}
 
 /// Vertical scrolling with a Jade track and thumb. ScrollView retains wheel, keyboard,
 /// accessibility, and ScrollViewReader behavior.
 public struct JadeScrollViewport<Content: View>: View {
     @State private var position = ScrollPosition(edge: .top)
-    @State private var metrics = JadeScrollMetrics(viewport: 0, content: 0, offset: 0)
+    @State private var store = JadeScrollViewportStore()
     private let content: Content
 
     public init(@ViewBuilder content: () -> Content) {
@@ -26,16 +35,16 @@ public struct JadeScrollViewport<Content: View>: View {
                 offset: geometry.contentOffset.y + insets.top
             )
         } action: { _, newMetrics in
-            metrics = newMetrics
+            if store.metrics != newMetrics {
+                store.metrics = newMetrics
+            }
         }
         .overlay(alignment: .trailing) {
-            if metrics.maximumOffset > 0 {
-                JadeScrollThumb(metrics: metrics) { fraction in
-                    position.scrollTo(y: metrics.offset(at: fraction))
-                }
-                .padding(.vertical, 4)
-                .accessibilityHidden(true)
+            JadeScrollThumb(store: store) { fraction in
+                position.scrollTo(y: store.metrics.offset(at: fraction))
             }
+            .padding(.vertical, 4)
+            .accessibilityHidden(true)
         }
     }
 }
@@ -70,39 +79,42 @@ private struct JadeScrollThumb: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
     @State private var dragStart: CGFloat?
-    let metrics: JadeScrollMetrics
+    let store: JadeScrollViewportStore
     let onSeek: (CGFloat) -> Void
 
     var body: some View {
-        GeometryReader { geometry in
-            let height = geometry.size.height
-            let thumbHeight = metrics.thumbLength(for: height)
-            let travel = max(0, height - thumbHeight)
-            ZStack(alignment: .top) {
-                Capsule()
-                    .fill(JadePalette.secondaryInk.opacity(0.16))
-                    .frame(width: 3)
-                    .allowsHitTesting(false)
+        let metrics = store.metrics
+        if metrics.maximumOffset > 0 {
+            GeometryReader { geometry in
+                let height = geometry.size.height
+                let thumbHeight = metrics.thumbLength(for: height)
+                let travel = max(0, height - thumbHeight)
+                ZStack(alignment: .top) {
+                    Capsule()
+                        .fill(JadePalette.secondaryInk.opacity(0.16))
+                        .frame(width: 3)
+                        .allowsHitTesting(false)
 
-                Capsule()
-                    .fill(accent.resolvedSpec(for: colorScheme).crown.opacity(dragStart == nil ? 0.8 : 1))
-                    .frame(width: 4, height: thumbHeight)
-                    .frame(width: 14)
-                    .contentShape(Rectangle())
-                    .offset(y: travel * metrics.fraction)
-                    .gesture(
-                        DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                            .onChanged { value in
-                                guard travel > 0 else { return }
-                                if dragStart == nil { dragStart = metrics.fraction }
-                                onSeek((dragStart ?? metrics.fraction) + value.translation.height / travel)
-                            }
-                            .onEnded { _ in dragStart = nil }
-                    )
+                    Capsule()
+                        .fill(accent.resolvedSpec(for: colorScheme).crown.opacity(dragStart == nil ? 0.8 : 1))
+                        .frame(width: 4, height: thumbHeight)
+                        .frame(width: 14)
+                        .contentShape(Rectangle())
+                        .offset(y: travel * metrics.fraction)
+                        .gesture(
+                            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                                .onChanged { value in
+                                    guard travel > 0 else { return }
+                                    if dragStart == nil { dragStart = metrics.fraction }
+                                    onSeek((dragStart ?? metrics.fraction) + value.translation.height / travel)
+                                }
+                                .onEnded { _ in dragStart = nil }
+                        )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(width: 14)
         }
-        .frame(width: 14)
     }
 }
 

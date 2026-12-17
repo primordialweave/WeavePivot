@@ -190,7 +190,6 @@ public struct JadeObsidianLivePulseDeckView: View {
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.92))
                     .focusEffectDisabled()
-                    .jadeCursor(.pointer)
                     .jadeTooltip(resolveText(model.timer.isRunning ? "zhiwei.timer.pause" : "zhiwei.timer.start"), icon: model.timer.isRunning ? .pause : .play)
                 }
             }
@@ -229,7 +228,6 @@ public struct JadeObsidianLivePulseDeckView: View {
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.93))
                 .focusEffectDisabled()
-                .jadeCursor(.pointer)
                 .jadeTooltip(resolveText(model.timer.isRunning ? "zhiwei.timer.pause" : "zhiwei.timer.start"), icon: model.timer.isRunning ? .pause : .play)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -351,7 +349,6 @@ public struct JadeObsidianLivePulseDeckView: View {
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.94))
                 .focusEffectDisabled()
-                .jadeCursor(.pointer)
                 .jadeTooltip(resolveText(model.timer.isRunning ? "zhiwei.timer.pause" : "zhiwei.timer.start"), icon: model.timer.isRunning ? .pause : .play)
 
                 HStack(spacing: 8) {
@@ -454,7 +451,6 @@ public struct JadeObsidianLivePulseDeckView: View {
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.94))
                 .focusEffectDisabled()
-                .jadeCursor(.pointer)
                 .jadeTooltip(resolveText(model.timer.isRunning ? "zhiwei.timer.pause" : "zhiwei.timer.start"), icon: model.timer.isRunning ? .pause : .play)
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -1007,7 +1003,6 @@ public struct JadeObsidianLivePulseDeckView: View {
             }
             .buttonStyle(JadePressableStyle(scale: 0.94))
             .focusEffectDisabled()
-            .jadeCursor(.pointer)
             .jadeTooltip(
                 resolveText(model.audio.isMicrophoneMuted ? "zhiwei.action.unmuteMic" : "zhiwei.action.muteMic"),
                 icon: model.audio.isMicrophoneMuted ? .microphoneMuted : .microphone
@@ -1166,12 +1161,14 @@ public struct JadeObsidianLivePulseDeckView: View {
             }
             Spacer(minLength: 4)
             if let reqID = session.pendingApprovalRequestID {
-                microActionPill(
-                    icon: .check,
-                    tint: emeraldGlow,
-                    tooltip: resolveText("zhiwei.agent.approve"),
-                    actionID: model.agentApproveActionPrefix + reqID
-                )
+                if model.status != .mistRedacted {
+                    microActionPill(
+                        icon: .check,
+                        tint: emeraldGlow,
+                        tooltip: resolveText("zhiwei.agent.approve"),
+                        actionID: model.agentApproveActionPrefix + reqID
+                    )
+                }
                 microActionPill(
                     icon: .xmark,
                     tint: cinnabarGlow,
@@ -1356,7 +1353,6 @@ public struct JadeObsidianLivePulseDeckView: View {
         .buttonStyle(JadePressableStyle(scale: 0.92))
         .focusEffectDisabled()
         .jadeHoverTrigger()
-        .jadeCursor(.pointer)
         .jadeTooltip(tooltip, icon: icon)
     }
 

@@ -69,9 +69,9 @@ extension DeskHubView {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         if !isInspectorMasked && asset.isMultiFileBundle {
-                            JadeBundleFileListView(
+                            DeskInspectorBundleFileList(
+                                store: store,
                                 paths: asset.allExternalFilePaths,
-                                thumbnails: store.filePathThumbnails,
                                 focusedPath: focusedBundleFilePath,
                                 moreOverflowText: { remaining in
                                     String(format: localize("clipboard.fileBundle.more"), remaining)
@@ -142,10 +142,10 @@ extension DeskHubView {
                     .disabled(store.mistEnabled)
 
                     JadeCaptionAction(
-                        icon: asset.isPinned ? .pinFilled : .pin,
-                        title: localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
+                        icon: asset.isPinnedInDesk ? .pinFilled : .pin,
+                        title: localize(asset.isPinnedInDesk ? "component.asset.unpin" : "component.asset.pin"),
                         height: 36,
-                        selected: asset.isPinned,
+                        selected: asset.isPinnedInDesk,
                         showsTitle: false,
                         circular: true
                     ) {
@@ -244,11 +244,10 @@ extension DeskHubView {
         let rawBody = asset.defaultSearchableText.isEmpty ? model.title : asset.defaultSearchableText
         let paths = asset.allExternalFilePaths
         let activeFocusedPath = (!isMasked && asset.isMultiFileBundle) ? focusedBundleFilePath : nil
-        JadeInspectorArtifactPreviewCard(
+        DeskInspectorPreviewCard(
+            store: store,
             asset: asset,
             height: height,
-            thumbnail: isMasked ? nil : store.thumbnails[asset.id],
-            bundleThumbnails: isMasked ? [:] : store.filePathThumbnails,
             focusedBundlePath: activeFocusedPath,
             isMasked: isMasked,
             displayTitle: model.visibleTitle(isPeeking: isPeeking),
@@ -257,10 +256,6 @@ extension DeskHubView {
             missingSourceBadgeText: localize("component.asset.missingSource"),
             relocateActionTitle: localize("component.asset.relocate"),
             onRelocate: { store.presentRelocatePanel(for: asset) },
-            onOpenURL: { url in
-                guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
-                NSWorkspace.shared.open(url)
-            },
             onClearFocusedBundlePath: { focusedBundleFilePath = nil },
             onQuickLookBundlePath: { path in
                 let idx = paths.firstIndex(of: path) ?? 0
@@ -479,7 +474,7 @@ extension DeskHubView {
             HStack(spacing: 10) {
                 StatusBadge(kind: .info, text: suggestion.customTitle ?? localize(suggestion.titleKey))
                 Spacer()
-                JadePill(localize(suggestion.actionTitleKey), icon: .play, selected: true, height: 32, horizontalPadding: 12) {
+                JadePill(localize(suggestion.actionTitleKey), icon: .play, emphasis: .prominent, height: 32, horizontalPadding: 12) {
                     onRunRuleSuggestion?(suggestion)
                 }
                 JadePill(localize("auto.rule.action.mute"), emphasis: .regular, height: 32, horizontalPadding: 11) {
@@ -506,7 +501,7 @@ extension DeskHubView {
                     .foregroundStyle(JadePalette.ink)
                     .lineLimit(1)
                 Spacer()
-                JadePill(localize(pluginSuggestion.actionTitle), icon: .play, selected: true, height: 30, horizontalPadding: 11) {
+                JadePill(localize(pluginSuggestion.actionTitle), icon: .play, emphasis: .prominent, height: 30, horizontalPadding: 11) {
                     onExecutePluginSuggestion?(pluginSuggestion)
                 }
             }
@@ -598,10 +593,10 @@ extension DeskHubView {
                     NSWorkspace.shared.activateFileViewerSelecting([revealURL])
                 }
             }
-            JadePill(localize("component.action.close"), selected: true, height: 34) {
+            JadePill(localize("component.action.close"), emphasis: .regular, height: 34) {
                 quickPreviewAsset = nil
             }
-            .keyboardShortcut(.defaultAction)
+            .keyboardShortcut(.cancelAction)
         }
     }
 
@@ -670,8 +665,8 @@ extension DeskHubView {
             JadeMenuEntry.divider(id: "desk.ctx.1.\(asset.id)")
         }
         JadeMenuEntry.item(
-            localize(asset.isPinned ? "component.asset.unpin" : "component.asset.pin"),
-            icon: asset.isPinned ? .pinFilled : .pin
+            localize(asset.isPinnedInDesk ? "component.asset.unpin" : "component.asset.pin"),
+            icon: asset.isPinnedInDesk ? .pinFilled : .pin
         ) {
             Task { await store.togglePin(asset) }
         }
@@ -801,7 +796,7 @@ extension DeskHubView {
             metadataText: isExternal ? "\(localize("desk.badge.zeroCopy")) · \(formattedSize)" : formattedSize,
             isExternalReference: isExternal,
             isMissingSource: asset.sourceAvailability == .missingExternalFile,
-            isPinned: asset.isPinned,
+            isPinned: asset.isPinnedInDesk,
             isSelected: store.selection.selectedIDs.contains(asset.id),
             isDragSource: false,
             mistEnabled: store.mistEnabled
@@ -995,6 +990,69 @@ extension DeskHubView {
         case .failed: "desk.task.status.failed"
         case .cancelled: "desk.task.status.cancelled"
         }
+    }
+}
+
+// MARK: - Isolated Observation Leaf Views (Zero Root-Hub Redraws on Thumbnail Churn)
+
+private struct DeskInspectorPreviewCard: View {
+    let store: DeskStore
+    let asset: WeaveAsset
+    let height: CGFloat
+    let focusedBundlePath: String?
+    let isMasked: Bool
+    let displayTitle: String
+    let displayBody: String
+    let fileFallbackIcon: JadeIconName
+    let missingSourceBadgeText: String
+    let relocateActionTitle: String
+    let onRelocate: () -> Void
+    let onClearFocusedBundlePath: () -> Void
+    let onQuickLookBundlePath: (String) -> Void
+
+    var body: some View {
+        JadeInspectorArtifactPreviewCard(
+            asset: asset,
+            height: height,
+            thumbnail: isMasked ? nil : store.thumbnails[asset.id],
+            bundleThumbnails: isMasked ? [:] : store.filePathThumbnails,
+            focusedBundlePath: focusedBundlePath,
+            isMasked: isMasked,
+            displayTitle: displayTitle,
+            displayBody: displayBody,
+            fileFallbackIcon: fileFallbackIcon,
+            missingSourceBadgeText: missingSourceBadgeText,
+            relocateActionTitle: relocateActionTitle,
+            onRelocate: onRelocate,
+            onOpenURL: { url in
+                guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
+                NSWorkspace.shared.open(url)
+            },
+            onClearFocusedBundlePath: onClearFocusedBundlePath,
+            onQuickLookBundlePath: onQuickLookBundlePath
+        )
+    }
+}
+
+private struct DeskInspectorBundleFileList: View {
+    let store: DeskStore
+    let paths: [String]
+    let focusedPath: String?
+    let moreOverflowText: (Int) -> String
+    let quickLookTitle: String
+    let onToggleFocus: (String) -> Void
+    let onQuickLookIndex: (Int) -> Void
+
+    var body: some View {
+        JadeBundleFileListView(
+            paths: paths,
+            thumbnails: store.filePathThumbnails,
+            focusedPath: focusedPath,
+            moreOverflowText: moreOverflowText,
+            quickLookTitle: quickLookTitle,
+            onToggleFocus: onToggleFocus,
+            onQuickLookIndex: onQuickLookIndex
+        )
     }
 }
 

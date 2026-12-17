@@ -601,7 +601,7 @@ extension CaptureHubView {
                     JadePill(
                         localize("capture.record.startShort"),
                         icon: .screenRecord,
-                        selected: true,
+                        emphasis: .prominent,
                         height: 26,
                         horizontalPadding: 9
                     ) {

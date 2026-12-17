@@ -506,7 +506,7 @@ public struct JadeInspectorArtifactPreviewCard: View {
                 VStack(spacing: 8) {
                     StatusBadge(kind: .missingSource, text: missingSourceBadgeText)
                     if let relocateActionTitle, let onRelocate {
-                        JadePill(relocateActionTitle, icon: .locateFile, selected: true, height: 32, action: onRelocate)
+                        JadePill(relocateActionTitle, icon: .locateFile, emphasis: .prominent, height: 32, action: onRelocate)
                     }
                 }
             } else {

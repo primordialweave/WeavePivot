@@ -177,11 +177,11 @@ struct WeaveWeftView: View {
 
             HStack(spacing: 8) {
                 Spacer()
-                JadePill(host.text("component.action.cancel"), emphasis: .soft, height: 28, horizontalPadding: 12) {
+                JadePill(host.text("component.action.cancel"), emphasis: .regular, height: 28, horizontalPadding: 12) {
                     host.cancelInlineEdit()
                 }
 
-                JadePill(host.text("component.action.confirm"), selected: true, height: 28, horizontalPadding: 13) {
+                JadePill(host.text("component.action.confirm"), emphasis: .prominent, height: 28, horizontalPadding: 13) {
                     host.commitInlineEdit()
                 }
             }
@@ -270,7 +270,6 @@ private struct WeftBoardSwitcherPill: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
         .focusEffectDisabled()
-        .jadeCursor(.pointer)
         .shadow(color: .black.opacity(0.46), radius: 12, y: 5)
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
@@ -623,7 +622,7 @@ private struct WeftFreeFallCardView: View {
         ZStack(alignment: .top) {
             // Detached jade clasp briefly recoils upward off the silk cord and dissolves.
             if !host.reduceMotion && claspPop < 0.995 {
-                JadeClaspView(pinned: snapshot.asset.isPinned)
+                JadeClaspView(pinned: snapshot.asset.isPinnedInClipboard)
                     .offset(y: -10.0 * claspPop)
                     .scaleEffect(1.0 + 0.08 * claspPop, anchor: .bottom)
                     .opacity(max(0, 1.0 - claspPop * claspPop))
@@ -809,7 +808,7 @@ private struct WeftHangingCardView: View {
             cardBody
         } else {
             VStack(spacing: -12) {
-                JadeClaspView(pinned: asset.isPinned)
+                JadeClaspView(pinned: asset.isPinnedInClipboard)
                     .zIndex(2)
 
                 cardBody
@@ -849,7 +848,7 @@ private struct WeftHangingCardView: View {
                     value: hovering
                 )
                 .overlay(alignment: .topLeading) {
-                    if hovering && !isHeld && !asset.isPinned {
+                    if hovering && !isHeld && !asset.isPinnedInClipboard {
                         Button {
                             host.takeDown(asset)
                         } label: {
@@ -864,7 +863,6 @@ private struct WeftHangingCardView: View {
                             .overlay(Circle().strokeBorder(warmGold.opacity(0.55), lineWidth: 0.8))
                         }
                         .buttonStyle(.plain)
-                        .jadeCursor(.pointer)
                         .focusEffectDisabled()
                         .jadeTooltip(
                             host.text("weft.action.takedown"),
@@ -913,14 +911,14 @@ private struct WeftHangingCardView: View {
                                     host.togglePin(asset)
                                 } label: {
                                     JadeIcon(
-                                        name: asset.isPinned ? .pinFilled : .pin,
+                                        name: asset.isPinnedInClipboard ? .pinFilled : .pin,
                                         size: 11,
                                         style: .engraved,
-                                        monochromeColor: asset.isPinned ? ObsidianGoldPalette.shell : champagne
+                                        monochromeColor: asset.isPinnedInClipboard ? ObsidianGoldPalette.shell : champagne
                                     )
                                     .frame(width: 21, height: 21)
                                     .background {
-                                        if asset.isPinned {
+                                        if asset.isPinnedInClipboard {
                                             Circle().fill(
                                                 LinearGradient(
                                                     colors: [champagne, warmGold],
@@ -934,17 +932,16 @@ private struct WeftHangingCardView: View {
                                     }
                                     .overlay(
                                         Circle().strokeBorder(
-                                            asset.isPinned ? champagne.opacity(0.85) : warmGold.opacity(0.55),
+                                            asset.isPinnedInClipboard ? champagne.opacity(0.85) : warmGold.opacity(0.55),
                                             lineWidth: 0.85
                                         )
                                     )
                                 }
                                 .buttonStyle(.plain)
-                                .jadeCursor(.pointer)
                                 .focusEffectDisabled()
                                 .jadeTooltip(
-                                    host.text(asset.isPinned ? "component.asset.unpin" : "weft.action.pin"),
-                                    icon: asset.isPinned ? .pinFilled : .pin
+                                    host.text(asset.isPinnedInClipboard ? "component.asset.unpin" : "weft.action.pin"),
+                                    icon: asset.isPinnedInClipboard ? .pinFilled : .pin
                                 )
                                 .transition(host.reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.65)))
                             }
@@ -990,7 +987,7 @@ private struct WeftHangingCardView: View {
                     }
                 }
                 .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
-                .jadeCursor(host.isDraggingCard ? .grabbing : .grab, isActive: !isHeld)
+                .jadeCursor(.grabbing, isActive: !isHeld && host.isDraggingCard)
                 .onTapGesture(count: 2) {
                     host.handleCardDoubleClick(asset)
                 }

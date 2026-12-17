@@ -588,7 +588,6 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 reduceMotion: reduceMotion
             )
             .contentShape(liveShape)
-            .jadeCursor(.pointer, isActive: (state == .dormant && !host.showsTransientPulseActionStrip) || (state == .awake && !host.context.isDragMagnetActive))
             .onTapGesture {
                 if !host.showsTransientPulseActionStrip {
                     host.handleIslandTap()

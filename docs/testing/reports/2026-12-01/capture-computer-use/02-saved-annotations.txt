@@ -1,2 +1,0 @@
-There has been no change in the accessibility tree for Window: "织枢".
-The focused UI element is 0 标准窗口 织枢, Secondary Actions: Raise

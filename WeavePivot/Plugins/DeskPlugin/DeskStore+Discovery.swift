@@ -209,7 +209,7 @@ extension DeskStore {
         olderThanDays days: Int,
         referenceDate: Date = Date()
     ) -> Bool {
-        guard days > 0, !asset.isPinned else { return false }
+        guard days > 0, !asset.isPinnedInDesk else { return false }
         let threshold = TimeInterval(days) * 86_400
         return referenceDate.timeIntervalSince(asset.updatedAt) >= threshold
     }

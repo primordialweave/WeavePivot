@@ -279,7 +279,6 @@ struct ZhiweiTactileVolumeFader: View {
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.9))
                     .focusEffectDisabled()
-                    .jadeCursor(.pointer)
                     .jadeTooltip(muteTooltip, icon: mutedVisual ? .volumeMuted : .volume)
 
                     Spacer(minLength: 2)
@@ -345,7 +344,7 @@ struct ZhiweiTactileVolumeFader: View {
             .onHover { hovering in
                 isHovering = hovering
             }
-            .jadeCursor(.pointer)
+            .jadeCursor(.grabbing, isActive: dragFraction != nil)
             .animation(
                 dragFraction == nil ? JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion) : nil,
                 value: effectiveFraction

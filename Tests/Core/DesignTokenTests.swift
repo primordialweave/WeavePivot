@@ -251,6 +251,19 @@ final class DesignTokenTests: XCTestCase {
         XCTAssertEqual(JadeCursorHitResolver.resolve([older, newer]), .resizeHorizontal)
     }
 
+    func testJadeCursorNativeMacOSPolicyNormalizesPointerAndIdleGrabToAutomatic() {
+        // Plan A (macOS HIG KISS policy): standard buttons/links/lists and idle draggable surfaces
+        // stay on the system arrow (`.automatic`), while genuine interaction affordances survive.
+        XCTAssertEqual(JadeCursorStyle.automatic.nativeEffectiveStyle, .automatic)
+        XCTAssertEqual(JadeCursorStyle.pointer.nativeEffectiveStyle, .automatic)
+        XCTAssertEqual(JadeCursorStyle.grab.nativeEffectiveStyle, .automatic)
+
+        XCTAssertEqual(JadeCursorStyle.text.nativeEffectiveStyle, .text)
+        XCTAssertEqual(JadeCursorStyle.resizeHorizontal.nativeEffectiveStyle, .resizeHorizontal)
+        XCTAssertEqual(JadeCursorStyle.resizeVertical.nativeEffectiveStyle, .resizeVertical)
+        XCTAssertEqual(JadeCursorStyle.grabbing.nativeEffectiveStyle, .grabbing)
+    }
+
     func testJadePluginTagPaletteConsistencyAndDistinctness() {
         let builtInIDs = [
             BuiltInPluginID.desk,

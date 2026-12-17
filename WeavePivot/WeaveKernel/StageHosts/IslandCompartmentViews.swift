@@ -619,7 +619,6 @@ struct IslandCompartmentSwitcher: View {
         // MOTION_STANDARD V3.0: Popover anchor triggers use scale 1.0 so the anchored callout never jumps.
         .buttonStyle(JadePressableStyle(scale: 1.0))
         .focusEffectDisabled()
-        .jadeCursor(.pointer)
         .jadeTooltip(tooltipTitle, icon: .more)
         .accessibilityLabel(tooltipTitle)
         .accessibilityIdentifier("island.compartment.more")
@@ -666,7 +665,6 @@ struct IslandCompartmentSwitcher: View {
         }
         .buttonStyle(JadePressableStyle(scale: 0.93))
         .focusEffectDisabled()
-        .jadeCursor(.pointer)
         .jadeTooltip(title, icon: icon)
         .accessibilityLabel(title)
         .accessibilityAddTraits(active ? .isSelected : [])
@@ -780,7 +778,6 @@ private struct IslandCompartmentOverflowMenuList: View {
             .contentShape(rowShape)
         }
         .buttonStyle(.plain)
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             if hovering {

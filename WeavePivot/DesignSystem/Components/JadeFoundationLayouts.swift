@@ -143,7 +143,6 @@ public struct JadeCommandMenu: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .jadeCursor(.pointer)
                 .focused($primaryFocused)
                 .jadeFocusRing(
                     isPrimaryFocused,
@@ -213,7 +212,6 @@ public struct JadeCommandMenu: View {
                 }
             }
             .buttonStyle(.plain)
-            .jadeCursor(.pointer)
             .focused($triggerFocused)
             .jadeFocusRing(
                 isTriggerFocused,
@@ -255,10 +253,16 @@ public struct JadeCommandMenu: View {
                 .allowsHitTesting(false)
             }
         }
+        .onChange(of: needsProbe) { _, active in
+            if !active {
+                anchorView = nil
+            }
+        }
         .onDisappear {
             if JadeMenuPresenter.shared.isShowing(token: token) {
                 JadeMenuPresenter.shared.dismiss()
             }
+            anchorView = nil
             isMenuOpen = false
         }
     }
@@ -270,8 +274,10 @@ public struct JadeCommandMenu: View {
             return
         }
         isMenuOpen = true
-        if let anchorView {
+        if let anchorView, anchorView.window != nil {
             present(from: anchorView)
+        } else {
+            anchorView = nil
         }
     }
 
@@ -330,7 +336,6 @@ public struct JadeInlineAction: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .jadeCursor(.pointer)
         .foregroundStyle(isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.deep)
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .focused($focused)
@@ -585,7 +590,6 @@ public struct JadeCompactDisclosure<Content: View>: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(JadePressableStyle(scale: 0.99))
-            .jadeCursor(.pointer)
             .accessibilityLabel(title)
             .accessibilityValue(expanded ? expandedLabel : collapsedLabel)
 

@@ -290,7 +290,7 @@ extension ApplicationController {
         let deskOnly = (deskStore.items + clipboardStore.deskItems).filter { asset in
             asset.scopes.contains(.deskResident) && seen.insert(asset.id).inserted
         }.sorted { lhs, rhs in
-            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            if lhs.isPinnedInDesk != rhs.isPinnedInDesk { return lhs.isPinnedInDesk && !rhs.isPinnedInDesk }
             if lhs.updatedAt != rhs.updatedAt { return lhs.updatedAt > rhs.updatedAt }
             return lhs.id.uuidString < rhs.id.uuidString
         }
@@ -327,7 +327,7 @@ extension ApplicationController {
                 assetScope: .deskResident,
                 previewText: asset.readableText ?? asset.ocrText,
                 filePath: filePath,
-                isPinned: asset.isPinned,
+                isPinned: asset.isPinnedInDesk,
                 sourceBundleID: asset.sourceBundleID,
                 sourceAppName: resolvedAppName
             )
@@ -364,7 +364,7 @@ extension ApplicationController {
                 assetScope: .clipboardHistory,
                 previewText: asset.readableText ?? asset.ocrText,
                 filePath: filePath,
-                isPinned: asset.isPinned,
+                isPinned: asset.isPinnedInClipboard,
                 sourceBundleID: asset.sourceBundleID,
                 sourceAppName: resolvedAppName
             )
@@ -613,7 +613,7 @@ extension ApplicationController {
         struct MigrationRecordVersion: Equatable {
             let updatedAt: Date
             let scopes: Set<RetentionScope>
-            let isPinned: Bool
+            let pinnedScopes: Set<RetentionScope>
             let payloadLocation: PayloadStorageLocation
             let plainText: String?
             let customAlias: String?
@@ -625,7 +625,7 @@ extension ApplicationController {
             init(_ record: SQLiteAssetRepository.MigrationRecord) {
                 self.updatedAt = record.asset.updatedAt
                 self.scopes = record.asset.scopes
-                self.isPinned = record.asset.isPinned
+                self.pinnedScopes = record.asset.pinnedScopes
                 self.payloadLocation = record.asset.payloadLocation
                 self.plainText = record.asset.plainText
                 self.customAlias = record.asset.customAlias

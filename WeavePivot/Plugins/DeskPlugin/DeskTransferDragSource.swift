@@ -16,7 +16,7 @@ struct DeskTransferDragSource: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .jadeCursor(isDragging ? .grabbing : .grab, isActive: !store.mistEnabled)
+            .jadeCursor(.grabbing, isActive: !store.mistEnabled && isDragging)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 6)
                     .onChanged { _ in

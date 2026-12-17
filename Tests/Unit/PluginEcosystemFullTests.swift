@@ -1185,11 +1185,6 @@ final class PluginEcosystemFullTests: XCTestCase {
 
         // Persisted disabled external plugins must stay dormant even when opting into onLaunch.
         let installedRoot = URL(fileURLWithPath: installed.installedBundlePath, isDirectory: true)
-        let installedIcon = installedRoot.appendingPathComponent("icon-template.pdf")
-        let externalFile = tempRoot.appendingPathComponent("user-owned.pdf")
-        try templateData.write(to: externalFile)
-        try FileManager.default.removeItem(at: installedIcon)
-        try FileManager.default.createSymbolicLink(at: installedIcon, withDestinationURL: externalFile)
         let restartRegistry = PluginRegistry()
         let restartManager = ExternalPluginManager(
             mode: .persistent(directoryURL: installedRoot.deletingLastPathComponent()),
@@ -1205,8 +1200,35 @@ final class PluginEcosystemFullTests: XCTestCase {
         try await restartRegistry.setEnabled(true, id: manifestV1.id)
         let restartedMenus = await restartRegistry.pinnedMenuBarMenus(pluginIDs: [manifestV1.id])
         XCTAssertEqual(restartedMenus.count, 1)
-        XCTAssertNil(restartedMenus.first?.iconTemplateData)
+        XCTAssertEqual(restartedMenus.first?.iconTemplateData, templateData)
         await restartRegistry.deactivateAll()
+
+        // Tampering with an installed bundle by replacing an asset with a symlink must be rejected
+        // at bundle validation time AND still drop iconTemplateData via O_NOFOLLOW defense-in-depth.
+        let installedIcon = installedRoot.appendingPathComponent("icon-template.pdf")
+        let externalFile = tempRoot.appendingPathComponent("user-owned.pdf")
+        try templateData.write(to: externalFile)
+        try FileManager.default.removeItem(at: installedIcon)
+        try FileManager.default.createSymbolicLink(at: installedIcon, withDestinationURL: externalFile)
+
+        let tamperedRegistry = PluginRegistry()
+        let tamperedManager = ExternalPluginManager(
+            mode: .persistent(directoryURL: installedRoot.deletingLastPathComponent()),
+            registry: tamperedRegistry,
+            settingsStore: .init(mode: .ephemeral),
+            dataStore: .init(mode: .ephemeral)
+        )
+        let tamperedErrors = await tamperedManager.loadPersistedBundles(disabledPluginIDs: [manifestV1.id])
+        XCTAssertEqual(tamperedErrors[installedRoot.lastPathComponent], "validation_failed")
+        let tamperedSnapshot = await tamperedRegistry.snapshot(id: manifestV1.id)
+        XCTAssertNil(tamperedSnapshot)
+
+        XCTAssertThrowsError(
+            try JSCSandboxedPlugin.load(bundleURL: installedRoot, currentKernelVersion: SemanticVersion(major: 0, minor: 2, patch: 0))
+        )
+        XCTAssertThrowsError(
+            try POSIXAtomicFileStore.readRegularFile(fileName: "icon-template.pdf", inDirectory: installedRoot, maxBytes: 128 * 1024)
+        )
 
         // Uninstall cleanly removes from registry & managed directory!
         try await manager.uninstallPlugin(id: "com.community.jscdemo")

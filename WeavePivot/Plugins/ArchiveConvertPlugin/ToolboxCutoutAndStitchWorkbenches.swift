@@ -49,7 +49,7 @@ struct ToolboxCutoutWorkbenchView: View {
                             }
                         }
                         if !store.cutoutInputs.isEmpty {
-                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .soft, height: 32, horizontalPadding: 10) {
+                            JadePill(localize("toolbox.action.clear"), icon: .trash, emphasis: .destructiveSoft, height: 32, horizontalPadding: 10) {
                                 store.cutoutInputs.removeAll()
                             }
                         }
@@ -110,7 +110,7 @@ struct ToolboxCutoutWorkbenchView: View {
                         }
                         .disabled(store.isRunningCutout || store.cutoutInputs.isEmpty)
 
-                        JadePill(localize("toolbox.cutout.runAndSave"), icon: .saveToDesk, selected: true, height: 36, horizontalPadding: 14) {
+                        JadePill(localize("toolbox.cutout.runAndSave"), icon: .saveToDesk, emphasis: .prominent, height: 36, horizontalPadding: 14) {
                             Task {
                                 let saved = await store.runAICutout(saveToDesk: true)
                                 if !saved.isEmpty { bridge.showToast(localize("toolbox.toast.savedToDesk"), false) }
@@ -419,7 +419,7 @@ struct ToolboxStitchWorkbenchView: View {
                             }
                             .disabled(store.stitchedPreviewPNG == nil)
 
-                            JadePill(localize("toolbox.action.exportFile"), icon: .export, selected: true, height: 34, horizontalPadding: 13) {
+                            JadePill(localize("toolbox.action.exportFile"), icon: .export, emphasis: .prominent, height: 34, horizontalPadding: 13) {
                                 guard let png = store.stitchedPreviewPNG else { return }
                                 Task { @MainActor in
                                     switch await ToolboxFileDialogHelpers.saveData(png, defaultFilename: "WeavePivot-Stitch.png", allowedType: .png) {

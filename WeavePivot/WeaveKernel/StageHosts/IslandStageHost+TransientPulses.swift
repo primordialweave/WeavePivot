@@ -111,8 +111,15 @@ extension IslandStageHost {
         }
     }
 
+    /// Only strictly non-revealing rejection / close actions may execute on a Mist Shield-redacted sensitive pulse.
+    static let mistSafeSensitivePulseActionIDs: Set<String> = ["deny", "dismiss"]
+
     func triggerTransientPulseAction(_ action: IslandTransientPulseAction) {
         guard let pulse = activeTransientPulse else { return }
+        // Fail-closed under Mist Shield: block approve, focus, open, eject, reveal, collect, etc. on sensitive pulses.
+        if mistEnabled && pulse.isSensitive && !Self.mistSafeSensitivePulseActionIDs.contains(action.id) {
+            return
+        }
         performHaptic(.confirmation)
         dismissTransientPulse(id: pulse.id)
         guard let handler = onHandleTransientPulseAction else { return }

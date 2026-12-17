@@ -361,41 +361,65 @@ extension WeaveZhiweiPlugin {
     }
 
     func refreshLiveSnapshotsFromProviders() {
-        let cfg = lock.withLock { config }
-        let p = cfg.powerEnabled ? powerProvider.currentSnapshot() : powerState
-        let a = (cfg.volumeEnabled || cfg.mediaHardwareEnabled || cfg.bluetoothEnabled) ? audioProvider.currentSnapshot() : audioState
-        let c = cfg.mediaHardwareEnabled ? cameraProvider.currentSnapshot() : cameraState
-        let d = cfg.downloadsEnabled ? downloadProvider.currentEntries() : downloadEntries
-        let bt = cfg.bluetoothEnabled ? peripheralBatteryProvider.currentEntries() : peripheralBatteries
+        let (activeAtStart, cfg, agentGenerationAtStart) = lock.withLock {
+            (isActivated, config, agentObserverGeneration)
+        }
+        guard activeAtStart else { return }
+        let p = cfg.powerEnabled ? powerProvider.currentSnapshot() : nil
+        let a = (cfg.volumeEnabled || cfg.mediaHardwareEnabled || cfg.bluetoothEnabled) ? audioProvider.currentSnapshot() : nil
+        let c = cfg.mediaHardwareEnabled ? cameraProvider.currentSnapshot() : nil
+        let d = cfg.downloadsEnabled ? downloadProvider.currentEntries() : nil
+        let bt = cfg.bluetoothEnabled ? peripheralBatteryProvider.currentEntries() : nil
         if cfg.bluetoothEnabled {
             headsetProvider.requestRefresh(allowEnhancedBridge: cfg.bluetoothEnhancedBridgeEnabled)
         }
-        let hs = cfg.bluetoothEnabled ? headsetProvider.currentHeadsets() : connectedHeadsets
-        let net = cfg.networkEnabled ? networkProvider.currentSnapshot() : networkState
-        let disp = cfg.displayEnabled ? displayProvider.currentSnapshot() : displayState
-        let inp = cfg.inputSourceEnabled ? inputProvider.currentSnapshot() : inputState
-        let vols = cfg.externalVolumesEnabled ? externalVolumeProvider.currentVolumes() : externalVolumes
-        let agents = cfg.agentHooksEnabled ? agentHookProvider.currentEntries() : agentEntries
-        let share = cfg.autoMistOnScreenShareEnabled ? screenShareProvider.currentSnapshot() : screenShareState
-        let bright = cfg.brightnessEnabled ? brightnessProvider.currentSnapshot() : brightnessState
-        lock.withLock {
-            powerState = p
-            audioState = a
-            cameraState = c
-            downloadEntries = d
-            peripheralBatteries = bt
-            connectedHeadsets = hs
-            networkState = net
-            displayState = disp
-            inputState = inp
-            externalVolumes = vols
-            cacheVolumeURLsLocked(vols)
-            agentEntries = agents
-            screenShareState = share
-            brightnessState = bright
+        let hs = cfg.bluetoothEnabled ? headsetProvider.currentHeadsets() : nil
+        let net = cfg.networkEnabled ? networkProvider.currentSnapshot() : nil
+        let disp = cfg.displayEnabled ? displayProvider.currentSnapshot() : nil
+        let inp = cfg.inputSourceEnabled ? inputProvider.currentSnapshot() : nil
+        let vols = cfg.externalVolumesEnabled ? externalVolumeProvider.currentVolumes() : nil
+        let diskAgents = cfg.agentHooksEnabled ? agentHookProvider.currentEntries() : nil
+        let frontmost = cfg.agentHooksEnabled ? hostActions.frontmostAppBundleID() : nil
+        let share = cfg.autoMistOnScreenShareEnabled ? screenShareProvider.currentSnapshot() : nil
+        let bright = cfg.brightnessEnabled ? brightnessProvider.currentSnapshot() : nil
+        let (stillActive, agentReaction): (Bool, ZhiweiAgentSessionEngine.Reaction?) = lock.withLock {
+            guard isActivated else { return (false, nil) }
+            if let p, config.powerEnabled { powerState = p }
+            if let a, config.volumeEnabled || config.mediaHardwareEnabled || config.bluetoothEnabled { audioState = a }
+            if let c, config.mediaHardwareEnabled { cameraState = c }
+            if let d, config.downloadsEnabled { downloadEntries = d }
+            if let bt, config.bluetoothEnabled { peripheralBatteries = bt }
+            if let hs, config.bluetoothEnabled { connectedHeadsets = hs }
+            if let net, config.networkEnabled { networkState = net }
+            if let disp, config.displayEnabled { displayState = disp }
+            if let inp, config.inputSourceEnabled { inputState = inp }
+            if let vols, config.externalVolumesEnabled {
+                externalVolumes = vols
+                cacheVolumeURLsLocked(vols)
+            }
+            var reaction: ZhiweiAgentSessionEngine.Reaction?
+            if let diskAgents,
+               config.agentHooksEnabled,
+               agentObserverGeneration == agentGenerationAtStart {
+                let synced = agentEngine.syncSnapshotEntries(
+                    diskAgents,
+                    frontmostBundleID: frontmost,
+                    suppressWhenFrontmost: config.agentSuppressWhenFrontmost,
+                    now: Date()
+                )
+                agentEntries = synced.entries
+                reaction = synced
+            }
+            if let share, config.autoMistOnScreenShareEnabled { screenShareState = share }
+            if let bright, config.brightnessEnabled { brightnessState = bright }
             revision &+= 1
+            return (true, reaction)
         }
+        guard stillActive else { return }
         reconcileAutomaticMist()
+        if let agentReaction {
+            dispatchAgentReactionPulses(agentReaction)
+        }
         hostActions.onLiveStateChanged()
     }
 
@@ -957,8 +981,18 @@ extension WeaveZhiweiPlugin {
     }
 
     private func applyAgentEngineReaction(_ reaction: ZhiweiAgentSessionEngine.Reaction) {
-        let cfg = lock.withLock { config }
-        guard cfg.agentHooksEnabled else { return }
+        let (active, cfg) = lock.withLock { (isActivated, config) }
+        guard active, cfg.agentHooksEnabled else { return }
+        dispatchAgentReactionPulses(reaction, config: cfg)
+        hostActions.onLiveStateChanged()
+    }
+
+    private func dispatchAgentReactionPulses(
+        _ reaction: ZhiweiAgentSessionEngine.Reaction,
+        config cfgOverride: ZhiweiConfiguration? = nil
+    ) {
+        let (active, cfg) = lock.withLock { (isActivated, cfgOverride ?? config) }
+        guard active, cfg.agentHooksEnabled else { return }
 
         if let pulseEntry = reaction.pulseEntry {
             let activeCount = max(1, reaction.entries.filter(\.phase.isActiveWork).count)
@@ -966,7 +1000,6 @@ extension WeaveZhiweiPlugin {
         } else if reaction.shouldDismissAgentPulses {
             hostActions.onDismissAgentPulses()
         }
-        hostActions.onLiveStateChanged()
     }
 
     private func emitAgentCardPulse(

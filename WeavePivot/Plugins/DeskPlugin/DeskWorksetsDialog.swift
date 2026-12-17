@@ -95,7 +95,11 @@ struct DeskWorksetsDialog: View {
                 if confirmingDissolve {
                     JadePill(localize("component.action.cancel")) { confirmingDissolve = false }
                 }
-                JadePill(localize(confirmingDissolve ? "desk.worksets.confirmDissolve" : "desk.worksets.dissolve"), icon: .trash) {
+                JadePill(
+                    localize(confirmingDissolve ? "desk.worksets.confirmDissolve" : "desk.worksets.dissolve"),
+                    icon: .trash,
+                    emphasis: confirmingDissolve ? .destructive : .destructiveSoft
+                ) {
                     if confirmingDissolve { run(.edit(.dissolve)) } else { confirmingDissolve = true }
                 }
             }

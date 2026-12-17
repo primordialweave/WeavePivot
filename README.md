@@ -30,8 +30,9 @@
 | 屏幕采集 | 屏幕采集默认通过 `⇧⌘6` 启动区域截图，并提供窗口采集、滚动长图拼接与 `MP4` 或 `GIF` 屏幕录制。内置工具提供本机 Vision OCR 识别、非破坏性标注、敏感信息脱敏与桌面贴屏。 |
 | 织台 | 织台以网格或列表视图暂存和整理文本、图片、链接与文件引用，通过 `NSItemProvider` 执行跨应用拖放。织台严格隔离应用受管缓存与用户外部原件，移除条目或清空织台不会删除外部文件。 |
 | 织流与工具箱 | 织流运行预设或自定义串行工作流，包含端口静态类型检查、单步超时控制、失败重试与执行记录。本地工具箱提供基于 `zlib` 的防路径穿越 ZIP 预览解压、`ImageIO` 图像格式转换与开发辅助工具。 |
+| 敛星与知微 | 敛星（`builtin.menubar`）提供系统菜单栏整理、织岛收纳舱与逐应用开关治理；知微（`builtin.zhiwei`）在织岛呈现系统音量/亮度/键盘背光 HUD、电池与蓝牙耳机分耳电量、真实下载进度追踪、专注番茄钟及 AI Coding Agent 本地审批协同。 |
 
-界面采用液态青玉设计体系，内置 213 枚代码绘制图标与 5 份分域多语言词条表，覆盖 2,322 个中英文词条。视觉与动效遵循 macOS 浅色与深色外观、「减少动态效果」、「降低透明度」与「增加对比度」系统设置，规范细节见 [设计系统文档](docs/design/DESIGN_SYSTEM.md)。
+界面采用液态青玉设计体系，内置 242 枚代码绘制图标与 10 份分域多语言词条表，覆盖 2,996 个中英文词条。视觉与动效遵循 macOS 浅色与深色外观、「减少动态效果」、「降低透明度」与「增加对比度」系统设置，规范细节见 [设计系统文档](docs/design/DESIGN_SYSTEM.md)。
 
 ## 系统要求与安装
 
@@ -119,13 +120,13 @@ python3 scripts/wp.py package --dmg --zip --stable-alias
 
 ## 工程架构
 
-`Package.swift` 定义了 14 个模块组成的单向无环依赖图，包含 6 个核心层模块与 8 个相互隔离的内置插件模块，所有编译配置均启用警告即错误。核心层由 `WeavePluginKit`、`WeaveKernelCore`、`WeaveServices`、`WeaveDesignSystem`、`WeaveFlowEngine` 与 `WeaveMediaUI` 构成，内置插件之间禁止直接互相引用。
+`Package.swift` 定义了 16 个模块组成的单向无环依赖图，包含 6 个核心层模块与 10 个相互隔离的内置插件模块（另含 3 个独立 ObjC Helper Target），所有编译配置均启用警告即错误。核心层由 `WeavePluginKit`、`WeaveKernelCore`、`WeaveServices`、`WeaveDesignSystem`、`WeaveFlowEngine` 与 `WeaveMediaUI` 构成，内置插件之间禁止直接互相引用。
 
 Xcode 工程划分三个构建目标：主应用 `WeavePivot`、测试目标 `WeavePivotTests`，以及在独立 App Sandbox 子进程中执行 JavaScriptCore 扩展代码的 `WeaveJSCWorker`。目录职责与协作流程详见 [仓库目录契约](docs/engineering/REPOSITORY_STRUCTURE.md)、[系统技术架构](docs/engineering/ARCHITECTURE.md)、[微内核插件架构](docs/engineering/PLUGIN_ARCHITECTURE.md) 与 [研发工作流手册](docs/engineering/GITHUB_WORKFLOW.md)。
 
 ## 验证基线
 
-`main` 分支在 GitHub 托管的 macOS 26 运行器上通过了 40 条静态工程规范检查、47 项 SwiftPM 单元测试、596 项原生 XCTest 用例、74 项原生冒烟检查，以及 Universal Release 双架构编译、代码签名与 `WeaveJSCWorker` 沙盒权限校验。详细流水线日志见 [GitHub Actions 验证记录](https://github.com/primordialweave/WeavePivot/actions/runs/48044685349)，测试覆盖范围见 [综合测试计划](docs/engineering/TEST_PLAN.md)。
+`main` 分支在 GitHub 托管的 macOS 26 运行器上通过了静态工程规范检查（当前仓库已升级至 49 条规则）、SwiftPM 核心单元测试、原生 XCTest 用例、原生冒烟检查，以及 Universal Release 双架构编译、代码签名与 `WeaveJSCWorker` 沙盒权限校验。历史流水线日志见 [GitHub Actions 验证记录](https://github.com/primordialweave/WeavePivot/actions/runs/48044685349)，测试覆盖范围见 [综合测试计划](docs/engineering/TEST_PLAN.md)。
 
 以下验证项当前尚未执行：Apple Developer ID 签名与 Apple 公证装订、Intel `x86_64` 物理真机测试，以及开启系统级辅助功能后的完整人工 VoiceOver 走查。
 
@@ -133,8 +134,8 @@ Xcode 工程划分三个构建目标：主应用 `WeavePivot`、测试目标 `We
 
 | 版本 | 交付范围 |
 | --- | --- |
-| V0.1 | 完成织岛、金纬、剪贴板历史、区域截图、织台暂存与跨应用拖放闭环。当前发布基线版本为 `0.1.0`。 |
-| V0.2 | 提供面向用户的织流预设、防路径穿越 ZIP 预览解压、非破坏性图片格式转换与工作区场景织席。 |
+| V0.1 | 完成织岛、金纬、剪贴板历史、区域截图、织台暂存与跨应用拖放闭环。 |
+| V0.2 | 提供面向用户的织流预设、防路径穿越 ZIP 预览解压、非破坏性图片格式转换、菜单栏整理与工作区场景织席。当前发布基线版本为 `0.2.0`。 |
 | V0.3 | 提供可配置串行工作流编排器、静态端口类型检查、单步超时控制、失败重试与脱敏执行历史。 |
 | V1.0+ | 推进大样本集性能优化、完整人工无障碍验收、Apple Developer ID 公证分发与外部插件生态。 |
 

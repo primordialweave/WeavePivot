@@ -518,7 +518,7 @@ struct IslandSettingsView: View {
                 JadePill(
                     controller.text("settings.island.resetDefaults"),
                     icon: .refresh,
-                    emphasis: .soft,
+                    emphasis: .destructiveSoft,
                     height: 34
                 ) {
                     controller.resetIslandPreferencesToDefaults()

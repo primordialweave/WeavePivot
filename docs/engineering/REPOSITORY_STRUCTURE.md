@@ -1,6 +1,6 @@
-# 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.6 正式定稿
+# 织枢 WeavePivot — 仓库目录结构与微内核插件边界契约 V2.7 正式定稿
 
-> **文档版本**：V2.6 正式定稿（同步 16 模块 `Package.swift` + 4 个隔离 ObjC Helper 桥接、49 条工程门禁含 `PRJ-03` 领域命名与仓库卫生、10 分域 `.xcstrings`、242 枚动态青玉图标与 `wp.py size-audit` 体积治理） · **最后更新**：2026-12-15 · **维护责任**：工程组
+> **文档版本**：V2.7 正式定稿（同步 `0.2.0` Build `103`、16 模块 `Package.swift` + 4 个隔离 ObjC Helper 桥接、49 条工程门禁含 `PRJ-03` 领域命名与仓库卫生、10 分域 `.xcstrings` / `2,996` 词条、242 枚动态青玉图标、`SQLite v8` 与 `wp.py size-audit` 体积治理） · **最后更新**：2026-12-16 · **维护责任**：工程组
 > **关联架构**：详见 [ARCHITECTURE.md](ARCHITECTURE.md)、[PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md) 与 [docs/architecture/05-module-boundaries.md](../architecture/05-module-boundaries.md)。
 
 ---
@@ -29,23 +29,23 @@ WeavePivot/ (仓库根目录)
 ├── examples/
 │   └── weave-weather.weaveplugin/        # 官方示范受控联网外部插件包（ADR-026）
 ├── WeavePivot.xcodeproj/                 # 根原生 Xcode 16+ 工程（objectVersion = 77 同步目录；macOS 26.0+ / Swift 6；3 Targets: App / Tests / JSCWorker）
-├── WeavePivot/                           # 正式生产源码根（共 385 份 Swift 源文件 = App/SwiftPM 383 + Worker 2，另含 4 份 ObjC Helper `.m`）
+├── WeavePivot/                           # 正式生产源码根（共 395 份 Swift 源文件 = App/SwiftPM 393 + Worker 2，另含 4 份 ObjC Helper `.m`）
 │   ├── App/                              # 应用组合根、插件服务代理、AppIntents、冒烟底座与 #if DEBUG 图鉴（57 files，含 Settings/）
 │   │   └── Settings/                     # 独立设置壳层与模块化分区视图（通用/外观/织岛/插件/快捷键/隐私/关于，15 files）
 │   ├── WeavePluginKit/                   # L0 纯插件契约层（纯 Foundation 零 UI 依赖：清单 V2、16 贡献点、模型，14 files）
-│   ├── WeaveKernel/                      # 织枢微内核宿主（不含具体工具业务）
-│   │   ├── StageHosts/                   # 织岛舞台、金纬器物悬带、轻浮窗、游离织囊、贴屏与归巢飞线（38 files）
-│   │   ├── Registry/                     # L1 PluginRegistry、JSC/ExtensionKit 双宿主、Ed25519 目录与包校验
-│   │   ├── Network/                      # L1 PluginNetworkGateway 受控 HTTPS 代理与 DNS IP 钉扎防重绑定
-│   │   ├── Security/                     # L1 CapabilityGate、Keychain 密钥库、雾隐护盾与脱敏器
-│   │   ├── Shortcuts/                    # L1 Carbon 全局热键动态注册与系统保留键冲突检测
-│   │   ├── Storage/                      # L1 libsqlite3 FTS5 索引库（v7 schema + 离池 VACUUM 门控）与 O_NOFOLLOW Blob 池
-│   │   ├── Utilities/                    # L1 纯 Foundation 上下文识别、模板展开与离线文本变换
-│   │   └── FlowEngine/                   # L3a TaskEngine actor、WorkflowOrchestrator 单引擎与静态端口校验
+│   ├── WeaveKernel/                      # 织枢微内核宿主（不含具体工具业务，91 files）
+│   │   ├── StageHosts/                   # 织岛舞台、金纬器物悬带、轻浮窗、游离织囊、贴屏与归巢飞线（39 files）
+│   │   ├── Registry/                     # L1 PluginRegistry、JSC/ExtensionKit 双宿主、Ed25519 目录与包校验（8 files）
+│   │   ├── Network/                      # L1 PluginNetworkGateway 受控 HTTPS 代理与 DNS IP 钉扎防重绑定（1 file）
+│   │   ├── Security/                     # L1 CapabilityGate、Keychain 密钥库、雾隐护盾与脱敏器（5 files）
+│   │   ├── Shortcuts/                    # L1 Carbon 全局热键动态注册与系统保留键冲突检测（2 files）
+│   │   ├── Storage/                      # L1 libsqlite3 FTS5 索引库（v8 schema + 离池 VACUUM 门控）与 O_NOFOLLOW Blob 池（14 files）
+│   │   ├── Utilities/                    # L1 纯 Foundation 上下文识别、模板展开与离线文本变换（8 files）
+│   │   └── FlowEngine/                   # L3a TaskEngine actor、WorkflowOrchestrator 单引擎与静态端口校验（14 files）
 │   ├── WeaveServices/                    # L2a 平台基础设施适配器（粘贴板、截图、OCR、缩略图、SafeZip、加密备份、离线智能等，29 files）
 │   ├── WeaveMediaUI/                     # L3b 共享富媒体预览与非破坏矢量标注 UI（21 files）
 │   ├── WeaveJSCWorker/                   # 独立 App Sandbox 进程外 JavaScriptCore 插件执行器（2 files + entitlements）
-│   ├── DesignSystem/                     # L2b 液态青玉视觉底座（Release 单一 Jade* 真源 + 242 枚动态玉器图标 + #if DEBUG 样板裁剪，68 files）
+│   ├── DesignSystem/                     # L2b 液态青玉视觉底座（Release 单一 Jade* 真源 + 242 枚动态玉器图标 + #if DEBUG 样板裁剪，72 files）
 │   │   ├── Jade/                         # JadePalette 四象限令牌、五层表面、核心控件与 242 枚动态玉器图标体系
 │   │   ├── Components/                   # NotchIslandShape、岛光学特效、声明式渲染器与 #if DEBUG 样板件
 │   │   ├── Icons/                        # 冻结的 AppKit NSMenu SF Symbols 最小兼容桥（WeaveIcons.swift）
@@ -56,7 +56,7 @@ WeavePivot/ (仓库根目录)
 │   │   ├── WeaveDisplayBrightnessBridge/ # SwiftPM ObjC Target：显示器亮度/原生硬件 HUD 桥接（供 ZhiweiPlugin）
 │   │   ├── WeaveMenuBarAssessmentBridge/ # SwiftPM ObjC Target：菜单栏 Assessment Mode 桥接（供 MenuBarPlugin）
 │   │   └── WeaveMediaRemoteBridge/       # Xcode 独立 dylib 编译阶段：按需隔离播控桥接（ADR-032，供 MediaControlPlugin）
-│   ├── Plugins/                          # 一切业务功能皆为物理隔离插件（10 大内置插件，SwiftPM 编译期 + BKD-03 = 0 跨插件耦合，104 files）
+│   ├── Plugins/                          # 一切业务功能皆为物理隔离插件（10 大内置插件，SwiftPM 编译期 + BKD-03 = 0 跨插件耦合，109 files）
 │   │   ├── DeskPlugin/                   # 织台暂存席、网格/列表、分册目录与跨应用 NSItemProvider 拖放（13 files）
 │   │   ├── ClipboardPlugin/              # 剪贴板中枢、收藏板、粘贴栈 2.0、自动化规则、加密备份与离线智能检索（10 files）
 │   │   ├── CapturePlugin/                # 多屏区域/窗口/长图拼接/录屏采集、非破坏标注工坊与青玉贴屏（28 files）
@@ -65,29 +65,29 @@ WeavePivot/ (仓库根目录)
 │   │   ├── QuickNotePlugin/              # 织岛离线随手便签微件与舱室（1 file）
 │   │   ├── CalendarPlugin/               # 织岛本地 EventKit 日程微件与静默活翼倒计时（2 files）
 │   │   ├── MediaControlPlugin/           # 织岛 CoreAudio + 按需隔离播控微件与活翼（8 files）
-│   │   ├── MenuBarPlugin/                # 敛星菜单栏治理：星盘/列表、Assessment 引擎、情景联动与配置导入导出（12 files）
-│   │   └── ZhiweiPlugin/                 # 知微系统态势：音量/亮度/电池/耳机/下载/磁盘/屏幕共享硬件脉动（12 files）
+│   │   ├── MenuBarPlugin/                # 敛星菜单栏治理：星盘/列表、Assessment 引擎、macOS 27+ 原生逐应用开关与情景联动（13 files）
+│   │   └── ZhiweiPlugin/                 # 知微系统态势：音量/亮度/背光/电池/耳机/来源校验下载追踪/磁盘/AI Coding Agent 审批协同（16 files）
 │   └── Resources/
-│       ├── Localizable.xcstrings         # 核心/壳层/通用与 DesignSystem 双语词条（652 keys，兜底表）
+│       ├── Localizable.xcstrings         # 核心/壳层/通用与 DesignSystem 双语词条（654 keys，兜底表）
 │       ├── Settings.xcstrings            # 设置页双语词条（553 keys）
-│       ├── Plugins.xcstrings             # 剪贴板/截图/织台/织岛/敛星/插件通用词条（635 keys）
+│       ├── Plugins.xcstrings             # 剪贴板/截图/织台/织岛/敛星/插件通用词条（654 keys）
 │       ├── Toolbox.xcstrings             # 工具箱双语词条（359 keys）
 │       ├── Gallery.xcstrings             # 图鉴与样板双语词条（332 keys）
 │       ├── Flow.xcstrings                # 织流工坊与算子双语词条（200 keys）
-│       ├── Zhiwei.xcstrings              # 知微硬件态势双语词条（139 keys）
+│       ├── Zhiwei.xcstrings              # 知微硬件态势与 Agent 协同双语词条（168 keys）
 │       ├── Media.xcstrings               # 清音播控双语词条（35 keys）
 │       ├── Calendar.xcstrings            # 月令日程双语词条（32 keys）
-│       ├── InfoPlist.xcstrings           # Bundle 与 TCC 权限文案双语词条（7 keys，10 表合计 2,944 keys）
+│       ├── InfoPlist.xcstrings           # Bundle 与 TCC 权限文案双语词条（9 keys，10 表合计 2,996 keys）
 │       ├── Info.plist                    # LSUIElement、URL Scheme 与按需系统权限透明说明
 │       └── Assets.xcassets/              # Brand V3 AppIcon、菜单栏模板与 HEIC（q=90）不透明背景资产（总预算 ≤ 5 MiB）
 ├── Tests/
-│   ├── Core/                             # 16 份纯核心/设计系统/插件内核测试套件（137 项，供 swift test 无头秒跑）
-│   └── Unit/                             # 72 份模块/集成/UI/并发/安全/迁移/规范测试文件（927 项，单文件 ≤ 2,000 行）
+│   ├── Core/                             # 16 份纯核心/设计系统/插件内核测试套件（140 项，供 swift test 无头秒跑）
+│   └── Unit/                             # 74 份模块/集成/UI/并发/安全/迁移/规范测试文件（45 套件 / 837 项；与 Core 共 977 项入 WeavePivotTests，单文件 ≤ 2,000 行）
 ├── poc/                                  # 独立技术可行性实验区（严禁生产工程直接 import，留存历史证据）
-├── design/                               # Brand V3 统一设计资产库、manifest.csv 与模块化原型库
-├── docs/                                 # 权威决策（ADR-001~033）、产品、设计、工程、架构治理与测试报告库
+├── design/                               # Brand V3 统一设计资产库、manifest.csv 与品牌源稿
+├── docs/                                 # 权威决策（ADR-001~038）、产品、设计、工程、架构治理与测试报告库
 │   ├── architecture/                     # 架构审查、模块边界、性能/安全基线、技术债与防腐治理档案（00..14 + adr/）
-│   ├── decisions/                        # DECISIONS.md（最高架构与产品决策基准 ADR-001～033）
+│   ├── decisions/                        # DECISIONS.md（最高架构与产品决策基准 ADR-001～038）
 │   ├── product/                          # 愿景、PRD、功能矩阵与剪贴板/截图/织流/工具箱/敛星追踪台账
 │   ├── design/                           # 液态青玉设计系统、JUI 标准、动效标准、术语规范、织岛与金纬交互规格
 │   ├── engineering/                      # 系统架构、插件手册、后端/测试/多语言标准、目录契约与发布指南

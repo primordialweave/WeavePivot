@@ -98,7 +98,7 @@ private final class LivePluginAssetBroker: @unchecked Sendable, PluginAssetBroke
                     assetUUID: saved.id,
                     kind: saved.kind,
                     thumbnail: nil,
-                    isPinned: saved.isPinned
+                    isPinned: saved.isPinnedInDesk
                 )
             }
         }
@@ -162,7 +162,7 @@ private final class LivePluginAssetBroker: @unchecked Sendable, PluginAssetBroke
                     assetUUID: finalAsset.id,
                     kind: finalAsset.kind,
                     thumbnail: nil,
-                    isPinned: finalAsset.isPinned
+                    isPinned: finalAsset.isPinnedInDesk
                 )
             }
         }

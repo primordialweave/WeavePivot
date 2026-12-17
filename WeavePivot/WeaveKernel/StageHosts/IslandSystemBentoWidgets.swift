@@ -267,7 +267,6 @@ struct IslandSystemClipboardBentoTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
     }
 
@@ -348,7 +347,6 @@ struct IslandSystemClipboardBentoTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -456,7 +454,6 @@ struct IslandSystemClipboardBentoTile: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -533,7 +530,6 @@ struct IslandSystemClipboardBentoTile: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -600,7 +596,6 @@ struct IslandSystemClipboardBentoTile: View {
             .contentShape(RoundedRectangle(cornerRadius: compact ? 8 : 9.5, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
-        .jadeCursor(.pointer)
         .focusEffectDisabled()
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
@@ -919,7 +914,6 @@ struct IslandSystemCaptureClusterTile: View {
                 .contentShape(RoundedRectangle(cornerRadius: padRadius, style: .continuous))
             }
             .buttonStyle(JadePressableStyle(scale: 0.94))
-            .jadeCursor(.pointer)
             .focusEffectDisabled()
             .onHover { hovering in
                 withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {

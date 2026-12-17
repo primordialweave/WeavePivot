@@ -273,7 +273,7 @@ extension ClipboardHubView {
                     JadePill(
                         localize("clipboard.resume"),
                         icon: .play,
-                        selected: true,
+                        emphasis: .prominent,
                         height: 36,
                         fullWidth: true
                     ) {
@@ -611,7 +611,7 @@ extension ClipboardHubView {
             JadePill(
                 localize("component.cleanup.missing.cleanNow"),
                 icon: .broom,
-                selected: true,
+                emphasis: .prominent,
                 height: 28,
                 horizontalPadding: 11
             ) {
@@ -677,7 +677,7 @@ extension ClipboardHubView {
                 JadePill(
                     localize("clipboard.queue.popNext"),
                     icon: .play,
-                    selected: true,
+                    emphasis: .prominent,
                     height: 28,
                     horizontalPadding: 10
                 ) {

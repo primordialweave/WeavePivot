@@ -82,8 +82,8 @@ public final class ClipboardStore {
         }
         let ordered: [WeaveAsset]
         if isSortReversed {
-            let pinned = items.filter(\.isPinned)
-            let unpinned = items.filter { !$0.isPinned }
+            let pinned = items.filter(\.isPinnedInClipboard)
+            let unpinned = items.filter { !$0.isPinnedInClipboard }
             ordered = Array(pinned.reversed()) + Array(unpinned.reversed())
         } else {
             ordered = items
@@ -630,6 +630,16 @@ public final class ClipboardStore {
 
     public func repository(for asset: WeaveAsset) -> SQLiteAssetRepository {
         (asset.scopes.contains(.deskResident) || asset.scopes.contains(.captureHistory)) ? deskRepository : repository
+    }
+
+    public func isInDesk(_ asset: WeaveAsset) -> Bool {
+        if asset.scopes.contains(.deskResident) {
+            return true
+        }
+        if repository !== deskRepository {
+            return deskItems.contains { $0.id == asset.id || $0.contentFingerprint == asset.contentFingerprint }
+        }
+        return false
     }
 
     public func lookupAsset(id: UUID, preferredScope: RetentionScope? = nil) async -> WeaveAsset? {

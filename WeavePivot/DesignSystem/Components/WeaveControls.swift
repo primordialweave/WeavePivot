@@ -21,7 +21,6 @@ public struct WeavePressableButtonStyle: ButtonStyle {
         configuration.label
             .scaleEffect(shouldScale ? pressedScale : 1.0)
             .opacity(shouldDim ? 0.84 : 1.0)
-            .jadeCursor(.pointer)
             .animation(
                 reduceMotion ? nil : .easeOut(duration: 0.12),
                 value: configuration.isPressed
@@ -226,6 +225,7 @@ public struct JadeButton: View {
                 .frame(minWidth: dims.width, minHeight: dims.height)
                 .opacity(isEnabled && !isLoading ? 1 : 0.48)
                 .environment(\.jadeIconHovered, isHovering && isEnabled)
+                .environment(\.jadeIconSuppressLocalHover, true)
             }
         }
         .buttonStyle(JadePressableStyle(scale: controlSize == .micro ? 0.96 : 0.97))
@@ -234,14 +234,9 @@ public struct JadeButton: View {
                 isHovering = false
                 return
             }
-            if reduceMotion {
-                isHovering = hovering
-            } else {
-                withAnimation(.easeOut(duration: 0.14)) {
-                    isHovering = hovering
-                }
-            }
+            JadeScrollActivity.shared.applyHover(hovering, to: &isHovering)
         }
+        .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovering)
         .disabled(isLoading)
     }
 
@@ -325,6 +320,7 @@ public struct JadeButton: View {
                             : JadePalette.milky.opacity(0.55),
                         interactive: true
                     )
+                    .contentShape(shape)
             } else if variant == .primary {
                 label()
                     .background {
