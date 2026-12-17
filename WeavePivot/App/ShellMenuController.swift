@@ -104,7 +104,11 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         }
         let rectInWindow = button.convert(button.bounds, to: nil)
         let screenRect = window.convertToScreen(rectInWindow)
-        guard screenRect.width >= 4, screenRect.height >= 4 else { return nil }
+        guard screenRect.width >= 4,
+              screenRect.height >= 4,
+              NSScreen.screens.contains(where: { $0.frame.intersects(screenRect) }) else {
+            return nil
+        }
         return screenRect
     }
 
