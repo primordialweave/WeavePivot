@@ -198,9 +198,9 @@ public struct DeskHubView: View {
         .foregroundStyle(JadePalette.ink)
         .onChange(of: store.searchText) { _, query in
             if query.isEmpty {
-                searchDebouncer.flushImmediately(query, onCommit: updateSearch)
+                searchDebouncer.flushImmediately(query) { updateSearch($0) }
             } else {
-                searchDebouncer.submit(query, onCommit: updateSearch)
+                searchDebouncer.submit(query) { updateSearch($0) }
             }
         }
         .onJadeWarmTabActiveChange(initial: true) { active in
@@ -243,7 +243,9 @@ public struct DeskHubView: View {
             handleDroppedProviders(providers)
         }
         .overlay {
-            DeskTransferFileDropTarget(enabled: !store.mistEnabled, isTargeted: $isDropTargeted, receive: handleFileDrop)
+            DeskTransferFileDropTarget(enabled: !store.mistEnabled, isTargeted: $isDropTargeted) { pasteboard in
+                handleFileDrop(pasteboard)
+            }
         }
         .overlay {
             dropTargetOverlay
@@ -409,7 +411,7 @@ public struct DeskHubView: View {
                 label: localize("clipboard.filter.all"),
                 value: Binding(
                     get: { activeFilterTitle },
-                    set: selectDiscoveryFilter
+                    set: { selectDiscoveryFilter($0) }
                 ),
                 options: discoveryFilterTitles,
                 height: 38,
