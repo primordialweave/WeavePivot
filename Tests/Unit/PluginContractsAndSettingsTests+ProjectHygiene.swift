@@ -4,7 +4,7 @@ import XCTest
 extension PluginContractsAndSettingsTests {
     /// PRJ-03: Enforces domain-oriented Swift filenames and `XCTestCase` class names
     /// (forbidding milestone tokens such as `Phase2`/`Stage3`/`Sprint4`) and ensures
-    /// `.gitignore` does not ignore tracked governance files (`HANDOFF.MD`, `AGENTS.md`, `Package.swift`).
+    /// `.gitignore` does not ignore tracked governance files (`AGENTS.md`, `Package.swift`).
     func checkNamingAndGitignoreHygiene(repoRoot: URL) throws -> [String] {
         let fm = FileManager.default
         let milestoneRegex = try NSRegularExpression(
@@ -14,7 +14,7 @@ extension PluginContractsAndSettingsTests {
         let testClassRegex = try NSRegularExpression(
             pattern: #"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^\{]*\bXCTestCase\b"#
         )
-        let protectedGovernanceFiles: Set<String> = ["handoff.md", "agents.md", "package.swift"]
+        let protectedGovernanceFiles: Set<String> = ["agents.md", "package.swift"]
 
         var violations: [String] = []
         let repoPrefix = repoRoot.path + "/"

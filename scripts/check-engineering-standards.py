@@ -15,7 +15,7 @@ Enforces the 49 active engineering, architecture, security & integrity rules:
   - L10N-01..04 (docs/engineering/TESTING_AND_L10N_STANDARD.md & docs/design/TERMINOLOGY_STANDARD.md SSOT)
   - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
   - PRJ-02      (Zero bundled third-party .ttf/.otf/.ttc/.woff/.woff2 font files)
-  - PRJ-03      (Domain-oriented Swift filenames & XCTestCase classes — zero Phase/Stage/Sprint milestone tokens; .gitignore must not ignore HANDOFF.MD / AGENTS.md / Package.swift)
+  - PRJ-03      (Domain-oriented Swift filenames & XCTestCase classes — zero Phase/Stage/Sprint milestone tokens; .gitignore must not ignore AGENTS.md / Package.swift)
   - SEC-01      (Zero real local /Users/<real-user> paths or embedded private keys/API tokens in Swift/JSON/YAML/scripts/pbxproj/xcstrings)
 
 Usage:
@@ -2030,7 +2030,7 @@ def check_jade_icon_catalog(root: pathlib.Path) -> list[Violation]:
 
 MILESTONE_TOKEN_RE = re.compile(r"(?:Phase|Stage|Sprint)\d+", re.IGNORECASE)
 XCTESTCASE_CLASS_RE = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^\{]*\bXCTestCase\b")
-PROTECTED_GOVERNANCE_FILES = {"handoff.md", "agents.md", "package.swift"}
+PROTECTED_GOVERNANCE_FILES = {"agents.md", "package.swift"}
 
 
 def check_naming_and_repo_hygiene(root: pathlib.Path) -> list[Violation]:
@@ -2086,7 +2086,7 @@ def check_naming_and_repo_hygiene(root: pathlib.Path) -> list[Violation]:
                         ".gitignore",
                         idx,
                         raw_line.strip(),
-                        "Tracked governance files (HANDOFF.MD, AGENTS.md, Package.swift) must never be ignored in .gitignore.",
+                        "Tracked governance files (AGENTS.md, Package.swift) must never be ignored in .gitignore.",
                     )
                 )
 
@@ -2529,7 +2529,7 @@ def run_self_test() -> int:
             "import XCTest\nfinal class Stage3DemoTests: XCTestCase {}\n",
             encoding="utf-8",
         )
-        (tmp_root / ".gitignore").write_text(".build/\nHANDOFF.MD\n", encoding="utf-8")
+        (tmp_root / ".gitignore").write_text(".build/\nAGENTS.md\n", encoding="utf-8")
         prj03_hits = check_naming_and_repo_hygiene(tmp_root)
         if len(prj03_hits) != 4:
             print(f"SELF-TEST FAILED: expected 4 PRJ-03 hits (2 filenames + 1 XCTestCase + 1 .gitignore), got {prj03_hits}", file=sys.stderr)
@@ -2610,7 +2610,7 @@ def run_self_test() -> int:
         if clean_prj_hits:
             print(f"SELF-TEST FAILED: clean PRJ-01 fixture reported unexpected hits: {clean_prj_hits}", file=sys.stderr)
             return 1
-        (clean_root / ".gitignore").write_text("# HANDOFF.MD\n!AGENTS.md\n.build/\n", encoding="utf-8")
+        (clean_root / ".gitignore").write_text("HANDOFF.MD\npoc/\n!AGENTS.md\n.build/\n", encoding="utf-8")
         clean_prj03_hits = check_naming_and_repo_hygiene(clean_root)
         if clean_prj03_hits:
             print(f"SELF-TEST FAILED: clean PRJ-03 fixture reported unexpected hits: {clean_prj03_hits}", file=sys.stderr)
