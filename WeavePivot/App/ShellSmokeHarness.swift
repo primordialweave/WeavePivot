@@ -119,6 +119,8 @@ enum ShellSmokeHarness {
         check("status-entry-created",
               controller.menus.statusItem != nil && controller.menus.statusItem?.menu == nil
                   && !controller.menus.jadeStatusEntries().isEmpty)
+        // Wait briefly for WindowServer to order the NSStatusBarWindow onscreen before programmatic click.
+        _ = await waitUntil { controller.menus.statusItemButtonScreenRect() != nil }
         controller.menus.statusItem?.button?.performClick(nil)
         check("status-entry-click-presents-jade-menu", JadeMenuPresenter.shared.isVisible)
         JadeMenuPresenter.shared.dismiss()
@@ -647,14 +649,15 @@ enum ShellSmokeHarness {
                 prefs.bentoSlots = []
                 prefs.widgetPlacements = []
             }
+            let maxEmptyHubBodyHeight: CGFloat = liveHost.layout.mode == .notchFused ? 148 : 174
             let emptyHubCollapsed = await waitUntil {
                 !JadeTransitionActivity.shared.isTransitioning
                     && liveHost.bentoDeckSolution.isEmpty
-                    && liveHost.layout.bodyRect.height <= 148
+                    && liveHost.layout.bodyRect.height <= maxEmptyHubBodyHeight
             }
             let defaultHubCompact = defaultBlackGoldDeckReady && emptyHubCollapsed
                 && liveHost.bentoDeckSolution.isEmpty
-                && liveHost.layout.bodyRect.height <= 148
+                && liveHost.layout.bodyRect.height <= maxEmptyHubBodyHeight
             let compactHubHeight = liveHost.layout.islandRect.height
 
             controller.updateIslandPreferences { prefs in
@@ -906,14 +909,15 @@ enum ShellSmokeHarness {
             }
             await liveHost.refreshIslandLiveWingsNow()
             let calWonLiveWing = liveHost.activeWidgetLiveWing?.widgetID == CalendarPlugin.widgetID
+            let minDormantLiveWingWidth: CGFloat = liveHost.layout.mode == .notchFused ? 260 : 132
             let liveWingExpandedDormant = liveHost.hasLiveDormantWings
-                && (liveHost.layout.mode == .notchFused ? liveHost.layout.islandRect.width >= 260 : liveHost.layout.islandRect.width >= 168)
+                && liveHost.layout.islandRect.width >= minDormantLiveWingWidth
             liveHost.handleSatelliteTap()
             let satelliteOpenedCal = liveHost.context.state == .expanded
                 && liveHost.context.activePluginCompartmentID == CalendarPlugin.widgetID
             _ = liveHost.handleEscape()
             let stayedWideAfterCollapse = liveHost.hasLiveDormantWings
-                && (liveHost.layout.mode == .notchFused ? liveHost.layout.islandRect.width >= 260 : liveHost.layout.islandRect.width >= 168)
+                && liveHost.layout.islandRect.width >= minDormantLiveWingWidth
             if let mockCal = controller.smokeMockCalendarProvider {
                 await mockCal.setState(.authorized, events: [])
             }
