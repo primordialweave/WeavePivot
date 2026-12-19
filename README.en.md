@@ -135,8 +135,8 @@ Three verification items remain pending: Apple Developer ID signing and notariza
 | Release | Scope |
 | --- | --- |
 | V0.1 | This milestone delivers Island, Weft, Clipboard history, region Capture, Desk staging, and cross-app drag and drop. |
-| V0.2 | This milestone adds user-facing Flow presets, path-safe ZIP inspection and extraction, non-destructive image conversion, menu-bar management, and workspace profiles. The current release baseline is `0.2.0`. |
-| V0.3 | This milestone adds configurable sequential workflows with static port type checking, per-step timeouts, failure retries, and redacted execution history. |
+| V0.2 | This milestone adds user-facing Flow presets, path-safe ZIP inspection and extraction, non-destructive image conversion, menu-bar management, and workspace profiles. |
+| V0.3 | This milestone adds configurable sequential workflows with static port type checking, per-step timeouts, failure retries, Liquid Celadon Control Center, Eclipse theme toggle, Fluid Motion V3.3, and refreshed DMG installer UX. The current release baseline is `0.3.0`. |
 | V1.0+ | Future releases target large-library performance tuning, full manual accessibility verification, notarized Developer ID distribution, and external plugin distribution. |
 
 The [feature matrix](docs/product/FEATURE_MATRIX.md) tracks delivery scope and acceptance criteria.
