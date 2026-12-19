@@ -29,6 +29,23 @@ public final class JadeWindowPortalCoordinator {
 
     private static let transformAnimKey = "weave.portal.transform"
     private static let opacityAnimKey = "weave.portal.opacity"
+    private static let chromeOpacityAnimKey = "weave.portal.chromeOpacity"
+    private static let standardWindowButtonKinds: [NSWindow.ButtonType] = [
+        .closeButton,
+        .miniaturizeButton,
+        .zoomButton
+    ]
+
+    private struct SavedWindowStyle {
+        weak var window: NSWindow?
+        let hasShadow: Bool
+        let isOpaque: Bool
+        let backgroundColor: NSColor?
+        let ignoresMouseEvents: Bool
+        let masksToBounds: Bool
+        let cornerRadius: CGFloat
+        let allowsGroupOpacity: Bool
+    }
 
     private final class ActiveFlight {
         let windowID: ObjectIdentifier
@@ -36,16 +53,12 @@ public final class JadeWindowPortalCoordinator {
         var generation: UInt64
         var direction: FlightDirection
         var activateOnArrival: Bool
-        let savedHasShadow: Bool
-        let savedIsOpaque: Bool
-        let savedBackgroundColor: NSColor?
-        let savedIgnoresMouseEvents: Bool
-        let savedMasksToBounds: Bool
-        let savedCornerRadius: CGFloat
-        let savedAllowsGroupOpacity: Bool
+        let savedStyle: SavedWindowStyle
         var bridgePanel: PortalFlightBridgePanel?
         var onOpenComplete: (@MainActor () -> Void)?
         var onFinalClose: (@MainActor () -> Void)?
+        var onDidReturnToSource: (@MainActor () -> Void)?
+        var chromeRevealTask: Task<Void, Never>?
         var completionTask: Task<Void, Never>?
 
         init(
@@ -54,36 +67,27 @@ public final class JadeWindowPortalCoordinator {
             generation: UInt64,
             direction: FlightDirection,
             activateOnArrival: Bool,
-            savedHasShadow: Bool,
-            savedIsOpaque: Bool,
-            savedBackgroundColor: NSColor?,
-            savedIgnoresMouseEvents: Bool,
-            savedMasksToBounds: Bool,
-            savedCornerRadius: CGFloat,
-            savedAllowsGroupOpacity: Bool,
+            savedStyle: SavedWindowStyle,
             bridgePanel: PortalFlightBridgePanel?,
             onOpenComplete: (@MainActor () -> Void)?,
-            onFinalClose: (@MainActor () -> Void)?
+            onFinalClose: (@MainActor () -> Void)?,
+            onDidReturnToSource: (@MainActor () -> Void)? = nil
         ) {
             self.windowID = windowID
             self.window = window
             self.generation = generation
             self.direction = direction
             self.activateOnArrival = activateOnArrival
-            self.savedHasShadow = savedHasShadow
-            self.savedIsOpaque = savedIsOpaque
-            self.savedBackgroundColor = savedBackgroundColor
-            self.savedIgnoresMouseEvents = savedIgnoresMouseEvents
-            self.savedMasksToBounds = savedMasksToBounds
-            self.savedCornerRadius = savedCornerRadius
-            self.savedAllowsGroupOpacity = savedAllowsGroupOpacity
+            self.savedStyle = savedStyle
             self.bridgePanel = bridgePanel
             self.onOpenComplete = onOpenComplete
             self.onFinalClose = onFinalClose
+            self.onDidReturnToSource = onDidReturnToSource
         }
     }
 
     private var activeFlights: [ObjectIdentifier: ActiveFlight] = [:]
+    private var parkedWindowStyles: [ObjectIdentifier: SavedWindowStyle] = [:]
     private var boundSources: [ObjectIdentifier: WindowLaunchSource] = [:]
     private var approvedFinalCloseWindowIDs: Set<ObjectIdentifier> = []
     private var reusableBridgePanel: PortalFlightBridgePanel?
@@ -155,10 +159,47 @@ public final class JadeWindowPortalCoordinator {
         boundSources[ObjectIdentifier(window)] = source
     }
 
+    /// Pre-parks a hidden prewarmed window (`!window.isVisible`) into portal-ready non-opaque flight state
+    /// while recording its resting opaque/shadow style, so the very first animated `present()` skips
+    /// flipping `isOpaque` / `hasShadow` on Frame 0 while still restoring `isOpaque = true` on landing.
+    public func preparkHiddenWindow(_ window: NSWindow) {
+        guard !window.isVisible else { return }
+        let windowID = ObjectIdentifier(window)
+        guard activeFlights[windowID] == nil, parkedWindowStyles[windowID] == nil else { return }
+        guard let stageView = portalStageView(for: window) else { return }
+        stageView.wantsLayer = true
+        guard let layer = stageView.layer else { return }
+        let savedStyle = SavedWindowStyle(
+            window: window,
+            hasShadow: window.hasShadow,
+            isOpaque: window.isOpaque,
+            backgroundColor: window.backgroundColor,
+            ignoresMouseEvents: window.ignoresMouseEvents,
+            masksToBounds: layer.masksToBounds,
+            cornerRadius: layer.cornerRadius,
+            allowsGroupOpacity: layer.allowsGroupOpacity
+        )
+        if window.isOpaque { window.isOpaque = false }
+        if window.backgroundColor != .clear { window.backgroundColor = .clear }
+        if window.hasShadow { window.hasShadow = false }
+        setStandardWindowButtonsAlpha(0.0, for: window)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.masksToBounds = true
+        layer.cornerCurve = .continuous
+        layer.allowsGroupOpacity = false
+        layer.opacity = 0.0
+        CATransaction.commit()
+        parkedWindowStyles[windowID] = savedStyle
+    }
+
     /// Cancels any active flight and releases source binding after a window has closed.
     public func forget(window: NSWindow) {
-        cancelImmediate(for: window)
         let id = ObjectIdentifier(window)
+        if let parked = parkedWindowStyles.removeValue(forKey: id) {
+            restoreWindowAndLayer(style: parked, window: window)
+        }
+        cancelImmediate(for: window)
         boundSources.removeValue(forKey: id)
         approvedFinalCloseWindowIDs.remove(id)
     }
@@ -213,10 +254,14 @@ public final class JadeWindowPortalCoordinator {
             existing.direction = .opening
             existing.activateOnArrival = activate
             existing.onFinalClose = nil
+            existing.onDidReturnToSource = nil
             existing.onOpenComplete = onComplete
+            existing.chromeRevealTask?.cancel()
+            existing.chromeRevealTask = nil
             existing.completionTask?.cancel()
+            setStandardWindowButtonsAlpha(0.0, for: window)
 
-            window.ignoresMouseEvents = existing.savedIgnoresMouseEvents
+            window.ignoresMouseEvents = existing.savedStyle.ignoresMouseEvents
             if activate {
                 NSApp?.activate()
                 window.makeKeyAndOrderFront(nil)
@@ -242,6 +287,7 @@ public final class JadeWindowPortalCoordinator {
                         sourceCornerRadius: source.cornerRadius,
                         targetCornerRadius: windowCornerRadius,
                         thumbnail: source.thumbnail,
+                        prefersObsidianCapsule: source.prefersObsidianCapsule,
                         isDark: Self.isDarkAppearance(for: window),
                         rhythm: rhythm,
                         fromLivePose: liveBridgePose
@@ -262,6 +308,11 @@ public final class JadeWindowPortalCoordinator {
                 hasBridge: existing.bridgePanel != nil
             )
             JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
+            existing.chromeRevealTask = scheduleChromeReveal(
+                windowID: windowID,
+                generation: gen,
+                rhythm: rhythm
+            )
             existing.completionTask = scheduleCompletion(
                 windowID: windowID,
                 generation: gen,
@@ -323,19 +374,30 @@ public final class JadeWindowPortalCoordinator {
             return
         }
 
-        let savedHasShadow = window.hasShadow
-        let savedIsOpaque = window.isOpaque
-        let savedBackgroundColor = window.backgroundColor
-        let savedIgnoresMouse = window.ignoresMouseEvents
-        let savedMasksToBounds = layer.masksToBounds
-        let savedCornerRadius = layer.cornerRadius
-        let savedAllowsGroupOpacity = layer.allowsGroupOpacity
+        // Reuse any portal-ready style parked at the end of a previous animated close so repeated
+        // close -> open cycles never ping-pong `isOpaque` / `backgroundColor` / `hasShadow` while hidden.
+        let savedStyle = parkedWindowStyles.removeValue(forKey: windowID) ?? SavedWindowStyle(
+            window: window,
+            hasShadow: window.hasShadow,
+            isOpaque: window.isOpaque,
+            backgroundColor: window.backgroundColor,
+            ignoresMouseEvents: window.ignoresMouseEvents,
+            masksToBounds: layer.masksToBounds,
+            cornerRadius: layer.cornerRadius,
+            allowsGroupOpacity: layer.allowsGroupOpacity
+        )
+
+        // Mark transition activity BEFORE ordering the window front so `.onAppear` / `.task` / warm-tab
+        // prewarmers immediately observe `isTransitioning == true` and yield during the opening spring.
+        let estimatedOpenDuration = max(0.18, JadeMotion.portalOpenSpring.duration * rhythm.durationScale * 1.42)
+        JadeTransitionActivity.shared.markTransition(duration: estimatedOpenDuration)
 
         // Keep window background transparent & suppress detached rectangular window shadow during flight.
         if window.isOpaque { window.isOpaque = false }
         if window.backgroundColor != .clear { window.backgroundColor = .clear }
         if window.hasShadow { window.hasShadow = false }
         window.alphaValue = 1.0
+        setStandardWindowButtonsAlpha(0.0, for: window)
 
         let fromTransform = JadeWindowPortalGeometry.anchoredTransform(
             spec: spec,
@@ -345,12 +407,12 @@ public final class JadeWindowPortalCoordinator {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.masksToBounds = true
-        layer.cornerCurve = .continuous
-        layer.cornerRadius = windowCornerRadius
+        if !layer.masksToBounds { layer.masksToBounds = true }
+        if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
+        if abs(layer.cornerRadius - windowCornerRadius) > 0.05 { layer.cornerRadius = windowCornerRadius }
         // Avoid allocating a 15 MB per-frame full-window offscreen group-opacity FBO over 300+
         // sublayers and live Liquid Glass backdrop views during the ~100 ms cross-dissolve.
-        layer.allowsGroupOpacity = false
+        if layer.allowsGroupOpacity { layer.allowsGroupOpacity = false }
         layer.transform = fromTransform
         layer.opacity = 0.0
         CATransaction.commit()
@@ -372,10 +434,12 @@ public final class JadeWindowPortalCoordinator {
                 sourceCornerRadius: source.cornerRadius,
                 targetCornerRadius: windowCornerRadius,
                 thumbnail: source.thumbnail,
+                prefersObsidianCapsule: source.prefersObsidianCapsule,
                 isDark: Self.isDarkAppearance(for: window),
                 rhythm: rhythm
             )
             bridgePanel = bridge
+            source.onDidReturn?()
         }
 
         let settleMs = applyOpenAnimations(
@@ -397,16 +461,15 @@ public final class JadeWindowPortalCoordinator {
             generation: gen,
             direction: .opening,
             activateOnArrival: activate,
-            savedHasShadow: savedHasShadow,
-            savedIsOpaque: savedIsOpaque,
-            savedBackgroundColor: savedBackgroundColor,
-            savedIgnoresMouseEvents: savedIgnoresMouse,
-            savedMasksToBounds: savedMasksToBounds,
-            savedCornerRadius: savedCornerRadius,
-            savedAllowsGroupOpacity: savedAllowsGroupOpacity,
+            savedStyle: savedStyle,
             bridgePanel: bridgePanel,
             onOpenComplete: onComplete,
             onFinalClose: nil
+        )
+        flight.chromeRevealTask = scheduleChromeReveal(
+            windowID: windowID,
+            generation: gen,
+            rhythm: rhythm
         )
         flight.completionTask = scheduleCompletion(
             windowID: windowID,
@@ -434,7 +497,8 @@ public final class JadeWindowPortalCoordinator {
             return true
         }
 
-        guard window.attachedSheet == nil,
+        guard (window.isVisible || activeFlights[windowID] != nil),
+              window.attachedSheet == nil,
               !window.styleMask.contains(.fullScreen),
               let transformSpring = JadeMotion.makeCASpringAnimation(
                   keyPath: "transform",
@@ -490,6 +554,9 @@ public final class JadeWindowPortalCoordinator {
             layerAnchorPoint: layer.anchorPoint
         )
 
+        let logicalCloseDuration = JadeMotion.portalCloseSpring.duration * rhythm.durationScale
+        let closeSettleDuration = min(transformSpring.settlingDuration, logicalCloseDuration * 1.48)
+
         // Case 1: Mid-flight retargeting (`Esc` / `⌘W` while opening) or idempotent re-close while closing.
         if let existing = activeFlights[windowID] {
             if existing.direction == .closing {
@@ -505,11 +572,16 @@ public final class JadeWindowPortalCoordinator {
             existing.direction = .closing
             existing.onOpenComplete = nil
             existing.onFinalClose = onFinalClose
+            existing.onDidReturnToSource = (validatedSource != nil && !spec.isFallback) ? source?.onDidReturn : nil
+            existing.chromeRevealTask?.cancel()
+            existing.chromeRevealTask = nil
             existing.completionTask?.cancel()
 
             window.ignoresMouseEvents = true
+            setStandardWindowButtonsAlpha(0.0, for: window)
 
             if let validatedSource, !spec.isFallback, window.isVisible {
+                source?.onWillReturn?()
                 let bridge = existing.bridgePanel ?? acquireBridgePanel()
                 let liveBridgePose = bridge.livePresentationPose()
                 bridge.launchClose(
@@ -519,8 +591,10 @@ public final class JadeWindowPortalCoordinator {
                     sourceCornerRadius: source?.cornerRadius ?? 14,
                     targetCornerRadius: windowCornerRadius,
                     thumbnail: source?.thumbnail,
+                    prefersObsidianCapsule: source?.prefersObsidianCapsule ?? false,
                     isDark: Self.isDarkAppearance(for: window),
                     rhythm: rhythm,
+                    settleDurationSeconds: closeSettleDuration,
                     fromLivePose: liveBridgePose
                 )
                 existing.bridgePanel = bridge
@@ -536,7 +610,7 @@ public final class JadeWindowPortalCoordinator {
                 fromOpacity: liveOpacity,
                 windowCornerRadius: windowCornerRadius,
                 transformSpring: transformSpring,
-                rhythm: rhythm,
+                settleDuration: closeSettleDuration,
                 hasBridge: existing.bridgePanel != nil
             )
             JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
@@ -549,30 +623,35 @@ public final class JadeWindowPortalCoordinator {
         }
 
         // Case 2: Resting window -> suppress shadow and spring the entire hosted surface back on GPU.
-        let savedHasShadow = window.hasShadow
-        let savedIsOpaque = window.isOpaque
-        let savedBackgroundColor = window.backgroundColor
-        let savedIgnoresMouse = window.ignoresMouseEvents
-        let savedMasksToBounds = layer.masksToBounds
-        let savedCornerRadius = layer.cornerRadius
-        let savedAllowsGroupOpacity = layer.allowsGroupOpacity
+        let savedStyle = parkedWindowStyles.removeValue(forKey: windowID) ?? SavedWindowStyle(
+            window: window,
+            hasShadow: window.hasShadow,
+            isOpaque: window.isOpaque,
+            backgroundColor: window.backgroundColor,
+            ignoresMouseEvents: window.ignoresMouseEvents,
+            masksToBounds: layer.masksToBounds,
+            cornerRadius: layer.cornerRadius,
+            allowsGroupOpacity: layer.allowsGroupOpacity
+        )
 
         window.animationBehavior = .none
         window.ignoresMouseEvents = true
         if window.isOpaque { window.isOpaque = false }
         if window.backgroundColor != .clear { window.backgroundColor = .clear }
         if window.hasShadow { window.hasShadow = false }
+        setStandardWindowButtonsAlpha(0.0, for: window)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.masksToBounds = true
-        layer.cornerCurve = .continuous
-        layer.cornerRadius = windowCornerRadius
-        layer.allowsGroupOpacity = false
+        if !layer.masksToBounds { layer.masksToBounds = true }
+        if layer.cornerCurve != .continuous { layer.cornerCurve = .continuous }
+        if abs(layer.cornerRadius - windowCornerRadius) > 0.05 { layer.cornerRadius = windowCornerRadius }
+        if layer.allowsGroupOpacity { layer.allowsGroupOpacity = false }
         CATransaction.commit()
 
         var bridgePanel: PortalFlightBridgePanel?
         if let validatedSource, !spec.isFallback, window.isVisible {
+            source?.onWillReturn?()
             let bridge = acquireBridgePanel()
             bridge.launchClose(
                 screenFrame: screenFrame,
@@ -581,8 +660,10 @@ public final class JadeWindowPortalCoordinator {
                 sourceCornerRadius: source?.cornerRadius ?? 14,
                 targetCornerRadius: windowCornerRadius,
                 thumbnail: source?.thumbnail,
+                prefersObsidianCapsule: source?.prefersObsidianCapsule ?? false,
                 isDark: Self.isDarkAppearance(for: window),
-                rhythm: rhythm
+                rhythm: rhythm,
+                settleDurationSeconds: closeSettleDuration
             )
             bridgePanel = bridge
         }
@@ -594,7 +675,7 @@ public final class JadeWindowPortalCoordinator {
             fromOpacity: 1.0,
             windowCornerRadius: windowCornerRadius,
             transformSpring: transformSpring,
-            rhythm: rhythm,
+            settleDuration: closeSettleDuration,
             hasBridge: bridgePanel != nil
         )
         JadeTransitionActivity.shared.markTransition(duration: TimeInterval(settleMs) / 1000.0)
@@ -607,16 +688,11 @@ public final class JadeWindowPortalCoordinator {
             generation: gen,
             direction: .closing,
             activateOnArrival: false,
-            savedHasShadow: savedHasShadow,
-            savedIsOpaque: savedIsOpaque,
-            savedBackgroundColor: savedBackgroundColor,
-            savedIgnoresMouseEvents: savedIgnoresMouse,
-            savedMasksToBounds: savedMasksToBounds,
-            savedCornerRadius: savedCornerRadius,
-            savedAllowsGroupOpacity: savedAllowsGroupOpacity,
+            savedStyle: savedStyle,
             bridgePanel: bridgePanel,
             onOpenComplete: nil,
-            onFinalClose: onFinalClose
+            onFinalClose: onFinalClose,
+            onDidReturnToSource: bridgePanel != nil ? source?.onDidReturn : nil
         )
         flight.completionTask = scheduleCompletion(
             windowID: windowID,
@@ -632,18 +708,31 @@ public final class JadeWindowPortalCoordinator {
     /// Synchronously cancels any active portal flight for `window` and approves immediate close.
     public func cancelImmediate(for window: NSWindow, approveFinalClose: Bool = false) {
         let windowID = ObjectIdentifier(window)
+        // When `completeFlight(.closing)` invokes `onFinalClose` -> `window.close()`, AppKit dispatches
+        // `windowWillClose` synchronously while `approvedFinalCloseWindowIDs` contains `windowID`.
+        // Keep the parked portal-ready style intact for that normal animated close landing.
+        let isLandingApprovedAnimatedClose = !approveFinalClose && approvedFinalCloseWindowIDs.contains(windowID)
         if approveFinalClose {
             approvedFinalCloseWindowIDs.insert(windowID)
         }
         guard let flight = activeFlights.removeValue(forKey: windowID) else {
-            window.alphaValue = 1.0
+            if !isLandingApprovedAnimatedClose, let parked = parkedWindowStyles.removeValue(forKey: windowID) {
+                restoreWindowAndLayer(style: parked, window: window)
+            } else {
+                window.alphaValue = 1.0
+                if !isLandingApprovedAnimatedClose {
+                    setStandardWindowButtonsAlpha(1.0, for: window)
+                }
+            }
             return
         }
+        flight.chromeRevealTask?.cancel()
+        flight.chromeRevealTask = nil
         flight.completionTask?.cancel()
         flight.completionTask = nil
         releaseBridgePanel(flight.bridgePanel, immediate: true)
         flight.bridgePanel = nil
-        restoreWindowAndLayer(flight: flight, window: window)
+        restoreWindowAndLayer(style: flight.savedStyle, window: window)
     }
 
     /// Synchronously cancels all active portal flights with zero lingering state.
@@ -651,14 +740,23 @@ public final class JadeWindowPortalCoordinator {
     public func cancelAllImmediately() {
         let flights = Array(activeFlights.values)
         activeFlights.removeAll()
+        let parked = Array(parkedWindowStyles.values)
+        parkedWindowStyles.removeAll()
         approvedFinalCloseWindowIDs.removeAll()
         for flight in flights {
+            flight.chromeRevealTask?.cancel()
+            flight.chromeRevealTask = nil
             flight.completionTask?.cancel()
             flight.completionTask = nil
             releaseBridgePanel(flight.bridgePanel, immediate: true)
             flight.bridgePanel = nil
             if let window = flight.window {
-                restoreWindowAndLayer(flight: flight, window: window)
+                restoreWindowAndLayer(style: flight.savedStyle, window: window)
+            }
+        }
+        for style in parked {
+            if let window = style.window {
+                restoreWindowAndLayer(style: style, window: window)
             }
         }
         reusableBridgePanel?.tearDownImmediately()
@@ -695,9 +793,9 @@ public final class JadeWindowPortalCoordinator {
         let opacityAnim = CABasicAnimation(keyPath: "opacity")
         opacityAnim.fromValue = fromOpacity
         opacityAnim.toValue = Float(1.0)
-        opacityAnim.duration = max(0.08, logicalDuration * (hasBridge ? 0.36 : 0.30))
+        opacityAnim.duration = max(0.09, logicalDuration * (hasBridge ? 0.44 : 0.34))
         if hasBridge && fromOpacity < 0.05 {
-            opacityAnim.beginTime = CACurrentMediaTime() + max(0.02, logicalDuration * 0.08)
+            opacityAnim.beginTime = CACurrentMediaTime() + max(0.02, logicalDuration * 0.07)
         }
         opacityAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
         opacityAnim.fillMode = .both
@@ -716,12 +814,9 @@ public final class JadeWindowPortalCoordinator {
         fromOpacity: Float,
         windowCornerRadius: CGFloat,
         transformSpring: CASpringAnimation,
-        rhythm: MotionRhythm,
+        settleDuration: TimeInterval,
         hasBridge: Bool
     ) -> Int {
-        let logicalDuration = JadeMotion.portalCloseSpring.duration * rhythm.durationScale
-        let settleDuration = min(transformSpring.settlingDuration, logicalDuration * 1.18)
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.removeAnimation(forKey: Self.transformAnimKey)
@@ -735,18 +830,24 @@ public final class JadeWindowPortalCoordinator {
         layer.transform = toTransform
         layer.add(transformSpring, forKey: Self.transformAnimKey)
 
-        let opacityAnim = CABasicAnimation(keyPath: "opacity")
-        opacityAnim.fromValue = fromOpacity
-        opacityAnim.toValue = Float(0.0)
-        opacityAnim.duration = max(0.08, logicalDuration * (hasBridge ? 0.54 : 0.78))
-        opacityAnim.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.0, 0.35, 1.0)
+        // Hold real live window UI opaque through the first half of the return flight so it never
+        // appears to vanish halfway, then smoothly hand off to `PortalFlightBridgePanel` as it docks.
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        let midOpacity = max(Float(0.0), fromOpacity * (hasBridge ? 0.88 : 0.82))
+        opacityAnim.values = [fromOpacity, midOpacity, Float(0.0)]
+        opacityAnim.keyTimes = [0.0, hasBridge ? 0.48 : 0.54, 1.0]
+        opacityAnim.duration = max(0.14, settleDuration * (hasBridge ? 0.84 : 0.94))
+        opacityAnim.timingFunctions = [
+            CAMediaTimingFunction(name: .linear),
+            CAMediaTimingFunction(controlPoints: 0.30, 0.0, 0.35, 1.0),
+        ]
         opacityAnim.fillMode = .both
         opacityAnim.isRemovedOnCompletion = false
         layer.opacity = 0.0
         layer.add(opacityAnim, forKey: Self.opacityAnimKey)
         CATransaction.commit()
 
-        return max(85, Int((settleDuration * 1000.0).rounded()) + 14)
+        return max(95, Int((settleDuration * 1000.0).rounded()) + 16)
     }
 
     private func scheduleCompletion(
@@ -761,8 +862,58 @@ public final class JadeWindowPortalCoordinator {
         }
     }
 
+    private func scheduleChromeReveal(
+        windowID: ObjectIdentifier,
+        generation: UInt64,
+        rhythm: MotionRhythm
+    ) -> Task<Void, Never> {
+        let logicalDuration = JadeMotion.portalOpenSpring.duration * rhythm.durationScale
+        let delayMs = max(60, Int((logicalDuration * 0.52 * 1000.0).rounded()))
+        return Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs), tolerance: .milliseconds(6))
+            guard !Task.isCancelled,
+                  let self,
+                  let flight = self.activeFlights[windowID],
+                  flight.generation == generation,
+                  flight.direction == .opening,
+                  let window = flight.window else {
+                return
+            }
+            self.setStandardWindowButtonsAlpha(1.0, for: window, animatedDuration: 0.11)
+        }
+    }
+
+    private func setStandardWindowButtonsAlpha(
+        _ alpha: CGFloat,
+        for window: NSWindow,
+        animatedDuration: TimeInterval = 0
+    ) {
+        for kind in Self.standardWindowButtonKinds {
+            guard let button = window.standardWindowButton(kind), !button.isHidden else { continue }
+            if animatedDuration > 0, let buttonLayer = button.layer {
+                let fromOpacity = buttonLayer.presentation()?.opacity ?? Float(button.alphaValue)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                buttonLayer.removeAnimation(forKey: Self.chromeOpacityAnimKey)
+                let anim = CABasicAnimation(keyPath: "opacity")
+                anim.fromValue = fromOpacity
+                anim.toValue = Float(alpha)
+                anim.duration = animatedDuration
+                anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                button.alphaValue = alpha
+                buttonLayer.add(anim, forKey: Self.chromeOpacityAnimKey)
+                CATransaction.commit()
+            } else {
+                button.layer?.removeAnimation(forKey: Self.chromeOpacityAnimKey)
+                button.alphaValue = alpha
+            }
+        }
+    }
+
     private func completeFlight(windowID: ObjectIdentifier, generation: UInt64) {
         guard let flight = activeFlights[windowID], flight.generation == generation else { return }
+        flight.chromeRevealTask?.cancel()
+        flight.chromeRevealTask = nil
         flight.completionTask?.cancel()
         flight.completionTask = nil
         activeFlights.removeValue(forKey: windowID)
@@ -772,7 +923,7 @@ public final class JadeWindowPortalCoordinator {
         switch flight.direction {
         case .opening:
             if let window = flight.window {
-                restoreWindowAndLayer(flight: flight, window: window)
+                restoreWindowAndLayer(style: flight.savedStyle, window: window)
                 // Only re-assert key focus if the app is still active, the window is visible,
                 // and it is not already key (avoids redundant focus churn on arrival).
                 if flight.activateOnArrival, NSApp?.isActive == true, window.isVisible, !window.isKeyWindow {
@@ -783,17 +934,41 @@ public final class JadeWindowPortalCoordinator {
 
         case .closing:
             if let window = flight.window {
-                window.orderOut(nil)
-                restoreWindowAndLayer(flight: flight, window: window)
+                // Park the closed reusable window with `layer.opacity = 0` and its non-opaque flight surface
+                // intact instead of flipping `isOpaque = true` / `backgroundColor` / `layer.opacity = 1` on an
+                // ordered-out window (which previously forced a 50–68 ms 300-layer BGRX backing-store rebuild on
+                // every close AND another 30–98 ms BGRA rebuild on the next open).
+                parkClosedWindowAndLayer(style: flight.savedStyle, window: window, windowID: windowID)
             }
             approvedFinalCloseWindowIDs.insert(windowID)
             flight.onFinalClose?()
+            // Ensure hidden even if caller's `onFinalClose` did not invoke `window.close()`.
+            if let window = flight.window, window.isVisible {
+                window.orderOut(nil)
+            }
             // Clear approval immediately after synchronous close so reused windows aren't stuck bypassed.
             approvedFinalCloseWindowIDs.remove(windowID)
+            flight.onDidReturnToSource?()
         }
     }
 
-    private func restoreWindowAndLayer(flight: ActiveFlight, window: NSWindow) {
+    private func parkClosedWindowAndLayer(style: SavedWindowStyle, window: NSWindow, windowID: ObjectIdentifier) {
+        if let layer = portalStageView(for: window)?.layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeAnimation(forKey: Self.transformAnimKey)
+            layer.removeAnimation(forKey: Self.opacityAnimKey)
+            layer.transform = CATransform3DIdentity
+            layer.opacity = 0.0
+            CATransaction.commit()
+        }
+        window.alphaValue = 1.0
+        window.ignoresMouseEvents = style.ignoresMouseEvents
+        setStandardWindowButtonsAlpha(0.0, for: window)
+        parkedWindowStyles[windowID] = style
+    }
+
+    private func restoreWindowAndLayer(style: SavedWindowStyle, window: NSWindow) {
         if let layer = portalStageView(for: window)?.layer {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -801,26 +976,38 @@ public final class JadeWindowPortalCoordinator {
             layer.removeAnimation(forKey: Self.opacityAnimKey)
             layer.transform = CATransform3DIdentity
             layer.opacity = 1.0
-            layer.masksToBounds = flight.savedMasksToBounds
-            layer.cornerRadius = flight.savedCornerRadius
-            layer.allowsGroupOpacity = flight.savedAllowsGroupOpacity
+            if layer.masksToBounds != style.masksToBounds {
+                layer.masksToBounds = style.masksToBounds
+            }
+            if abs(layer.cornerRadius - style.cornerRadius) > 0.05 {
+                layer.cornerRadius = style.cornerRadius
+            }
+            if layer.allowsGroupOpacity != style.allowsGroupOpacity {
+                layer.allowsGroupOpacity = style.allowsGroupOpacity
+            }
             CATransaction.commit()
         }
-        if window.isOpaque != flight.savedIsOpaque {
-            window.isOpaque = flight.savedIsOpaque
+        if window.isOpaque != style.isOpaque {
+            window.isOpaque = style.isOpaque
         }
-        if window.backgroundColor != flight.savedBackgroundColor {
-            window.backgroundColor = flight.savedBackgroundColor
+        if window.backgroundColor != style.backgroundColor {
+            window.backgroundColor = style.backgroundColor
         }
-        if window.hasShadow != flight.savedHasShadow {
-            window.hasShadow = flight.savedHasShadow
+        if window.hasShadow != style.hasShadow {
+            window.hasShadow = style.hasShadow
         }
         window.alphaValue = 1.0
-        window.ignoresMouseEvents = flight.savedIgnoresMouseEvents
+        window.ignoresMouseEvents = style.ignoresMouseEvents
+        setStandardWindowButtonsAlpha(1.0, for: window)
     }
 
     private func presentSynchronously(window: NSWindow, activate: Bool) {
+        let windowID = ObjectIdentifier(window)
+        if let parked = parkedWindowStyles.removeValue(forKey: windowID) {
+            restoreWindowAndLayer(style: parked, window: window)
+        }
         window.alphaValue = 1.0
+        setStandardWindowButtonsAlpha(1.0, for: window)
         if activate {
             NSApp?.activate()
             window.makeKeyAndOrderFront(nil)

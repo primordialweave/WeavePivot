@@ -71,6 +71,12 @@ public final class JadeMenuPresenter {
         return hostWindow === window
     }
 
+    /// Returns whether `window` is an active root or submenu panel managed by `JadeMenuPresenter`.
+    public func ownsWindow(_ window: NSWindow?) -> Bool {
+        guard isVisible, let window else { return false }
+        return window === panel || window === submenuPanel
+    }
+
     public func presentDropdown(
         token: UUID,
         from anchorView: NSView,

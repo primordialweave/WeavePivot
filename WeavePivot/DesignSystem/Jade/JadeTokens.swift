@@ -40,6 +40,10 @@ public enum JadePalette {
         public var nsColor: NSColor {
             NSColor(srgbRed: red, green: green, blue: blue, alpha: 1.0)
         }
+
+        public var color: Color {
+            Color(red: Double(red), green: Double(green), blue: Double(blue))
+        }
     }
 
     /// Adaptive semantic token identifiers supporting deterministic Light / Dark / Increase-Contrast resolution.
@@ -162,6 +166,17 @@ public enum JadePalette {
         }
     }
 
+    /// Resolves an explicit pure-SwiftUI sRGB `Color` directly from `(isDark, highContrast)` without
+    /// routing through an AppKit dynamic `NSColor(name: nil)` provider (so `@Environment(\.colorScheme)`
+    /// flips remain 100% accurate even before `NSApp?.appearance` / `NSWindow.appearance` settles).
+    public static func resolvedColor(
+        _ token: AdaptiveToken,
+        isDark: Bool,
+        highContrast: Bool = false
+    ) -> Color {
+        resolvedSRGB(for: token, isDark: isDark, highContrast: highContrast).color
+    }
+
     private static func adaptive(_ token: AdaptiveToken) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let match = appearance.bestMatch(from: [
@@ -242,30 +257,32 @@ public enum JadePalette {
     }
 }
 
-/// Canonical single source of truth for Obsidian Gold (`鎏金墨玉`, `ADR-030`) surfaces, typography inks,
-/// and 5-layer 3D cabochon Jade optical specs across Weave Island, Golden Weft, and Obsidian Bento decks.
+/// Canonical single source of truth for Pure Neutral Obsidian & Fine Gold (`玄曜细金`, `ADR-030` V4.4) surfaces,
+/// typography inks, and sculpted Jade optical specs across Weave Island, Golden Weft, and Obsidian Bento decks.
+/// Uses a zero-green-cast neutral crystal foundation so translucent Bento cards naturally inherit each Island
+/// surface persona's top-black seamless vertical gradient (Obsidian Glass / Pure Black / Gilded Glow).
 public enum JadeObsidianPalette {
-    // MARK: - Deterministic sRGB Tuples (WCAG Contrast Tested; Pure Velvet Obsidian `R >= B`, Zero Muddy Brown)
-    public static let champagneBrightSRGB = JadePalette.SRGB(0.992, 0.918, 0.722)
-    public static let champagneSRGB = JadePalette.SRGB(0.933, 0.796, 0.478)
-    public static let burnishedGoldSRGB = JadePalette.SRGB(0.840, 0.628, 0.235)
-    public static let antiqueBronzeSRGB = JadePalette.SRGB(0.545, 0.365, 0.102)
+    // MARK: - Deterministic sRGB Tuples (WCAG AAA/AA Contrast Verified; Pure Neutral Obsidian)
+    public static let champagneBrightSRGB = JadePalette.SRGB(0.961, 0.886, 0.714) // #F5E2B6
+    public static let champagneSRGB = JadePalette.SRGB(0.886, 0.757, 0.478)       // #E2C17A
+    public static let burnishedGoldSRGB = JadePalette.SRGB(0.776, 0.612, 0.306)   // #C69C4E
+    public static let antiqueBronzeSRGB = JadePalette.SRGB(0.498, 0.384, 0.188)   // #7F6230
 
-    public static let primaryInkSRGB = JadePalette.SRGB(0.976, 0.969, 0.953)
-    public static let secondaryInkSRGB = JadePalette.SRGB(0.768, 0.752, 0.722)
-    public static let tertiaryInkSRGB = JadePalette.SRGB(0.568, 0.552, 0.525)
-    public static let obsidianGlyphSRGB = JadePalette.SRGB(0.075, 0.052, 0.018)
+    public static let primaryInkSRGB = JadePalette.SRGB(0.957, 0.961, 0.969)      // #F4F5F7
+    public static let secondaryInkSRGB = JadePalette.SRGB(0.714, 0.733, 0.769)    // #B6BBC4
+    public static let tertiaryInkSRGB = JadePalette.SRGB(0.580, 0.604, 0.647)     // #949AA5
+    public static let obsidianGlyphSRGB = JadePalette.SRGB(0.078, 0.063, 0.039)   // #14100A
 
-    public static let shellSRGB = JadePalette.SRGB(0.036, 0.036, 0.035)
-    public static let tileSRGB = JadePalette.SRGB(0.068, 0.068, 0.066)
-    public static let tileHoverSRGB = JadePalette.SRGB(0.094, 0.094, 0.091)
-    public static let wellTopSRGB = JadePalette.SRGB(0.068, 0.067, 0.065)
-    public static let wellBottomSRGB = JadePalette.SRGB(0.044, 0.044, 0.043)
-    public static let controlCrownSRGB = JadePalette.SRGB(0.194, 0.192, 0.188)
-    public static let controlBodySRGB = JadePalette.SRGB(0.112, 0.111, 0.109)
-    public static let controlDeepSRGB = JadePalette.SRGB(0.048, 0.048, 0.047)
-    public static let controlHoverCrownSRGB = JadePalette.SRGB(0.240, 0.232, 0.214)
-    public static let controlHoverBodySRGB = JadePalette.SRGB(0.140, 0.136, 0.128)
+    public static let shellSRGB = JadePalette.SRGB(0.043, 0.047, 0.059)           // #0B0C0F
+    public static let tileSRGB = JadePalette.SRGB(0.114, 0.118, 0.133)            // #1D1E22
+    public static let tileHoverSRGB = JadePalette.SRGB(0.145, 0.153, 0.173)       // #25272C
+    public static let wellTopSRGB = JadePalette.SRGB(0.090, 0.094, 0.106)         // #17181B
+    public static let wellBottomSRGB = JadePalette.SRGB(0.067, 0.071, 0.082)      // #111215
+    public static let controlCrownSRGB = JadePalette.SRGB(0.165, 0.173, 0.192)    // #2A2C31
+    public static let controlBodySRGB = JadePalette.SRGB(0.125, 0.133, 0.149)     // #202226
+    public static let controlDeepSRGB = JadePalette.SRGB(0.082, 0.086, 0.098)     // #151619
+    public static let controlHoverCrownSRGB = JadePalette.SRGB(0.204, 0.212, 0.235) // #34363C
+    public static let controlHoverBodySRGB = JadePalette.SRGB(0.157, 0.165, 0.184)  // #282A2F
 
     public static let emeraldGlowSRGB = JadePalette.SRGB(0.285, 0.875, 0.615)
     public static let amberGlowSRGB = JadePalette.SRGB(0.985, 0.755, 0.285)
@@ -273,101 +290,110 @@ public enum JadeObsidianPalette {
     public static let blueWaterSRGB = JadePalette.SRGB(0.385, 0.765, 0.990)
     public static let lavenderGlowSRGB = JadePalette.SRGB(0.765, 0.635, 0.990)
 
-    // MARK: - Luminous Imperial Champagne Gold Accents
-    public static let champagneBright = Color(red: 0.992, green: 0.918, blue: 0.722)
-    public static let champagne = Color(red: 0.933, green: 0.796, blue: 0.478)
-    public static let burnishedGold = Color(red: 0.840, green: 0.628, blue: 0.235)
-    public static let antiqueBronze = Color(red: 0.545, green: 0.365, blue: 0.102)
+    // MARK: - Refined Low-Saturation Fine Gold Accents
+    public static let champagneBright = Color(red: 0.961, green: 0.886, blue: 0.714)
+    public static let champagne = Color(red: 0.886, green: 0.757, blue: 0.478)
+    public static let burnishedGold = Color(red: 0.776, green: 0.612, blue: 0.306)
+    public static let antiqueBronze = Color(red: 0.498, green: 0.384, blue: 0.188)
 
-    // MARK: - Crisp Warm-Alabaster Typography Hierarchy (Zero Green Tint)
-    public static let primaryInk = Color(red: 0.976, green: 0.969, blue: 0.953)
-    public static let secondaryInk = Color(red: 0.768, green: 0.752, blue: 0.722)
-    public static let tertiaryInk = Color(red: 0.568, green: 0.552, blue: 0.525)
-    public static let obsidianGlyph = Color(red: 0.075, green: 0.052, blue: 0.018)
+    // MARK: - Crisp Neutral Alabaster Typography Hierarchy
+    public static let primaryInk = Color(red: 0.957, green: 0.961, blue: 0.969)
+    public static let secondaryInk = Color(red: 0.714, green: 0.733, blue: 0.769)
+    public static let tertiaryInk = Color(red: 0.580, green: 0.604, blue: 0.647)
+    public static let obsidianGlyph = Color(red: 0.078, green: 0.063, blue: 0.039)
 
-    // MARK: - Pure Velvet Ink-Obsidian Surfaces & Recessed Wells
+    // MARK: - Pure Neutral Obsidian Surfaces & Translucent Crystal Slabs
     public static let voidBlack = Color.black
-    public static let shell = Color(red: 0.036, green: 0.036, blue: 0.035)
-    public static let tile = Color(red: 0.068, green: 0.068, blue: 0.066)
-    public static let tileHover = Color(red: 0.094, green: 0.094, blue: 0.091)
-    public static let stackUnderLip = Color(red: 0.050, green: 0.050, blue: 0.049)
-    public static let drawerWell = Color(red: 0.048, green: 0.048, blue: 0.047)
-    public static let badgeObsidian = Color(red: 0.105, green: 0.105, blue: 0.103)
+    public static let shell = Color(red: 0.043, green: 0.047, blue: 0.059)
+    public static let tile = Color(red: 0.114, green: 0.118, blue: 0.133)
+    public static let tileHover = Color(red: 0.145, green: 0.153, blue: 0.173)
+    /// Translucent neutral dark crystal card surface that subtly inherits the shell gradient beneath it.
+    public static let tileTranslucent = Color(red: 0.180, green: 0.188, blue: 0.204).opacity(0.46)
+    public static let tileTranslucentHover = Color(red: 0.220, green: 0.231, blue: 0.251).opacity(0.54)
+    public static let wellTranslucent = Color(red: 0.145, green: 0.153, blue: 0.169).opacity(0.42)
+    public static let controlTranslucent = Color(red: 0.204, green: 0.212, blue: 0.231).opacity(0.54)
+    public static let controlTranslucentHover = Color(red: 0.247, green: 0.259, blue: 0.282).opacity(0.64)
 
-    public static let wellTop = Color(red: 0.068, green: 0.067, blue: 0.065)
-    public static let wellBottom = Color(red: 0.044, green: 0.044, blue: 0.043)
-    public static let controlCrown = Color(red: 0.194, green: 0.192, blue: 0.188)
-    public static let controlBody = Color(red: 0.112, green: 0.111, blue: 0.109)
-    public static let controlDeep = Color(red: 0.048, green: 0.048, blue: 0.047)
-    public static let controlHoverCrown = Color(red: 0.240, green: 0.232, blue: 0.214)
-    public static let controlHoverBody = Color(red: 0.140, green: 0.136, blue: 0.128)
+    public static let stackUnderLip = Color(red: 0.078, green: 0.082, blue: 0.094)
+    public static let drawerWell = Color(red: 0.071, green: 0.075, blue: 0.086)
+    public static let badgeObsidian = Color(red: 0.133, green: 0.137, blue: 0.153)
 
-    public static let warmWash = Color(red: 1.0, green: 0.975, blue: 0.925).opacity(0.065)
-    public static let warmWashHover = Color(red: 1.0, green: 0.975, blue: 0.925).opacity(0.115)
-    public static let goldWash = Color(red: 0.933, green: 0.796, blue: 0.478).opacity(0.18)
-    public static let goldWashActive = Color(red: 0.933, green: 0.796, blue: 0.478).opacity(0.28)
+    public static let wellTop = Color(red: 0.090, green: 0.094, blue: 0.106)
+    public static let wellBottom = Color(red: 0.067, green: 0.071, blue: 0.082)
+    public static let controlCrown = Color(red: 0.165, green: 0.173, blue: 0.192)
+    public static let controlBody = Color(red: 0.125, green: 0.133, blue: 0.149)
+    public static let controlDeep = Color(red: 0.082, green: 0.086, blue: 0.098)
+    public static let controlHoverCrown = Color(red: 0.204, green: 0.212, blue: 0.235)
+    public static let controlHoverBody = Color(red: 0.157, green: 0.165, blue: 0.184)
 
-    // MARK: - Harmonized Jewel Semantic Accents on Obsidian
+    /// Whisper-quiet macOS 26 neutral specular hairline separating obsidian surfaces without gold outlines.
+    public static let specularRim = Color(red: 0.945, green: 0.957, blue: 0.980).opacity(0.09)
+    public static let specularRimHover = Color(red: 0.945, green: 0.957, blue: 0.980).opacity(0.16)
+    public static let flatOpaqueBorder = Color(red: 0.235, green: 0.247, blue: 0.275)
+
+    public static let warmWash = Color(red: 0.945, green: 0.957, blue: 0.980).opacity(0.06)
+    public static let warmWashHover = Color(red: 0.945, green: 0.957, blue: 0.980).opacity(0.11)
+    public static let goldWash = Color(red: 0.886, green: 0.757, blue: 0.478).opacity(0.15)
+    public static let goldWashActive = Color(red: 0.886, green: 0.757, blue: 0.478).opacity(0.24)
+
+    // MARK: - Harmonized Jewel Semantic Accents on Pure Obsidian
     public static let emeraldGlow = Color(red: 0.285, green: 0.875, blue: 0.615)
     public static let amberGlow = Color(red: 0.985, green: 0.755, blue: 0.285)
     public static let cinnabar = Color(red: 0.945, green: 0.355, blue: 0.275)
     public static let blueWater = Color(red: 0.385, green: 0.765, blue: 0.990)
     public static let lavenderGlow = Color(red: 0.765, green: 0.635, blue: 0.990)
 
-    // MARK: - Authentic 5-Layer 3D Cabochon Jade Optical Specs (`蛋面鎏金墨玉`)
+    // MARK: - Authentic 5-Layer 3D Cabochon Jade Optical Specs (`蛋面细金玄曜`)
 
-    /// Luminous 3D Imperial Gold cabochon gem (`帝王鎏金玉`): sunlit champagne crown, molten gold body,
-    /// deep roasted amber underside, radiant lower subsurface caustic glow.
+    /// Refined satin-gold cabochon gem (`细金主钮`): unique focal primary CTA without harsh plastic glare.
     public static let prominentGoldSpec = JadeMaterial.OpticalSpec(
-        crown: Color(red: 0.992, green: 0.905, blue: 0.655),
-        body: Color(red: 0.845, green: 0.625, blue: 0.220),
-        deepEdge: Color(red: 0.505, green: 0.305, blue: 0.045),
-        caustic: Color(red: 1.000, green: 0.925, blue: 0.620),
-        rimLight: Color(red: 1.000, green: 0.980, blue: 0.900),
-        castShadow: Color(red: 0.620, green: 0.395, blue: 0.055),
-        foreground: Color(red: 0.075, green: 0.052, blue: 0.018),
-        luster: 0.64,
+        crown: Color(red: 0.961, green: 0.875, blue: 0.651),
+        body: Color(red: 0.835, green: 0.682, blue: 0.369),
+        deepEdge: Color(red: 0.541, green: 0.396, blue: 0.133),
+        caustic: Color(red: 0.976, green: 0.898, blue: 0.663),
+        rimLight: Color(red: 0.992, green: 0.961, blue: 0.875),
+        castShadow: Color(red: 0.510, green: 0.357, blue: 0.082),
+        foreground: Color(red: 0.078, green: 0.063, blue: 0.039),
+        luster: 0.54,
         isLight: false
     )
 
-    /// Translucent 3D Gold-Infused Obsidian cabochon (`金沁墨玉`): deep smoked obsidian stone with a warm
-    /// liquid-gold subsurface caustic radiating through the lower belly (Obsidian mirror of `.celadonJade` soft pills).
+    /// Restrained low-saturation gold-tinted neutral obsidian selection lozenge (`浅金玄曜选态`).
     public static let softGoldObsidianSpec = JadeMaterial.OpticalSpec(
-        crown: Color(red: 0.265, green: 0.210, blue: 0.115),
-        body: Color(red: 0.148, green: 0.116, blue: 0.065),
-        deepEdge: Color(red: 0.062, green: 0.048, blue: 0.028),
-        caustic: Color(red: 0.975, green: 0.805, blue: 0.410),
-        rimLight: Color(red: 0.995, green: 0.925, blue: 0.725),
-        castShadow: Color(red: 0.060, green: 0.042, blue: 0.015),
-        foreground: Color(red: 0.992, green: 0.935, blue: 0.770),
-        luster: 0.58,
+        crown: Color(red: 0.212, green: 0.196, blue: 0.153),
+        body: Color(red: 0.149, green: 0.141, blue: 0.118),
+        deepEdge: Color(red: 0.086, green: 0.086, blue: 0.082),
+        caustic: Color(red: 0.886, green: 0.757, blue: 0.478),
+        rimLight: Color(red: 0.961, green: 0.886, blue: 0.714),
+        castShadow: Color(red: 0.047, green: 0.047, blue: 0.051),
+        foreground: Color(red: 0.961, green: 0.886, blue: 0.714),
+        luster: 0.42,
         isLight: false
     )
 
-    /// Polished 3D Black Nephrite cabochon (`抛光玄墨玉`): pure neutral charcoal-obsidian dome with wet specular
-    /// crown and warm champagne edge catchlight (Obsidian mirror of `.muttonFatWhite` regular controls).
+    /// Pure neutral obsidian secondary control (`素曜次钮`): calm, crisp, zero green cast or gold glare.
     public static let regularObsidianSpec = JadeMaterial.OpticalSpec(
-        crown: Color(red: 0.205, green: 0.203, blue: 0.199),
-        body: Color(red: 0.114, green: 0.113, blue: 0.111),
-        deepEdge: Color(red: 0.046, green: 0.046, blue: 0.045),
-        caustic: Color(red: 0.905, green: 0.775, blue: 0.480),
-        rimLight: Color(red: 0.965, green: 0.915, blue: 0.790),
+        crown: Color(red: 0.184, green: 0.192, blue: 0.212),
+        body: Color(red: 0.125, green: 0.133, blue: 0.149),
+        deepEdge: Color(red: 0.078, green: 0.082, blue: 0.094),
+        caustic: Color(red: 0.745, green: 0.769, blue: 0.812),
+        rimLight: Color(red: 0.882, green: 0.898, blue: 0.925),
         castShadow: .black,
-        foreground: Color(red: 0.976, green: 0.969, blue: 0.953),
-        luster: 0.52,
+        foreground: Color(red: 0.957, green: 0.961, blue: 0.969),
+        luster: 0.34,
         isLight: false
     )
 
-    /// Hovered lift for Polished 3D Black Nephrite cabochon: brighter sunlit obsidian crown with warmer gold refraction.
+    /// Hovered lift for neutral obsidian secondary controls.
     public static let regularObsidianHoverSpec = JadeMaterial.OpticalSpec(
-        crown: Color(red: 0.258, green: 0.248, blue: 0.228),
-        body: Color(red: 0.146, green: 0.141, blue: 0.132),
-        deepEdge: Color(red: 0.058, green: 0.056, blue: 0.052),
-        caustic: Color(red: 0.965, green: 0.835, blue: 0.515),
-        rimLight: Color(red: 0.995, green: 0.945, blue: 0.815),
+        crown: Color(red: 0.227, green: 0.239, blue: 0.263),
+        body: Color(red: 0.161, green: 0.169, blue: 0.188),
+        deepEdge: Color(red: 0.098, green: 0.102, blue: 0.118),
+        caustic: Color(red: 0.886, green: 0.788, blue: 0.569),
+        rimLight: Color(red: 0.949, green: 0.914, blue: 0.824),
         castShadow: .black,
-        foreground: Color(red: 0.992, green: 0.918, blue: 0.722),
-        luster: 0.58,
+        foreground: Color(red: 0.961, green: 0.886, blue: 0.714),
+        luster: 0.42,
         isLight: false
     )
 
@@ -623,12 +649,62 @@ public enum JadeMotion {
     public static let micro = Preset.hover.animation
     /// Tier 1 tactile control feedback for toggles, checkboxes, and press releases (`150 ms`, `bounce: 0.08`).
     public static let tactile = Preset.interactive.animation
+    /// Tier 1 single-frame gliding highlight/selection rail (`160 ms`, `bounce: 0.0`, zero overshoot).
+    public static let selectionFrame = Preset.selection.animation
+    /// Tier 1 non-scrolling async thumbnail cross-reveal (`110 ms`, `bounce: 0.0`; `0 ms` during active scroll).
+    public static let thumbnailReveal = Preset.hover.animation
     /// Tier 2 warm tab & compartment deck transition (`170 ms`, `bounce: 0.0`).
     public static let deckSwitch = Preset.page.animation
     /// Tier 2 anchored floating surface entrance for popovers, dropdown menus, toasts, and banners (`200 ms`, `bounce: 0.0`).
     public static let surfaceEnter = Preset.sheet.animation
     /// Tier 2 asymmetric fast exit for menus, popovers, and toasts (`135 ms`, `bounce: 0.0`).
     public static let surfaceExit = Preset.exit.animation
+    /// Tier 2 directional sibling preview paging (`240 ms`, critically damped, zero overshoot).
+    public static let heroPageSpring = Spring(duration: 0.24, bounce: 0.0)
+    public static let heroPage = Animation.spring(heroPageSpring)
+
+    // MARK: V3.2 Drag Lifecycle & Distance-Scaled Layout Flight Tokens
+
+    /// Drag pickup lift (`140 ms`, `bounce: 0.0`).
+    public static let dragLiftSpring = Spring(duration: 0.14, bounce: 0.0)
+    /// Drag hover-reorder displacement (`170 ms`, `bounce: 0.0`).
+    public static let dragReorderSpring = Spring(duration: 0.17, bounce: 0.0)
+    /// Drag drop settle (`220 ms`, restrained `bounce: 0.10`).
+    public static let dragSettleSpring = Spring(duration: 0.22, bounce: 0.10)
+    /// Drag cancel/invalid return (`260 ms`, `bounce: 0.0`, supports C¹ initial velocity).
+    public static let dragReturnSpring = Spring(duration: 0.26, bounce: 0.0)
+    public static let dragLift = Animation.spring(dragLiftSpring)
+    public static let dragReorder = Animation.spring(dragReorderSpring)
+    public static let dragSettle = Animation.spring(dragSettleSpring)
+    public static let dragReturn = Animation.spring(dragReturnSpring)
+
+    /// Deterministic distance-scaled duration for critically-damped layout/capture flights (V3.2).
+    /// Short shifts snap cleanly (`~200 ms`); longer diagonal flights glide naturally (`<= 310 ms`)
+    /// without feeling sluggish or overshooting.
+    public static func distanceScaledDuration(
+        distance: CGFloat,
+        base: TimeInterval = 0.19,
+        slopePerPoint: TimeInterval = 0.00028,
+        minDuration: TimeInterval = 0.20,
+        maxDuration: TimeInterval = 0.31
+    ) -> TimeInterval {
+        let clampedDistance = max(0, Double(distance))
+        let raw = base + clampedDistance * slopePerPoint
+        return min(maxDuration, max(minDuration, raw))
+    }
+
+    /// Distance-scaled critically damped spring for zero-reflow GPU FLIP flights (`PAT-FLIP`).
+    public static func layoutFlightSpring(distance: CGFloat) -> Spring {
+        Spring(
+            duration: distanceScaledDuration(distance: distance),
+            bounce: 0.0
+        )
+    }
+
+    /// Distance-scaled critically damped animation for zero-reflow GPU FLIP flights (`PAT-FLIP`).
+    public static func layoutFlight(distance: CGFloat) -> Animation {
+        .spring(layoutFlightSpring(distance: distance))
+    }
 
     // MARK: Backward-Compatible Token Aliases
 
@@ -774,7 +850,9 @@ public enum JadeLayout {
     public static let windowMinWidth: CGFloat = 1020
     public static let windowMinHeight: CGFloat = 620
     public static let sidebarWidth: CGFloat = 158
-    public static let compactSidebarWidth: CGFloat = 74
+    /// Exact concentric width for the collapsed sidebar rail (`[8, 90]`, center `49 pt`) so macOS 26+
+    /// `.unified` native traffic lights (`[19, 79]`, center `49 pt`) sit centered with symmetric `6.5 pt` filigree clearance.
+    public static let compactSidebarWidth: CGFloat = 82
     public static let windowInset: CGFloat = 8
     public static let columnSpacing: CGFloat = 10
     public static let leadingColumnRatio: CGFloat = 0.156
@@ -893,15 +971,18 @@ public struct JadeWallpaper: View {
     public let alignment: Alignment
     public var backdropOverride: WindowBackdropStyle?
     public var isThumbnail: Bool
+    public var useGPULayer: Bool
 
     public init(
         alignment: Alignment = .center,
         backdropOverride: WindowBackdropStyle? = nil,
-        isThumbnail: Bool = false
+        isThumbnail: Bool = false,
+        useGPULayer: Bool = false
     ) {
         self.alignment = alignment
         self.backdropOverride = backdropOverride
         self.isThumbnail = isThumbnail
+        self.useGPULayer = useGPULayer
     }
 
     private final class CGImageBox: @unchecked Sendable {
@@ -991,43 +1072,72 @@ public struct JadeWallpaper: View {
         guard let name = style.assetName(isDark: isDark) else { return }
         let key = name as NSString
         if fullBackdropCache.object(forKey: key) != nil { return }
-        guard let nsImage = cachedBackdropImage(named: name) else { return }
-        var rect = CGRect(origin: .zero, size: nsImage.size)
-        guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
-            return
-        }
         Task.detached(priority: priority) {
             let cacheKey = name as NSString
             if fullBackdropCache.object(forKey: cacheKey) != nil { return }
+            guard let sourceCG = loadBackdropSourceCGImage(named: name) else { return }
             let decoded = forceDecodeBGRA(sourceCG, maxPixelDimension: nil)
             fullBackdropCache.setObject(CGImageBox(decoded), forKey: cacheKey, cost: approximateByteCost(of: decoded))
         }
     }
 
-    /// Pre-decodes compact thumbnails for all backdrop styles off the main thread when Settings opens,
-    /// keeping the very first visit to the Appearance tab stall-free.
+    /// Pre-decodes compact thumbnails for all backdrop styles off the main thread when Settings settles,
+    /// keeping the very first visit to the Appearance tab stall-free without contending with Portal flights.
+    nonisolated private static let thumbnailPrewarmInFlightLock = OSAllocatedUnfairLock(initialState: false)
+
     @MainActor
     public static func prewarmAllBackdropThumbnails(maxPixelDimension: Int = 360) {
-        var pending: [(String, CGImage)] = []
+        let shouldStart = thumbnailPrewarmInFlightLock.withLock { inFlight -> Bool in
+            if inFlight { return false }
+            inFlight = true
+            return true
+        }
+        guard shouldStart else { return }
+
+        var missingNames: [String] = []
         for style in WindowBackdropStyle.allCases {
             for isDark in [false, true] {
                 guard let name = style.assetName(isDark: isDark) else { continue }
                 if thumbnailBackdropCache.object(forKey: name as NSString) != nil { continue }
-                guard let nsImage = cachedBackdropImage(named: name) else { continue }
-                var rect = CGRect(origin: .zero, size: nsImage.size)
-                guard let sourceCG = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { continue }
-                pending.append((name, sourceCG))
+                missingNames.append(name)
             }
         }
-        guard !pending.isEmpty else { return }
-        Task.detached(priority: .utility) {
-            for (name, sourceCG) in pending {
+        guard !missingNames.isEmpty else {
+            thumbnailPrewarmInFlightLock.withLock { $0 = false }
+            return
+        }
+
+        Task(priority: .background) { @MainActor in
+            defer {
+                thumbnailPrewarmInFlightLock.withLock { $0 = false }
+            }
+            for name in missingNames {
+                guard !Task.isCancelled else { return }
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle(pollIntervalMs: 60, maxWaitMs: 1_500)
+                guard !Task.isCancelled else { return }
                 let cacheKey = name as NSString
                 if thumbnailBackdropCache.object(forKey: cacheKey) != nil { continue }
-                let thumb = forceDecodeBGRA(sourceCG, maxPixelDimension: maxPixelDimension)
-                thumbnailBackdropCache.setObject(CGImageBox(thumb), forKey: cacheKey, cost: approximateByteCost(of: thumb))
+                await Task.detached(priority: .background) {
+                    let key = name as NSString
+                    if thumbnailBackdropCache.object(forKey: key) != nil { return }
+                    let sourceCG = fullBackdropCache.object(forKey: key)?.image
+                        ?? loadBackdropSourceCGImage(named: name)
+                    guard let sourceCG else { return }
+                    let thumb = forceDecodeBGRA(sourceCG, maxPixelDimension: maxPixelDimension)
+                    thumbnailBackdropCache.setObject(
+                        CGImageBox(thumb),
+                        forKey: key,
+                        cost: approximateByteCost(of: thumb)
+                    )
+                }.value
             }
         }
+    }
+
+    nonisolated private static func loadBackdropSourceCGImage(named name: String) -> CGImage? {
+        guard let nsImage = NSImage(named: NSImage.Name(name)) else { return nil }
+        var rect = CGRect(origin: .zero, size: nsImage.size)
+        return nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil)
     }
 
     nonisolated private static func forceDecodeBGRA(_ sourceCG: CGImage, maxPixelDimension: Int?) -> CGImage {
@@ -1065,34 +1175,151 @@ public struct JadeWallpaper: View {
     public var body: some View {
         let style = backdropOverride ?? appearance.backdropStyle
         let isDark = colorScheme == .dark
-        GeometryReader { proxy in
-            if !forceOpaqueFallback, !reduceTransparency, contrast != .increased,
-               let assetName = style.assetName(isDark: isDark),
-               let cgImage = isThumbnail
-                   ? Self.cachedBackdropThumbnailCGImage(named: assetName)
-                   : Self.cachedBackdropCGImage(named: assetName) {
-                Image(decorative: cgImage, scale: 1.0)
-                    .resizable()
-                    .interpolation(.medium)
-                    .scaledToFill()
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
-                    .clipped()
-            } else {
-                LinearGradient(
-                    colors: isDark
-                        ? [
-                            Color(red: 0.055, green: 0.118, blue: 0.104),
-                            Color(red: 0.039, green: 0.086, blue: 0.078),
-                            Color(red: 0.027, green: 0.063, blue: 0.059)
-                        ]
-                        : [JadePalette.milky, JadePalette.pearl, JadePalette.celadonMist],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+        let highContrast = contrast == .increased
+        let cgImage: CGImage? = {
+            guard !forceOpaqueFallback, !reduceTransparency, !highContrast,
+                  let assetName = style.assetName(isDark: isDark) else {
+                return nil
+            }
+            return isThumbnail
+                ? Self.cachedBackdropThumbnailCGImage(named: assetName)
+                : Self.cachedBackdropCGImage(named: assetName)
+        }()
+
+        Group {
+            if useGPULayer && !isThumbnail {
+                JadeGPUWallpaperLayerRepresentable(
+                    cgImage: cgImage,
+                    isDark: isDark,
+                    highContrast: highContrast
                 )
+            } else {
+                GeometryReader { proxy in
+                    if let cgImage {
+                        Image(decorative: cgImage, scale: 1.0)
+                            .resizable()
+                            .interpolation(.medium)
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
+                            .clipped()
+                    } else {
+                        LinearGradient(
+                            colors: isDark
+                                ? [
+                                    Color(red: 0.055, green: 0.118, blue: 0.104),
+                                    Color(red: 0.039, green: 0.086, blue: 0.078),
+                                    Color(red: 0.027, green: 0.063, blue: 0.059)
+                                ]
+                                : [JadePalette.milky, JadePalette.pearl, JadePalette.celadonMist],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
+                }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// Pure WindowServer GPU `CALayer.contents` / `CAGradientLayer` host for live window wallpapers,
+/// eliminating 21 MB CPU `rgba64_image_mark` / `ripc_DrawShading` full-window `CABackingStore`
+/// rasterization (~42 ms on Hub + ~28 ms on Settings) on every Light <-> Dark theme flip.
+private struct JadeGPUWallpaperLayerRepresentable: NSViewRepresentable {
+    let cgImage: CGImage?
+    let isDark: Bool
+    let highContrast: Bool
+
+    @MainActor
+    final class WallpaperLayerView: NSView {
+        private let gradientLayer = CAGradientLayer()
+        private var lastImage: CGImage?
+        private var lastIsDark: Bool?
+        private var lastHighContrast: Bool?
+        private var showingImage = false
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            layer?.contentsGravity = .resizeAspectFill
+
+            gradientLayer.startPoint = CGPoint(x: 0.0, y: 0.0)
+            gradientLayer.endPoint = CGPoint(x: 1.0, y: 1.0)
+            gradientLayer.isHidden = true
+            layer?.addSublayer(gradientLayer)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            if !gradientLayer.isHidden, gradientLayer.frame != bounds {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                gradientLayer.frame = bounds
+                CATransaction.commit()
+            }
+        }
+
+        func update(cgImage: CGImage?, isDark: Bool, highContrast: Bool) {
+            guard let layer else { return }
+            if let cgImage {
+                guard !showingImage || lastImage !== cgImage else { return }
+                showingImage = true
+                lastImage = cgImage
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                gradientLayer.isHidden = true
+                layer.contents = cgImage
+                CATransaction.commit()
+            } else {
+                guard showingImage || lastIsDark != isDark || lastHighContrast != highContrast else { return }
+                showingImage = false
+                lastImage = nil
+                lastIsDark = isDark
+                lastHighContrast = highContrast
+                let colors: [CGColor] = if isDark {
+                    [
+                        CGColor(srgbRed: 0.055, green: 0.118, blue: 0.104, alpha: 1.0),
+                        CGColor(srgbRed: 0.039, green: 0.086, blue: 0.078, alpha: 1.0),
+                        CGColor(srgbRed: 0.027, green: 0.063, blue: 0.059, alpha: 1.0),
+                    ]
+                } else {
+                    [
+                        JadePalette.resolvedSRGB(for: .milky, isDark: false, highContrast: highContrast).nsColor.cgColor,
+                        JadePalette.resolvedSRGB(for: .pearl, isDark: false, highContrast: highContrast).nsColor.cgColor,
+                        JadePalette.resolvedSRGB(for: .celadonMist, isDark: false, highContrast: highContrast).nsColor.cgColor,
+                    ]
+                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.contents = nil
+                gradientLayer.frame = bounds
+                gradientLayer.colors = colors
+                gradientLayer.isHidden = false
+                CATransaction.commit()
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> WallpaperLayerView {
+        let view = WallpaperLayerView()
+        view.update(cgImage: cgImage, isDark: isDark, highContrast: highContrast)
+        return view
+    }
+
+    func updateNSView(_ nsView: WallpaperLayerView, context: Context) {
+        nsView.update(cgImage: cgImage, isDark: isDark, highContrast: highContrast)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: WallpaperLayerView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 }
 
@@ -1140,6 +1367,7 @@ public enum JadeAppIconRenderer {
             if delayMilliseconds > 0 {
                 try? await Task.sleep(for: .milliseconds(delayMilliseconds))
             }
+            await JadeTransitionActivity.shared.waitUntilTransitionsSettle(pollIntervalMs: 80, maxWaitMs: 1_500)
             guard !Task.isCancelled else { return }
             applyApplicationIconIfChanged(style: style, isDark: isDark)
         }

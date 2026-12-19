@@ -197,8 +197,19 @@ private struct JadeWarmTabSlotWrapper<PageContent: View>: View {
 
 /// Transition choreography for `JadeWarmTabDeck`.
 public enum JadeWarmTabTransitionStyle: Equatable, Sendable {
-    /// Vertical sidebar tab shared-axis (default for ShellHub & Settings).
+    /// Vertical sidebar tab shared-axis (legacy lateral/vertical translation style).
     case verticalSharedAxis
+    /// In-place layered depth dissolve (default for ShellHub & Settings):
+    /// zero whole-page translation — outgoing recedes softly in place (`1.0 -> outgoingScale`, fast fade)
+    /// while incoming blooms in place (`incomingScale -> 1.0`, crisp fade), letting inner staged
+    /// chrome/cards/inspector layers own spatial motion.
+    case layeredDepthDissolve(
+        incomingScale: CGFloat = 0.992,
+        outgoingScale: CGFloat = 0.992,
+        enterDelay: Double = 0.016,
+        enterDuration: Double = 0.175,
+        exitDuration: Double = 0.105
+    )
     /// Horizontal directional parallax depth slide (for Weave Island compartments):
     /// incoming glides in along `+dir * incomingOffsetX` with `incomingScale -> 1.0`,
     /// while outgoing retreats along `-dir * outgoingOffsetX` with `1.0 -> outgoingScale` & crisp fast fade-out.
@@ -243,6 +254,47 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
     public let maxCachedSlots: Int
     public let prewarmKeys: [Key]
     public let pageBuilder: @MainActor (Key) -> PageContent
+    public let alternateTwinSignature: String?
+    public let alternateTwinToken: InvalidationToken?
+    public let alternateTwinBuilder: @MainActor (Key) -> PageContent
+
+    public init(
+        activeKey: Key,
+        direction: Int,
+        evictionSignature: String,
+        invalidationToken: InvalidationToken,
+        rhythm: MotionRhythm,
+        disableMotion: Bool,
+        transitionStyle: JadeWarmTabTransitionStyle = .verticalSharedAxis,
+        interactiveScrubOffsetX: CGFloat = 0,
+        releaseVelocityPtPerSec: CGFloat = 0,
+        styleDurationScale: Double = 1.0,
+        styleBounceScale: Double = 1.0,
+        maxCachedSlots: Int = 3,
+        prewarmKeys: [Key] = [],
+        alternateTwinSignature: String? = nil,
+        alternateTwinToken: InvalidationToken? = nil,
+        @ViewBuilder alternateTwinBuilder: @escaping @MainActor (Key) -> PageContent,
+        @ViewBuilder pageBuilder: @escaping @MainActor (Key) -> PageContent
+    ) {
+        self.activeKey = activeKey
+        self.direction = direction
+        self.evictionSignature = evictionSignature
+        self.invalidationToken = invalidationToken
+        self.rhythm = rhythm
+        self.disableMotion = disableMotion
+        self.transitionStyle = transitionStyle
+        self.interactiveScrubOffsetX = interactiveScrubOffsetX
+        self.releaseVelocityPtPerSec = releaseVelocityPtPerSec
+        self.styleDurationScale = styleDurationScale
+        self.styleBounceScale = styleBounceScale
+        self.maxCachedSlots = max(1, maxCachedSlots)
+        self.prewarmKeys = prewarmKeys
+        self.alternateTwinSignature = alternateTwinSignature
+        self.alternateTwinToken = alternateTwinToken
+        self.alternateTwinBuilder = alternateTwinBuilder
+        self.pageBuilder = pageBuilder
+    }
 
     public init(
         activeKey: Key,
@@ -273,6 +325,9 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
         self.styleBounceScale = styleBounceScale
         self.maxCachedSlots = max(1, maxCachedSlots)
         self.prewarmKeys = prewarmKeys
+        self.alternateTwinSignature = nil
+        self.alternateTwinToken = nil
+        self.alternateTwinBuilder = pageBuilder
         self.pageBuilder = pageBuilder
     }
 
@@ -292,6 +347,9 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
             styleBounceScale: styleBounceScale,
             maxCachedSlots: maxCachedSlots,
             prewarmKeys: prewarmKeys,
+            alternateTwinSignature: alternateTwinSignature,
+            alternateTwinToken: alternateTwinToken,
+            alternateTwinBuilder: alternateTwinBuilder,
             pageBuilder: pageBuilder
         )
         return deck
@@ -315,8 +373,19 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
             styleBounceScale: styleBounceScale,
             maxCachedSlots: maxCachedSlots,
             prewarmKeys: prewarmKeys,
+            alternateTwinSignature: alternateTwinSignature,
+            alternateTwinToken: alternateTwinToken,
+            alternateTwinBuilder: alternateTwinBuilder,
             pageBuilder: pageBuilder
         )
+    }
+
+    public func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: JadeWarmTabDeckView<Key, InvalidationToken, PageContent>,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 
     public static func dismantleNSView(
@@ -379,10 +448,45 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
     private var accessCounter: UInt64 = 0
     private var maxCachedSlots: Int = 3
     private var windowCloseObserver: NSObjectProtocol?
+    private var windowOcclusionObserver: NSObjectProtocol?
     private var idleEvictionTask: Task<Void, Never>?
     private var prewarmTask: Task<Void, Never>?
+    private var deferredTokenRefreshGeneration: UInt64 = 0
+    private var pendingHiddenWindowRefresh: (@MainActor () -> Void)?
+    private var hiddenWindowRefreshTask: Task<Void, Never>?
+    private var alternateSignatureSlot: (signature: String, slot: PageSlot)?
+    private var alternateSlotEvictionTask: Task<Void, Never>?
+    private var alternateTwinPrewarmTask: Task<Void, Never>?
+    private var deferredCursorRectRefreshTask: Task<Void, Never>?
+
+    /// Assigns `hostingView.rootView` inside an explicitly non-animated SwiftUI `Transaction` and
+    /// disabled `CATransaction` so outer `NSHostingView.layout()` `NSAnimationContext` groups never
+    /// leak into the child `NSHostingView` and trigger 120 Hz `AnimatableFrameAttribute` layout storms.
+    private static func assignRootViewWithoutAnimation<V: View>(
+        _ hostingView: NSHostingView<V>,
+        _ rootView: V
+    ) {
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        tx.animation = nil
+        withTransaction(tx) {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            hostingView.rootView = rootView
+            CATransaction.commit()
+        }
+    }
 
     public override var isFlipped: Bool { true }
+
+    private static func resolvedNSAppearance(from evictionSignature: String) -> NSAppearance? {
+        if evictionSignature.hasPrefix("d|") {
+            return NSAppearance(named: .darkAqua)
+        } else if evictionSignature.hasPrefix("l|") {
+            return NSAppearance(named: .aqua)
+        }
+        return nil
+    }
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -412,6 +516,16 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.scheduleIdleMemoryEviction()
+            }
+        }
+        windowOcclusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: hostWindow,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.window?.isVisible == true else { return }
+                self.flushPendingHiddenWindowRefreshIfNeeded()
             }
         }
     }
@@ -483,6 +597,9 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
 
     public override func layout() {
         super.layout()
+        if window?.isVisible == true {
+            flushPendingHiddenWindowRefreshIfNeeded()
+        }
         let deckBounds = bounds
         // Only resize the currently active slot so live window resizing or Island height breathing
         // never triggers N× hidden SwiftUI layouts or squashes an exiting slot mid-fade.
@@ -510,17 +627,30 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         styleBounceScale: Double = 1.0,
         maxCachedSlots: Int = 3,
         prewarmKeys: [Key] = [],
+        alternateTwinSignature: String? = nil,
+        alternateTwinToken: InvalidationToken? = nil,
+        alternateTwinBuilder: (@MainActor (Key) -> PageContent)? = nil,
         pageBuilder: @escaping @MainActor (Key) -> PageContent
     ) {
         idleEvictionTask?.cancel()
         idleEvictionTask = nil
         prewarmTask?.cancel()
         prewarmTask = nil
+        alternateTwinPrewarmTask?.cancel()
+        alternateTwinPrewarmTask = nil
         self.maxCachedSlots = max(1, maxCachedSlots)
 
         // 1. Theme/backdrop/locale flip eviction: immediately drop hidden off-screen tabs so only the visible tab re-renders.
-        if let previousSig = lastEvictionSignature, previousSig != evictionSignature {
+        let previousSignature = lastEvictionSignature
+        let evictionSignatureChanged: Bool
+        if let previousSig = previousSignature, previousSig != evictionSignature {
+            evictionSignatureChanged = true
             evictInactiveSlots(keeping: activeKey)
+            if let alt = alternateSignatureSlot, alt.slot.key != activeKey {
+                tearDownAlternateSignatureSlot()
+            }
+        } else {
+            evictionSignatureChanged = false
         }
         lastEvictionSignature = evictionSignature
 
@@ -528,27 +658,190 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         let isInitialMount = (previousKey == nil)
         let isTabSwitch = (previousKey != nil && previousKey != activeKey)
         currentKey = activeKey
+        let motionDisabled = disableMotion || rhythm == .reduced
+        if isTabSwitch {
+            tearDownAlternateSignatureSlot()
+        }
+        if window?.isVisible == true {
+            flushPendingHiddenWindowRefreshIfNeeded()
+        }
 
         // 2. Fetch or lazily construct the active page's isolated NSHostingView + plain CALayer stage.
         let targetSlot: PageSlot
         if let existing = slots[activeKey] {
-            targetSlot = existing
-            if existing.lastToken != invalidationToken {
-                existing.lastToken = invalidationToken
+            if evictionSignatureChanged,
+               !motionDisabled,
+               !isTabSwitch,
+               let hostWindow = window,
+               hostWindow.isVisible,
+               let prevSig = previousSignature,
+               !existing.needsVisibleBuild,
+               existing.lastToken != invalidationToken {
+                deferredTokenRefreshGeneration &+= 1
+                if let alt = alternateSignatureSlot,
+                   alt.slot.key == activeKey,
+                   alt.signature == evictionSignature {
+                    // O(1) warm alternate-theme swap (`0.15 ms`): keep both slots mounted (so their
+                    // `CABackingStore` IOSurfaces stay hot at `parkedHiddenOrigin` with zero
+                    // `removeFromSuperview()` teardown/re-rasterization), while `ShellHubView` keeps
+                    // parent `EnvironmentValues` above `JadeWarmTabDeck` invariant across theme flips!
+                    if let responderView = hostWindow.firstResponder as? NSView,
+                       responderView.isDescendant(of: existing.stageView) {
+                        hostWindow.makeFirstResponder(nil)
+                    }
+                    existing.activity.setActive(false)
+                    settleImmediately(slot: existing, hidden: true)
+                    alternateSignatureSlot = (signature: prevSig, slot: existing)
+
+                    let restored = alt.slot
+                    if restored.lastToken != invalidationToken {
+                        restored.lastToken = invalidationToken
+                        Self.assignRootViewWithoutAnimation(
+                            restored.hostingView,
+                            JadeWarmTabSlotWrapper(
+                                activity: restored.activity,
+                                content: pageBuilder(activeKey)
+                            )
+                        )
+                    }
+                    slots[activeKey] = restored
+                    syncFrame(of: restored)
+                    settleImmediately(slot: restored, hidden: false)
+                    restored.activity.setActive(true)
+                    scheduleAlternateSignatureSlotIdleEviction()
+                    targetSlot = restored
+                } else {
+                    // First visit to opposite theme on `activeKey`: park current slot at `parkedHiddenOrigin`
+                    // as the warm alternate twin on Turn 1 while Frame 0 commits the GPU corona wavefront in < 5 ms.
+                    let expectedGen = deferredTokenRefreshGeneration
+                    let targetKey = activeKey
+                    let targetSig = evictionSignature
+                    let targetToken = invalidationToken
+                    DispatchQueue.main.async { [weak self, weak existing] in
+                        guard let self,
+                              let existing,
+                              self.deferredTokenRefreshGeneration == expectedGen,
+                              self.currentKey == targetKey,
+                              self.slots[targetKey] === existing,
+                              self.lastEvictionSignature == targetSig else {
+                            return
+                        }
+                        self.tearDownAlternateSignatureSlot()
+                        if let responderView = self.window?.firstResponder as? NSView,
+                           responderView.isDescendant(of: existing.stageView) {
+                            self.window?.makeFirstResponder(nil)
+                        }
+                        existing.activity.setActive(false)
+                        self.settleImmediately(slot: existing, hidden: true)
+                        self.alternateSignatureSlot = (signature: prevSig, slot: existing)
+
+                        let stageView = JadeWarmTabSlotStageView(frame: self.bounds)
+                        stageView.wantsLayer = true
+                        stageView.autoresizingMask = []
+                        stageView.appearance = Self.resolvedNSAppearance(from: targetSig)
+
+                        let activity = JadeWarmTabSlotActivity(isActive: true)
+                        var tx = Transaction()
+                        tx.disablesAnimations = true
+                        tx.animation = nil
+                        let hostingView: JadeFirstMouseHostingView<JadeWarmTabSlotWrapper<PageContent>> = withTransaction(tx) {
+                            JadeFirstMouseHostingView(
+                                rootView: JadeWarmTabSlotWrapper(
+                                    activity: activity,
+                                    content: pageBuilder(targetKey)
+                                )
+                            )
+                        }
+                        hostingView.sizingOptions = []
+                        hostingView.frame = stageView.bounds
+                        hostingView.autoresizingMask = [.width, .height]
+                        stageView.addSubview(hostingView)
+                        self.addSubview(stageView)
+                        stageView.layer?.masksToBounds = false
+
+                        let created = PageSlot(
+                            key: targetKey,
+                            stageView: stageView,
+                            activity: activity,
+                            hostingView: hostingView,
+                            token: targetToken,
+                            isRestingHidden: false
+                        )
+                        self.slots[targetKey] = created
+                        self.syncFrame(of: created)
+                        self.settleImmediately(slot: created, hidden: false)
+                        self.scheduleAlternateSignatureSlotIdleEviction()
+                    }
+                    targetSlot = existing
+                }
+            } else {
+                targetSlot = existing
+                if existing.lastToken != invalidationToken {
+                    if existing.needsVisibleBuild {
+                        existing.lastToken = invalidationToken
+                    } else if evictionSignatureChanged,
+                              !motionDisabled,
+                              let hostWindow = window,
+                              !hostWindow.isVisible {
+                        // Hidden prewarmed window (e.g., off-screen `windows.settings` while Hub is active):
+                        // defer rebuilding until the visible window's wavefront finishes (with immediate
+                        // synchronous flush if this window becomes visible earlier).
+                        deferredTokenRefreshGeneration &+= 1
+                        let targetKey = activeKey
+                        let targetToken = invalidationToken
+                        let targetAppearance = Self.resolvedNSAppearance(from: evictionSignature)
+                        pendingHiddenWindowRefresh = { [weak self, weak existing] in
+                            guard let self,
+                                  let existing,
+                                  self.slots[targetKey] === existing,
+                                  !existing.needsVisibleBuild,
+                                  existing.lastToken != targetToken else {
+                                return
+                            }
+                            if existing.stageView.appearance?.name != targetAppearance?.name {
+                                existing.stageView.appearance = targetAppearance
+                            }
+                            existing.lastToken = targetToken
+                            Self.assignRootViewWithoutAnimation(
+                                existing.hostingView,
+                                JadeWarmTabSlotWrapper(
+                                    activity: existing.activity,
+                                    content: pageBuilder(targetKey)
+                                )
+                            )
+                        }
+                        scheduleHiddenWindowRefreshAfterTransition()
+                    } else {
+                        deferredTokenRefreshGeneration &+= 1
+                        hiddenWindowRefreshTask?.cancel()
+                        hiddenWindowRefreshTask = nil
+                        pendingHiddenWindowRefresh = nil
+                        let targetAppearance = Self.resolvedNSAppearance(from: evictionSignature)
+                        if existing.stageView.appearance?.name != targetAppearance?.name {
+                            existing.stageView.appearance = targetAppearance
+                        }
+                        existing.lastToken = invalidationToken
+                        Self.assignRootViewWithoutAnimation(
+                            existing.hostingView,
+                            JadeWarmTabSlotWrapper(
+                                activity: existing.activity,
+                                content: pageBuilder(activeKey)
+                            )
+                        )
+                    }
+                } else {
+                    deferredTokenRefreshGeneration &+= 1
+                }
                 if !existing.needsVisibleBuild {
-                    existing.hostingView.rootView = JadeWarmTabSlotWrapper(
-                        activity: existing.activity,
-                        content: pageBuilder(activeKey)
-                    )
+                    existing.activity.setActive(true)
                 }
             }
-            if !existing.needsVisibleBuild {
-                existing.activity.setActive(true)
-            }
         } else {
+            deferredTokenRefreshGeneration &+= 1
             let stageView = JadeWarmTabSlotStageView(frame: bounds)
             stageView.wantsLayer = true
             stageView.autoresizingMask = []
+            stageView.appearance = Self.resolvedNSAppearance(from: evictionSignature)
 
             let activity = JadeWarmTabSlotActivity(isActive: true)
             let hostingView = JadeFirstMouseHostingView(
@@ -582,12 +875,14 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         targetSlot.lastAccessOrder = accessCounter
         syncFrame(of: targetSlot)
 
-        let motionDisabled = disableMotion || rhythm == .reduced
         func buildPrewarmedSlotIfNeeded() {
             guard targetSlot.needsVisibleBuild else { return }
-            targetSlot.hostingView.rootView = JadeWarmTabSlotWrapper(
-                activity: targetSlot.activity,
-                content: pageBuilder(activeKey)
+            Self.assignRootViewWithoutAnimation(
+                targetSlot.hostingView,
+                JadeWarmTabSlotWrapper(
+                    activity: targetSlot.activity,
+                    content: pageBuilder(activeKey)
+                )
             )
             targetSlot.needsVisibleBuild = false
             targetSlot.activity.setActive(true)
@@ -602,6 +897,12 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                 keys: prewarmKeys,
                 invalidationToken: invalidationToken,
                 pageBuilder: pageBuilder
+            )
+            scheduleIdleAlternateTwinPrewarmIfNeeded(
+                activeKey: activeKey,
+                twinSignature: alternateTwinSignature,
+                twinToken: alternateTwinToken,
+                twinBuilder: alternateTwinBuilder
             )
             return
         }
@@ -629,6 +930,12 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                     keys: prewarmKeys,
                     invalidationToken: invalidationToken,
                     pageBuilder: pageBuilder
+                )
+                scheduleIdleAlternateTwinPrewarmIfNeeded(
+                    activeKey: activeKey,
+                    twinSignature: alternateTwinSignature,
+                    twinToken: alternateTwinToken,
+                    twinBuilder: alternateTwinBuilder
                 )
             }
             return
@@ -677,9 +984,10 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         // Rebuild once after activation so the visible page performs its initial rendering.
         buildPrewarmedSlotIfNeeded()
 
-        // 7. Refresh cursor rects & active-always panel cursor immediately for the new active tab.
-        window?.invalidateCursorRects(for: self)
+        // 7. Refresh active-always panel cursor immediately, while deferring full-tree AppKit
+        // `invalidateCursorRects(for:)` until the pageEnter spring settles off Frame 0.
         JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
+        scheduleSettledCursorRectInvalidation(motionDisabled: motionDisabled)
 
         // 8. Bound live cached slot count via LRU eviction of already-settled hidden tabs.
         evictExcessRestingSlots()
@@ -689,6 +997,12 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             keys: prewarmKeys,
             invalidationToken: invalidationToken,
             pageBuilder: pageBuilder
+        )
+        scheduleIdleAlternateTwinPrewarmIfNeeded(
+            activeKey: activeKey,
+            twinSignature: alternateTwinSignature,
+            twinToken: alternateTwinToken,
+            twinBuilder: alternateTwinBuilder
         )
     }
 
@@ -749,15 +1063,23 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
     public func evictInactiveSlots() {
         prewarmTask?.cancel()
         prewarmTask = nil
+        tearDownAlternateSignatureSlot()
         guard let activeKey = currentKey else { return }
         evictInactiveSlots(keeping: activeKey)
     }
 
     public func tearDownAllSlots() {
+        deferredTokenRefreshGeneration &+= 1
+        hiddenWindowRefreshTask?.cancel()
+        hiddenWindowRefreshTask = nil
+        pendingHiddenWindowRefresh = nil
         idleEvictionTask?.cancel()
         idleEvictionTask = nil
         prewarmTask?.cancel()
         prewarmTask = nil
+        deferredCursorRectRefreshTask?.cancel()
+        deferredCursorRectRefreshTask = nil
+        tearDownAlternateSignatureSlot()
         for slot in slots.values {
             slot.activity.setActive(false)
             slot.hideTask?.cancel()
@@ -771,12 +1093,171 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
 
     // MARK: - Private Pure-GPU CoreAnimation & Memory Management Helpers
 
+    private func scheduleSettledCursorRectInvalidation(motionDisabled: Bool) {
+        deferredCursorRectRefreshTask?.cancel()
+        if motionDisabled {
+            deferredCursorRectRefreshTask = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard !Task.isCancelled, let self, let hostWindow = self.window, hostWindow.isVisible else { return }
+                hostWindow.invalidateCursorRects(for: self)
+            }
+            return
+        }
+        deferredCursorRectRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(230), tolerance: .milliseconds(30))
+            guard !Task.isCancelled, let self, let hostWindow = self.window, hostWindow.isVisible else { return }
+            hostWindow.invalidateCursorRects(for: self)
+        }
+    }
+
+    private func flushPendingHiddenWindowRefreshIfNeeded() {
+        hiddenWindowRefreshTask?.cancel()
+        hiddenWindowRefreshTask = nil
+        guard let pending = pendingHiddenWindowRefresh else { return }
+        pendingHiddenWindowRefresh = nil
+        pending()
+    }
+
+    private func scheduleHiddenWindowRefreshAfterTransition() {
+        hiddenWindowRefreshTask?.cancel()
+        hiddenWindowRefreshTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1000), tolerance: .milliseconds(100))
+            while !Task.isCancelled &&
+                (JadeTransitionActivity.shared.isTransitioning
+                 || !JadeTransitionActivity.shared.hasBeenQuiet(for: 1.2)) {
+                try? await Task.sleep(for: .milliseconds(150), tolerance: .milliseconds(30))
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.flushPendingHiddenWindowRefreshIfNeeded()
+        }
+    }
+
+    private func scheduleAlternateSignatureSlotIdleEviction() {
+        alternateSlotEvictionTask?.cancel()
+        alternateSlotEvictionTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(12), tolerance: .milliseconds(500))
+            guard !Task.isCancelled, let self else { return }
+            while !Task.isCancelled && JadeTransitionActivity.shared.isTransitioning {
+                try? await Task.sleep(for: .milliseconds(150), tolerance: .milliseconds(30))
+            }
+            guard !Task.isCancelled else { return }
+            self.tearDownAlternateSignatureSlot()
+        }
+    }
+
+    private func scheduleIdleAlternateTwinPrewarmIfNeeded(
+        activeKey: Key,
+        twinSignature: String?,
+        twinToken: InvalidationToken?,
+        twinBuilder: (@MainActor (Key) -> PageContent)?
+    ) {
+        alternateTwinPrewarmTask?.cancel()
+        alternateTwinPrewarmTask = nil
+        guard let twinSignature, let twinToken, let twinBuilder, window?.isVisible == true else { return }
+        if let existingAlt = alternateSignatureSlot,
+           existingAlt.slot.key == activeKey,
+           existingAlt.signature == twinSignature,
+           existingAlt.slot.lastToken == twinToken {
+            return
+        }
+        let expectedCurrentSig = lastEvictionSignature
+        alternateTwinPrewarmTask = Task { @MainActor [weak self] in
+            // Wait for genuine user idle (> 2.2 s of continuous quiet) so background twin construction
+            // NEVER overlaps with tab-switching, floating overlays, Grid <-> List morphs, or Window Portal cycles.
+            try? await Task.sleep(for: .milliseconds(1800), tolerance: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            while !Task.isCancelled &&
+                (JadeScrollActivity.shared.isScrolling
+                 || JadeTransitionActivity.shared.isTransitioning
+                 || !JadeTransitionActivity.shared.hasBeenQuiet(for: 2.2)) {
+                try? await Task.sleep(for: .milliseconds(180), tolerance: .milliseconds(35))
+            }
+            guard !Task.isCancelled,
+                  self.window?.isVisible == true,
+                  self.currentKey == activeKey,
+                  self.lastEvictionSignature == expectedCurrentSig,
+                  self.bounds.width > 1,
+                  self.bounds.height > 1 else {
+                return
+            }
+            if let existingAlt = self.alternateSignatureSlot,
+               existingAlt.slot.key == activeKey,
+               existingAlt.signature == twinSignature,
+               existingAlt.slot.lastToken == twinToken {
+                return
+            }
+            self.tearDownAlternateSignatureSlot()
+            let parkedFrame = CGRect(origin: Self.parkedHiddenOrigin, size: self.bounds.size)
+            let stageView = JadeWarmTabSlotStageView(frame: parkedFrame)
+            stageView.wantsLayer = true
+            stageView.autoresizingMask = []
+            stageView.appearance = Self.resolvedNSAppearance(from: twinSignature)
+
+            let activity = JadeWarmTabSlotActivity(isActive: false)
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            tx.animation = nil
+            let hostingView: JadeFirstMouseHostingView<JadeWarmTabSlotWrapper<PageContent>> = withTransaction(tx) {
+                JadeFirstMouseHostingView(
+                    rootView: JadeWarmTabSlotWrapper(
+                        activity: activity,
+                        content: twinBuilder(activeKey)
+                    )
+                )
+            }
+            hostingView.sizingOptions = []
+            hostingView.frame = stageView.bounds
+            hostingView.autoresizingMask = [.width, .height]
+            stageView.addSubview(hostingView)
+            if let firstSubview = self.subviews.first {
+                self.addSubview(stageView, positioned: .below, relativeTo: firstSubview)
+            } else {
+                self.addSubview(stageView)
+            }
+            stageView.layer?.masksToBounds = false
+            stageView.layer?.opacity = 0.0
+            stageView.layer?.zPosition = -1.0
+            stageView.layoutSubtreeIfNeeded()
+
+            let created = PageSlot(
+                key: activeKey,
+                stageView: stageView,
+                activity: activity,
+                hostingView: hostingView,
+                token: twinToken,
+                isRestingHidden: true
+            )
+            self.alternateSignatureSlot = (signature: twinSignature, slot: created)
+            self.scheduleAlternateSignatureSlotIdleEviction()
+        }
+    }
+
+    private func tearDownAlternateSignatureSlot() {
+        alternateTwinPrewarmTask?.cancel()
+        alternateTwinPrewarmTask = nil
+        alternateSlotEvictionTask?.cancel()
+        alternateSlotEvictionTask = nil
+        guard let alt = alternateSignatureSlot else { return }
+        alternateSignatureSlot = nil
+        alt.slot.activity.setActive(false)
+        alt.slot.hideTask?.cancel()
+        alt.slot.hideTask = nil
+        alt.slot.stageView.layer?.removeAllAnimations()
+        alt.slot.stageView.removeFromSuperview()
+    }
+
     private func tearDownWindowObserver() {
         idleEvictionTask?.cancel()
         idleEvictionTask = nil
+        hiddenWindowRefreshTask?.cancel()
+        hiddenWindowRefreshTask = nil
         if let observer = windowCloseObserver {
             NotificationCenter.default.removeObserver(observer)
             windowCloseObserver = nil
+        }
+        if let observer = windowOcclusionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            windowOcclusionObserver = nil
         }
     }
 
@@ -802,14 +1283,16 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         guard !missing.isEmpty, slots.count < maxCachedSlots else { return }
         let expectedSignature = lastEvictionSignature
         prewarmTask = Task { @MainActor [weak self] in
-            // Wait until the mount/expand/switch spring and first-viewport hydration settle before
-            // warming sibling slots off-screen.
-            try? await Task.sleep(for: .milliseconds(480), tolerance: .milliseconds(40))
+            // Wait until mount/expand/switch springs, theme transitions, and floating overlays settle
+            // for genuine idle (> 1.5 s continuous quiet) before warming sibling slots off-screen.
+            try? await Task.sleep(for: .milliseconds(1200), tolerance: .milliseconds(100))
             for key in missing {
                 guard !Task.isCancelled, let self else { return }
                 while !Task.isCancelled &&
-                    (JadeScrollActivity.shared.isScrolling || JadeTransitionActivity.shared.isTransitioning) {
-                    try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(10))
+                    (JadeScrollActivity.shared.isScrolling
+                     || JadeTransitionActivity.shared.isTransitioning
+                     || !JadeTransitionActivity.shared.hasBeenQuiet(for: 1.5)) {
+                    try? await Task.sleep(for: .milliseconds(150), tolerance: .milliseconds(30))
                 }
                 guard !Task.isCancelled else { return }
                 guard self.lastEvictionSignature == expectedSignature,
@@ -826,7 +1309,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                         pageBuilder: pageBuilder
                     )
                     // Stagger sibling prewarming so main-thread input & 120 Hz frames stay unblocked.
-                    try? await Task.sleep(for: .milliseconds(180), tolerance: .milliseconds(25))
+                    try? await Task.sleep(for: .milliseconds(320), tolerance: .milliseconds(40))
                 }
             }
         }
@@ -994,6 +1477,23 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             baseDelay = JadeSharedAxisSpec.enterDelay
             opacityFraction = 0.62
             normalizedInitialVelocity = 0
+        case let .layeredDepthDissolve(
+            inScale,
+            _,
+            enterDelay,
+            enterDuration,
+            _
+        ):
+            enterSpringSpec = Spring(
+                duration: max(0.11, enterDuration * styleDurationScale),
+                bounce: 0.0
+            )
+            incomingOffsetX = 0
+            incomingOffsetY = 0
+            incomingScale = inScale
+            baseDelay = enterDelay * styleDurationScale
+            opacityFraction = 0.72
+            normalizedInitialVelocity = 0
         case let .horizontalDepthParallax(
             inOffsetX,
             _,
@@ -1119,6 +1619,21 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             outgoingOffsetY = -direction * JadeSharedAxisSpec.outgoingOffset
             outgoingScale = 1.0
             opacityFraction = 0.82
+        case let .layeredDepthDissolve(
+            _,
+            outScale,
+            _,
+            _,
+            exitDuration
+        ):
+            exitSpringSpec = Spring(
+                duration: max(0.075, exitDuration * styleDurationScale),
+                bounce: 0.0
+            )
+            outgoingOffsetX = 0
+            outgoingOffsetY = 0
+            outgoingScale = outScale
+            opacityFraction = 0.85
         case let .horizontalDepthParallax(
             _,
             outOffsetX,

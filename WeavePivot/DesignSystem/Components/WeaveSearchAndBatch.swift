@@ -170,12 +170,16 @@ public struct WeaveSearchField: View {
 public struct JadeSearchCapsule<Editor: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var appKitFocused: Bool = false
     public let hasQuery: Bool
     public let focused: Bool
     public let clearLabel: String
     public let shortcut: String?
+    public let showsFiligree: Bool
     public let clear: () -> Void
     @ViewBuilder public var editor: () -> Editor
 
@@ -184,6 +188,7 @@ public struct JadeSearchCapsule<Editor: View>: View {
         focused: Bool,
         clearLabel: String,
         shortcut: String? = nil,
+        showsFiligree: Bool = true,
         clear: @escaping () -> Void,
         @ViewBuilder editor: @escaping () -> Editor
     ) {
@@ -191,17 +196,34 @@ public struct JadeSearchCapsule<Editor: View>: View {
         self.focused = focused
         self.clearLabel = clearLabel
         self.shortcut = shortcut
+        self.showsFiligree = showsFiligree
         self.clear = clear
         self.editor = editor
     }
 
     public var body: some View {
         let highContrast = contrast == .increased
+        let flat = forceOpaqueFallback || reduceTransparency || highContrast
         let isObsidianGold = surfacePalette == .obsidianGold
         let effectivelyFocused = focused || appKitFocused
-        let radius: CGFloat = 18
+        let radius: CGFloat = 17
+        let obsidianFocusColor = accentMaterial == .obsidianGold
+            ? JadeObsidianPalette.champagne
+            : JadeObsidianPalette.accentColor(for: accentMaterial)
+
         HStack(spacing: 7) {
-            JadeIcon(name: .search, size: 19, style: .duoJade, active: effectivelyFocused)
+            if isObsidianGold {
+                JadeIcon(
+                    name: .search,
+                    size: 16.5,
+                    style: .engraved,
+                    monochromeColor: effectivelyFocused
+                        ? obsidianFocusColor
+                        : JadeObsidianPalette.secondaryInk.opacity(0.82)
+                )
+            } else {
+                JadeIcon(name: .search, size: 19, style: .duoJade, active: effectivelyFocused)
+            }
             editor()
             if hasQuery {
                 JadeIconButton(icon: .xmark, title: clearLabel, size: 24, standAlone: false, action: clear)
@@ -211,32 +233,83 @@ public struct JadeSearchCapsule<Editor: View>: View {
         }
         .padding(.horizontal, 11)
         .frame(minHeight: 35)
-        .background(JadeTextFocusTracker(isFocused: $appKitFocused))
-        .jadeSurface(.inset, radius: radius, selected: effectivelyFocused && !isObsidianGold, filigree: !isObsidianGold)
+        .background {
+            ZStack {
+                JadeTextFocusTracker(isFocused: $appKitFocused)
+                if isObsidianGold {
+                    let cornerRadius = min(20, max(6, radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
+                    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    let fill: Color = flat
+                        ? (effectivelyFocused ? JadeObsidianPalette.tile : JadeObsidianPalette.wellTop)
+                        : (effectivelyFocused ? JadeObsidianPalette.tileTranslucentHover : JadeObsidianPalette.wellTranslucent)
+                    shape.fill(fill)
+                }
+            }
+        }
+        .modifier(
+            JadeSearchCapsuleSurfaceModifier(
+                isObsidianGold: isObsidianGold,
+                radius: radius,
+                focused: effectivelyFocused,
+                showsFiligree: showsFiligree
+            )
+        )
         .jadeFocusRing(effectivelyFocused && !isObsidianGold, in: Capsule(), outset: 0)
         .jadeCursor(.text)
         .overlay {
             if isObsidianGold {
-                obsidianGoldBorder(radius: radius, highContrast: highContrast, focused: effectivelyFocused)
+                obsidianGoldBorder(
+                    radius: radius,
+                    highContrast: highContrast,
+                    flat: flat,
+                    focused: effectivelyFocused,
+                    accentColor: obsidianFocusColor
+                )
             }
         }
     }
 
-    private func obsidianGoldBorder(radius: CGFloat, highContrast: Bool, focused: Bool) -> some View {
-        let gold = JadeMaterial.obsidianGold.resolvedSpec(for: .dark)
+    private func obsidianGoldBorder(
+        radius: CGFloat,
+        highContrast: Bool,
+        flat: Bool,
+        focused: Bool,
+        accentColor: Color
+    ) -> some View {
         let cornerRadius = min(20, max(6, radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let rim = focused || highContrast ? gold.rimLight : gold.caustic.opacity(0.82)
-
-        return ZStack {
-            shape.strokeBorder(rim, lineWidth: highContrast ? 2.2 : (focused ? 1.8 : 1.1))
-            if appearance.showsFiligree {
-                JadeFiligreeBorder(tier: .inset, radius: cornerRadius, isTitlePlaque: true, usesPolishedGold: true)
-                    .clipShape(shape)
-            }
+        let rimColor: Color = if focused {
+            accentColor.opacity(highContrast ? 1.0 : 0.92)
+        } else if flat {
+            JadeObsidianPalette.flatOpaqueBorder.opacity(highContrast ? 0.96 : 0.82)
+        } else {
+            JadeObsidianPalette.specularRim
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        let lineWidth: CGFloat = if focused {
+            highContrast ? 2.0 : 1.15
+        } else {
+            flat ? 1.0 : 0.75
+        }
+
+        return shape
+            .strokeBorder(rimColor, lineWidth: lineWidth)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct JadeSearchCapsuleSurfaceModifier: ViewModifier {
+    let isObsidianGold: Bool
+    let radius: CGFloat
+    let focused: Bool
+    let showsFiligree: Bool
+
+    func body(content: Content) -> some View {
+        if isObsidianGold {
+            content
+        } else {
+            content.jadeSurface(.inset, radius: radius, selected: focused, filigree: showsFiligree)
+        }
     }
 }
 

@@ -107,11 +107,11 @@ public enum IslandMotion {
         style: IslandMotionStyle = .fluidSpring
     ) -> Spring {
         let factors = effectiveFactors(rhythm: rhythm, style: style) ?? (duration: 0.01, bounce: 0.0)
-        let baseDuration = isFullExpand ? 0.32 : 0.28
-        let baseBounce = isFullExpand ? 0.14 : 0.16
+        let baseDuration = isFullExpand ? 0.26 : 0.23
+        let baseBounce = isFullExpand ? 0.08 : 0.09
         return Spring(
             duration: max(0.08, baseDuration * factors.duration),
-            bounce: min(0.20, baseBounce * factors.bounce)
+            bounce: min(0.14, baseBounce * factors.bounce)
         )
     }
 
@@ -238,6 +238,25 @@ public enum IslandMotion {
         )
     }
 
+    /// Reverse-staggered content fade curve (`MOTION_STANDARD §7.1`):
+    /// on Expand, content reveals smoothly alongside the leading outer shell;
+    /// on Collapse, content fades out quickly (`100 ms`) before the outer shell finishes its critically-damped retraction.
+    public static func contentChoreography(
+        isOpening: Bool,
+        reduceMotion: Bool,
+        rhythm: MotionRhythm? = nil,
+        style: IslandMotionStyle = .fluidSpring
+    ) -> Animation? {
+        if reduceMotion {
+            return .linear(duration: isOpening ? 0.09 : 0.06)
+        }
+        guard let factors = effectiveFactors(rhythm: rhythm, style: style) else { return nil }
+        if isOpening {
+            return .easeOut(duration: max(0.08, 0.16 * factors.duration))
+        }
+        return .easeOut(duration: max(0.06, 0.10 * factors.duration))
+    }
+
     /// Directional GPU-composited slide transition matching two-finger horizontal swipe direction (`+1` next, `-1` prev).
     @MainActor
     public static func compartmentSlideTransition(direction: Int, reduceMotion: Bool) -> AnyTransition {
@@ -251,6 +270,18 @@ public enum IslandMotion {
                 .combined(with: .offset(x: offsetX)),
             removal: .opacity
                 .combined(with: .offset(x: -offsetX * 0.65))
+        )
+    }
+
+    /// In-place depth dissolve transition for click-triggered Island compartment switches (zero whole-compartment slide).
+    @MainActor
+    public static func compartmentDepthTransition(reduceMotion: Bool) -> AnyTransition {
+        if reduceMotion || JadeMotion.currentRhythm == .reduced {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: .opacity.combined(with: .scale(scale: 0.986, anchor: .top)),
+            removal: .opacity.combined(with: .scale(scale: 0.992, anchor: .top))
         )
     }
 }

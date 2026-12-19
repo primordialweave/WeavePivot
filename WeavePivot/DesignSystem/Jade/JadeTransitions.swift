@@ -599,6 +599,18 @@ public final class JadeWindowThemeTransitionCoordinator {
             )
         }
 
+        if !prepared.isEmpty {
+            let maxPrepareDuration = prepared.reduce(0.24) { acc, entry in
+                let base: Double = switch entry.mode {
+                case .circularReveal:
+                    max(0.24, JadeMotion.Hero.themeRevealSpring.duration * entry.rhythm.durationScale)
+                case .crossfade:
+                    max(0.18, JadeMotion.Hero.themeCrossfadeSpring.duration * entry.rhythm.durationScale)
+                }
+                return max(acc, base)
+            }
+            JadeTransitionActivity.shared.markTransition(duration: maxPrepareDuration + 0.06)
+        }
         return prepared.isEmpty ? nil : TransitionToken(entries: prepared)
     }
 
@@ -609,6 +621,7 @@ public final class JadeWindowThemeTransitionCoordinator {
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        var maxCommittedDurationSeconds: TimeInterval = 0
 
         for entry in token.entries {
             guard var active = activeTransitions[entry.windowID],
@@ -740,6 +753,10 @@ public final class JadeWindowThemeTransitionCoordinator {
                 cleanupDelayMs = Int((fadeDuration * 1000.0).rounded()) + 30
             }
 
+            maxCommittedDurationSeconds = max(
+                maxCommittedDurationSeconds,
+                TimeInterval(cleanupDelayMs) / 1000.0
+            )
             active.cleanupTask?.cancel()
             active.cleanupTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(max(80, cleanupDelayMs)), tolerance: .milliseconds(8))
@@ -750,6 +767,9 @@ public final class JadeWindowThemeTransitionCoordinator {
         }
 
         CATransaction.commit()
+        if maxCommittedDurationSeconds > 0 {
+            JadeTransitionActivity.shared.markTransition(duration: maxCommittedDurationSeconds)
+        }
     }
 
     private func makeCoronaRingLayer(
@@ -1003,6 +1023,14 @@ public final class JadeTransitionActivity {
         CFAbsoluteTimeGetCurrent() < transitionDeadline
     }
 
+    /// `true` only after all transitions have settled for at least `cooldown` seconds of continuous quiet,
+    /// preventing heavy off-screen sibling tab prewarmers from firing in the 30–100 ms gap between
+    /// consecutive open/close or tab-switch gestures.
+    public func hasBeenQuiet(for cooldown: TimeInterval) -> Bool {
+        guard transitionDeadline > 0 else { return true }
+        return CFAbsoluteTimeGetCurrent() >= transitionDeadline + max(0, cooldown)
+    }
+
     /// Extends the active transition window by `duration` seconds (capped at 1.0 s).
     public func markTransition(duration: TimeInterval) {
         guard duration > 0, duration.isFinite else { return }
@@ -1015,5 +1043,16 @@ public final class JadeTransitionActivity {
     /// Immediately clears any active transition window (used in deterministic tests).
     public func clear() {
         transitionDeadline = 0
+    }
+
+    /// Suspends until any active transition window has elapsed so activation-triggered scans,
+    /// permission probes, and background thumbnail decoding never contend with Frame 0 of an
+    /// opening Window Portal spring or tab transition. Returns immediately when idle.
+    public func waitUntilTransitionsSettle(pollIntervalMs: Int = 60, maxWaitMs: Int = 1_200) async {
+        guard isTransitioning else { return }
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(0, maxWaitMs)) / 1000.0
+        while !Task.isCancelled && isTransitioning && CFAbsoluteTimeGetCurrent() < deadline {
+            try? await Task.sleep(for: .milliseconds(max(16, pollIntervalMs)), tolerance: .milliseconds(16))
+        }
     }
 }

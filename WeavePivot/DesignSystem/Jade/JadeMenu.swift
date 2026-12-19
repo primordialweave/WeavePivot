@@ -569,11 +569,33 @@ struct JadeMenuSurface: View {
         }
     }
 
+    private var activeHighlightID: String? {
+        let candidate = highlight.highlightedID ?? highlight.activeSubmenuID
+        guard let candidate else { return nil }
+        return entries.contains(where: { $0.id == candidate && $0.isFocusable }) ? candidate : nil
+    }
+
+    private func isDestructiveEntry(id: String) -> Bool {
+        guard let entry = entries.first(where: { $0.id == id }) else { return false }
+        if case let .action(_, _, _, role, _, _, _) = entry.kind {
+            return role == .destructive
+        }
+        return false
+    }
+
     private var entryRows: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
                 entryRow(entry, index: index)
             }
+        }
+        .jadeGlidingSelectionRail(
+            selection: activeHighlightID,
+            in: "jade-menu-rail",
+            animation: JadeMotion.interactive,
+            fadeAnimation: JadeMotion.hover
+        ) { id in
+            rowHighlightBackground(isHighlighted: true, isDestructive: isDestructiveEntry(id: id))
         }
     }
 
@@ -635,11 +657,9 @@ struct JadeMenuSurface: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background {
-                    rowHighlightBackground(isHighlighted: isHighlighted, isDestructive: isDestructive)
-                }
                 .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
+            .jadeGlidingSelectionItem(entry.id, in: "jade-menu-rail")
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .disabled(!isEnabled)
@@ -696,11 +716,9 @@ struct JadeMenuSurface: View {
                 }
                 .padding(.horizontal, 9)
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background {
-                    rowHighlightBackground(isHighlighted: isHighlighted, isDestructive: false)
-                }
                 .contentShape(RoundedRectangle(cornerRadius: 8.5, style: .continuous))
             }
+            .jadeGlidingSelectionItem(entry.id, in: "jade-menu-rail")
             .buttonStyle(.plain)
             .focusEffectDisabled()
             .disabled(!isEnabled || children.isEmpty)

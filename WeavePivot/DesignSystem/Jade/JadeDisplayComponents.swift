@@ -249,6 +249,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
     public var titleLineLimit: Int = 1
     public var subtitle: String? = nil
     public var raised = false
+    public var rendersSelectionBackground = true
     public var selectionNamespace: Namespace.ID? = nil
     public var selectionMatchID: String = "jade-row-selection"
     public let action: () -> Void
@@ -266,6 +267,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         titleLineLimit: Int = 1,
         subtitle: String? = nil,
         raised: Bool = false,
+        rendersSelectionBackground: Bool = true,
         selectionNamespace: Namespace.ID? = nil,
         selectionMatchID: String = "jade-row-selection",
         action: @escaping () -> Void,
@@ -282,6 +284,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         self.titleLineLimit = titleLineLimit
         self.subtitle = subtitle
         self.raised = raised
+        self.rendersSelectionBackground = rendersSelectionBackground
         self.selectionNamespace = selectionNamespace
         self.selectionMatchID = selectionMatchID
         self.action = action
@@ -320,7 +323,9 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
             .frame(height: max(24, height + CGFloat(appearance.density.rowHeightDelta)))
             .background {
                 if selected {
-                    JadeSelectionLozenge(radius: radius, hovered: isHovered)
+                    if rendersSelectionBackground {
+                        JadeSelectionLozenge(radius: radius, hovered: isHovered)
+                    }
                 } else if raised {
                     if surfacePalette == .obsidianGold {
                         JadeObsidianSculptedSurface(

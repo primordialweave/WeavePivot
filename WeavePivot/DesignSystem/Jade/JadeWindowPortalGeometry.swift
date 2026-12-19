@@ -17,6 +17,12 @@ public struct WindowLaunchSource {
     public let cornerRadius: CGFloat
     /// Optional source thumbnail image used for Container-Clipped Content Swap (`FADE_MODE_IN`).
     public let thumbnail: NSImage?
+    /// True when the launch/return anchor is the Obsidian-Gold Weave Island capsule at the top edge.
+    public let prefersObsidianCapsule: Bool
+    /// Optional hook fired when an animated return flight begins toward this source.
+    public let onWillReturn: (@MainActor () -> Void)?
+    /// Optional hook fired when an animated return flight finishes docking into this source.
+    public let onDidReturn: (@MainActor () -> Void)?
     /// Dynamic Anchor Re-Query closure invoked at open time AND again at close time.
     /// Returns the source's current visible AppKit screen-space `CGRect` (bottom-left origin) or `nil`
     /// when the source is hidden, scrolled off-screen, on another tab, or stale (`Zero-Rect Fallback`).
@@ -26,12 +32,32 @@ public struct WindowLaunchSource {
         id: String,
         cornerRadius: CGFloat = 14,
         thumbnail: NSImage? = nil,
+        prefersObsidianCapsule: Bool = false,
+        onWillReturn: (@MainActor () -> Void)? = nil,
+        onDidReturn: (@MainActor () -> Void)? = nil,
         resolveScreenRect: @escaping @MainActor () -> CGRect?
     ) {
         self.id = id
         self.cornerRadius = cornerRadius
         self.thumbnail = thumbnail
+        self.prefersObsidianCapsule = prefersObsidianCapsule
+        self.onWillReturn = onWillReturn
+        self.onDidReturn = onDidReturn
         self.resolveScreenRect = resolveScreenRect
+    }
+
+    /// Returns a copy preserving all anchor callbacks while backfilling `thumbnail` when currently `nil`.
+    public func withFallbackThumbnail(_ fallback: NSImage?) -> WindowLaunchSource {
+        guard thumbnail == nil, let fallback else { return self }
+        return WindowLaunchSource(
+            id: id,
+            cornerRadius: cornerRadius,
+            thumbnail: fallback,
+            prefersObsidianCapsule: prefersObsidianCapsule,
+            onWillReturn: onWillReturn,
+            onDidReturn: onDidReturn,
+            resolveScreenRect: resolveScreenRect
+        )
     }
 
     /// Fallback source with no screen anchor (triggers clean centered scale+fade Zero-Rect Fallback).
@@ -44,8 +70,8 @@ public struct WindowLaunchSource {
 }
 
 /// Zero-overhead weak-reference registry of live `NSView` portal anchors.
-/// Queries AppKit screen coordinates strictly on demand at window open/close time — zero scroll cost,
-/// zero `GeometryReader` state writes, and 0% idle CPU.
+/// Stores per-ID multi-view buckets so hidden prewarmed/alternate-theme `JadeWarmTabDeck` twins
+/// NEVER clobber the active visible slot's registered `NSView`.
 @MainActor
 public final class JadeWindowPortalAnchorRegistry {
     public static let shared = JadeWindowPortalAnchorRegistry()
@@ -56,31 +82,75 @@ public final class JadeWindowPortalAnchorRegistry {
         let cornerRadius: CGFloat
     }
 
-    private var entries: [String: WeakAnchorEntry] = [:]
+    private var entries: [String: [ObjectIdentifier: WeakAnchorEntry]] = [:]
 
     public init() {}
 
     public func register(id: String, view: NSView, cornerRadius: CGFloat) {
-        entries[id] = WeakAnchorEntry(
+        let viewID = ObjectIdentifier(view)
+        var bucket = entries[id] ?? [:]
+        bucket = bucket.filter { $0.value.view != nil }
+        bucket[viewID] = WeakAnchorEntry(
             view: view,
-            viewID: ObjectIdentifier(view),
+            viewID: viewID,
             cornerRadius: cornerRadius
         )
+        entries[id] = bucket
     }
 
     public func unregister(id: String, view: NSView) {
-        guard let existing = entries[id], existing.viewID == ObjectIdentifier(view) else { return }
-        entries.removeValue(forKey: id)
+        guard var bucket = entries[id] else { return }
+        bucket.removeValue(forKey: ObjectIdentifier(view))
+        bucket = bucket.filter { $0.value.view != nil }
+        if bucket.isEmpty {
+            entries.removeValue(forKey: id)
+        } else {
+            entries[id] = bucket
+        }
     }
 
     /// Resolves the live visible screen rect (AppKit bottom-left coordinates) for `id`, or `nil`
-    /// if the view is unmounted, in a hidden/miniaturized window, scrolled out of view, or clipped below 20%.
+    /// if all registered views are unmounted, in a hidden/miniaturized window, parked in a hidden
+    /// `JadeWarmTabDeck` slot, scrolled out of view, or clipped below 20%.
     public func resolveAnchor(id: String) -> (rect: CGRect, cornerRadius: CGFloat)? {
-        guard let entry = entries[id] else { return nil }
-        guard let view = entry.view else {
-            entries.removeValue(forKey: id)
-            return nil
+        guard var bucket = entries[id] else { return nil }
+        var deadKeys: [ObjectIdentifier] = []
+        var bestMatch: (rect: CGRect, cornerRadius: CGFloat, visibleRatio: CGFloat)?
+
+        for (key, entry) in bucket {
+            guard let view = entry.view else {
+                deadKeys.append(key)
+                continue
+            }
+            guard let candidate = Self.evaluateVisibleAnchor(view: view, cornerRadius: entry.cornerRadius) else {
+                continue
+            }
+            if let currentBest = bestMatch {
+                if candidate.visibleRatio > currentBest.visibleRatio {
+                    bestMatch = candidate
+                }
+            } else {
+                bestMatch = candidate
+            }
         }
+
+        if !deadKeys.isEmpty {
+            for key in deadKeys {
+                bucket.removeValue(forKey: key)
+            }
+            if bucket.isEmpty {
+                entries.removeValue(forKey: id)
+            } else {
+                entries[id] = bucket
+            }
+        }
+        return bestMatch.map { ($0.rect, $0.cornerRadius) }
+    }
+
+    private static func evaluateVisibleAnchor(
+        view: NSView,
+        cornerRadius: CGFloat
+    ) -> (rect: CGRect, cornerRadius: CGFloat, visibleRatio: CGFloat)? {
         guard let window = view.window,
               window.isVisible,
               !window.isMiniaturized,
@@ -96,7 +166,8 @@ public final class JadeWindowPortalAnchorRegistry {
         guard !visible.isNull, visible.width >= 6, visible.height >= 6 else { return nil }
         let totalArea = bounds.width * bounds.height
         let visibleArea = visible.width * visible.height
-        guard totalArea > 0, (visibleArea / totalArea) >= 0.20 else { return nil }
+        let visibleRatio = totalArea > 0 ? (visibleArea / totalArea) : 0
+        guard visibleRatio >= 0.20 else { return nil }
 
         let rectInWindow = view.convert(bounds, to: nil)
         if let contentView = window.contentView {
@@ -118,7 +189,7 @@ public final class JadeWindowPortalAnchorRegistry {
               screenRect.height >= 4 else {
             return nil
         }
-        return (screenRect, entry.cornerRadius)
+        return (screenRect, cornerRadius, visibleRatio)
     }
 }
 
@@ -165,6 +236,14 @@ private struct JadeWindowPortalAnchorProbe: NSViewRepresentable {
         if nsView.window != nil {
             JadeWindowPortalAnchorRegistry.shared.register(id: id, view: nsView, cornerRadius: cornerRadius)
         }
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: PassthroughPortalAnchorView,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
     }
 
     static func dismantleNSView(_ nsView: PassthroughPortalAnchorView, coordinator: ()) {
@@ -509,11 +588,56 @@ public final class JadePortalHostingContainerController<Content: View>: NSViewCo
         portalAnimStageView.frame = root.bounds
         portalAnimStageView.autoresizingMask = [.width, .height]
         portalAnimStageView.wantsLayer = true
+        portalAnimStageView.layer?.masksToBounds = true
+        portalAnimStageView.layer?.cornerCurve = .continuous
+        portalAnimStageView.layer?.cornerRadius = JadeWindowPortalGeometry.defaultWindowCornerRadius
         portalAnimStageView.autoresizesSubviews = true
 
         hostingView.frame = portalAnimStageView.bounds
         hostingView.autoresizingMask = [.width, .height]
         portalAnimStageView.addSubview(hostingView)
+        root.addSubview(portalAnimStageView)
+        self.view = root
+    }
+}
+
+/// Plain-`NSView` variant of `JadePortalHostingContainerController` for pre-built `NSView` payloads
+/// (such as `ClipboardMemoryPreviewPanel`) so they share the exact same plain-`CALayer` portal stage.
+@MainActor
+public final class JadePortalViewStageController: NSViewController, JadePortalStageProviding {
+    private let hostedView: NSView
+    public let portalAnimStageView = NSView(frame: .zero)
+
+    public init(hostedView: NSView, cornerRadius: CGFloat = JadeWindowPortalGeometry.defaultWindowCornerRadius) {
+        self.hostedView = hostedView
+        super.init(nibName: nil, bundle: nil)
+        portalAnimStageView.wantsLayer = true
+        portalAnimStageView.layer?.masksToBounds = true
+        portalAnimStageView.layer?.cornerCurve = .continuous
+        portalAnimStageView.layer?.cornerRadius = cornerRadius
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    public override func loadView() {
+        let initialSize = hostedView.frame.width > 1 && hostedView.frame.height > 1
+            ? hostedView.frame.size
+            : NSSize(width: 600, height: 420)
+        let root = NSView(frame: NSRect(origin: .zero, size: initialSize))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = NSColor.clear.cgColor
+        root.autoresizesSubviews = true
+
+        portalAnimStageView.frame = root.bounds
+        portalAnimStageView.autoresizingMask = [.width, .height]
+        portalAnimStageView.autoresizesSubviews = true
+
+        hostedView.frame = portalAnimStageView.bounds
+        hostedView.autoresizingMask = [.width, .height]
+        portalAnimStageView.addSubview(hostedView)
         root.addSubview(portalAnimStageView)
         self.view = root
     }
@@ -529,14 +653,16 @@ public final class JadePortalHostingContainerController<Content: View>: NSViewCo
 @MainActor
 final class PortalFlightBridgePanel {
     struct LivePose {
-        let transform: CATransform3D
+        let size: CGSize
         let screenPosition: CGPoint
-        let targetSize: CGSize
+        let cornerRadius: CGFloat
         let opacity: Float
     }
 
-    private static let transformKey = "weave.portal.bridge.transform"
+    private static let boundsKey = "weave.portal.bridge.bounds"
     private static let positionKey = "weave.portal.bridge.position"
+    private static let cornerRadiusKey = "weave.portal.bridge.cornerRadius"
+    private static let backgroundColorKey = "weave.portal.bridge.backgroundColor"
     private static let opacityKey = "weave.portal.bridge.opacity"
     private static let idleRestingFrame = CGRect(x: -10_000, y: -10_000, width: 16, height: 16)
 
@@ -594,9 +720,9 @@ final class PortalFlightBridgePanel {
             y: currentSurfaceFrame.minY + pres.position.y
         )
         return LivePose(
-            transform: pres.transform,
+            size: pres.bounds.size,
             screenPosition: screenPos,
-            targetSize: cardLayer.bounds.size,
+            cornerRadius: pres.cornerRadius,
             opacity: pres.opacity
         )
     }
@@ -608,6 +734,7 @@ final class PortalFlightBridgePanel {
         sourceCornerRadius: CGFloat,
         targetCornerRadius: CGFloat,
         thumbnail: NSImage?,
+        prefersObsidianCapsule: Bool,
         isDark: Bool,
         rhythm: MotionRhythm,
         fromLivePose: LivePose? = nil
@@ -620,21 +747,24 @@ final class PortalFlightBridgePanel {
             targetFrame: targetFrame,
             screenFrame: screenFrame
         )
+        let windowFill = Self.windowBridgeFillColor(isDark: isDark, hasThumbnail: thumbnail != nil)
+        let sourceFill = prefersObsidianCapsule ? Self.obsidianCapsuleFillColor : windowFill
         configureSurface(
             surfaceFrame: surfaceFrame,
             thumbnail: thumbnail,
+            fillColor: windowFill,
+            prefersObsidianCapsule: prefersObsidianCapsule,
             isDark: isDark
         )
         let localSource = localRect(sourceRect, in: surfaceFrame)
         let localTarget = localRect(targetFrame, in: surfaceFrame)
-        let targetBounds = CGRect(origin: .zero, size: localTarget.size)
-
-        let sourceTransform = Self.scaleTransform(from: localSource.size, to: localTarget.size)
-        let fromTransform = Self.resolvedStartTransform(
-            livePose: fromLivePose,
-            targetSize: localTarget.size,
-            fallback: sourceTransform
+        let fromBounds = CGRect(origin: .zero, size: fromLivePose?.size ?? localSource.size)
+        let toBounds = CGRect(origin: .zero, size: localTarget.size)
+        let clampedSourceRadius = min(
+            max(4, prefersObsidianCapsule ? min(localSource.height * 0.5, 18) : sourceCornerRadius),
+            min(localSource.width, localSource.height) * 0.5
         )
+        let fromCornerRadius = fromLivePose?.cornerRadius ?? clampedSourceRadius
         let fromPosition: CGPoint = if let live = fromLivePose {
             CGPoint(x: live.screenPosition.x - surfaceFrame.minX, y: live.screenPosition.y - surfaceFrame.minY)
         } else {
@@ -647,23 +777,22 @@ final class PortalFlightBridgePanel {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         removeAnimations()
-        cardLayer.bounds = targetBounds
+        cardLayer.transform = CATransform3DIdentity
+        cardLayer.bounds = toBounds
+        cardLayer.position = toPosition
         cardLayer.cornerRadius = targetCornerRadius
 
-        if let transformSpring = JadeMotion.makeCASpringAnimation(
-            keyPath: "transform",
+        if let boundsSpring = JadeMotion.makeCASpringAnimation(
+            keyPath: "bounds",
             spring: JadeMotion.portalOpenSpring,
             reduceMotion: false,
             rhythm: rhythm
         ) {
-            transformSpring.fromValue = NSValue(caTransform3D: fromTransform)
-            transformSpring.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-            transformSpring.fillMode = .both
-            transformSpring.isRemovedOnCompletion = false
-            cardLayer.transform = CATransform3DIdentity
-            cardLayer.add(transformSpring, forKey: Self.transformKey)
-        } else {
-            cardLayer.transform = CATransform3DIdentity
+            boundsSpring.fromValue = NSValue(rect: fromBounds)
+            boundsSpring.toValue = NSValue(rect: toBounds)
+            boundsSpring.fillMode = .both
+            boundsSpring.isRemovedOnCompletion = false
+            cardLayer.add(boundsSpring, forKey: Self.boundsKey)
         }
         if let posSpring = JadeMotion.makeCASpringAnimation(
             keyPath: "position",
@@ -675,18 +804,37 @@ final class PortalFlightBridgePanel {
             posSpring.toValue = NSValue(point: toPosition)
             posSpring.fillMode = .both
             posSpring.isRemovedOnCompletion = false
-            cardLayer.position = toPosition
             cardLayer.add(posSpring, forKey: Self.positionKey)
-        } else {
-            cardLayer.position = toPosition
+        }
+        if let radiusSpring = JadeMotion.makeCASpringAnimation(
+            keyPath: "cornerRadius",
+            spring: JadeMotion.portalOpenSpring,
+            reduceMotion: false,
+            rhythm: rhythm
+        ) {
+            radiusSpring.fromValue = fromCornerRadius
+            radiusSpring.toValue = targetCornerRadius
+            radiusSpring.fillMode = .both
+            radiusSpring.isRemovedOnCompletion = false
+            cardLayer.add(radiusSpring, forKey: Self.cornerRadiusKey)
+        }
+        if prefersObsidianCapsule && fromLivePose == nil {
+            let colorAnim = CABasicAnimation(keyPath: "backgroundColor")
+            colorAnim.fromValue = sourceFill
+            colorAnim.toValue = windowFill
+            colorAnim.duration = max(0.10, logicalDuration * 0.42)
+            colorAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            colorAnim.fillMode = .both
+            colorAnim.isRemovedOnCompletion = false
+            cardLayer.add(colorAnim, forKey: Self.backgroundColorKey)
         }
 
-        // Hold crisp launch card out of the icon/card, then cross-dissolve seamlessly into the live zooming window.
+        // Hold crisp launch capsule/card out of the Island/card, then cross-dissolve seamlessly into the live zooming window.
         let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
         let startOpacity = fromLivePose?.opacity ?? Float(0.96)
-        opacityAnim.values = [startOpacity, Float(0.96), Float(0.0)]
-        opacityAnim.keyTimes = [0.0, 0.36, 1.0]
-        opacityAnim.duration = max(0.11, logicalDuration * 0.48)
+        opacityAnim.values = [startOpacity, Float(0.94), Float(0.0)]
+        opacityAnim.keyTimes = [0.0, 0.34, 1.0]
+        opacityAnim.duration = max(0.12, logicalDuration * 0.54)
         opacityAnim.timingFunctions = [
             CAMediaTimingFunction(name: .linear),
             CAMediaTimingFunction(name: .easeOut),
@@ -707,8 +855,10 @@ final class PortalFlightBridgePanel {
         sourceCornerRadius: CGFloat,
         targetCornerRadius: CGFloat,
         thumbnail: NSImage?,
+        prefersObsidianCapsule: Bool,
         isDark: Bool,
         rhythm: MotionRhythm,
+        settleDurationSeconds: TimeInterval,
         fromLivePose: LivePose? = nil
     ) {
         idleReleaseTask?.cancel()
@@ -719,21 +869,24 @@ final class PortalFlightBridgePanel {
             targetFrame: targetFrame,
             screenFrame: screenFrame
         )
+        let windowFill = Self.windowBridgeFillColor(isDark: isDark, hasThumbnail: thumbnail != nil)
+        let destinationFill = prefersObsidianCapsule ? Self.obsidianCapsuleFillColor : windowFill
         configureSurface(
             surfaceFrame: surfaceFrame,
             thumbnail: thumbnail,
+            fillColor: destinationFill,
+            prefersObsidianCapsule: prefersObsidianCapsule,
             isDark: isDark
         )
         let localSource = localRect(sourceRect, in: surfaceFrame)
         let localTarget = localRect(targetFrame, in: surfaceFrame)
-        let targetBounds = CGRect(origin: .zero, size: localTarget.size)
-
-        let fromTransform = Self.resolvedStartTransform(
-            livePose: fromLivePose,
-            targetSize: localTarget.size,
-            fallback: CATransform3DIdentity
+        let fromBounds = CGRect(origin: .zero, size: fromLivePose?.size ?? localTarget.size)
+        let toBounds = CGRect(origin: .zero, size: localSource.size)
+        let clampedSourceRadius = min(
+            max(4, prefersObsidianCapsule ? min(localSource.height * 0.5, 18) : sourceCornerRadius),
+            min(localSource.width, localSource.height) * 0.5
         )
-        let toTransform = Self.scaleTransform(from: localSource.size, to: localTarget.size)
+        let fromCornerRadius = fromLivePose?.cornerRadius ?? targetCornerRadius
         let fromPosition: CGPoint = if let live = fromLivePose {
             CGPoint(x: live.screenPosition.x - surfaceFrame.minX, y: live.screenPosition.y - surfaceFrame.minY)
         } else {
@@ -741,28 +894,25 @@ final class PortalFlightBridgePanel {
         }
         let toPosition = CGPoint(x: localSource.midX, y: localSource.midY)
 
-        let logicalDuration = JadeMotion.portalCloseSpring.duration * rhythm.durationScale
-
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         removeAnimations()
-        cardLayer.bounds = targetBounds
-        cardLayer.cornerRadius = targetCornerRadius
+        cardLayer.transform = CATransform3DIdentity
+        cardLayer.bounds = toBounds
+        cardLayer.position = toPosition
+        cardLayer.cornerRadius = clampedSourceRadius
 
-        if let transformSpring = JadeMotion.makeCASpringAnimation(
-            keyPath: "transform",
+        if let boundsSpring = JadeMotion.makeCASpringAnimation(
+            keyPath: "bounds",
             spring: JadeMotion.portalCloseSpring,
             reduceMotion: false,
             rhythm: rhythm
         ) {
-            transformSpring.fromValue = NSValue(caTransform3D: fromTransform)
-            transformSpring.toValue = NSValue(caTransform3D: toTransform)
-            transformSpring.fillMode = .both
-            transformSpring.isRemovedOnCompletion = false
-            cardLayer.transform = toTransform
-            cardLayer.add(transformSpring, forKey: Self.transformKey)
-        } else {
-            cardLayer.transform = toTransform
+            boundsSpring.fromValue = NSValue(rect: fromBounds)
+            boundsSpring.toValue = NSValue(rect: toBounds)
+            boundsSpring.fillMode = .both
+            boundsSpring.isRemovedOnCompletion = false
+            cardLayer.add(boundsSpring, forKey: Self.boundsKey)
         }
         if let posSpring = JadeMotion.makeCASpringAnimation(
             keyPath: "position",
@@ -774,22 +924,43 @@ final class PortalFlightBridgePanel {
             posSpring.toValue = NSValue(point: toPosition)
             posSpring.fillMode = .both
             posSpring.isRemovedOnCompletion = false
-            cardLayer.position = toPosition
             cardLayer.add(posSpring, forKey: Self.positionKey)
-        } else {
-            cardLayer.position = toPosition
+        }
+        if let radiusSpring = JadeMotion.makeCASpringAnimation(
+            keyPath: "cornerRadius",
+            spring: JadeMotion.portalCloseSpring,
+            reduceMotion: false,
+            rhythm: rhythm
+        ) {
+            radiusSpring.fromValue = fromCornerRadius
+            radiusSpring.toValue = clampedSourceRadius
+            radiusSpring.fillMode = .both
+            radiusSpring.isRemovedOnCompletion = false
+            cardLayer.add(radiusSpring, forKey: Self.cornerRadiusKey)
+        }
+        if prefersObsidianCapsule {
+            let colorAnim = CABasicAnimation(keyPath: "backgroundColor")
+            colorAnim.fromValue = windowFill
+            colorAnim.toValue = destinationFill
+            colorAnim.duration = max(0.14, settleDurationSeconds * 0.78)
+            colorAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            colorAnim.fillMode = .both
+            colorAnim.isRemovedOnCompletion = false
+            cardLayer.add(colorAnim, forKey: Self.backgroundColorKey)
         }
 
-        // Catch the shrinking window, fly visibly all the way back into the icon/card, then vanish cleanly into it.
+        // Wait until the real live window begins handing off (~32%), then carry the sleek rounded
+        // capsule/thumbnail visibly all the way into the Island notch or source card (`88% -> 100%`).
         let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
         let startOpacity = fromLivePose?.opacity ?? Float(0.0)
-        opacityAnim.values = [startOpacity, Float(0.94), Float(0.90), Float(0.0)]
-        opacityAnim.keyTimes = [0.0, 0.24, 0.80, 1.0]
-        opacityAnim.duration = max(0.14, logicalDuration * 1.05)
+        opacityAnim.values = [startOpacity, Float(0.16), Float(0.95), Float(0.92), Float(0.0)]
+        opacityAnim.keyTimes = [0.0, 0.28, 0.56, 0.88, 1.0]
+        opacityAnim.duration = max(0.18, settleDurationSeconds * 0.98)
         opacityAnim.timingFunctions = [
+            CAMediaTimingFunction(name: .easeIn),
             CAMediaTimingFunction(name: .easeOut),
             CAMediaTimingFunction(name: .linear),
-            CAMediaTimingFunction(name: .easeIn),
+            CAMediaTimingFunction(name: .easeOut),
         ]
         opacityAnim.fillMode = .both
         opacityAnim.isRemovedOnCompletion = false
@@ -800,8 +971,9 @@ final class PortalFlightBridgePanel {
         panel.orderFrontRegardless()
     }
 
-    /// Hides the bridge panel immediately while keeping its tight IOSurface warm for a brief 4 s
-    /// window so consecutive open -> close pairs incur 0 ms WindowServer backing-store allocation.
+    /// Hides the bridge panel immediately while keeping its tight IOSurface warm for a brief 15 s
+    /// window so consecutive open -> close pairs incur 0 ms WindowServer backing-store allocation
+    /// while idle sessions still reclaim the corridor surface cleanly.
     func hideAndScheduleIdleRelease() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -814,7 +986,7 @@ final class PortalFlightBridgePanel {
         }
         idleReleaseTask?.cancel()
         idleReleaseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(4), tolerance: .milliseconds(250))
+            try? await Task.sleep(for: .seconds(15), tolerance: .milliseconds(500))
             guard !Task.isCancelled else { return }
             self?.releaseBackingStoreIfHidden()
         }
@@ -864,9 +1036,29 @@ final class PortalFlightBridgePanel {
         return required
     }
 
+    private static let obsidianCapsuleFillColor = NSColor(
+        calibratedRed: 0.024,
+        green: 0.035,
+        blue: 0.033,
+        alpha: 0.97
+    ).cgColor
+
+    private static func windowBridgeFillColor(isDark: Bool, hasThumbnail: Bool) -> CGColor {
+        if hasThumbnail {
+            return (isDark
+                ? NSColor(calibratedRed: 0.07, green: 0.11, blue: 0.10, alpha: 0.96)
+                : NSColor(calibratedRed: 0.94, green: 0.97, blue: 0.95, alpha: 0.96)).cgColor
+        }
+        return (isDark
+            ? NSColor(calibratedRed: 0.055, green: 0.082, blue: 0.076, alpha: 0.95)
+            : NSColor(calibratedRed: 0.935, green: 0.968, blue: 0.952, alpha: 0.95)).cgColor
+    }
+
     private func configureSurface(
         surfaceFrame: CGRect,
         thumbnail: NSImage?,
+        fillColor: CGColor,
+        prefersObsidianCapsule: Bool,
         isDark: Bool
     ) {
         if currentSurfaceFrame != surfaceFrame {
@@ -879,49 +1071,27 @@ final class PortalFlightBridgePanel {
         if let thumbnail,
            let cgImage = thumbnail.cgImage(forProposedRect: nil, context: nil, hints: nil) {
             cardLayer.contents = cgImage
-            cardLayer.backgroundColor = (isDark
-                ? NSColor(calibratedRed: 0.07, green: 0.11, blue: 0.10, alpha: 0.96)
-                : NSColor(calibratedRed: 0.94, green: 0.97, blue: 0.95, alpha: 0.96)).cgColor
         } else {
             cardLayer.contents = nil
-            cardLayer.backgroundColor = (isDark
-                ? NSColor(calibratedRed: 0.085, green: 0.145, blue: 0.132, alpha: 0.92)
-                : NSColor(calibratedRed: 0.945, green: 0.978, blue: 0.962, alpha: 0.94)).cgColor
         }
-        cardLayer.borderWidth = 1.0
-        cardLayer.borderColor = (isDark
-            ? NSColor(calibratedRed: 0.56, green: 0.86, blue: 0.76, alpha: 0.36)
-            : NSColor(calibratedRed: 0.16, green: 0.44, blue: 0.36, alpha: 0.24)).cgColor
+        cardLayer.backgroundColor = fillColor
+        cardLayer.borderWidth = prefersObsidianCapsule ? 0.9 : 1.0
+        if prefersObsidianCapsule {
+            cardLayer.borderColor = NSColor(calibratedRed: 0.875, green: 0.745, blue: 0.478, alpha: 0.42).cgColor
+        } else {
+            cardLayer.borderColor = (isDark
+                ? NSColor(calibratedRed: 0.56, green: 0.86, blue: 0.76, alpha: 0.36)
+                : NSColor(calibratedRed: 0.16, green: 0.44, blue: 0.36, alpha: 0.24)).cgColor
+        }
         CATransaction.commit()
     }
 
     private func removeAnimations() {
-        cardLayer.removeAnimation(forKey: Self.transformKey)
+        cardLayer.removeAnimation(forKey: Self.boundsKey)
         cardLayer.removeAnimation(forKey: Self.positionKey)
+        cardLayer.removeAnimation(forKey: Self.cornerRadiusKey)
+        cardLayer.removeAnimation(forKey: Self.backgroundColorKey)
         cardLayer.removeAnimation(forKey: Self.opacityKey)
-    }
-
-    private static func scaleTransform(from sourceSize: CGSize, to targetSize: CGSize) -> CATransform3D {
-        let sx = max(0.02, sourceSize.width / max(1, targetSize.width))
-        let sy = max(0.02, sourceSize.height / max(1, targetSize.height))
-        return CATransform3DMakeScale(sx, sy, 1.0)
-    }
-
-    private static func resolvedStartTransform(
-        livePose: LivePose?,
-        targetSize: CGSize,
-        fallback: CATransform3D
-    ) -> CATransform3D {
-        guard let livePose else { return fallback }
-        guard livePose.targetSize.width > 1,
-              livePose.targetSize.height > 1,
-              (abs(livePose.targetSize.width - targetSize.width) > 0.5
-               || abs(livePose.targetSize.height - targetSize.height) > 0.5) else {
-            return livePose.transform
-        }
-        let ratioX = livePose.targetSize.width / max(1, targetSize.width)
-        let ratioY = livePose.targetSize.height / max(1, targetSize.height)
-        return CATransform3DScale(livePose.transform, ratioX, ratioY, 1.0)
     }
 
     private func localRect(_ rect: CGRect, in surfaceFrame: CGRect) -> CGRect {

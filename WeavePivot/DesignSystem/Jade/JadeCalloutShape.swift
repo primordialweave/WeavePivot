@@ -210,6 +210,28 @@ struct JadeCalloutMetrics: Sendable, Equatable {
         tipGap: 2.5
     )
 
+    /// Sculpted Liquid Celadon Control Center & menu-bar floating sheet with organic 45° top beak (`ADR-039`).
+    static let controlCenterBeaked = JadeCalloutMetrics(
+        cornerRadius: 21.0,
+        arrowHeight: 9.0,
+        tipRadius: 3.4,
+        baseFilletRadius: 8.5,
+        tipGap: 2.5
+    )
+
+    /// Beakless rounded floating sheet variant for Control Center callers that explicitly opt out of the beak (`ADR-039`).
+    static let controlCenter = JadeCalloutMetrics(
+        cornerRadius: 21.0,
+        arrowHeight: 0.0,
+        tipRadius: 0.0,
+        baseFilletRadius: 0.0,
+        tipGap: 7.0
+    )
+
+    var usesControlCenterGlassChrome: Bool {
+        self == .controlCenterBeaked || self == .controlCenter
+    }
+
     /// Sculpted menu callout (`JadeMenuSurface`, `JadeCommandMenu`, `.jadeContextMenu`, submenus).
     static let menu = JadeCalloutMetrics(
         cornerRadius: 13.5,
@@ -583,6 +605,7 @@ private struct JadeCalloutChromeModifier: ViewModifier {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAppearance) private var appearance
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -613,63 +636,115 @@ private struct JadeCalloutChromeModifier: ViewModifier {
 
         let shadowColor = isDark || isObsidianGold ? Color.black : JadePalette.deep
 
+        let showCalloutFiligree = elevation != .tooltip && appearance.showsFiligree
+        let filigreeTier: JadeSurfaceTier = if metrics.usesControlCenterGlassChrome {
+            .floatingGlass
+        } else if elevation == .menu {
+            .card
+        } else {
+            .shell
+        }
+
         // Clip inner content to the rounded body rectangle first so scrollable popovers/lists
-        // can never bleed into the protruding beak, then pad by `arrowHeight` on `arrow.edge`.
-        content
-            .clipShape(bodyClip)
-            .padding(arrow?.edge.edgeSet ?? [], arrow == nil ? 0 : metrics.arrowHeight)
-            .background {
-                if isObsidianGold {
-                    shape.fill(
-                        LinearGradient(
-                            colors: flat ? [obsidianBase, obsidianBase] : [obsidianTop, obsidianBase],
-                            startPoint: .top,
-                            endPoint: .bottom
+        // can never bleed into the protruding beak, then overlay optional Song-dynasty filigree
+        // strictly inside the body bounds (never distorted by beak padding), then pad by `arrowHeight`.
+        if metrics.usesControlCenterGlassChrome && !isObsidianGold {
+            // Authentic `L1 .floatingGlass` Liquid Glass (`ADR-015`, `ADR-039`), identical to `JadeSurfaces.floatingGlass`:
+            // native macOS 26 `.glassEffect` with zero hazy overlay fill and zero redundant drop shadow.
+            let glassTint: Color = isDark
+                ? JadePalette.milky.opacity(0.45)
+                : JadePalette.milky.opacity(0.24)
+            let glassCallout = content
+                .clipShape(bodyClip)
+                .overlay {
+                    if showCalloutFiligree {
+                        JadeFiligreeBorder(
+                            tier: filigreeTier,
+                            radius: metrics.cornerRadius,
+                            usesPolishedGold: false
                         )
-                    )
-                } else if flat {
-                    shape.fill(JadePalette.milky)
-                } else {
-                    shape.fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: JadePalette.milky.opacity(elevation == .tooltip ? 0.99 : 0.995), location: 0.0),
-                                .init(color: JadePalette.pearl.opacity(elevation == .tooltip ? 0.96 : 0.97), location: 0.85),
-                                .init(color: softSpec.crown.opacity(isDark ? 0.24 : 0.36), location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                        .clipShape(bodyClip)
+                    }
                 }
+                .padding(arrow?.edge.edgeSet ?? [], arrow == nil ? 0 : metrics.arrowHeight)
+                .nativeJadeGlass(in: shape, tint: glassTint, interactive: false)
+            if flat {
+                glassCallout
+                    .shadow(
+                        color: (isDark ? Color.black : JadePalette.deep).opacity(isDark ? 0.34 : 0.12),
+                        radius: 8,
+                        y: 3
+                    )
+            } else {
+                glassCallout
             }
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(
-                        colors: isObsidianGold
-                            ? [gold.opacity(flat ? 0.72 : 0.50), gold.opacity(flat ? 0.72 : 0.23)]
-                            : flat
-                            ? [JadePalette.deep.opacity(0.58), JadePalette.deep.opacity(0.58)]
-                            : (isDark
-                                ? [
-                                    .white.opacity(0.24),
-                                    accentSpec.crown.opacity(0.24),
-                                    .white.opacity(0.10)
-                                ]
-                                : [
-                                    JadePalette.deep.opacity(0.21),
-                                    accentSpec.body.opacity(0.25),
-                                    JadePalette.deep.opacity(0.24)
-                                ]),
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: flat ? 1.15 : 0.95
-                )
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            .shadow(color: shadowColor.opacity(primaryShadowOpacity), radius: primaryShadowRadius, y: primaryShadowY)
+        } else {
+            content
+                .clipShape(bodyClip)
+                .overlay {
+                    if showCalloutFiligree {
+                        JadeFiligreeBorder(
+                            tier: filigreeTier,
+                            radius: metrics.cornerRadius,
+                            usesPolishedGold: isObsidianGold
+                        )
+                        .clipShape(bodyClip)
+                    }
+                }
+                .padding(arrow?.edge.edgeSet ?? [], arrow == nil ? 0 : metrics.arrowHeight)
+                .background {
+                    if isObsidianGold {
+                        shape.fill(
+                            LinearGradient(
+                                colors: flat ? [obsidianBase, obsidianBase] : [obsidianTop, obsidianBase],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    } else if flat {
+                        shape.fill(JadePalette.milky)
+                    } else {
+                        shape.fill(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: JadePalette.milky.opacity(elevation == .tooltip ? 0.99 : 0.995), location: 0.0),
+                                    .init(color: JadePalette.pearl.opacity(elevation == .tooltip ? 0.96 : 0.97), location: 0.85),
+                                    .init(color: softSpec.crown.opacity(isDark ? 0.24 : 0.36), location: 1.0)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
+                }
+                .overlay {
+                    shape.strokeBorder(
+                        LinearGradient(
+                            colors: isObsidianGold
+                                ? [gold.opacity(flat ? 0.72 : 0.50), gold.opacity(flat ? 0.72 : 0.23)]
+                                : flat
+                                ? [JadePalette.deep.opacity(0.58), JadePalette.deep.opacity(0.58)]
+                                : (isDark
+                                    ? [
+                                        .white.opacity(0.24),
+                                        accentSpec.crown.opacity(0.24),
+                                        .white.opacity(0.10)
+                                    ]
+                                    : [
+                                        JadePalette.deep.opacity(0.21),
+                                        accentSpec.body.opacity(0.25),
+                                        JadePalette.deep.opacity(0.24)
+                                    ]),
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: flat ? 1.15 : 0.95
+                    )
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .shadow(color: shadowColor.opacity(primaryShadowOpacity), radius: primaryShadowRadius, y: primaryShadowY)
+        }
     }
 }
 

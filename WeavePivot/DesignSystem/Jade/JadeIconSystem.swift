@@ -1185,10 +1185,19 @@ extension EnvironmentValues {
 }
 
 private struct JadeHoverTriggerModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let cardLift: Bool
     @State private var isHovered = false
 
     func body(content: Content) -> some View {
+        let lifted = cardLift && isHovered && !reduceMotion
         content
+            .scaleEffect(lifted ? 1.009 : 1.0)
+            .offset(y: lifted ? -1.5 : 0)
+            .animation(
+                cardLift ? JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion) : nil,
+                value: lifted
+            )
             .environment(\.jadeIconHovered, isHovered)
             .environment(\.jadeIconSuppressLocalHover, true)
             .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
@@ -1210,8 +1219,9 @@ struct JadeOptionalHoverModifier: ViewModifier {
 
 extension View {
     /// Broadcasts hover state to any descendant `JadeIcon` or `JadeGlyph` from an interactive parent container.
-    public func jadeHoverTrigger() -> some View {
-        modifier(JadeHoverTriggerModifier())
+    /// Set `cardLift: true` on interactive cards to apply unified subtle GPU hover micro-lift (`1.009×`, `-1.5 pt`).
+    public func jadeHoverTrigger(cardLift: Bool = false) -> some View {
+        modifier(JadeHoverTriggerModifier(cardLift: cardLift))
     }
 }
 
@@ -1613,8 +1623,10 @@ final class JadeRestingIconCache {
             let budgetSeconds = 0.002
             var sliceStart = CFAbsoluteTimeGetCurrent()
             while !Task.isCancelled, !self.pendingQueue.isEmpty {
-                if JadeScrollActivity.shared.isScrolling || JadeTransitionActivity.shared.isTransitioning {
-                    try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(10))
+                if JadeScrollActivity.shared.isScrolling
+                    || JadeTransitionActivity.shared.isTransitioning
+                    || !JadeTransitionActivity.shared.hasBeenQuiet(for: 0.45) {
+                    try? await Task.sleep(for: .milliseconds(64), tolerance: .milliseconds(12))
                     sliceStart = CFAbsoluteTimeGetCurrent()
                     continue
                 }
@@ -1692,44 +1704,71 @@ final class JadeRestingIconCache {
         budgetMilliseconds: Double = 3.5,
         pauseMilliseconds: UInt64 = 12
     ) {
+        prewarmBatches(
+            [
+                JadeIconPrewarmer.Batch(
+                    icons: icons,
+                    size: size,
+                    style: style,
+                    accentMaterial: accentMaterial,
+                    useSemanticMaterial: useSemanticMaterial,
+                    colorScheme: colorScheme
+                )
+            ],
+            displayScale: displayScale,
+            budgetMilliseconds: budgetMilliseconds,
+            pauseMilliseconds: pauseMilliseconds
+        )
+    }
+
+    func prewarmBatches(
+        _ batches: [JadeIconPrewarmer.Batch],
+        displayScale: CGFloat,
+        budgetMilliseconds: Double = 3.0,
+        pauseMilliseconds: UInt64 = 16
+    ) {
         prewarmTask?.cancel()
-        guard !icons.isEmpty, size > 0, size <= 128 else { return }
+        guard !batches.isEmpty else { return }
         let clampedScale = max(1.0, min(3.0, displayScale))
         let budgetSeconds = max(0.001, budgetMilliseconds / 1000.0)
         prewarmTask = Task { @MainActor [weak self] in
             var sliceStart = CFAbsoluteTimeGetCurrent()
-            for icon in icons {
-                guard !Task.isCancelled, let self else { return }
-                while !Task.isCancelled &&
-                    (JadeScrollActivity.shared.isScrolling || JadeTransitionActivity.shared.isTransitioning) {
-                    try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(10))
-                    sliceStart = CFAbsoluteTimeGetCurrent()
-                }
-                guard !Task.isCancelled else { return }
-                let material = (useSemanticMaterial ? icon.semanticMaterial : nil) ?? accentMaterial
-                if self.contains(
-                    name: icon,
-                    size: size,
-                    displayScale: clampedScale,
-                    style: style,
-                    material: material,
-                    colorScheme: colorScheme
-                ) {
-                    continue
-                }
-                _ = self.restingImage(
-                    name: icon,
-                    size: size,
-                    displayScale: clampedScale,
-                    style: style,
-                    material: material,
-                    flat: false,
-                    strokeScale: 1.0,
-                    colorScheme: colorScheme
-                )
-                if CFAbsoluteTimeGetCurrent() - sliceStart >= budgetSeconds {
-                    try? await Task.sleep(nanoseconds: pauseMilliseconds * 1_000_000)
-                    sliceStart = CFAbsoluteTimeGetCurrent()
+            for batch in batches where !batch.icons.isEmpty && batch.size > 0 && batch.size <= 128 {
+                for icon in batch.icons {
+                    guard !Task.isCancelled, let self else { return }
+                    while !Task.isCancelled &&
+                        (JadeScrollActivity.shared.isScrolling
+                         || JadeTransitionActivity.shared.isTransitioning
+                         || !JadeTransitionActivity.shared.hasBeenQuiet(for: 0.45)) {
+                        try? await Task.sleep(for: .milliseconds(64), tolerance: .milliseconds(12))
+                        sliceStart = CFAbsoluteTimeGetCurrent()
+                    }
+                    guard !Task.isCancelled else { return }
+                    let material = (batch.useSemanticMaterial ? icon.semanticMaterial : nil) ?? batch.accentMaterial
+                    if self.contains(
+                        name: icon,
+                        size: batch.size,
+                        displayScale: clampedScale,
+                        style: batch.style,
+                        material: material,
+                        colorScheme: batch.colorScheme
+                    ) {
+                        continue
+                    }
+                    _ = self.restingImage(
+                        name: icon,
+                        size: batch.size,
+                        displayScale: clampedScale,
+                        style: batch.style,
+                        material: material,
+                        flat: false,
+                        strokeScale: 1.0,
+                        colorScheme: batch.colorScheme
+                    )
+                    if CFAbsoluteTimeGetCurrent() - sliceStart >= budgetSeconds {
+                        try? await Task.sleep(nanoseconds: pauseMilliseconds * 1_000_000)
+                        sliceStart = CFAbsoluteTimeGetCurrent()
+                    }
                 }
             }
         }
@@ -1829,6 +1868,31 @@ final class JadeRestingIconCache {
 /// bitmaps so heavy toolbars and dense icon grids hit `JadeRestingIconCache` on Frame 0.
 @MainActor
 public enum JadeIconPrewarmer {
+    public struct Batch: Sendable {
+        public let icons: [JadeIconName]
+        public let size: CGFloat
+        public let style: JadeIconStyle
+        public let accentMaterial: JadeMaterial
+        public let useSemanticMaterial: Bool
+        public let colorScheme: ColorScheme
+
+        public init(
+            icons: [JadeIconName],
+            size: CGFloat,
+            style: JadeIconStyle = .relief,
+            accentMaterial: JadeMaterial = .celadonJade,
+            useSemanticMaterial: Bool = true,
+            colorScheme: ColorScheme
+        ) {
+            self.icons = icons
+            self.size = size
+            self.style = style
+            self.accentMaterial = accentMaterial
+            self.useSemanticMaterial = useSemanticMaterial
+            self.colorScheme = colorScheme
+        }
+    }
+
     public static func prewarm(
         icons: [JadeIconName],
         size: CGFloat,
@@ -1848,6 +1912,20 @@ public enum JadeIconPrewarmer {
             accentMaterial: accentMaterial,
             useSemanticMaterial: useSemanticMaterial,
             colorScheme: colorScheme,
+            budgetMilliseconds: budgetMilliseconds,
+            pauseMilliseconds: pauseMilliseconds
+        )
+    }
+
+    public static func prewarmBatches(
+        _ batches: [Batch],
+        displayScale: CGFloat = NSScreen.main?.backingScaleFactor ?? 2.0,
+        budgetMilliseconds: Double = 3.0,
+        pauseMilliseconds: UInt64 = 16
+    ) {
+        JadeRestingIconCache.shared.prewarmBatches(
+            batches,
+            displayScale: displayScale,
             budgetMilliseconds: budgetMilliseconds,
             pauseMilliseconds: pauseMilliseconds
         )

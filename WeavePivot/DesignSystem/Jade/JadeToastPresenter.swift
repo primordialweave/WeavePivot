@@ -270,13 +270,14 @@ public final class JadeToastPresenter {
         stage.mountHostedView(hosting, size: paddedSize)
         panel.setFrame(frame, display: false)
 
+        let toastSpring = Spring(duration: 0.24, bounce: 0.14)
         surfaceMotion.present(
             on: panel,
             anchor: .bottom,
-            hiddenOffset: CGSize(width: 0, height: 8),
-            hiddenScale: 0.95,
-            enterAnimation: JadeMotion.enter,
-            enterSpring: JadeMotion.Preset.enter.springSpec,
+            hiddenOffset: CGSize(width: 0, height: 12),
+            hiddenScale: 0.94,
+            enterAnimation: .spring(toastSpring),
+            enterSpring: toastSpring,
             isRetargetingVisiblePanel: wasPanelVisible
         )
 

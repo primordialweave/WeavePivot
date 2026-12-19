@@ -948,6 +948,14 @@ private struct JadeCursorRegionAnchor: NSViewRepresentable {
         nsView.configure(token: token, style: style, warmTabActivity: warmTabActivity)
     }
 
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: JadeCursorRegionNSView,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     static func dismantleNSView(_ nsView: JadeCursorRegionNSView, coordinator: ()) {
         nsView.tearDown()
     }

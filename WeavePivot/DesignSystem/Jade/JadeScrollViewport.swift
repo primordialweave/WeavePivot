@@ -15,15 +15,20 @@ private final class JadeScrollViewportStore {
 public struct JadeScrollViewport<Content: View>: View {
     @State private var position = ScrollPosition(edge: .top)
     @State private var store = JadeScrollViewportStore()
+    private let reservesTrailingGutter: Bool
     private let content: Content
 
-    public init(@ViewBuilder content: () -> Content) {
+    public init(
+        reservesTrailingGutter: Bool = true,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.reservesTrailingGutter = reservesTrailingGutter
         self.content = content()
     }
 
     public var body: some View {
         ScrollView {
-            content.padding(.trailing, 9)
+            content.padding(.trailing, reservesTrailingGutter ? 9 : 0)
         }
         .scrollIndicators(.hidden)
         .scrollPosition($position)
@@ -294,8 +299,10 @@ private struct JadeProgressiveHydrationModifier<ResetKey: Equatable>: ViewModifi
 
             while !Task.isCancelled {
                 while !Task.isCancelled &&
-                    (JadeScrollActivity.shared.isScrolling || JadeTransitionActivity.shared.isTransitioning) {
-                    try? await Task.sleep(for: .milliseconds(32), tolerance: .milliseconds(8))
+                    (JadeScrollActivity.shared.isScrolling
+                     || JadeTransitionActivity.shared.isTransitioning
+                     || !JadeTransitionActivity.shared.hasBeenQuiet(for: 0.35)) {
+                    try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(10))
                 }
                 guard !Task.isCancelled else { break }
                 let current = limitBinding.wrappedValue
