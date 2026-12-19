@@ -50,10 +50,18 @@ extension DeskHubView {
                     .disabled(store.mistEnabled)
                 }
 
-                inspectorArtifactPreview(for: asset, model: model, height: 172, isPeeking: isStagePeeking)
-                    .jadeWindowPortalAnchor(id: "desk.inspector.\(asset.id.uuidString)", cornerRadius: 14)
-                    .onHover { isStagePeeking = $0 }
-                    .task(id: "\(asset.id.uuidString)|\(isInspectorMasked)") {
+                ZStack {
+                    inspectorArtifactPreview(for: asset, model: model, height: 172, isPeeking: isStagePeeking)
+                        .id(asset.id)
+                        .transition(JadeStageChoreography.inspectorSwapTransition(reduceMotion: reduceMotion))
+                }
+                .animation(
+                    JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion),
+                    value: asset.id
+                )
+                .jadeWindowPortalAnchor(id: "desk.inspector.\(asset.id.uuidString)", cornerRadius: 14)
+                .onHover { isStagePeeking = $0 }
+                .task(id: "\(asset.id.uuidString)|\(isInspectorMasked)") {
                         guard !isInspectorMasked else { return }
                         if asset.isMultiFileBundle {
                             store.ensureBundleThumbnails(for: asset, limit: 12)
@@ -548,19 +556,15 @@ extension DeskHubView {
 
     @ViewBuilder
     var dropTargetOverlay: some View {
-        if isDropTargeted && !store.mistEnabled {
-            let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-            shape
-                .fill(accentMaterial.spec.body.opacity(0.08))
-                .overlay(
-                    shape.strokeBorder(
-                        accentMaterial.spec.body,
-                        style: StrokeStyle(lineWidth: 2, dash: [8, 6])
-                    )
-                )
-                .allowsHitTesting(false)
-                .transition(.opacity)
-        }
+        Color.clear
+            .jadeDropTargetAura(
+                isTargeted: isDropTargeted && !store.mistEnabled,
+                cornerRadius: 20,
+                palette: .celadon,
+                accentColor: accentMaterial.spec.body,
+                enableScale: false
+            )
+            .allowsHitTesting(false)
     }
 
     var removalSheetPresented: Binding<Bool> {

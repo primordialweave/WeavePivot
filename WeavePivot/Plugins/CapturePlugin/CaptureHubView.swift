@@ -63,6 +63,8 @@ struct CaptureFramedPreview: Equatable {
 /// offline Vision intelligence/translation/cutout (`CAP-P2-05`), and OKLCH/WCAG/APCA/pixel ruler instruments (`CAP-P2-06`).
 public struct CaptureHubView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.jadeWarmTabActivity) var warmTabActivity
 
     let deskStore: any CaptureDeskBacking
     let permissionState: PermissionState
@@ -105,6 +107,7 @@ public struct CaptureHubView: View {
     @State var framedCanvasImage: CGImage?
     @State var copiedAssetID: UUID?
     @State var pendingRemovalIDs: Set<UUID>?
+    @State var cascadeWave = JadeSimpleCascadeWave()
 
     // Non-destructive live editing state (`CAP-P0-04`, `CAP-P1-04`, `CAP-P1-05`)
     @State var loadedProject: CaptureLoadedProject?
@@ -269,10 +272,12 @@ public struct CaptureHubView: View {
 
                 canvasColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .jadeStageReveal(wave: cascadeWave, layer: .primary)
 
                 inspectorColumn
                     .frame(width: trailingWidth)
                     .frame(maxHeight: .infinity)
+                    .jadeStageReveal(wave: cascadeWave, layer: .inspector)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.bottom, 2)
@@ -380,6 +385,15 @@ public struct CaptureHubView: View {
             guard let targetID else { return }
             selectedCaptureID = targetID
             onClearRequestedSelection()
+        }
+        .onJadeWarmTabActiveChange { active in
+            if active {
+                if !deskStore.mistEnabled && isEnabled {
+                    cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                }
+            } else {
+                cascadeWave.snapSettled()
+            }
         }
         .task {
             await deskStore.reload()

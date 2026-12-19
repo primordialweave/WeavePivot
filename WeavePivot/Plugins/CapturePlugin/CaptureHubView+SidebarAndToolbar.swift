@@ -96,7 +96,7 @@ extension CaptureHubView {
                     .padding(.horizontal, 8)
                 } else {
                     LazyVStack(spacing: 8) {
-                        ForEach(captures) { asset in
+                        ForEach(Array(captures.enumerated()), id: \.element.id) { index, asset in
                             let isSelected = currentSelectedID == asset.id
                             let sourceInfo = SourceAppMetadataResolver.shared.resolve(
                                 bundleID: asset.sourceBundleID,
@@ -113,6 +113,14 @@ extension CaptureHubView {
                             ) {
                                 selectedCaptureID = asset.id
                             }
+                            .jadeGlidingSelectionItem(asset.id, in: "capture-history-rail")
+                            .jadeCardCascade(
+                                wave: cascadeWave,
+                                index: index,
+                                columns: 1,
+                                maxItems: JadeCardChoreography.defaultListCascadeLimit
+                            )
+                            .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                             .task(id: "\(asset.id.uuidString)|\(asset.payloadLocation.ownedBlobID?.uuidString ?? "")") {
                                 deskStore.ensureThumbnail(for: asset)
                             }
@@ -120,10 +128,23 @@ extension CaptureHubView {
                             .jadeContextMenu { captureContextMenuEntries(for: asset) }
                         }
                     }
+                    .jadeGlidingSelectionRail(
+                        selection: currentSelectedID,
+                        in: "capture-history-rail",
+                        placement: .overlay
+                    ) { _ in
+                        RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(JadePalette.selectionStroke, lineWidth: 1.75)
+                    }
                     .padding(.vertical, 2)
                 }
             }
+            .animation(
+                JadeMotion.resolve(JadeCardChoreography.filterFlightAnimation, reduceMotion: reduceMotion),
+                value: captures.map(\.id)
+            )
             .scrollIndicators(.hidden)
+            .jadeSoftScrollEdge(.top)
             .scrollClipDisabled(false)
             .clipped()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -387,25 +408,17 @@ private struct CaptureHistoryRailTile: View {
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 5) {
-                Group {
-                    if let thumb = thumbnail, !mistEnabled {
-                        Color.clear
-                            .overlay {
-                                Image(nsImage: thumb)
-                                    .resizable()
-                                    .scaledToFill()
-                                    .allowsHitTesting(false)
-                            }
-                    } else {
-                        ZStack {
-                            JadePalette.recessedWell
-                            JadeIcon(name: mistEnabled ? .mistVeil : .image, size: 22, style: .relief)
-                        }
+                JadeThumbnailImageView(
+                    image: mistEnabled ? nil : thumbnail,
+                    cornerRadius: 8
+                ) {
+                    ZStack {
+                        JadePalette.recessedWell
+                        JadeIcon(name: mistEnabled ? .mistVeil : .image, size: 22, style: .relief)
                     }
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 86)
-                .clipShape(.rect(cornerRadius: 8))
                 .overlay(alignment: .topTrailing) {
                     if isSelected {
                         JadeCheckBadge(selected: true, size: 19)

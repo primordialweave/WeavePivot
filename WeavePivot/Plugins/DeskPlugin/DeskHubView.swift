@@ -10,8 +10,11 @@ import WeaveMediaUI
 
 public struct DeskHubView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.jadeAccentMaterial) var accentMaterial
     @Environment(\.jadeTypography) var jadeTypography
+    @Environment(\.jadeWarmTabActivity) var warmTabActivity
 
     @Bindable var store: DeskStore
     let localize: (String) -> String
@@ -45,6 +48,11 @@ public struct DeskHubView: View {
     @State var searchDebouncer = JadeSearchDebouncer()
     @State var hydratedItemLimit: Int = Self.listHydrationPlan.initialCount
     @State var morphCoordinator: JadeGridListMorphCoordinator
+    @State var cardChoreography = JadeCardChoreographyCoordinator<UUID>()
+    @State var tabCascadeWave = JadeSimpleCascadeWave()
+    @State private var hasObservedInitialTabMount = false
+    @State private var passiveMaintenanceTask: Task<Void, Never>?
+    @State private var lastMaintenanceUptime: TimeInterval = 0
     @FocusState var isListFocused: Bool
     @FocusState var isAliasFieldFocused: Bool
     @FocusState var isTagFieldFocused: Bool
@@ -181,8 +189,11 @@ public struct DeskHubView: View {
     public var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 10) {
-                ruleSuggestionBanner
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+                VStack(spacing: 0) {
+                    ruleSuggestionBanner
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+                }
+                .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.activeRuleSuggestion?.id)
                 taskListSection
 
                 HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
@@ -191,10 +202,18 @@ public struct DeskHubView: View {
                     detailCard
                         .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
                         .frame(maxHeight: .infinity)
+                        .jadeStageReveal(wave: tabCascadeWave, layer: .inspector)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                batchBar
+                VStack(spacing: 0) {
+                    batchBar
+                        .scaleEffect(
+                            store.selection.selectedIDs.isEmpty && !reduceMotion ? 0.992 : 1.0,
+                            anchor: .bottom
+                        )
+                }
+                .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: store.selection.selectedIDs.count)
             }
         }
         .foregroundStyle(JadePalette.ink)
@@ -207,7 +226,22 @@ public struct DeskHubView: View {
         }
         .onJadeWarmTabActiveChange(initial: true) { active in
             if active {
-                Task {
+                if hasObservedInitialTabMount {
+                    if !store.mistEnabled && !morphCoordinator.isMorphing && isEnabled {
+                        tabCascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                    }
+                } else {
+                    hasObservedInitialTabMount = true
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard lastMaintenanceUptime <= 0 || (now - lastMaintenanceUptime) >= 3.0 else { return }
+                passiveMaintenanceTask?.cancel()
+                passiveMaintenanceTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    guard !Task.isCancelled, warmTabActivity.isActive else { return }
+                    let currentNow = ProcessInfo.processInfo.systemUptime
+                    guard lastMaintenanceUptime <= 0 || (currentNow - lastMaintenanceUptime) >= 3.0 else { return }
+                    lastMaintenanceUptime = currentNow
                     if store.hasLoadedOnce {
                         await store.refreshAvailableTags()
                     }
@@ -215,13 +249,23 @@ public struct DeskHubView: View {
                     await store.scanStaleUnpinnedAssets()
                 }
             } else {
+                tabCascadeWave.snapSettled()
+                cardChoreography.resetImmediately()
+                passiveMaintenanceTask?.cancel()
+                passiveMaintenanceTask = nil
                 searchDebouncer.cancel()
                 quickLookRequestGeneration &+= 1
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task {
+            lastMaintenanceUptime = 0
+            guard warmTabActivity.isActive else { return }
+            passiveMaintenanceTask?.cancel()
+            passiveMaintenanceTask = Task { @MainActor in
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, warmTabActivity.isActive else { return }
                 await store.scanMissingExternalReferences()
+                guard !Task.isCancelled, warmTabActivity.isActive else { return }
                 await store.scanStaleUnpinnedAssets()
             }
         }
@@ -242,8 +286,6 @@ public struct DeskHubView: View {
             searchDebouncer.cancel()
             quickLookRequestGeneration &+= 1
         }
-        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.selection.selectedIDs.count)
-        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.activeRuleSuggestion?.id)
         .onDrop(of: DeskTransferInput.acceptedTypes, isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
         }
@@ -269,6 +311,7 @@ public struct DeskHubView: View {
                 showingBatchFlowMenu = false
                 isDropTargeted = false
                 quickLookRequestGeneration &+= 1
+                cardChoreography.resetImmediately()
             }
         }
         .jadeModal(item: $quickPreviewAsset) { asset in
@@ -335,6 +378,8 @@ public struct DeskHubView: View {
             if !store.hasLoadedOnce {
                 await store.reload()
             }
+            await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+            guard !Task.isCancelled else { return }
             await store.scanMissingExternalReferences()
         }
         .jadeModal(isPresented: $showingWorksets) {
@@ -353,24 +398,30 @@ public struct DeskHubView: View {
     var showcaseCard: some View {
         VStack(alignment: .leading, spacing: 9) {
             showcaseToolbar
+                .jadeStageReveal(wave: tabCascadeWave, layer: .chrome)
 
-            if !store.mistEnabled && !store.selectedTags.isEmpty {
-                activeFilterChipsRow
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
-            }
+            VStack(alignment: .leading, spacing: 9) {
+                if !store.mistEnabled && !store.selectedTags.isEmpty {
+                    activeFilterChipsRow
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+                }
 
-            if !store.mistEnabled,
-               store.missingExternalCount > 0,
-               dismissedMissingCount != store.missingExternalCount {
-                missingReferencesBanner
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
-            } else if !store.mistEnabled,
-                      let reminderDays = store.unpinnedCleanupReminderDays,
-                      store.staleUnpinnedCount > 0,
-                      dismissedStaleUnpinnedCount != store.staleUnpinnedCount {
-                staleUnpinnedBanner(days: reminderDays)
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                if !store.mistEnabled,
+                   store.missingExternalCount > 0,
+                   dismissedMissingCount != store.missingExternalCount {
+                    missingReferencesBanner
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                } else if !store.mistEnabled,
+                          let reminderDays = store.unpinnedCleanupReminderDays,
+                          store.staleUnpinnedCount > 0,
+                          dismissedStaleUnpinnedCount != store.staleUnpinnedCount {
+                    staleUnpinnedBanner(days: reminderDays)
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                }
             }
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.selectedTags)
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.staleUnpinnedCount)
 
             ZStack {
                 if displayedItems.isEmpty {
@@ -381,8 +432,8 @@ public struct DeskHubView: View {
                         .transition(reduceMotion ? .identity : .opacity)
                 }
             }
+            .animation(JadeMotion.resolve(JadeMotion.micro, reduceMotion: reduceMotion), value: displayedItems.isEmpty)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.isSortReversed)
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -391,28 +442,6 @@ public struct DeskHubView: View {
                 .jadeSurface(.shell, radius: 20)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
-        }
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.selectedTags)
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.staleUnpinnedCount)
-        .onAppear {
-            if !morphCoordinator.isMorphing && morphCoordinator.targetIsList != (store.viewMode == .list) {
-                morphCoordinator.snap(to: store.viewMode == .list)
-            }
-        }
-        .onChange(of: store.viewMode) { _, newMode in
-            let totalCount = displayedItems.count
-            let activePlan = newMode == .grid ? Self.gridHydrationPlan : Self.listHydrationPlan
-            let visibleHeadCount = activePlan.clampedLimit(
-                currentLimit: hydratedItemLimit,
-                totalCount: min(totalCount, JadeGridListMorphWave.defaultMorphWindowLimit)
-            )
-            let orderedIDs = displayedItems.prefix(visibleHeadCount).map(\.id)
-            morphCoordinator.transition(
-                to: newMode == .list,
-                orderedItemIDs: orderedIDs,
-                reduceMotion: reduceMotion
-            )
         }
     }
 
@@ -484,15 +513,7 @@ public struct DeskHubView: View {
                 .disabled(store.isCheckingReferences)
             }
 
-            JadeLayoutModeSwitch(
-                isList: store.viewMode == .list,
-                listTitle: localize("desk.view.list"),
-                gridTitle: localize("desk.view.grid")
-            ) { wantsList in
-                let nextMode: DeskViewMode = wantsList ? .list : .grid
-                guard store.viewMode != nextMode else { return }
-                store.viewMode = nextMode
-            }
+            DeskViewModeSwitch(store: store, localize: localize)
 
             JadeIconButton(
                 icon: .sortOrder,
@@ -622,7 +643,7 @@ public struct DeskHubView: View {
         let portalWindowIDs = openAssetWindowIDs?() ?? []
         let totalCount = displayedItems.count
         let morphHeadCap = min(totalCount, JadeGridListMorphWave.defaultMorphWindowLimit)
-        let activePlan = store.viewMode == .grid ? Self.gridHydrationPlan : Self.listHydrationPlan
+        let activePlan = Self.gridHydrationPlan
         let effectiveHeadLimit = activePlan.clampedLimit(
             currentLimit: hydratedItemLimit,
             totalCount: morphHeadCap
@@ -637,12 +658,22 @@ public struct DeskHubView: View {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: store.viewMode == .grid ? 10 : 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     DeskMorphHeadView(
+                        store: store,
                         coordinator: morphCoordinator,
+                        choreography: cardChoreography,
+                        tabCascadeWave: tabCascadeWave,
                         items: headItems,
                         gridItemHeight: gridHeight,
-                        listItemHeight: listHeight
+                        listItemHeight: listHeight,
+                        inspectedID: inspectedID,
+                        copiedAssetID: copiedAssetID,
+                        portalWindowIDs: portalWindowIDs,
+                        colorScheme: colorScheme,
+                        uiScale: jadeTypography.uiScale,
+                        isTabActive: warmTabActivity.isActive,
+                        reduceMotion: reduceMotion
                     ) { asset, index, itemIsList in
                         deskMorphCard(
                             asset,
@@ -657,41 +688,23 @@ public struct DeskHubView: View {
                     }
 
                     if !tailItems.isEmpty {
-                        if store.viewMode == .grid {
-                            LazyVGrid(
-                                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
-                                spacing: 10
-                            ) {
-                                ForEach(Array(tailItems.enumerated()), id: \.element.id) { offset, asset in
-                                    deskMorphCard(
-                                        asset,
-                                        index: morphHeadCap + offset,
-                                        isList: false,
-                                        isFocused: asset.id == inspectedID
-                                    )
-                                    .frame(height: gridHeight)
-                                    .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
-                                    .id(asset.id)
-                                    .onAppear { displayDiscoveryItem(asset) }
-                                    .modifier(DeskTransferDragSource(asset: asset, store: store))
-                                }
-                            }
-                        } else {
-                            LazyVStack(spacing: 6) {
-                                ForEach(Array(tailItems.enumerated()), id: \.element.id) { offset, asset in
-                                    deskMorphCard(
-                                        asset,
-                                        index: morphHeadCap + offset,
-                                        isList: true,
-                                        isFocused: asset.id == inspectedID
-                                    )
-                                    .frame(height: listHeight)
-                                    .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
-                                    .id(asset.id)
-                                    .onAppear { displayDiscoveryItem(asset) }
-                                    .modifier(DeskTransferDragSource(asset: asset, store: store))
-                                }
-                            }
+                        DeskMorphTailView(
+                            coordinator: morphCoordinator,
+                            tailItems: tailItems,
+                            morphHeadCap: morphHeadCap,
+                            gridHeight: gridHeight,
+                            listHeight: listHeight
+                        ) { asset, index, isList in
+                            deskMorphCard(
+                                asset,
+                                index: index,
+                                isList: isList,
+                                isFocused: asset.id == inspectedID
+                            )
+                            .background { assetPortalAnchor(asset, inspectedID: inspectedID, portalWindowIDs: portalWindowIDs) }
+                            .id(asset.id)
+                            .onAppear { displayDiscoveryItem(asset) }
+                            .modifier(DeskTransferDragSource(asset: asset, store: store))
                         }
                     }
 
@@ -864,7 +877,7 @@ public struct DeskHubView: View {
                     } label: {
                         JadeIcon(
                             name: isCopied ? .check : .copy,
-                            size: isList ? 18 : 16,
+                            size: 17,
                             style: isCopied ? .relief : .duoJade,
                             material: isCopied ? .imperialEmerald : nil
                         )
@@ -884,7 +897,7 @@ public struct DeskHubView: View {
                     } label: {
                         JadeIcon(
                             name: asset.isPinnedInDesk ? .pinFilled : .pin,
-                            size: isList ? 20 : 17,
+                            size: 18,
                             style: asset.isPinnedInDesk ? .relief : .duoJade,
                             material: asset.isPinnedInDesk ? .cinnabarRed : nil
                         )
@@ -903,7 +916,7 @@ public struct DeskHubView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .jadeSurface(.card, radius: 16, selected: isFocused)
-        .jadeHoverTrigger()
+        .jadeHoverTrigger(cardLift: true)
         .jadeContextMenu { assetMenuEntries(asset) }
     }
 
@@ -917,19 +930,113 @@ public struct DeskHubView: View {
     }
 }
 
-/// Isolated morph-head subview observing `JadeGridListMorphCoordinator` independently so 55 ms
-/// stagger ticks only update the `<= 24` leading Desk cards without invalidating the sidebar,
-/// inspector, or virtualized lazy tail.
-private struct DeskMorphHeadView<ItemContent: View>: View {
+/// Isolated toolbar toggle leaf observing `store.viewMode` so toggling Grid ↔ List never
+/// invalidates the parent `DeskHubView`, toolbar, or inspector column.
+private struct DeskViewModeSwitch: View {
+    let store: DeskStore
+    let localize: (String) -> String
+
+    var body: some View {
+        JadeLayoutModeSwitch(
+            isList: store.viewMode == .list,
+            listTitle: localize("desk.view.list"),
+            gridTitle: localize("desk.view.grid")
+        ) { wantsList in
+            let nextMode: DeskViewMode = wantsList ? .list : .grid
+            guard store.viewMode != nextMode else { return }
+            store.viewMode = nextMode
+        }
+    }
+}
+
+/// Isolated lazy-tail subview observing `coordinator.settledIsList` only when Desk collections
+/// exceed the `<= 24` morph-head window so Frame 0 of a toggle never rebuilds off-screen lazy rows.
+private struct DeskMorphTailView<ItemContent: View>: View {
     let coordinator: JadeGridListMorphCoordinator
-    let items: [WeaveAsset]
-    let gridItemHeight: CGFloat
-    let listItemHeight: CGFloat
+    let tailItems: [WeaveAsset]
+    let morphHeadCap: Int
+    let gridHeight: CGFloat
+    let listHeight: CGFloat
     @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ index: Int, _ isList: Bool) -> ItemContent
 
     var body: some View {
+        if !coordinator.settledIsList {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                spacing: 10
+            ) {
+                ForEach(Array(tailItems.enumerated()), id: \.element.id) { offset, asset in
+                    itemContent(asset, morphHeadCap + offset, false)
+                        .frame(height: gridHeight)
+                }
+            }
+        } else {
+            LazyVStack(spacing: 6) {
+                ForEach(Array(tailItems.enumerated()), id: \.element.id) { offset, asset in
+                    itemContent(asset, morphHeadCap + offset, true)
+                        .frame(height: listHeight)
+                }
+            }
+        }
+    }
+}
+
+/// Isolated morph-head subview observing `store.viewMode` and `JadeGridListMorphCoordinator`
+/// independently so Grid ↔ List toggles and 55 ms stagger ticks only update the `<= 24` leading
+/// Desk cards without invalidating the sidebar, inspector, or virtualized lazy tail.
+private struct DeskMorphHeadView<ItemContent: View>: View {
+    private struct ReconcileToken: Equatable {
+        let orderedIDs: [UUID]
+        let widthBucket: Int
+        let isList: Bool
+        let groupSignature: String
+    }
+
+    let store: DeskStore
+    let coordinator: JadeGridListMorphCoordinator
+    let choreography: JadeCardChoreographyCoordinator<UUID>
+    let tabCascadeWave: JadeSimpleCascadeWave
+    let items: [WeaveAsset]
+    let gridItemHeight: CGFloat
+    let listItemHeight: CGFloat
+    let inspectedID: UUID?
+    let copiedAssetID: UUID?
+    let portalWindowIDs: Set<UUID>
+    let colorScheme: ColorScheme
+    let uiScale: CGFloat
+    let isTabActive: Bool
+    let reduceMotion: Bool
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ index: Int, _ isList: Bool) -> ItemContent
+
+    @State private var containerWidth: CGFloat = 0
+    @State private var hasFilterBaseline = false
+
+    var body: some View {
+        let isList = coordinator.targetIsList
+        let rectPairs = JadeGridListMorphLayout.computeItemRectPairs(
+            availableWidth: containerWidth,
+            sectionItemCounts: [items.count],
+            columns: .fixed(3),
+            gridColumnSpacing: 10,
+            gridRowSpacing: 10,
+            listRowSpacing: 6,
+            gridItemHeight: gridItemHeight,
+            listItemHeight: listItemHeight
+        )
+        let orderedIDs = items.map(\.id)
+        let groupSignature = "\(store.showsMissingReferences)|\(store.revealedAssetIDs?.count ?? -1)"
+        let reconcileToken = ReconcileToken(
+            orderedIDs: orderedIDs,
+            widthBucket: Int(containerWidth.rounded()),
+            isList: coordinator.settledIsList,
+            groupSignature: groupSignature
+        )
+        let filterFlightAnim: Animation? = (hasFilterBaseline && isTabActive && !store.mistEnabled && !coordinator.isMorphing)
+            ? JadeMotion.resolve(JadeCardChoreography.filterFlightAnimation, reduceMotion: reduceMotion)
+            : nil
+
         JadeGridListMorphLayout(
-            isList: coordinator.targetIsList,
+            isList: isList,
             gridColumns: .fixed(3),
             gridColumnSpacing: 10,
             gridRowSpacing: 10,
@@ -938,14 +1045,167 @@ private struct DeskMorphHeadView<ItemContent: View>: View {
             listItemHeight: listItemHeight
         ) {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, asset in
-                let itemIsList = coordinator.isItemInListMode(asset.id)
-                let inFlight = coordinator.isItemInFlight(asset.id)
-                itemContent(asset, index, itemIsList)
-                    .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
-                    .layoutValue(key: JadeMorphItemIsListKey.self, value: itemIsList)
-                    .zIndex(inFlight ? 2 : 1)
+                let slot = coordinator.itemState(for: asset.id)
+                let choreoSlot = choreography.slot(for: asset.id)
+                let renderKey = DeskMorphItemCell<ItemContent>.BaseRenderKey(
+                    slotID: ObjectIdentifier(slot),
+                    choreographySlotID: ObjectIdentifier(choreoSlot),
+                    tabCascadeWaveID: ObjectIdentifier(tabCascadeWave),
+                    asset: asset,
+                    index: index,
+                    isFocused: asset.id == inspectedID,
+                    isChecked: store.selection.selectedIDs.contains(asset.id),
+                    isCopied: copiedAssetID == asset.id,
+                    hasPortalWindow: portalWindowIDs.contains(asset.id),
+                    mistEnabled: store.mistEnabled,
+                    hasThumbnail: store.thumbnails[asset.id] != nil,
+                    bundleThumbCount: asset.isMultiFileBundle ? store.filePathThumbnails.count : 0,
+                    colorScheme: colorScheme,
+                    uiScale: uiScale
+                )
+                DeskMorphItemSlot(
+                    baseRenderKey: renderKey,
+                    slot: slot,
+                    choreographySlot: choreoSlot,
+                    tabCascadeWave: tabCascadeWave,
+                    asset: asset,
+                    index: index,
+                    reduceMotion: reduceMotion,
+                    itemContent: itemContent
+                )
             }
         }
+        .animation(filterFlightAnim, value: orderedIDs)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if abs(newWidth - containerWidth) > 0.5 {
+                containerWidth = newWidth
+            }
+        }
+        .onChange(of: reconcileToken, initial: true) { _, token in
+            guard !store.mistEnabled else { return }
+            var rectsByID: [UUID: CGRect] = [:]
+            rectsByID.reserveCapacity(items.count)
+            for (idx, asset) in items.enumerated() where idx < rectPairs.count {
+                let pair = rectPairs[idx]
+                rectsByID[asset.id] = token.isList ? pair.listRect : pair.gridRect
+            }
+            if !hasFilterBaseline && !token.orderedIDs.isEmpty && containerWidth > 1 {
+                hasFilterBaseline = true
+            }
+            choreography.reconcileLayout(
+                orderedIDs: token.orderedIDs,
+                rectsByID: rectsByID,
+                isList: token.isList,
+                groupSignature: token.groupSignature,
+                isTabActive: isTabActive,
+                isMorphingGridList: coordinator.isMorphing,
+                usesLayoutPositionAnimation: true,
+                reduceMotion: reduceMotion
+            )
+        }
+        .onAppear {
+            if !coordinator.isMorphing && coordinator.targetIsList != (store.viewMode == .list) {
+                coordinator.snap(to: store.viewMode == .list)
+            }
+        }
+        .onChange(of: store.viewMode) { _, newMode in
+            choreography.resetImmediately()
+            coordinator.transition(
+                to: newMode == .list,
+                orderedItemIDs: orderedIDs,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+}
+
+/// Thin direct-child wrapper of `JadeGridListMorphLayout` that isolates per-card `@Observable`
+/// `slot.isList` tracking and emits `.layoutValue(...)` + `.transition(...)` + `.zIndex(...)`
+/// *outside* `.equatable()` (SwiftUI's `EquatableView` blocks `LayoutValueKey` propagation to an
+/// enclosing `Layout`), so Grid ↔ List flights morph continuously in lockstep with inner arc
+/// choreography and Search/Filter FLIP flights arc cleanly with zero 2× offset drift.
+private struct DeskMorphItemSlot<ItemContent: View>: View {
+    let baseRenderKey: DeskMorphItemCell<ItemContent>.BaseRenderKey
+    let slot: JadeGridListMorphCoordinator.ItemState
+    let choreographySlot: JadeCardChoreographyCoordinator<UUID>.ItemSlot
+    let tabCascadeWave: JadeSimpleCascadeWave
+    let asset: WeaveAsset
+    let index: Int
+    let reduceMotion: Bool
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ index: Int, _ isList: Bool) -> ItemContent
+
+    var body: some View {
+        let itemIsList = slot.isList
+        DeskMorphItemCell(
+            renderKey: DeskMorphItemCell<ItemContent>.RenderKey(
+                base: baseRenderKey,
+                itemIsList: itemIsList
+            ),
+            choreographySlot: choreographySlot,
+            tabCascadeWave: tabCascadeWave,
+            asset: asset,
+            index: index,
+            itemIsList: itemIsList,
+            itemContent: itemContent
+        )
+        .equatable()
+        .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
+        .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
+        .layoutValue(key: JadeMorphItemIsListKey.self, value: itemIsList)
+        .zIndex(
+            slot.inFlight
+                ? Double(slot.flightToken % 256) + 2.0
+                : (choreographySlot.isInFlight ? 2.5 : 1.0)
+        )
+    }
+}
+
+private struct DeskMorphItemCell<ItemContent: View>: View, Equatable {
+    struct BaseRenderKey: Equatable {
+        let slotID: ObjectIdentifier
+        let choreographySlotID: ObjectIdentifier
+        let tabCascadeWaveID: ObjectIdentifier
+        let asset: WeaveAsset
+        let index: Int
+        let isFocused: Bool
+        let isChecked: Bool
+        let isCopied: Bool
+        let hasPortalWindow: Bool
+        let mistEnabled: Bool
+        let hasThumbnail: Bool
+        let bundleThumbCount: Int
+        let colorScheme: ColorScheme
+        let uiScale: CGFloat
+    }
+
+    struct RenderKey: Equatable {
+        let base: BaseRenderKey
+        let itemIsList: Bool
+    }
+
+    let renderKey: RenderKey
+    let choreographySlot: JadeCardChoreographyCoordinator<UUID>.ItemSlot
+    let tabCascadeWave: JadeSimpleCascadeWave
+    let asset: WeaveAsset
+    let index: Int
+    let itemIsList: Bool
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ index: Int, _ isList: Bool) -> ItemContent
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.renderKey == rhs.renderKey
+    }
+
+    var body: some View {
+        itemContent(asset, index, itemIsList)
+            .jadeCardChoreography(slot: choreographySlot)
+            .jadeCardCascade(
+                wave: tabCascadeWave,
+                index: index,
+                columns: itemIsList ? 1 : 3,
+                maxItems: 9
+            )
     }
 }
 
@@ -954,11 +1214,33 @@ private struct DeskMorphHeadView<ItemContent: View>: View {
 private struct DeskMorphCardContentLayout: Layout {
     var isList: Bool
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    struct Cache {
+        var cachedIsList: Bool?
+        var cachedTextHeight: CGFloat = 0
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.cachedIsList = nil
+        cache.cachedTextHeight = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         CGSize(width: proposal.width ?? 220, height: proposal.height ?? (isList ? 76 : 186))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? {
+        nil
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count >= 4 else { return }
         let w = bounds.width
         let h = bounds.height
@@ -991,12 +1273,19 @@ private struct DeskMorphCardContentLayout: Layout {
                 proposal: ProposedViewSize(width: actionsW, height: actionsH)
             )
 
-            // [2] Text stack
+            // [2] Text stack (height cached per mode to avoid 120 Hz CoreText re-measurement during morph)
             let textX = bounds.minX + 138
             let textW = max(1, bounds.maxX - 12 - actionsW - 8 - textX)
             let maxTextH = max(1, h - 14)
-            let textSize = subviews[2].sizeThatFits(ProposedViewSize(width: textW, height: maxTextH))
-            let clampedH = min(textSize.height, maxTextH)
+            let measuredH: CGFloat
+            if cache.cachedIsList == true, cache.cachedTextHeight > 0 {
+                measuredH = cache.cachedTextHeight
+            } else {
+                measuredH = subviews[2].sizeThatFits(ProposedViewSize(width: textW, height: maxTextH)).height
+                cache.cachedIsList = true
+                cache.cachedTextHeight = measuredH
+            }
+            let clampedH = min(measuredH, maxTextH)
             subviews[2].place(
                 at: CGPoint(x: textX, y: bounds.midY - clampedH / 2),
                 anchor: .topLeading,
@@ -1033,11 +1322,18 @@ private struct DeskMorphCardContentLayout: Layout {
                 proposal: ProposedViewSize(width: actionsW, height: actionsH)
             )
 
-            // [2] Bottom-leading text stack
+            // [2] Bottom-leading text stack (height cached per mode to avoid 120 Hz CoreText re-measurement)
             let textX = bounds.minX + 12
             let textW = max(1, bounds.maxX - 10 - actionsW - 6 - textX)
-            let textSize = subviews[2].sizeThatFits(ProposedViewSize(width: textW, height: footerH))
-            let clampedH = min(textSize.height, footerH)
+            let measuredH: CGFloat
+            if cache.cachedIsList == false, cache.cachedTextHeight > 0 {
+                measuredH = cache.cachedTextHeight
+            } else {
+                measuredH = subviews[2].sizeThatFits(ProposedViewSize(width: textW, height: footerH)).height
+                cache.cachedIsList = false
+                cache.cachedTextHeight = measuredH
+            }
+            let clampedH = min(measuredH, footerH)
             subviews[2].place(
                 at: CGPoint(x: textX, y: footerY + (footerH - clampedH) / 2),
                 anchor: .topLeading,
@@ -1090,8 +1386,8 @@ private struct DeskMorphThumbnailSurface: View {
         } else if let thumb = store.thumbnails[asset.id] {
             let isVideo = icon == .video
             let isDocumentCrop = asset.kind == .file && !isVideo && icon != .image
-            // `Color.clear` adopts the exact proposed box from `DeskMorphCardContentLayout`
-            // without expanding to the image's aspect-filled overflow dimensions.
+            // Pure stateless fast path (0 `@State` / 0 `@Environment` / 0 per-card `.animation` nodes)
+            // so 24-card 120 Hz Grid ↔ List morphs stay lock-smooth; recessed base prevents blank frames.
             Color.clear
                 .overlay(alignment: isDocumentCrop ? .top : .center) {
                     Image(nsImage: thumb)
@@ -1119,14 +1415,14 @@ private struct DeskMorphThumbnailSurface: View {
                 if extensionBadge == "ZIP" {
                     JadeArchiveBadge(width: 48, height: 52)
                 } else if icon != .document {
-                    JadeGlyph(icon, size: isList ? 48 : 46)
+                    JadeGlyph(icon, size: 46)
                 } else if let fileIcon = fileIconProvider() {
                     Image(nsImage: fileIcon)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 46, height: 46)
                 } else {
-                    JadeGlyph(icon, size: isList ? 48 : 46)
+                    JadeGlyph(icon, size: 46)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1139,7 +1435,7 @@ private struct DeskMorphThumbnailSurface: View {
                         .fill(JadePalette.recessedWell)
                 }
                 if isList {
-                    JadeGlyph(icon, size: 48)
+                    JadeGlyph(icon, size: 46)
                 } else {
                     let snippet = String(model.visibleSummary(isPeeking: false).prefix(360))
                     if !snippet.isEmpty {

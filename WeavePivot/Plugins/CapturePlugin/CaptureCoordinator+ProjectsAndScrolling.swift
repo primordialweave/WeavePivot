@@ -526,6 +526,8 @@ extension CaptureCoordinator {
         isScrollingCapturePendingSelection = false
         isQuickRecordingPendingSelection = false
         dismissRecordingHUD()
+        activeRecordingRegion = nil
+        activeRecordingSourceBundleID = nil
         if let recorder = activeRecorderSession {
             activeRecorderSession = nil
             Task { @MainActor in await recorder.cancel() }
@@ -702,8 +704,15 @@ extension CaptureCoordinator {
             }
         )
         annotationWindow = editor
-        editor.makeKeyAndOrderFront(nil)
-        NSApp?.activate()
+        let launchSource = WindowLaunchSource(
+            id: "capture.pin.\(pinID.uuidString)",
+            cornerRadius: 12,
+            thumbnail: image
+        ) { [weak self] in
+            guard let self, let pin = self.pinnedWindows[pinID], pin.isVisible else { return nil }
+            return pin.frame
+        }
+        editor.presentWithPortal(source: launchSource)
     }
 
     // MARK: - Scrolling Capture Session (`CAP-P2-03`)
@@ -919,7 +928,12 @@ extension CaptureCoordinator {
 
     func playShutterFeedbackIfEnabled() {
         guard isShutterFeedbackEffective, presentsOverlays, NSApp != nil else { return }
-        NSSound(named: NSSound.Name("Pop"))?.play()
+        JadeAcousticService.shared.play(
+            .jadeSettle,
+            enabled: true,
+            reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+            automated: false
+        )
     }
 
 }

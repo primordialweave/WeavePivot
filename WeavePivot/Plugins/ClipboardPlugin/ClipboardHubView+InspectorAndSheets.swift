@@ -73,10 +73,18 @@ extension ClipboardHubView {
                     .disabled(store.mistEnabled)
                 }
 
-                inspectorPreview(for: asset, height: 172, isMasked: isMasked)
-                    .jadeWindowPortalAnchor(id: "clipboard.inspector.\(asset.id.uuidString)", cornerRadius: 14)
-                    .onHover { isInspectorPeeking = $0 }
-                    .task(id: "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(store.mistEnabled)") {
+                ZStack {
+                    inspectorPreview(for: asset, height: 172, isMasked: isMasked)
+                        .id(asset.id)
+                        .transition(JadeStageChoreography.inspectorSwapTransition(reduceMotion: reduceMotion))
+                }
+                .animation(
+                    JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion),
+                    value: asset.id
+                )
+                .jadeWindowPortalAnchor(id: "clipboard.inspector.\(asset.id.uuidString)", cornerRadius: 14)
+                .onHover { isInspectorPeeking = $0 }
+                .task(id: "\(asset.id.uuidString)|\(asset.contentFingerprint)|\(store.mistEnabled)") {
                         guard !store.mistEnabled else { return }
                         store.ensureImageMetadata(for: asset)
                         if asset.isMultiFileBundle {

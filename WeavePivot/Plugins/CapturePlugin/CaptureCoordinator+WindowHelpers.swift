@@ -15,6 +15,50 @@ import WeaveMediaUI
 
 @MainActor
 extension CaptureCoordinator {
+    /// Emits a zero-I/O Frame-0 flight request toward Weave Island (`MOTION_STANDARD.md §8.2`).
+    func emitCaptureFlight(
+        intent: CaptureFlightIntent,
+        sourceRect: CGRect,
+        displayID: UInt32,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        kind: AssetKind = .image,
+        summary: String,
+        cgImage: CGImage? = nil,
+        thumbnailImage: NSImage? = nil
+    ) {
+        guard let handler = onCaptureFlightRequested else { return }
+        let aspect: CGFloat? = (pixelWidth > 0 && pixelHeight > 0)
+            ? CGFloat(pixelWidth) / CGFloat(pixelHeight)
+            : nil
+        let resolvedThumb: NSImage? = if isMistActive {
+            nil
+        } else if let thumbnailImage {
+            thumbnailImage
+        } else if let cg = cgImage {
+            {
+                let maxSide = max(cg.width, cg.height)
+                let scale = maxSide > 160 ? 160.0 / CGFloat(maxSide) : 1.0
+                let size = NSSize(
+                    width: max(1, CGFloat(cg.width) * scale),
+                    height: max(1, CGFloat(cg.height) * scale)
+                )
+                return NSImage(cgImage: cg, size: size)
+            }()
+        } else {
+            nil
+        }
+        handler(CaptureFlightPayload(
+            intent: intent,
+            sourcePoint: CGPoint(x: sourceRect.midX, y: sourceRect.midY),
+            sourceScreenID: displayID,
+            aspectRatio: aspect,
+            kind: kind,
+            summary: summary,
+            thumbnail: resolvedThumb
+        ))
+    }
+
     // MARK: - Window Helpers
 
     func currentScreenGeometries() -> [CaptureDisplayGeometry] {
@@ -267,6 +311,16 @@ extension CaptureCoordinator {
             onCopy: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
                 guard self.copyCompletedCapture(entry.output) else { return }
+                let cardOrigin = self.quickAccessStack.cardScreenOrigin(for: cardID)
+                self.emitCaptureFlight(
+                    intent: .quickArc,
+                    sourceRect: cardOrigin?.rect ?? entry.output.region.globalPointsRect,
+                    displayID: cardOrigin?.displayID ?? entry.output.region.displayID,
+                    pixelWidth: entry.output.region.pixelWidth,
+                    pixelHeight: entry.output.region.pixelHeight,
+                    summary: entry.filename,
+                    cgImage: entry.output.cgImage
+                )
                 self.queueCompletedCapture(
                     entry.output, originalOutput: entry.originalOutput, document: entry.document
                 )
@@ -312,6 +366,16 @@ extension CaptureCoordinator {
             onCollectToDesk: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
                 self.copyCompletedCapture(entry.output)
+                let cardOrigin = self.quickAccessStack.cardScreenOrigin(for: cardID)
+                self.emitCaptureFlight(
+                    intent: .deliberateCollect,
+                    sourceRect: cardOrigin?.rect ?? entry.output.region.globalPointsRect,
+                    displayID: cardOrigin?.displayID ?? entry.output.region.displayID,
+                    pixelWidth: entry.output.region.pixelWidth,
+                    pixelHeight: entry.output.region.pixelHeight,
+                    summary: entry.filename,
+                    cgImage: entry.output.cgImage
+                )
                 let generation = self.lifecycleGeneration
                 let completed = self.queueCompletedCapture(
                     entry.output, originalOutput: entry.originalOutput, document: entry.document,
@@ -403,8 +467,22 @@ extension CaptureCoordinator {
             }
         )
         annotationWindow = editor
-        editor.makeKeyAndOrderFront(nil)
-        NSApp?.activate()
+        let previewThumb = NSImage(
+            cgImage: baseOutput.cgImage,
+            size: NSSize(width: baseOutput.region.globalPointsRect.width, height: baseOutput.region.globalPointsRect.height)
+        )
+        let launchSource = WindowLaunchSource(
+            id: "capture.quickAccess.\(cardID?.uuidString ?? "latest")",
+            cornerRadius: 14,
+            thumbnail: previewThumb
+        ) { [weak self] in
+            guard let self else { return nil }
+            if let cardID, let cardOrigin = self.quickAccessStack.cardScreenOrigin(for: cardID) {
+                return cardOrigin.rect
+            }
+            return nil
+        }
+        editor.presentWithPortal(source: launchSource)
     }
 
     func presentPermissionExplainer(for state: PermissionState) {
@@ -429,8 +507,7 @@ extension CaptureCoordinator {
             }
         )
         permissionWindow = window
-        window.makeKeyAndOrderFront(nil)
-        NSApp?.activate()
+        window.presentWithPortal()
     }
 
     func dismissCountdownPanel() {

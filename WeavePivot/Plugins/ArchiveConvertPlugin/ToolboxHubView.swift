@@ -51,14 +51,17 @@ extension ToolboxWorkshopCategory {
 /// Phase 1 Refactored Toolbox (`ARCH-01`, `TBX-P1-00..12`).
 /// Style B architecture: Unified `.shell(21)` Workshop Overview Grid -> Full-Width Focused Workbench.
 public struct ToolboxHubView: View {
-    private enum OverviewFilter: Hashable {
+    private enum OverviewFilter: Hashable, Sendable {
         case all
         case favorites
         case workshop(ToolboxWorkshopCategory)
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.jadeWarmTabActivity) private var warmTabActivity
     @Bindable var store: ArchiveConvertStore
     let searchQuery: String
@@ -76,6 +79,12 @@ public struct ToolboxHubView: View {
     @State private var pluginToolSnapshot: JadeDeclarativeViewSnapshot?
     @State private var pluginToolRequestGeneration: UInt64 = 0
     @State private var cachedClipboardSuggestion: ToolboxClipboardSuggestion?
+    @State private var suggestionRefreshTask: Task<Void, Never>?
+    @State private var lastSuggestionRefreshUptime: TimeInterval = 0
+    @State private var cascadeWave = JadeSimpleCascadeWave()
+    @State private var filterChoreography = JadeCardChoreographyCoordinator<ToolboxToolID>()
+    @State private var overviewWidth: CGFloat = 0
+    @State private var hasObservedInitialTabMount = false
 
     public init(
         store: ArchiveConvertStore,
@@ -131,16 +140,18 @@ public struct ToolboxHubView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .topLeading) {
             if let pluginTool = activePluginTool {
                 pluginWorkbenchView(for: pluginTool)
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: 4))
+                    .jadeStageReveal(wave: cascadeWave, layer: .primary)
+                    .transition(JadeStageChoreography.workbenchDrillTransition(reduceMotion: reduceMotion))
             } else if let tool = store.activeTool {
                 workbenchView(for: tool)
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: 4))
+                    .jadeStageReveal(wave: cascadeWave, layer: .primary)
+                    .transition(JadeStageChoreography.workbenchDrillTransition(reduceMotion: reduceMotion))
             } else {
                 overviewView
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -4))
+                    .transition(JadeStageChoreography.overviewZoomTransition(reduceMotion: reduceMotion))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -156,15 +167,42 @@ public struct ToolboxHubView: View {
             store.observeTasks()
         }
         .onJadeWarmTabActiveChange(initial: true) { active in
-            guard active else { return }
-            Task { @MainActor in
-                guard warmTabActivity.isActive else { return }
-                refreshClipboardSuggestion()
+            if active {
+                if hasObservedInitialTabMount {
+                    if !bridge.isMistEnabled && isEnabled {
+                        cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                    }
+                } else {
+                    hasObservedInitialTabMount = true
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard lastSuggestionRefreshUptime <= 0 || (now - lastSuggestionRefreshUptime) >= 3.0 else { return }
+                suggestionRefreshTask?.cancel()
+                suggestionRefreshTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    guard !Task.isCancelled, warmTabActivity.isActive else { return }
+                    let currentNow = ProcessInfo.processInfo.systemUptime
+                    guard lastSuggestionRefreshUptime <= 0 || (currentNow - lastSuggestionRefreshUptime) >= 3.0 else { return }
+                    lastSuggestionRefreshUptime = currentNow
+                    refreshClipboardSuggestion()
+                }
+            } else {
+                cascadeWave.snapSettled()
+                suggestionRefreshTask?.cancel()
+                suggestionRefreshTask = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            lastSuggestionRefreshUptime = 0
             guard warmTabActivity.isActive, store.activeTool == nil, activePluginTool == nil else { return }
-            refreshClipboardSuggestion()
+            suggestionRefreshTask?.cancel()
+            suggestionRefreshTask = Task { @MainActor in
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, warmTabActivity.isActive, store.activeTool == nil, activePluginTool == nil else {
+                    return
+                }
+                refreshClipboardSuggestion()
+            }
         }
         .onChange(of: store.activeTool) { _, newTool in
             if newTool == nil, warmTabActivity.isActive {
@@ -213,6 +251,7 @@ public struct ToolboxHubView: View {
         let suggestion = bridge.isMistEnabled ? nil : cachedClipboardSuggestion
         return VStack(spacing: 0) {
             overviewTopBar
+                .jadeStageReveal(wave: cascadeWave, layer: .chrome)
             JadeDivider(opacity: 0.22)
 
             ScrollView {
@@ -230,13 +269,24 @@ public struct ToolboxHubView: View {
                         if !favorites.isEmpty {
                             workshopSection(
                                 title: localize("toolbox.category.favorites"),
-                                tools: favorites
+                                tools: favorites,
+                                startCascadeIndex: 0
                             )
                         }
+                        let categoryOffsets: [ToolboxWorkshopCategory: Int] = {
+                            var running = favorites.count
+                            var map: [ToolboxWorkshopCategory: Int] = [:]
+                            for cat in ToolboxWorkshopCategory.allCases {
+                                map[cat] = running
+                                running += ToolboxToolID.tools(in: cat).count
+                            }
+                            return map
+                        }()
                         ForEach(ToolboxWorkshopCategory.allCases) { workshop in
                             workshopSection(
                                 title: localize(workshop.localizationKey),
-                                tools: ToolboxToolID.tools(in: workshop)
+                                tools: ToolboxToolID.tools(in: workshop),
+                                startCascadeIndex: categoryOffsets[workshop] ?? 0
                             )
                         }
                         if !pluginTools.isEmpty {
@@ -247,9 +297,10 @@ public struct ToolboxHubView: View {
                         let visiblePlugins = filteredPluginTools
                         if visible.isEmpty && visiblePlugins.isEmpty {
                             emptySearchPlaceholder
+                                .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                         } else {
                             if !visible.isEmpty {
-                                toolGrid(tools: visible)
+                                toolGrid(tools: visible, startCascadeIndex: 0, usesFlipChoreography: true)
                             }
                             if !visiblePlugins.isEmpty {
                                 pluginToolsSection(visiblePlugins)
@@ -258,7 +309,57 @@ public struct ToolboxHubView: View {
                     }
                 }
                 .padding(18)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    max(0, proxy.size.width - 36)
+                } action: { newWidth in
+                    if abs(newWidth - overviewWidth) > 0.5 {
+                        overviewWidth = newWidth
+                    }
+                }
                 .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: activeFilter)
+                .animation(
+                    JadeMotion.resolve(JadeCardChoreography.filterFlightAnimation, reduceMotion: reduceMotion),
+                    value: filteredOverviewTools.map(\.rawValue)
+                )
+                .animation(
+                    JadeMotion.resolve(JadeCardChoreography.filterFlightAnimation, reduceMotion: reduceMotion),
+                    value: trimmedSearchQuery.isEmpty
+                )
+                .onChange(of: filteredOverviewTools, initial: true) { _, visible in
+                    let isFilteredSurface = activeFilter != .all || !trimmedSearchQuery.isEmpty
+                    guard isFilteredSurface else {
+                        filterChoreography.resetImmediately()
+                        return
+                    }
+                    let rects = JadeGridListMorphLayout.computeItemRectPairs(
+                        availableWidth: overviewWidth,
+                        sectionItemCounts: [visible.count],
+                        columns: .adaptive(minWidth: 196),
+                        gridColumnSpacing: 12,
+                        gridRowSpacing: 12,
+                        listRowSpacing: 12,
+                        gridItemHeight: 118,
+                        listItemHeight: 118
+                    )
+                    var rectsByID: [ToolboxToolID: CGRect] = [:]
+                    rectsByID.reserveCapacity(visible.count)
+                    for (idx, tool) in visible.enumerated() where idx < rects.count {
+                        rectsByID[tool] = rects[idx].gridRect
+                    }
+                    filterChoreography.reconcileLayout(
+                        orderedIDs: visible,
+                        rectsByID: rectsByID,
+                        isList: false,
+                        groupSignature: String(describing: activeFilter),
+                        isTabActive: warmTabActivity.isActive,
+                        isMorphingGridList: false,
+                        usesLayoutPositionAnimation: true,
+                        reduceMotion: reduceMotion
+                    )
+                }
+                .onChange(of: activeFilter) { _, _ in
+                    cascadeWave.trigger(isTabEntry: false, reduceMotion: reduceMotion)
+                }
             }
             .scrollIndicators(.hidden)
             .scrollClipDisabled(false)
@@ -281,43 +382,70 @@ public struct ToolboxHubView: View {
 
     private var overviewTopBar: some View {
         HStack(spacing: 7) {
-            JadePill(
-                localize("toolbox.filter.all"),
-                icon: .toolbox,
-                selected: activeFilter == .all,
-                height: 34,
-                horizontalPadding: 11
-            ) {
-                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                    activeFilter = .all
-                }
-            }
-
-            if !store.favoriteTools.isEmpty || activeFilter == .favorites {
+            HStack(spacing: 7) {
                 JadePill(
-                    localize("toolbox.category.favorites"),
-                    icon: .starFilled,
-                    selected: activeFilter == .favorites,
+                    localize("toolbox.filter.all"),
+                    icon: .toolbox,
+                    selected: activeFilter == .all,
                     height: 34,
-                    horizontalPadding: 11
+                    horizontalPadding: 11,
+                    rendersSelectionBackground: false
                 ) {
                     withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        activeFilter = .favorites
+                        activeFilter = .all
                     }
                 }
-            }
+                .jadeGlidingSelectionItem(OverviewFilter.all, in: "toolbox-filter-rail")
 
-            ForEach(ToolboxWorkshopCategory.allCases) { workshop in
-                JadePill(
-                    localize(workshop.localizationKey),
-                    icon: workshop.jadeIcon,
-                    selected: activeFilter == .workshop(workshop),
-                    height: 34,
-                    horizontalPadding: 11
-                ) {
-                    withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
-                        activeFilter = .workshop(workshop)
+                if !store.favoriteTools.isEmpty || activeFilter == .favorites {
+                    JadePill(
+                        localize("toolbox.category.favorites"),
+                        icon: .starFilled,
+                        selected: activeFilter == .favorites,
+                        height: 34,
+                        horizontalPadding: 11,
+                        rendersSelectionBackground: false
+                    ) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            activeFilter = .favorites
+                        }
                     }
+                    .jadeGlidingSelectionItem(OverviewFilter.favorites, in: "toolbox-filter-rail")
+                }
+
+                ForEach(ToolboxWorkshopCategory.allCases) { workshop in
+                    JadePill(
+                        localize(workshop.localizationKey),
+                        icon: workshop.jadeIcon,
+                        selected: activeFilter == .workshop(workshop),
+                        height: 34,
+                        horizontalPadding: 11,
+                        rendersSelectionBackground: false
+                    ) {
+                        withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
+                            activeFilter = .workshop(workshop)
+                        }
+                    }
+                    .jadeGlidingSelectionItem(OverviewFilter.workshop(workshop), in: "toolbox-filter-rail")
+                }
+            }
+            .jadeGlidingSelectionRail(
+                selection: activeFilter,
+                in: "toolbox-filter-rail"
+            ) { _ in
+                if surfacePalette == .obsidianGold {
+                    JadeObsidianSculptedSurface(
+                        shape: Capsule(),
+                        tone: .prominent,
+                        hovered: false
+                    )
+                } else {
+                    JadeStoneSurface(
+                        shape: Capsule(),
+                        material: accentMaterial,
+                        hovered: false,
+                        elevation: 1.05
+                    )
                 }
             }
 
@@ -430,7 +558,7 @@ public struct ToolboxHubView: View {
                         .jadeSurface(.card, radius: 16)
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.985))
-                    .jadeHoverTrigger()
+                    .jadeHoverTrigger(cardLift: true)
                 }
             }
         }
@@ -500,17 +628,21 @@ public struct ToolboxHubView: View {
         }
     }
 
-    private func workshopSection(title: String, tools: [ToolboxToolID]) -> some View {
+    private func workshopSection(title: String, tools: [ToolboxToolID], startCascadeIndex: Int) -> some View {
         VStack(alignment: .leading, spacing: 11) {
             JadeSectionHeader(title, showsRule: true)
-            toolGrid(tools: tools)
+            toolGrid(tools: tools, startCascadeIndex: startCascadeIndex)
         }
     }
 
-    private func toolGrid(tools: [ToolboxToolID]) -> some View {
+    private func toolGrid(
+        tools: [ToolboxToolID],
+        startCascadeIndex: Int,
+        usesFlipChoreography: Bool = false
+    ) -> some View {
         JadeUniformGridLayout(.adaptive(minWidth: 196), columnSpacing: 12, rowSpacing: 12) {
-            ForEach(tools) { tool in
-                ToolboxOverviewToolCard(
+            ForEach(Array(tools.enumerated()), id: \.element.id) { offset, tool in
+                let card = ToolboxOverviewToolCard(
                     tool: tool,
                     title: localize(tool.titleKey),
                     badge: localize(tool.badgeKey),
@@ -525,6 +657,20 @@ public struct ToolboxHubView: View {
                         store.toggleFavorite(tool)
                     }
                 )
+                if usesFlipChoreography {
+                    card
+                        .jadeCardChoreography(slot: filterChoreography.slot(for: tool))
+                        .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
+                } else {
+                    card
+                        .jadeCardCascade(
+                            wave: cascadeWave,
+                            index: startCascadeIndex + offset,
+                            columns: 4,
+                            maxItems: JadeCardChoreography.defaultGridCascadeLimit
+                        )
+                        .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
+                }
             }
         }
     }
@@ -820,6 +966,8 @@ private struct ToolboxOverviewToolCard: View {
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
             .jadeSurface(.card, radius: 16, selected: isHovered)
+            .scaleEffect(isHovered && !reduceMotion ? 1.012 : 1.0)
+            .offset(y: isHovered && !reduceMotion ? -2 : 0)
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.985))
@@ -841,6 +989,7 @@ struct ToolboxDropWell: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let magnet = JadeDragPhysicsSpec.resolveDropMagnet(isTargeted: isTargeted, reduceMotion: reduceMotion)
         VStack(spacing: 8) {
             JadeIcon(name: icon, size: 30, style: .relief, useSemanticMaterial: true, active: isTargeted)
             Text(title)
@@ -852,14 +1001,26 @@ struct ToolboxDropWell: View {
         .frame(maxWidth: .infinity, minHeight: minHeight)
         .jadeSurface(.inset, radius: 14)
         .overlay {
-            shape.strokeBorder(
-                isTargeted ? JadePalette.gemMid : JadePalette.divider.opacity(0.24),
-                style: StrokeStyle(lineWidth: isTargeted ? 1.8 : 1, dash: [6, 5])
-            )
-            .allowsHitTesting(false)
+            shape
+                .fill(JadePalette.gemMid.opacity(magnet.glowOpacity))
+                .overlay {
+                    shape.strokeBorder(
+                        isTargeted ? JadePalette.gemMid : JadePalette.divider.opacity(0.24),
+                        style: StrokeStyle(lineWidth: isTargeted ? 1.8 : 1, dash: [6, 5])
+                    )
+                }
+                .allowsHitTesting(false)
         }
-        .scaleEffect(isTargeted && !reduceMotion ? 1.01 : 1.0)
-        .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isTargeted)
+        .scaleEffect(magnet.scale)
+        .animation(
+            JadeMotion.resolve(isTargeted ? JadeMotion.micro : JadeMotion.surfaceExit, reduceMotion: reduceMotion),
+            value: isTargeted
+        )
+        .onChange(of: isTargeted) { oldValue, newValue in
+            if !oldValue && newValue {
+                JadeDragFeedback.performTargetChangeHaptic(reduceMotion: reduceMotion)
+            }
+        }
     }
 }
 

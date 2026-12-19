@@ -116,6 +116,17 @@ final class CaptureQuickAccessStackManager {
         entries.first { $0.id == id }
     }
 
+    /// Returns the live screen frame (`AppKit` global points) and owning `CGDirectDisplayID` of a stacked Quick Access card.
+    func cardScreenOrigin(for id: UUID) -> (rect: CGRect, displayID: UInt32)? {
+        guard let panel = panels[id] else { return nil }
+        let frame = panel.frame
+        let screen = panel.screen
+            ?? NSScreen.screens.first(where: { $0.frame.intersects(frame) })
+            ?? NSScreen.main
+        let displayID = (screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+        return (frame, displayID)
+    }
+
     /// Pushes a new Quick Access card to the bottom of the stack, evicting the oldest if exceeding 5 cards.
     @discardableResult
     func push(

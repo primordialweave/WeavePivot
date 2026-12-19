@@ -127,18 +127,48 @@ extension FlowHubView {
         .frame(minHeight: 38)
     }
 
+    /// Single cached `14×14 pt @2x` tiled dot-grid bitmap replacing a ~3,000-iteration SwiftUI `Canvas` loop.
+    private static let studioDotGridTileImage: NSImage = {
+        let tilePoints: CGFloat = 14.0
+        let scale: CGFloat = 2.0
+        let pixelSide = Int(tilePoints * scale)
+        let image = NSImage(size: NSSize(width: tilePoints, height: tilePoints))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: pixelSide,
+            pixelsHigh: pixelSide,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .calibratedRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return image
+        }
+        rep.size = NSSize(width: tilePoints, height: tilePoints)
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.shouldAntialias = true
+            let dotColor = NSColor(srgbRed: 0.090, green: 0.615, blue: 0.388, alpha: 0.20)
+            dotColor.setFill()
+            // Match prior Canvas coordinates (x = 8, y = 9 from top in a 14×14 pt cell).
+            let dotRect = NSRect(x: 8.0, y: tilePoints - 9.0 - 1.2, width: 1.2, height: 1.2)
+            NSBezierPath(ovalIn: dotRect).fill()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        image.addRepresentation(rep)
+        return image
+    }()
+
     var studioCanvas: some View {
         ZStack(alignment: .top) {
-            Canvas { context, size in
-                for x in stride(from: 8.0, to: Double(size.width), by: 14) {
-                    for y in stride(from: 9.0, to: Double(size.height), by: 14) {
-                        let dot = CGRect(x: x, y: y, width: 1.2, height: 1.2)
-                        context.fill(Path(ellipseIn: dot), with: .color(JadePalette.gemMid.opacity(0.20)))
-                    }
-                }
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            Image(nsImage: Self.studioDotGridTileImage)
+                .resizable(resizingMode: .tile)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
             ScrollView {
                 VStack(spacing: 0) {
@@ -172,31 +202,40 @@ extension FlowHubView {
                             ? (orchestrator.activeRun?.stepRecords ?? [])
                             : (orchestrator.runHistory.first(where: { $0.workflowID == workflow.id })?.stepRecords ?? [])
 
-                        // 1. Explicit Input Node (`FLOW-P1-05`)
-                        explicitInputNode(workflow: workflow)
+                        VStack(spacing: 0) {
+                            // 1. Explicit Input Node (`FLOW-P1-05`)
+                            explicitInputNode(workflow: workflow)
 
-                        stepConnector(insertIndex: 0, stepRun: nil)
+                            let leadStatus: FlowWeftMotion.ConnectorStatus = displayedStepRecords.isEmpty ? .pending : .succeeded
+                            stepConnector(insertIndex: 0, stepEnabled: true, stepRun: nil, overrideStatus: leadStatus)
 
-                        // 2. Drag-reorderable Step Chain
-                        ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
-                            let stepRun = displayedStepRecords.first(where: { $0.id == step.id })
-                            stepNodeCard(
-                                index: index,
-                                totalCount: workflow.steps.count,
-                                step: step,
-                                stepRun: stepRun
-                            )
+                            // 2. Drag-reorderable Step Chain
+                            ForEach(Array(workflow.steps.enumerated()), id: \.element.id) { index, step in
+                                let stepRun = displayedStepRecords.first(where: { $0.id == step.id })
+                                VStack(spacing: 0) {
+                                    stepNodeCard(
+                                        index: index,
+                                        totalCount: workflow.steps.count,
+                                        step: step,
+                                        stepRun: stepRun
+                                    )
 
-                            if index < workflow.steps.count - 1 {
-                                stepConnector(insertIndex: index + 1, stepRun: stepRun)
+                                    if index < workflow.steps.count - 1 {
+                                        stepConnector(insertIndex: index + 1, stepEnabled: step.isEnabled, stepRun: stepRun)
+                                    }
+                                }
+                                .transition(JadeStageChoreography.stepCardTransition(reduceMotion: reduceMotion))
                             }
-                        }
-                        .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: workflow.steps.map(\.id))
+                            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: workflow.steps.map(\.id))
 
-                        addStepTriggerButton(insertAt: nil)
-                            .padding(.top, 14)
+                            addStepTriggerButton(insertAt: nil)
+                                .padding(.top, 14)
+                        }
+                        .id(workflow.id)
+                        .transition(JadeStageChoreography.inspectorSwapTransition(reduceMotion: reduceMotion))
                     }
                 }
+                .animation(JadeMotion.resolve(JadeMotion.page, reduceMotion: reduceMotion), value: orchestrator.selectedWorkflow?.id)
                 .padding(.vertical, 18)
                 .padding(.horizontal, 14)
                 .frame(maxWidth: .infinity)
@@ -301,8 +340,13 @@ extension FlowHubView {
         .padding(.vertical, 12)
         .frame(maxWidth: 520)
         .jadeSurface(.card, radius: 18, selected: isDropHoveringInput)
+        .jadeDropTargetAura(isTargeted: isDropHoveringInput, cornerRadius: 18)
         .onDrop(of: [.fileURL, .plainText, .utf8PlainText], isTargeted: $isDropHoveringInput) { providers in
-            handleInputDrop(providers: providers)
+            let handled = handleInputDrop(providers: providers)
+            if handled {
+                JadeDragFeedback.performDropSettleHaptic(reduceMotion: reduceMotion)
+            }
+            return handled
         }
     }
 
@@ -396,6 +440,8 @@ extension FlowHubView {
         let isSelected = orchestrator.selectedStep?.id == step.id
         let stepTitle = displayTitle(for: step.kind)
         let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
+        let isFailedStep = stepRun?.state == .failed
+        let failureShakeToken = stepFailureShakeTokens[step.id] ?? 0
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
@@ -492,7 +538,30 @@ extension FlowHubView {
         .padding(.vertical, 11)
         .frame(maxWidth: 520)
         .jadeSurface(.card, radius: 18, selected: isSelected)
+        .overlay {
+            if isFailedStep {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(JadePalette.error.opacity(0.68), lineWidth: 1.4)
+                    .allowsHitTesting(false)
+            }
+        }
+        .modifier(FlowStepFailureShakeEffect(shakeToken: failureShakeToken, reduceMotion: reduceMotion))
         .jadeHoverTrigger()
+        .overlay(alignment: .top) {
+            if dropTargetedStepID == step.id {
+                JadeReorderInsertionBar(width: 492)
+                    .offset(y: -5)
+                    .transition(.opacity)
+            }
+        }
+        .animation(
+            JadeMotion.resolve(JadeMotion.micro, reduceMotion: reduceMotion),
+            value: dropTargetedStepID == step.id
+        )
+        .animation(
+            JadeMotion.resolve(JadeMotion.micro, reduceMotion: reduceMotion),
+            value: isFailedStep
+        )
         .draggable(step.id.uuidString) {
             HStack(spacing: 8) {
                 JadeGlyph(icon(for: step.kind), size: 28)
@@ -503,43 +572,80 @@ extension FlowHubView {
             .jadeSurface(.card, radius: 12)
         }
         .dropDestination(for: String.self) { items, _ in
+            if dropTargetedStepID == step.id {
+                dropTargetedStepID = nil
+            }
             guard let raw = items.first, let draggedID = UUID(uuidString: raw), draggedID != step.id else {
                 return false
             }
             withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
                 orchestrator.moveStep(id: draggedID, toIndex: index)
             }
+            JadeDragFeedback.performDropSettleHaptic(reduceMotion: reduceMotion)
+            onPlayAcousticCue?(.jadeSettle)
             return true
+        } isTargeted: { targeted in
+            if targeted {
+                if dropTargetedStepID != step.id {
+                    dropTargetedStepID = step.id
+                    JadeDragFeedback.performTargetChangeHaptic(reduceMotion: reduceMotion)
+                }
+            } else if dropTargetedStepID == step.id {
+                dropTargetedStepID = nil
+            }
         }
     }
 
-    func stepConnector(insertIndex: Int, stepRun: WorkflowStepRunRecord?) -> some View {
-        let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
-        return HStack(spacing: 8) {
-            VStack(spacing: 0) {
-                Rectangle().fill(JadePalette.gemMid.opacity(0.65)).frame(width: 1.8, height: 10)
-                Button {
-                    branchInsertTarget = nil
-                    operatorInsertIndex = insertIndex
-                    operatorSearch = ""
-                    operatorCategoryFilter = nil
-                    showingOperatorPicker = true
-                } label: {
-                    JadeIcon(name: .plus, size: 11, style: .engraved, monochromeColor: JadePalette.deep)
-                        .frame(width: 18, height: 18)
-                        .jadeSurface(.card, radius: 9)
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.94))
-                .jadeTooltip(localize("flow.studio.action.insertStep"))
-                Rectangle().fill(JadePalette.gemMid.opacity(0.65)).frame(width: 1.8, height: 10)
+    func triggerFailureFeedbackIfNeeded(records: [WorkflowStepRunRecord]) {
+        var newlyFailedIDs: [UUID] = []
+        for record in records {
+            let previous = lastObservedStepStates[record.id]
+            if record.state == .failed && previous != .failed {
+                newlyFailedIDs.append(record.id)
             }
-            if !mist, let count = stepRun?.outputCount, let bytes = stepRun?.outputBytes {
-                Text("\(count) · \(ToolboxByteFormatter.format(bytes))")
-                    .font(JadeTypography.micro.monospacedDigit())
-                    .foregroundStyle(JadePalette.muted)
-            }
+            lastObservedStepStates[record.id] = record.state
         }
-        .frame(height: 38)
+        guard !newlyFailedIDs.isEmpty else { return }
+        if !reduceMotion {
+            let shakeAnimation = JadeMotion.resolve(.easeOut(duration: 0.18), reduceMotion: reduceMotion)
+            withAnimation(shakeAnimation) {
+                for stepID in newlyFailedIDs {
+                    stepFailureShakeTokens[stepID, default: 0] += 1.0
+                }
+            }
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        }
+        onPlayAcousticCue?(.softFault)
+    }
+
+    func stepConnector(
+        insertIndex: Int,
+        stepEnabled: Bool,
+        stepRun: WorkflowStepRunRecord?,
+        overrideStatus: FlowWeftMotion.ConnectorStatus? = nil
+    ) -> some View {
+        let mist = orchestrator.isMistShieldEnabled || orchestrator.isMistShieldActive()
+        let status = overrideStatus ?? FlowWeftMotion.connectorStatus(
+            stepEnabled: stepEnabled,
+            stepRunState: stepRun?.state
+        )
+        let summary: String? = if !mist, let count = stepRun?.outputCount, let bytes = stepRun?.outputBytes {
+            "\(count) · \(ToolboxByteFormatter.format(bytes))"
+        } else {
+            nil
+        }
+        return FlowWeftConnectorView(
+            status: status,
+            outputSummary: summary,
+            insertTooltip: localize("flow.studio.action.insertStep"),
+            reduceMotion: reduceMotion
+        ) {
+            branchInsertTarget = nil
+            operatorInsertIndex = insertIndex
+            operatorSearch = ""
+            operatorCategoryFilter = nil
+            showingOperatorPicker = true
+        }
     }
 
     // MARK: - Searchable & Categorized Operator Picker (`FLOW-P1-05`)
@@ -659,8 +765,9 @@ extension FlowHubView {
                                 .font(JadeTypography.caption)
                                 .foregroundStyle(JadePalette.muted)
                                 .frame(maxWidth: .infinity, minHeight: 56)
+                                .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                         } else {
-                            ForEach(filtered) { entry in
+                            ForEach(Array(filtered.enumerated()), id: \.element.id) { index, entry in
                                 let compatible = !entry.acceptedKinds.isDisjoint(with: upstreamKinds)
                                 Button {
                                     withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
@@ -711,11 +818,28 @@ extension FlowHubView {
                                     .jadeSurface(.inset, radius: 11)
                                 }
                                 .buttonStyle(.plain)
+                                .jadeCardCascade(
+                                    wave: operatorPickerWave,
+                                    index: index,
+                                    columns: 1,
+                                    maxItems: 10
+                                )
+                                .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                             }
                         }
                     }
+                    .animation(
+                        JadeMotion.resolve(JadeCardChoreography.filterReflowAnimation, reduceMotion: reduceMotion),
+                        value: filtered.map(\.id)
+                    )
                 }
                 .frame(maxHeight: 320)
+                .onChange(of: operatorCategoryFilter) { _, _ in
+                    operatorPickerWave.trigger(isTabEntry: false, reduceMotion: reduceMotion)
+                }
+                .onAppear {
+                    operatorPickerWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                }
             }
         } footer: {
             Spacer()

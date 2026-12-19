@@ -24,10 +24,12 @@ extension FlowHubView {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if inspectorTab == 0 {
-                        parametersInspectorBody
-                    } else {
-                        outputsAndHistoryBody
+                    if isSecondaryContentReady {
+                        if inspectorTab == 0 {
+                            parametersInspectorBody
+                        } else {
+                            outputsAndHistoryBody
+                        }
                     }
                 }
                 .padding(14)
@@ -40,7 +42,9 @@ extension FlowHubView {
             .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: inspectorTab)
             .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: orchestrator.selectedStep?.id)
 
-            automationDockPanel(availableHeight: availableHeight)
+            if isSecondaryContentReady {
+                automationDockPanel(availableHeight: availableHeight)
+            }
         }
         .padding(10)
         .frame(maxHeight: .infinity, alignment: .top)

@@ -65,11 +65,9 @@ struct ClipboardTemplateFillTarget: Identifiable {
 public struct ClipboardHubView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.jadeTypography) var jadeTypography
-    @Namespace var kindNamespace
-    @Namespace var boardNamespace
-    @Namespace var smartGroupNamespace
-    @Namespace var sourceAppNamespace
+    @Environment(\.jadeWarmTabActivity) var warmTabActivity
 
     @Bindable var store: ClipboardStore
     let localize: (String) -> String
@@ -84,6 +82,8 @@ public struct ClipboardHubView: View {
     @State var pendingRemovalIDs: Set<UUID>?
     @State var errorNotice: ClipboardErrorNotice?
     @State var dismissedMissingCount: Int? = nil
+    @State private var missingScanTask: Task<Void, Never>?
+    @State private var lastMissingScanUptime: TimeInterval = 0
 
     struct PendingClear: Identifiable {
         let id = UUID()
@@ -129,6 +129,8 @@ public struct ClipboardHubView: View {
     @State var cachedInspectorSourceInfo: SourceAppInfo?
     @State var hydratedItemLimit: Int = Self.listHydrationPlan.initialCount
     @State var morphCoordinator: JadeGridListMorphCoordinator
+    @State var cardChoreography = JadeCardChoreographyCoordinator<UUID>()
+    @State var tabCascadeWave = JadeSimpleCascadeWave()
     @FocusState var isHistoryFocused: Bool
 
     static let listHydrationPlan = JadeProgressiveHydrationPlan(
@@ -211,11 +213,13 @@ public struct ClipboardHubView: View {
                 libraryColumn
                     .frame(width: geometry.size.width * JadeLayout.leadingColumnRatio)
                     .frame(maxHeight: .infinity)
+                    .jadeStageReveal(wave: tabCascadeWave, layer: .chrome)
                 historyColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 inspectorColumn
                     .frame(width: geometry.size.width * JadeLayout.trailingColumnRatio)
                     .frame(maxHeight: .infinity)
+                    .jadeStageReveal(wave: tabCascadeWave, layer: .inspector)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -226,16 +230,42 @@ public struct ClipboardHubView: View {
         }
         .onAppear {
             store.refreshCaptureState()
+            lastMissingScanUptime = ProcessInfo.processInfo.systemUptime
             Task { await store.scanMissingExternalReferences() }
         }
         .onJadeWarmTabActiveChange { active in
             if active {
-                Task { await store.scanMissingExternalReferences() }
+                if !store.mistEnabled && !morphCoordinator.isMorphing && isEnabled {
+                    tabCascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                }
+                let now = ProcessInfo.processInfo.systemUptime
+                guard lastMissingScanUptime <= 0 || (now - lastMissingScanUptime) >= 3.0 else { return }
+                missingScanTask?.cancel()
+                missingScanTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 220_000_000)
+                    guard !Task.isCancelled, warmTabActivity.isActive else { return }
+                    let currentNow = ProcessInfo.processInfo.systemUptime
+                    guard lastMissingScanUptime <= 0 || (currentNow - lastMissingScanUptime) >= 3.0 else { return }
+                    lastMissingScanUptime = currentNow
+                    await store.scanMissingExternalReferences()
+                }
+            } else {
+                tabCascadeWave.snapSettled()
+                cardChoreography.resetImmediately()
+                missingScanTask?.cancel()
+                missingScanTask = nil
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            store.refreshCaptureState()
-            Task { await store.scanMissingExternalReferences() }
+            lastMissingScanUptime = 0
+            guard warmTabActivity.isActive else { return }
+            missingScanTask?.cancel()
+            missingScanTask = Task { @MainActor in
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, warmTabActivity.isActive else { return }
+                store.refreshCaptureState()
+                await store.scanMissingExternalReferences()
+            }
         }
         .onChange(of: store.missingExternalCount) { _, count in
             if count == 0 {
@@ -384,6 +414,7 @@ public struct ClipboardHubView: View {
                 previewSheetAsset = nil
                 showingCustomMergeSheet = false
                 isInspectorPeeking = false
+                cardChoreography.resetImmediately()
             }
         }
         .onChange(of: selectedAssetID) { _, _ in

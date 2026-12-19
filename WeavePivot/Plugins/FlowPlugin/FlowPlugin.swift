@@ -160,8 +160,8 @@ public final class FlowPlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: false,
-            preferredCompartmentWidth: 468,
-            preferredCompartmentHeight: 204,
+            preferredCompartmentWidth: 584,
+            preferredCompartmentHeight: 268,
             order: 20
         )
     ]

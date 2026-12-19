@@ -276,8 +276,8 @@ public final class MediaControlPlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: true,
-            preferredCompartmentWidth: 580,
-            preferredCompartmentHeight: 204,
+            preferredCompartmentWidth: 548,
+            preferredCompartmentHeight: 196,
             order: 5
         )
     ]

@@ -1180,6 +1180,8 @@ private final class CaptureSelectionOverlayCanvasView: NSView {
 final class CapturePermissionWindow: JadeUtilityPanel, NSWindowDelegate {
     private let onDismissHandler: @MainActor () -> Void
     private var dismissedExplicitly = false
+    private let portalCoordinator = JadeWindowPortalCoordinator()
+    private var usesPortalTransition = false
 
     init(
         permissionState: PermissionState,
@@ -1192,6 +1194,7 @@ final class CapturePermissionWindow: JadeUtilityPanel, NSWindowDelegate {
         self.onDismissHandler = onDismiss
         let title = localize("capture.permission.title")
         super.init(title: title, size: CGSize(width: 490, height: 330))
+        animationBehavior = .none
         delegate = self
 
         let statusKey: String
@@ -1211,11 +1214,12 @@ final class CapturePermissionWindow: JadeUtilityPanel, NSWindowDelegate {
             state: permissionState
         )
 
-        contentView = JadeFirstMouseHostingView(
+        let targetSize = frame.size
+        contentViewController = JadePortalHostingContainerController(
             rootView: JadeUtilityWindowContent(
                 title: title,
                 closeTitle: localize("component.action.cancel"),
-                onClose: onDismiss
+                onClose: { [weak self] in self?.performClose(nil) }
             ) {
                 PermissionExplainer(
                     model: model,
@@ -1229,15 +1233,43 @@ final class CapturePermissionWindow: JadeUtilityPanel, NSWindowDelegate {
                 )
                 .padding(JadeSpacing.md)
             }
-            .onExitCommand(perform: onDismiss)
+            .onExitCommand { [weak self] in self?.performClose(nil) }
+        )
+        setContentSize(targetSize)
+    }
+
+    func presentWithPortal(source: WindowLaunchSource = .fallback(id: "capture.permission")) {
+        usesPortalTransition = true
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        portalCoordinator.present(
+            window: self,
+            source: source,
+            activate: true,
+            rhythm: JadeMotion.currentRhythm,
+            reduceMotion: reduceMotion
         )
     }
 
     func suppressDismissOnClose() {
         dismissedExplicitly = true
+        usesPortalTransition = false
+        portalCoordinator.cancelImmediate(for: self, approveFinalClose: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard usesPortalTransition, isVisible else { return true }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return portalCoordinator.interceptClose(
+            window: sender,
+            rhythm: JadeMotion.currentRhythm,
+            reduceMotion: reduceMotion
+        ) { [weak sender] in
+            sender?.close()
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
+        portalCoordinator.forget(window: self)
         guard !dismissedExplicitly else { return }
         dismissedExplicitly = true
         onDismissHandler()

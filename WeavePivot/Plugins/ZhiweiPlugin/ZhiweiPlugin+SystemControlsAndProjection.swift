@@ -62,41 +62,10 @@ extension WeaveZhiweiPlugin {
             return config
         }
         if cfg.finderCopyProgressEnabled, let completed = newlyCompleted {
-            var pulseActions: [IslandTransientPulseAction] = []
-            if completed.targetURL != nil {
-                pulseActions = [
-                    IslandTransientPulseAction(
-                        id: "open",
-                        title: hostActions.localize("zhiwei.downloads.openShort"),
-                        iconName: "openExternal",
-                        actionID: ActionID.downloadOpenPrefix + completed.id
-                    ),
-                    IslandTransientPulseAction(
-                        id: "reveal",
-                        title: hostActions.localize("zhiwei.downloads.revealShort"),
-                        iconName: "folderOpen",
-                        actionID: ActionID.downloadRevealPrefix + completed.id
-                    ),
-                    IslandTransientPulseAction(
-                        id: "collect",
-                        title: hostActions.localize("zhiwei.downloads.collectShort"),
-                        iconName: "saveToDesk",
-                        actionID: ActionID.downloadCollectPrefix + completed.id
-                    ),
-                ]
-            }
-            emitPulseIfEnabled(
-                id: "zhiwei.finderCopy.done",
-                iconName: "download",
-                label: completed.fileName,
-                value: hostActions.localize("zhiwei.pulse.finderCopyDone"),
-                progress: 1.0,
-                tone: .emerald,
-                duration: 5.5,
-                priority: 29,
-                isSensitive: true,
-                isUrgent: true,
-                actions: pulseActions
+            emitCoalescedCompletionPulse(
+                category: .finderCopy,
+                completed: completed,
+                singleValueKey: "zhiwei.pulse.finderCopyDone"
             )
         }
         hostActions.onLiveStateChanged()
@@ -180,7 +149,7 @@ extension WeaveZhiweiPlugin {
                     value: "\(pct)%",
                     progress: level,
                     tone: .amber,
-                    duration: 2.0,
+                    duration: 1.6,
                     priority: 28,
                     isSensitive: false
                 )
@@ -193,7 +162,7 @@ extension WeaveZhiweiPlugin {
                     value: "\(pct)%",
                     progress: level,
                     tone: .amber,
-                    duration: 2.0,
+                    duration: 1.6,
                     priority: 28,
                     isSensitive: false
                 )
@@ -306,6 +275,32 @@ extension WeaveZhiweiPlugin {
             return config
         }
         if cfg.downloadsEnabled, let completed = newlyCompleted {
+            emitCoalescedCompletionPulse(
+                category: .download,
+                completed: completed,
+                singleValueKey: "zhiwei.pulse.downloadDone"
+            )
+        }
+        hostActions.onLiveStateChanged()
+    }
+
+    private func emitCoalescedCompletionPulse(
+        category: ZhiweiPulseCoalescer.Category,
+        completed: ZhiweiDownloadEntry,
+        singleValueKey: String
+    ) {
+        let now = uptimeNow()
+        let entry = ZhiweiPulseCoalescer.Entry(
+            id: completed.id,
+            fileName: completed.fileName,
+            url: completed.targetURL
+        )
+        let outcome = lock.withLock {
+            pulseCoalescer.recordCompletion(category: category, entry: entry, now: now)
+        }
+
+        switch outcome.mode {
+        case .singleBanner(let duration):
             var pulseActions: [IslandTransientPulseAction] = []
             if completed.targetURL != nil {
                 pulseActions = [
@@ -330,20 +325,91 @@ extension WeaveZhiweiPlugin {
                 ]
             }
             emitPulseIfEnabled(
-                id: "zhiwei.download.done",
+                id: category.rawValue,
                 iconName: "download",
                 label: completed.fileName,
-                value: hostActions.localize("zhiwei.pulse.downloadDone"),
+                value: hostActions.localize(singleValueKey),
                 progress: 1.0,
                 tone: .emerald,
-                duration: 6.0,
+                duration: duration,
                 priority: 29,
                 isSensitive: true,
                 isUrgent: true,
                 actions: pulseActions
             )
+
+        case .coalescedBanner(let totalCount, let batchToken, let duration):
+            let batchLabel = formatCoalescedBatchLabel(
+                leadFileName: outcome.leadEntry.fileName,
+                totalCount: totalCount
+            )
+            var pulseActions: [IslandTransientPulseAction] = []
+            if !outcome.batchURLs.isEmpty {
+                pulseActions = [
+                    IslandTransientPulseAction(
+                        id: "reveal",
+                        title: hostActions.localize("zhiwei.downloads.revealShort"),
+                        iconName: "folderOpen",
+                        actionID: ActionID.downloadBatchRevealPrefix + batchToken
+                    ),
+                    IslandTransientPulseAction(
+                        id: "collect",
+                        title: hostActions.localize("zhiwei.downloads.collectShort"),
+                        iconName: "saveToDesk",
+                        actionID: ActionID.downloadBatchCollectPrefix + batchToken
+                    ),
+                ]
+            }
+            emitPulseIfEnabled(
+                id: category.rawValue,
+                iconName: "download",
+                label: batchLabel,
+                value: formatCoalescedBatchDoneValue(totalCount: totalCount),
+                progress: 1.0,
+                tone: .emerald,
+                duration: duration,
+                priority: 29,
+                isSensitive: true,
+                isUrgent: true,
+                actions: pulseActions
+            )
+
+        case .quietWingSummary(let totalCount, let duration):
+            let batchLabel = formatCoalescedBatchLabel(
+                leadFileName: outcome.leadEntry.fileName,
+                totalCount: totalCount
+            )
+            emitPulseIfEnabled(
+                id: category.rawValue,
+                iconName: "download",
+                label: batchLabel,
+                value: formatCoalescedBatchDoneValue(totalCount: totalCount),
+                progress: nil,
+                tone: .emerald,
+                duration: duration,
+                priority: 29,
+                isSensitive: true,
+                isUrgent: true,
+                actions: []
+            )
         }
-        hostActions.onLiveStateChanged()
+    }
+
+    private func formatCoalescedBatchLabel(leadFileName: String, totalCount: Int) -> String {
+        let format = hostActions.localize("zhiwei.pulse.batchLabel")
+        if format.contains("%@") && format.contains("%lld") {
+            let numericArg: Int64 = format.contains("+") ? Int64(max(1, totalCount - 1)) : Int64(totalCount)
+            return String(format: format, leadFileName, numericArg)
+        }
+        return "\(leadFileName) +\(max(1, totalCount - 1))"
+    }
+
+    private func formatCoalescedBatchDoneValue(totalCount: Int) -> String {
+        let format = hostActions.localize("zhiwei.pulse.batchDoneValue")
+        if format.contains("%lld") {
+            return String(format: format, Int64(totalCount))
+        }
+        return "\(totalCount)"
     }
 
     func handleTimerUpdate(_ state: JadeLivePulseTimerState, didFinish: Bool) {
