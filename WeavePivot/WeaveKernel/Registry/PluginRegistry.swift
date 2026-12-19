@@ -147,7 +147,7 @@ public actor PluginRegistry {
         Set<PluginCapability>
     ) -> PluginContextServices
 
-    private struct Entry {
+    struct Entry {
         let plugin: any WeavePlugin
         let contributionPoints: Set<PluginContributionPoint>
         let menuBarIconTemplateData: Data?
@@ -179,10 +179,10 @@ public actor PluginRegistry {
     private let capabilityGate: CapabilityGate
     private let maxConsecutiveFailures: Int
     private let activationTimeoutSeconds: TimeInterval
-    private var order: [String] = []
-    private var entries: [String: Entry] = [:]
+    var order: [String] = []
+    var entries: [String: Entry] = [:]
     private var lifecycleOperations: [String: LifecycleOperation] = [:]
-    private var failureRecords: [String: PluginFailureRecord] = [:]
+    var failureRecords: [String: PluginFailureRecord] = [:]
     private var servicesFactory: ServicesFactory?
     private var eventBus: KernelEventBus?
     private var localizer: PluginLocalizer?
@@ -1200,7 +1200,7 @@ public actor PluginRegistry {
         try await activateNow(id: pluginID, onlyIfEnabled: true, bypassQuarantine: false)
     }
 
-    private func menuBarContributor(for entry: Entry) -> (any MenuBarContributing)? {
+    func menuBarContributor(for entry: Entry) -> (any MenuBarContributing)? {
         let manifest = entry.plugin.manifest
         guard !entry.isRetiring, entry.state != .disabled, !entry.state.isQuarantined,
               failureRecords[manifest.id]?.isQuarantined != true,
@@ -1208,7 +1208,7 @@ public actor PluginRegistry {
         return entry.plugin as? any MenuBarContributing
     }
 
-    private func pinnedMenuBarItems(for entry: Entry, contributor: any MenuBarContributing) -> [PluginMenuBarItemDescriptor] {
+    func pinnedMenuBarItems(for entry: Entry, contributor: any MenuBarContributing) -> [PluginMenuBarItemDescriptor] {
         let activeItems = entry.state.isActive ? contributor.menuBarItems : []
         var seen = Set<String>()
         let items = (activeItems + contributor.pinnedMenuBarItems).filter { item in
@@ -1383,6 +1383,7 @@ public actor PluginRegistry {
         if plugin is any AssetTransformContributing { points.insert(.assetTransform) }
         if plugin is any ContextSuggestionContributing { points.insert(.contextSuggestion) }
         if plugin is any MenuBarContributing { points.insert(.menuBar) }
+        if plugin is any ControlCenterContributing { points.insert(.controlCenter) }
         if plugin is any ClipboardPolicyContributing { points.insert(.clipboardPolicy) }
         if plugin is any DiagnosticContributing { points.insert(.diagnostic) }
         if plugin is any DeepLinkContributing { points.insert(.deepLink) }

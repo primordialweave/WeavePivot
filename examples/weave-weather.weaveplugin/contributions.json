@@ -16,6 +16,43 @@
       "titleKey": "weather.transform.appendForecast"
     }
   ],
+  "controlCenterControls": [
+    {
+      "accentTone": "jade",
+      "defaultPinned": false,
+      "defaultSize": "card2x2",
+      "dismissesOnTrigger": false,
+      "iconName": "sunHorizon",
+      "id": "weather.cc.card",
+      "isSensitive": false,
+      "kind": "widgetCard",
+      "linkedIslandWidgetID": "com.primordialweave.sample.weather.card",
+      "order": 75,
+      "pluginID": "com.primordialweave.sample.weather",
+      "supportedSizes": [
+        "card2x2",
+        "wide4x2"
+      ],
+      "titleKey": "weather.title"
+    },
+    {
+      "accentTone": "blue",
+      "defaultPinned": false,
+      "defaultSize": "small1x1",
+      "dismissesOnTrigger": false,
+      "iconName": "refresh",
+      "id": "weather.cc.refresh",
+      "isSensitive": false,
+      "kind": "action",
+      "order": 76,
+      "pluginID": "com.primordialweave.sample.weather",
+      "supportedSizes": [
+        "small1x1",
+        "pill2x1"
+      ],
+      "titleKey": "weather.action.refresh"
+    }
+  ],
   "deepLinkActions": [
     "refresh",
     "city",
@@ -102,8 +139,8 @@
       "order": 75,
       "placement": "both",
       "pluginID": "com.primordialweave.sample.weather",
-      "preferredCompartmentHeight": 324,
-      "preferredCompartmentWidth": 468,
+      "preferredCompartmentHeight": 368,
+      "preferredCompartmentWidth": 616,
       "supportedSizes": [
         "small1x1",
         "wide2x1",

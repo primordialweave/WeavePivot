@@ -823,15 +823,29 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         ClipboardMemoryPreviewRequest, @escaping @MainActor () -> Void
     ) -> NSView?
 
+    public struct SourcePreviewAnchor {
+        public let screenRect: CGRect?
+        public let transitionImage: NSImage?
+
+        public init(screenRect: CGRect?, transitionImage: NSImage? = nil) {
+            self.screenRect = screenRect
+            self.transitionImage = transitionImage
+        }
+    }
+
     public static let shared = ClipboardQuickLookController()
     public static weak var activeController: ClipboardQuickLookController?
 
     public var memoryPreviewRenderer: MemoryPreviewRenderer?
+    public var sourceAnchorProvider: (@MainActor (_ assetID: UUID, _ origin: ClipboardPreviewOrigin) -> SourcePreviewAnchor)?
+    public var memoryPanelPresenter: (@MainActor (_ panel: NSPanel, _ view: NSView, _ assetID: UUID, _ origin: ClipboardPreviewOrigin) -> Void)?
+    public var memoryPanelCloser: (@MainActor (_ panel: NSPanel, _ finishClose: @escaping @MainActor () -> Void) -> Bool)?
     private let stagingDirectory: URL
     private var currentItems: [ClipboardQuickLookItem] = []
     private var stagedFileURLs: Set<URL> = []
     private var memoryPanel: ClipboardMemoryPreviewPanel?
     private var memoryAssetID: UUID?
+    private var lastPreviewOrigin: ClipboardPreviewOrigin = .workspace
     private var previewGeneration: UInt64 = 0
     private var mistEnabled = false
 
@@ -910,6 +924,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         guard !mistEnabled else { return false }
         previewGeneration &+= 1
         let generation = previewGeneration
+        lastPreviewOrigin = origin
         if usesMemoryPreview(asset: asset, repository: repository) {
             guard let renderer = memoryPreviewRenderer,
                   let content = await makeMemoryPreviewContent(for: asset, repository: repository),
@@ -927,8 +942,13 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
             let panel = memoryPanel ?? makeMemoryPreviewPanel()
             memoryAssetID = assetID
             panel.title = request.title
-            panel.contentView = view
-            panel.makeKeyAndOrderFront(nil)
+            if let presenter = memoryPanelPresenter {
+                presenter(panel, view, assetID, origin)
+            } else {
+                panel.contentViewController = nil
+                panel.contentView = view
+                panel.makeKeyAndOrderFront(nil)
+            }
             return true
         }
         let urls = await preparePreviewURLs(for: asset, repository: repository)
@@ -962,6 +982,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
     public func present(filePaths: [String], initialIndex: Int = 0, assetID: UUID) -> Bool {
         guard !mistEnabled else { return false }
         previewGeneration &+= 1
+        lastPreviewOrigin = .workspace
         let fm = FileManager.default
         var validItems: [ClipboardQuickLookItem] = []
         var mappedInitialIndex = 0
@@ -1020,19 +1041,30 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         guard !mistEnabled else { return false }
         if usesMemoryPreview(asset: asset, repository: repository),
            memoryAssetID == asset.id, memoryPanel?.isVisible == true {
-            previewGeneration &+= 1
-            hideMemoryPreview()
+            dismissMemoryPreview()
             return true
         }
         if !usesMemoryPreview(asset: asset, repository: repository),
            QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.isVisible,
            currentItems.first?.assetID == asset.id {
-            previewGeneration &+= 1
-            panel.orderOut(nil)
-            currentItems = []
+            closeQuickLookPanelAnimated(panel)
             return true
         }
         return await present(asset: asset, repository: repository, origin: origin)
+    }
+
+    private func closeQuickLookPanelAnimated(_ panel: QLPreviewPanel) {
+        previewGeneration &+= 1
+        let isHeadlessTest = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if isHeadlessTest || reduceMotion {
+            panel.orderOut(nil)
+            currentItems = []
+        } else {
+            // Keep `currentItems` populated during `panel.close()` so AppKit queries
+            // `sourceFrameOnScreenFor` / `transitionImageFor` for the zoom-back flight.
+            panel.close()
+        }
     }
 
     public func cleanUpStagedFiles() {
@@ -1135,11 +1167,22 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
 
     private func dismissMemoryPreview() {
         previewGeneration &+= 1
+        memoryAssetID = nil
+        if let panel = memoryPanel, panel.isVisible, let closer = memoryPanelCloser {
+            let closeImmediately = closer(panel) { [weak self] in
+                self?.hideMemoryPreview()
+            }
+            if closeImmediately {
+                hideMemoryPreview()
+            }
+            return
+        }
         hideMemoryPreview()
     }
 
     private func hideMemoryPreview() {
         memoryPanel?.orderOut(nil)
+        memoryPanel?.contentViewController = nil
         memoryPanel?.contentView = nil
         memoryPanel?.title = ""
         memoryAssetID = nil
@@ -1295,10 +1338,67 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
         let keyCode = event.keyCode
         guard keyCode == 49 || keyCode == 53 else { return false }
         return MainActor.assumeIsolated {
-            previewGeneration &+= 1
-            QLPreviewPanel.shared()?.orderOut(nil)
-            currentItems = []
+            if let sharedPanel = QLPreviewPanel.shared() {
+                closeQuickLookPanelAnimated(sharedPanel)
+            } else {
+                previewGeneration &+= 1
+                currentItems = []
+            }
             return true
         }
+    }
+
+    public nonisolated func previewPanel(
+        _ panel: QLPreviewPanel!,
+        sourceFrameOnScreenFor item: (any QLPreviewItem)!
+    ) -> NSRect {
+        guard let assetID = (item as? ClipboardQuickLookItem)?.assetID else { return .zero }
+        return MainActor.assumeIsolated {
+            guard !mistEnabled,
+                  let rect = sourceAnchorProvider?(assetID, lastPreviewOrigin).screenRect,
+                  rect.origin.x.isFinite,
+                  rect.origin.y.isFinite,
+                  rect.width.isFinite,
+                  rect.height.isFinite,
+                  rect.width >= 4,
+                  rect.height >= 4 else {
+                return .zero
+            }
+            return rect
+        }
+    }
+
+    public nonisolated func previewPanel(
+        _ panel: QLPreviewPanel!,
+        transitionImageFor item: (any QLPreviewItem)!,
+        contentRect: UnsafeMutablePointer<NSRect>!
+    ) -> Any! {
+        guard let assetID = (item as? ClipboardQuickLookItem)?.assetID else { return nil }
+        let payload: (cgImage: CGImage?, tiffData: Data?, size: NSSize)? = MainActor.assumeIsolated {
+            guard !mistEnabled,
+                  let image = sourceAnchorProvider?(assetID, lastPreviewOrigin).transitionImage,
+                  image.size.width > 1,
+                  image.size.height > 1 else {
+                return nil
+            }
+            if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                return (cg, nil, image.size)
+            }
+            return (nil, image.tiffRepresentation, image.size)
+        }
+        guard let payload else { return nil }
+        let resolvedImage: NSImage?
+        if let cg = payload.cgImage {
+            resolvedImage = NSImage(cgImage: cg, size: payload.size)
+        } else if let tiff = payload.tiffData {
+            resolvedImage = NSImage(data: tiff)
+        } else {
+            resolvedImage = nil
+        }
+        guard let resolvedImage else { return nil }
+        if let contentRect {
+            contentRect.pointee = NSRect(origin: .zero, size: payload.size)
+        }
+        return resolvedImage
     }
 }

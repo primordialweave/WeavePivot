@@ -44,6 +44,8 @@ public enum ExtensionKitXPCCommand: String, Codable, Sendable, Equatable {
     case handleToolboxAction
     case applyAssetTransform
     case executeMenuBarItem
+    case controlCenterState
+    case performControlCenterAction
     case handleDeepLink
     case diagnosticMetrics
 }
@@ -605,6 +607,7 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     ToolboxToolContributing,
     AssetTransformContributing,
     MenuBarContributing,
+    ControlCenterContributing,
     ClipboardPolicyContributing,
     DiagnosticContributing,
     DeepLinkContributing
@@ -653,6 +656,9 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
     public var assetTransforms: [PluginAssetTransformDescriptor] { contributions.assetTransforms }
     public var menuBarItems: [PluginMenuBarItemDescriptor] { contributions.menuBarItems }
     public var supportsMenuBarPin: Bool { contributions.supportsMenuBarPin }
+    public var controlCenterControls: [ControlCenterControlDescriptor] {
+        contributions.controlCenterControls.compactMap { $0.sanitizedForExternalPlugin(ownerPluginID: manifest.id) }
+    }
     public var clipboardPolicyContribution: PluginClipboardPolicyContribution {
         contributions.clipboardPolicy ?? PluginClipboardPolicyContribution(pluginID: manifest.id, ruleSetTitleKey: manifest.displayNameKey)
     }
@@ -1238,6 +1244,55 @@ public final class ExtensionKitHostPlugin: @unchecked Sendable,
         if !res.succeeded {
             throw ExtensionKitHostError.remoteError(res.errorMessage ?? "menubar_failed")
         }
+    }
+
+    public func controlCenterState(
+        for controlID: String,
+        size: ControlCenterTileSize,
+        mistEnabled: Bool
+    ) async -> ControlCenterControlState {
+        guard declaredContributionPoints.contains(.controlCenter) else {
+            return ControlCenterControlState(controlID: controlID, isEnabled: false)
+        }
+        if let desc = controlCenterControls.first(where: { $0.id == controlID }), mistEnabled && desc.isSensitive {
+            return .mistRedacted(controlID: controlID)
+        }
+        struct StateRequest: Codable {
+            let controlID: String
+            let size: ControlCenterTileSize
+            let mistEnabled: Bool
+        }
+        let payload = encodeXPCJSON(
+            StateRequest(controlID: controlID, size: size, mistEnabled: mistEnabled),
+            operation: "host.encodeControlCenterState"
+        )
+        guard let res = await WeaveBoundaryDiagnostics.runAsync(domain: .xpc, operation: "host.sendControlCenterState", {
+            try await sendEnvelope(command: .controlCenterState, targetID: controlID, payload: payload, isUserInitiated: false)
+        }),
+              res.succeeded, let data = res.payloadJSON,
+              let decoded = decodeXPCJSON(ControlCenterControlState.self, from: data, operation: "host.decodeControlCenterState") else {
+            return ControlCenterControlState(controlID: controlID)
+        }
+        return decoded
+    }
+
+    public func performControlCenterAction(
+        _ action: ControlCenterControlAction,
+        controlID: String,
+        size: ControlCenterTileSize
+    ) async throws -> ControlCenterControlState? {
+        struct ActionRequest: Codable {
+            let controlID: String
+            let action: ControlCenterControlAction
+            let size: ControlCenterTileSize
+        }
+        let payload = try JSONEncoder().encode(ActionRequest(controlID: controlID, action: action, size: size))
+        let res = try await sendEnvelope(command: .performControlCenterAction, targetID: controlID, payload: payload, isUserInitiated: true)
+        guard res.succeeded else {
+            throw ExtensionKitHostError.remoteError(res.errorMessage ?? "control_center_action_failed")
+        }
+        guard let data = res.payloadJSON else { return nil }
+        return decodeXPCJSON(ControlCenterControlState.self, from: data, operation: "host.decodeControlCenterAction")
     }
 
     public func diagnosticMetrics() async -> [String: String] {

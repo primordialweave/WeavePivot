@@ -1501,6 +1501,56 @@ module.exports = {
     else if (itemID === "weather.menubar.toggleUnit") dispatchSharedAction("weather.toggleUnit");
   },
 
+  // Menu Bar Control Center Contribution (`ADR-039`)
+  controlCenterState: function (controlID, size, mistEnabled) {
+    if (mistEnabled) {
+      return { controlID: controlID, isActive: false, isEnabled: false, isMistRedacted: true };
+    }
+    if (controlID === "weather.cc.refresh") {
+      const city = activeCity();
+      const live = lastReadingsByCity[city.key];
+      return {
+        controlID: controlID,
+        subtitle: live ? live.temperatureText : city.label,
+        isActive: false,
+        isEnabled: true
+      };
+    }
+    if (controlID === "weather.cc.card") {
+      const widgetSize = size === "card2x2" ? "small1x1" : "wide2x1";
+      return {
+        controlID: controlID,
+        isActive: true,
+        isEnabled: true,
+        cardSnapshot: plugin.renderIslandWidget(WIDGET_ID, widgetSize, false, {}, { mode: "live" })
+      };
+    }
+    return { controlID: controlID, isActive: false, isEnabled: false };
+  },
+
+  performControlCenterAction: function (controlID, action, size) {
+    if (controlID === "weather.cc.refresh") {
+      dispatchSharedAction("weather.refresh");
+      return plugin.controlCenterState(controlID, size, false);
+    }
+    if (controlID === "weather.cc.card" && action && action.type === "declarativeEvent") {
+      const widgetSize = size === "card2x2" ? "small1x1" : "wide2x1";
+      const updated = plugin.handleIslandWidgetAction(
+        { surfaceID: action.surfaceID || WIDGET_ID, actionID: action.actionID, fieldValues: action.fieldValues || {} },
+        WIDGET_ID,
+        widgetSize,
+        false
+      );
+      return {
+        controlID: controlID,
+        isActive: true,
+        isEnabled: true,
+        cardSnapshot: updated
+      };
+    }
+    return plugin.controlCenterState(controlID, size, false);
+  },
+
   // Unified Top-Right Workspace Search (`⌘K`)
   searchWorkspace: function (query) {
     const q = String(query || "").trim().toLowerCase();

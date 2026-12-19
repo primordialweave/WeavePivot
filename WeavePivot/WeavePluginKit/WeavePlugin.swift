@@ -16,6 +16,7 @@ public enum PluginContributionPoint: String, Codable, Sendable, Hashable, CaseIt
     case assetTransform
     case contextSuggestion
     case menuBar
+    case controlCenter
     case clipboardPolicy
     case diagnostic
     case deepLink

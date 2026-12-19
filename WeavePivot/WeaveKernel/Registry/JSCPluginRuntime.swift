@@ -527,6 +527,7 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     AssetTransformContributing,
     ContextSuggestionContributing,
     MenuBarContributing,
+    ControlCenterContributing,
     ClipboardPolicyContributing,
     DiagnosticContributing,
     DeepLinkContributing,
@@ -568,6 +569,9 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
     public var assetTransforms: [PluginAssetTransformDescriptor] { contributions.assetTransforms }
     public var menuBarItems: [PluginMenuBarItemDescriptor] { contributions.menuBarItems }
     public var supportsMenuBarPin: Bool { contributions.supportsMenuBarPin }
+    public var controlCenterControls: [ControlCenterControlDescriptor] {
+        contributions.controlCenterControls.compactMap { $0.sanitizedForExternalPlugin(ownerPluginID: manifest.id) }
+    }
     public var clipboardPolicyContribution: PluginClipboardPolicyContribution {
         contributions.clipboardPolicy ?? PluginClipboardPolicyContribution(pluginID: manifest.id, ruleSetTitleKey: manifest.displayNameKey)
     }
@@ -942,6 +946,69 @@ public final class JSCSandboxedPlugin: @unchecked Sendable,
 
     public func executeMenuBarItem(itemID: String) async throws {
         try await sandbox.callVoid(method: "executeMenuBarItem", arguments: [itemID], userInitiated: true)
+    }
+
+    public func controlCenterState(
+        for controlID: String,
+        size: ControlCenterTileSize,
+        mistEnabled: Bool
+    ) async -> ControlCenterControlState {
+        guard declaredContributionPoints.contains(.controlCenter) else {
+            return ControlCenterControlState(controlID: controlID, isEnabled: false)
+        }
+        if let desc = controlCenterControls.first(where: { $0.id == controlID }), mistEnabled && desc.isSensitive {
+            return .mistRedacted(controlID: controlID)
+        }
+        guard let data = await WeaveBoundaryDiagnostics.runAsyncOptional(
+            domain: .jsc,
+            operation: "runtime.callControlCenterState",
+            {
+                try await sandbox.callJSON(
+                    method: "controlCenterState",
+                    arguments: [controlID, size.rawValue, mistEnabled],
+                    userInitiated: false
+                )
+            }
+        ),
+              let decoded = decodeJSON(ControlCenterControlState.self, from: data, operation: "runtime.decodeControlCenterState") else {
+            return ControlCenterControlState(controlID: controlID)
+        }
+        return decoded
+    }
+
+    public func performControlCenterAction(
+        _ action: ControlCenterControlAction,
+        controlID: String,
+        size: ControlCenterTileSize
+    ) async throws -> ControlCenterControlState? {
+        guard declaredContributionPoints.contains(.controlCenter) else {
+            throw JSCPluginRuntimeError.invalidReturnPayload("performControlCenterAction")
+        }
+        let actionPayload: [String: Any] = switch action {
+        case .trigger:
+            ["type": "trigger"]
+        case .setBool(let value):
+            ["type": "setBool", "value": value]
+        case .setSlider(let value):
+            ["type": "setSlider", "value": min(1.0, max(0.0, value))]
+        case .selectDetailOption(let optionID):
+            ["type": "selectDetailOption", "optionID": optionID]
+        case .declarativeEvent(let event):
+            [
+                "type": "declarativeEvent",
+                "surfaceID": event.surfaceID,
+                "actionID": event.actionID,
+                "fieldValues": Self.jsonObject(for: event.fieldValues)
+            ]
+        }
+        guard let data = try await sandbox.callJSON(
+            method: "performControlCenterAction",
+            arguments: [controlID, actionPayload, size.rawValue],
+            userInitiated: true
+        ) else {
+            return nil
+        }
+        return decodeJSON(ControlCenterControlState.self, from: data, operation: "runtime.decodeControlCenterActionResult")
     }
 
     public func diagnosticMetrics() async -> [String: String] {
