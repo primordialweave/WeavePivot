@@ -316,7 +316,7 @@ extension IslandStageHost {
         }
 
         let screen = activeScreen()
-        let nextLayout = Self.resolveLayout(
+        let nextLayout = resolveLayout(
             state: nextContext.state,
             screen: screen,
             isDragMagnetActive: nextContext.isDragMagnetActive,
@@ -464,7 +464,7 @@ extension IslandStageHost {
             }
             if context.state == .dormant {
                 let screen = activeScreen()
-                let nextLayout = Self.resolveLayout(
+                let nextLayout = resolveLayout(
                     state: context.state,
                     screen: screen,
                     isDragMagnetActive: context.isDragMagnetActive,
@@ -508,7 +508,7 @@ extension IslandStageHost {
                 let nextLiveDormantWings = liveDormantWingsActive(for: context, weftVisible: false)
                 let nextPointerInside: Bool
                 if let pointer = liveMonitoringEnabled ? NSEvent.mouseLocation : latestPointerLocation {
-                    let winglessProbe = Self.resolveLayout(
+                    let winglessProbe = resolveLayout(
                         state: .dormant,
                         screen: screen,
                         isDragMagnetActive: false,
@@ -533,7 +533,7 @@ extension IslandStageHost {
 
                 var nextContext = context
                 nextContext.pointerInside = nextPointerInside
-                let nextLayout = Self.resolveLayout(
+                let nextLayout = resolveLayout(
                     state: nextContext.state,
                     screen: screen,
                     isDragMagnetActive: nextContext.isDragMagnetActive,
@@ -953,6 +953,9 @@ extension IslandStageHost {
     /// Resolved V4.2 `4 × 2` Bento Smart Stack deck solution bounded to the active display's elastic ceiling.
     var bentoDeckSolution: IslandBentoDeckSolution {
         let screenMaxWidth: Double = {
+            if let screenTopOverride {
+                return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screenTopOverride.screenFrame.width * 0.56)))
+            }
             if let screen = activeScreen() {
                 return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screen.frame.width * 0.56)))
             }

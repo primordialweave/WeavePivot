@@ -127,6 +127,8 @@ final class IslandStageHost {
     @ObservationIgnored var transientPulseGeneration: UInt64 = 0
     @ObservationIgnored var transientPulseTask: Task<Void, Never>?
     @ObservationIgnored var transientPulseDeferredDismiss = false
+    /// Optional synthetic display geometry override for deterministic cross-resolution layout tests.
+    @ObservationIgnored var screenTopOverride: IslandScreenTop?
     /// True whenever any active live-wing snapshot represents audio playback (independent of which
     /// wing won dormant priority or whether dormant live wings are visible).
     var hasMediaPlaybackLiveWing: Bool = false

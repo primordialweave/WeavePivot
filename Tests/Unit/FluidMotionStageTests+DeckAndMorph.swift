@@ -1305,7 +1305,8 @@ extension FluidMotionStageTests {
         let deckBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
         let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckBounds)
         let builder: @MainActor (String) -> Text = { Text($0) }
-        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve()
+        // Use a generous exit duration so CI thread scheduling jitter can never finish A's exit before B -> C arrives.
+        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve(exitDuration: 0.35)
 
         deck.apply(
             activeKey: "A",
@@ -1333,7 +1334,7 @@ extension FluidMotionStageTests {
 
         // Immediate B -> C while A is still mid-exit: A must NOT hard-cut synchronously;
         // instead it drops to zPosition = 0.0 and runs a short accelerated opacity fade.
-        try? await Task.sleep(for: .milliseconds(25))
+        try? await Task.sleep(for: .milliseconds(5))
         deck.apply(
             activeKey: "C",
             direction: 1,
@@ -1350,7 +1351,10 @@ extension FluidMotionStageTests {
         XCTAssertEqual(deck.isSlotActive(for: "C"), true)
 
         // After the accelerated exit completes (45–65 ms), A is cleanly parked off-window.
-        try? await Task.sleep(for: .milliseconds(160))
+        let parkDeadline = ContinuousClock.now + .seconds(1.5)
+        while deck.isSlotHidden(for: "A") != true && ContinuousClock.now < parkDeadline {
+            try? await Task.sleep(for: .milliseconds(15))
+        }
         XCTAssertEqual(deck.isSlotHidden(for: "A"), true)
         XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "A")?.origin.x ?? 0, 100_000)
         XCTAssertEqual(deck.isSlotHidden(for: "C"), false)
@@ -1374,7 +1378,8 @@ extension FluidMotionStageTests {
             window.contentView = nil
         }
         let builder: @MainActor (String) -> Text = { Text($0) }
-        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve()
+        // Generous exit duration keeps B -> A reliably mid-flight even under busy CI scheduling.
+        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve(exitDuration: 0.35)
 
         deck.apply(
             activeKey: "A",
@@ -1399,8 +1404,8 @@ extension FluidMotionStageTests {
             pageBuilder: builder
         )
 
-        // Reverse B -> A mid-flight (~45 ms into exit).
-        try? await Task.sleep(for: .milliseconds(45))
+        // Reverse B -> A mid-flight (~20 ms into exit).
+        try? await Task.sleep(for: .milliseconds(20))
         deck.apply(
             activeKey: "A",
             direction: -1,

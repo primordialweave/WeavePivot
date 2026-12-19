@@ -147,7 +147,7 @@ extension IslandStageHost {
         transientPulseGeneration &+= 1
         let generation = transientPulseGeneration
         transientPulseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(0.85))
+            try? await Task.sleep(for: .milliseconds(850), tolerance: .milliseconds(40))
             guard let self, !Task.isCancelled, self.transientPulseGeneration == generation else { return }
             if self.context.pointerInside {
                 self.transientPulseDeferredDismiss = true

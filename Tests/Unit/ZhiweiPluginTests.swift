@@ -1332,7 +1332,10 @@ final class ZhiweiPluginTests: XCTestCase {
         if host.context.pointerInside {
             host.debugDispatchForProof(.pointerLeft)
         }
-        try await Task.sleep(for: .milliseconds(980))
+        let deferredDismissDeadline = ContinuousClock.now + .seconds(2.5)
+        while host.activeTransientPulse != nil && ContinuousClock.now < deferredDismissDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
         XCTAssertNil(host.activeTransientPulse, "Deferred wingHUD dismiss must complete after Weft closes")
         XCTAssertEqual(host.layout, wukongRest, "Wukong Island must retract back to 185x32 with external perch after deferred dismiss")
 

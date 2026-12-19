@@ -299,7 +299,7 @@ extension IslandStageHost {
 
     func recomputeLayout(for screen: NSScreen?, animation: Animation? = nil) {
         let previousExternalCompanion = layout.externalCompanionRect
-        let nextLayout = Self.resolveLayout(
+        let nextLayout = resolveLayout(
             state: context.state,
             screen: screen,
             isDragMagnetActive: context.isDragMagnetActive,
@@ -339,7 +339,7 @@ extension IslandStageHost {
     func prewarmLayout(for targetState: IslandDisplayState) -> IslandLayout {
         var previewContext = context
         previewContext.state = targetState
-        return Self.resolveLayout(
+        return resolveLayout(
             state: targetState,
             screen: activeScreen(),
             isDragMagnetActive: false,
@@ -385,7 +385,7 @@ extension IslandStageHost {
         updatePanelMousePassthrough(pointer: latestPointerLocation)
     }
 
-    static func resolveLayout(
+    func resolveLayout(
         state: IslandDisplayState,
         screen: NSScreen?,
         isDragMagnetActive: Bool = false,
@@ -403,6 +403,67 @@ extension IslandStageHost {
         sizePreset: IslandSizePreset = .standard,
         detachedStyle: DetachedIslandStyle = .floatingPill
     ) -> IslandLayout {
+        Self.resolveLayout(
+            state: state,
+            screen: screen,
+            screenOverride: screenTopOverride,
+            isDragMagnetActive: isDragMagnetActive,
+            hasLiveDormantWings: hasLiveDormantWings,
+            hasResidentCompanion: hasResidentCompanion,
+            usesWukongSymmetricWings: usesWukongSymmetricWings,
+            isPointerHoveringDormant: isPointerHoveringDormant,
+            isWeftVisible: isWeftVisible,
+            transientPulseMode: transientPulseMode,
+            hasFlowDropSlots: hasFlowDropSlots,
+            detachedPosition: detachedPosition,
+            expandedContent: expandedContent,
+            resultPresentation: resultPresentation,
+            cornerSoftness: cornerSoftness,
+            sizePreset: sizePreset,
+            detachedStyle: detachedStyle
+        )
+    }
+
+    static func resolveLayout(
+        state: IslandDisplayState,
+        screen: NSScreen?,
+        screenOverride: IslandScreenTop? = nil,
+        isDragMagnetActive: Bool = false,
+        hasLiveDormantWings: Bool = false,
+        hasResidentCompanion: Bool = false,
+        usesWukongSymmetricWings: Bool? = nil,
+        isPointerHoveringDormant: Bool = false,
+        isWeftVisible: Bool = false,
+        transientPulseMode: IslandDormantTransientPulseMode = .none,
+        hasFlowDropSlots: Bool = false,
+        detachedPosition: DetachedCapsulePosition = .center,
+        expandedContent: IslandExpandedContentMetrics = .standard,
+        resultPresentation: IslandResultPresentation = .expandedActionStrip,
+        cornerSoftness: CornerSoftness = .warm,
+        sizePreset: IslandSizePreset = .standard,
+        detachedStyle: DetachedIslandStyle = .floatingPill
+    ) -> IslandLayout {
+        if let screenOverride,
+           let computed = IslandLayoutEngine.layout(
+               state: state,
+               on: screenOverride,
+               isDragMagnetActive: isDragMagnetActive,
+               hasLiveDormantWings: hasLiveDormantWings,
+               hasResidentCompanion: hasResidentCompanion,
+               usesWukongSymmetricWings: usesWukongSymmetricWings,
+               isPointerHoveringDormant: isPointerHoveringDormant,
+               isWeftVisible: isWeftVisible,
+               transientPulseMode: transientPulseMode,
+               hasFlowDropSlots: hasFlowDropSlots,
+               detachedPosition: detachedPosition,
+               expandedContent: expandedContent,
+               resultPresentation: resultPresentation,
+               cornerSoftness: cornerSoftness,
+               sizePreset: sizePreset,
+               detachedStyle: detachedStyle
+           ) {
+            return computed
+        }
         if let screen {
             let screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
             let model = IslandScreenTop(

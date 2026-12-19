@@ -67,6 +67,18 @@ extension IslandStageTests {
         ]
         host.applyIslandPreferences(prefs)
         host.reduceMotion = true
+        // Pin a standard MacBook Pro 14" display envelope so headless 1024x768 CI VMs (where
+        // `maxElasticWidth == 568` and `maxElasticBelowNeckHeight == 312`) do not flatten every
+        // compartment onto the same clamped width/height ceiling.
+        host.screenTopOverride = IslandScreenTop(
+            displayID: 0,
+            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+            safeAreaTop: 38,
+            auxLeft: CGRect(x: 0, y: 944, width: 656, height: 38),
+            auxRight: CGRect(x: 856, y: 944, width: 656, height: 38),
+            backingScale: 2.0
+        )
         host.install(liveMonitoring: false)
         host.panel?.orderBack(nil)
 

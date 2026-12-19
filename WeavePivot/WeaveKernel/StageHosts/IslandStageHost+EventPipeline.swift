@@ -160,7 +160,7 @@ extension IslandStageHost {
         if needsLayout {
             let previousExternalCompanion = layout.externalCompanionRect
             let screen = activeScreen()
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: nextContext.state,
                 screen: screen,
                 isDragMagnetActive: nextContext.isDragMagnetActive,

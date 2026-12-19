@@ -664,7 +664,7 @@ extension IslandStageHost {
                     || effectivePulse != nil
                     || (!mistEnabled && nextActiveWing != nil))
             let previousExternalCompanion = layout.externalCompanionRect
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: context.state,
                 screen: screen,
                 isDragMagnetActive: context.isDragMagnetActive,
@@ -1127,7 +1127,7 @@ extension IslandStageHost {
                     || hasPendingPasteQueueItems
                     || activeTransientPulse != nil
                     || (!enabled && nextActiveWing != nil))
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: context.state,
                 screen: screen,
                 isDragMagnetActive: context.isDragMagnetActive,
@@ -1195,7 +1195,7 @@ extension IslandStageHost {
         let layoutStale = !dormantLayoutMatchesExpected(for: nextTaskContext)
         if context.state == .dormant && (previousLive != nextLive || previousMode != nextMode || layoutStale) {
             let screen = activeScreen()
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: context.state,
                 screen: screen,
                 isDragMagnetActive: context.isDragMagnetActive,
