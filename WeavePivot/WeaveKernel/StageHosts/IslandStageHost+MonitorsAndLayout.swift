@@ -325,6 +325,7 @@ extension IslandStageHost {
             }
         }
         if let animation {
+            JadeTransitionActivity.shared.markTransition(duration: 0.35)
             withAnimation(animation) {
                 layout = nextLayout
             }
@@ -332,6 +333,30 @@ extension IslandStageHost {
             layout = nextLayout
         }
         applyResolvedLayoutToPanel(nextLayout, screen: screen)
+    }
+
+    /// Resolves target geometry for warm-layer pre-mounting while dormant without mutating live stage state.
+    func prewarmLayout(for targetState: IslandDisplayState) -> IslandLayout {
+        var previewContext = context
+        previewContext.state = targetState
+        return Self.resolveLayout(
+            state: targetState,
+            screen: activeScreen(),
+            isDragMagnetActive: false,
+            hasLiveDormantWings: false,
+            hasResidentCompanion: residentWukongActive(for: previewContext),
+            usesWukongSymmetricWings: isWukongVisorEnabled,
+            isPointerHoveringDormant: false,
+            isWeftVisible: false,
+            transientPulseMode: .none,
+            hasFlowDropSlots: !pinnedDropFlows.isEmpty,
+            detachedPosition: islandPreferences.detachedPosition,
+            expandedContent: expandedContentMetrics(for: previewContext),
+            resultPresentation: previewContext.resultPresentation,
+            cornerSoftness: appearance.cornerSoftness,
+            sizePreset: islandPreferences.sizePreset,
+            detachedStyle: islandPreferences.detachedStyle
+        )
     }
 
     func applyResolvedLayoutToPanel(_ nextLayout: IslandLayout, screen: NSScreen?) {

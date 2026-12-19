@@ -30,6 +30,8 @@ struct IslandShelfCompartmentView: View {
     @Binding var copiedShelfItemID: String?
     let onCopyShelfItem: (IslandShelfItem) -> Void
     let contextMenuBuilder: (IslandShelfItem) -> [JadeMenuEntry]
+    @State private var draggingShelfItemID: String?
+    @State private var cascadeWave = JadeSimpleCascadeWave()
 
     var body: some View {
         let filtered = host.filteredDeskShelfItems
@@ -39,7 +41,14 @@ struct IslandShelfCompartmentView: View {
                     ForEach(IslandShelfKindFilter.allCases) { filter in
                         let selected = host.shelfKindFilter == filter
                         Button {
-                            host.setShelfKindFilter(filter)
+                            withAnimation(
+                                JadeMotion.resolve(
+                                    JadeCardChoreography.filterReflowAnimation,
+                                    reduceMotion: host.reduceMotion
+                                )
+                            ) {
+                                host.setShelfKindFilter(filter)
+                            }
                         } label: {
                             Text(host.text(filterTitleKey(for: filter)))
                                 .font(.system(size: 10.5, weight: selected ? .semibold : .medium))
@@ -81,16 +90,45 @@ struct IslandShelfCompartmentView: View {
                 .frame(maxWidth: .infinity, minHeight: 58)
                 .jadeSurface(.inset, radius: 13)
                 .padding(.horizontal, 14)
+                .transition(JadeCardChoreography.filterTransition(reduceMotion: host.reduceMotion))
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 9) {
-                        ForEach(filtered) { item in
+                        ForEach(Array(filtered.enumerated()), id: \.element.id) { index, item in
                             shelfRichCard(item)
+                                .jadeCardCascade(
+                                    wave: cascadeWave,
+                                    index: index,
+                                    columns: 4,
+                                    maxItems: JadeCardChoreography.defaultIslandCascadeLimit,
+                                    axis: .horizontal(distance: 10)
+                                )
+                                .transition(JadeCardChoreography.filterTransition(reduceMotion: host.reduceMotion))
                         }
                     }
                     .padding(.horizontal, 14)
+                    .animation(
+                        JadeMotion.resolve(
+                            JadeCardChoreography.filterReflowAnimation,
+                            reduceMotion: host.reduceMotion
+                        ),
+                        value: filtered.map(\.id)
+                    )
                 }
                 .frame(height: IslandExpandedContentMetrics.shelfCardStripHeight)
+            }
+        }
+        .animation(
+            JadeMotion.resolve(JadeMotion.micro, reduceMotion: host.reduceMotion),
+            value: filtered.isEmpty
+        )
+        .onJadeWarmTabActiveChange { active in
+            if active {
+                if !host.mistEnabled && host.liveMonitoringEnabled {
+                    cascadeWave.trigger(isTabEntry: true, reduceMotion: host.reduceMotion)
+                }
+            } else {
+                cascadeWave.snapSettled()
             }
         }
     }
@@ -206,13 +244,22 @@ struct IslandShelfCompartmentView: View {
         .padding(7)
         .frame(width: 126, height: 136, alignment: .topLeading)
         .jadeSurface(.card, radius: 15, selected: isCopied)
+        .jadeDragSourceLift(isDragging: !host.mistEnabled && draggingShelfItemID == item.id)
         .overlay {
             IslandShelfDragOverlay(
                 accessibilityTitle: displayTitle,
                 makeDraggingItem: { view in host.mistEnabled ? nil : host.makeDraggingItem(for: item, in: view) },
                 onTap: { onCopyShelfItem(item) },
-                onBeginDrag: { host.beginOutboundShelfDrag() },
-                onEndDrag: { host.endOutboundShelfDrag() }
+                onBeginDrag: {
+                    draggingShelfItemID = item.id
+                    host.beginOutboundShelfDrag()
+                },
+                onEndDrag: {
+                    if draggingShelfItemID == item.id {
+                        draggingShelfItemID = nil
+                    }
+                    host.endOutboundShelfDrag()
+                }
             )
         }
         .jadeTooltip(
@@ -405,19 +452,49 @@ struct IslandSearchResultsView: View {
             .padding(.horizontal, 8)
             .padding(.top, 6)
         } else {
+            let selectedHitID = host.searchHits.indices.contains(host.searchSelection)
+                ? host.searchHits[host.searchSelection].id
+                : nil
             ScrollViewReader { proxy in
                 JadeScrollViewport {
                     VStack(alignment: .leading, spacing: IslandExpandedContentMetrics.searchRowSpacing) {
-                        ForEach(Array(host.searchHits.enumerated()), id: \.offset) { index, hit in
+                        ForEach(Array(host.searchHits.enumerated()), id: \.element.id) { index, hit in
                             searchResultRow(hit, selected: index == host.searchSelection)
+                                .jadeGlidingSelectionItem(hit.id, in: "island-search-rail")
+                                .id(hit.id)
+                                .transition(JadeCardChoreography.filterTransition(reduceMotion: host.reduceMotion))
                         }
                     }
+                    .jadeGlidingSelectionRail(
+                        selection: selectedHitID,
+                        in: "island-search-rail",
+                        animation: JadeMotion.interactive,
+                        fadeAnimation: JadeMotion.hover
+                    ) { _ in
+                        IslandObsidianSlotBackground(
+                            cornerRadius: 9,
+                            accentColor: optics.body,
+                            accentHighlight: optics.crown,
+                            isHighlighted: true
+                        )
+                    }
+                    .animation(
+                        JadeMotion.resolve(
+                            JadeCardChoreography.filterReflowAnimation,
+                            reduceMotion: host.reduceMotion
+                        ),
+                        value: host.searchHits.map(\.id)
+                    )
                 }
                 .onChange(of: host.searchSelection, initial: true) { _, index in
-                    proxy.scrollTo(index)
+                    if host.searchHits.indices.contains(index) {
+                        proxy.scrollTo(host.searchHits[index].id)
+                    }
                 }
                 .onChange(of: host.queryText) { _, _ in
-                    proxy.scrollTo(host.searchSelection)
+                    if host.searchHits.indices.contains(host.searchSelection) {
+                        proxy.scrollTo(host.searchHits[host.searchSelection].id)
+                    }
                 }
             }
         }
@@ -453,12 +530,14 @@ struct IslandSearchResultsView: View {
             .padding(.horizontal, 10)
             .frame(height: IslandExpandedContentMetrics.searchRowHeight)
             .background {
-                IslandObsidianSlotBackground(
-                    cornerRadius: 9,
-                    accentColor: optics.body,
-                    accentHighlight: optics.crown,
-                    isHighlighted: selected
-                )
+                if !selected {
+                    IslandObsidianSlotBackground(
+                        cornerRadius: 9,
+                        accentColor: optics.body,
+                        accentHighlight: optics.crown,
+                        isHighlighted: false
+                    )
+                }
             }
         }
         .buttonStyle(JadePressableStyle(scale: 0.98))

@@ -48,7 +48,7 @@ final class NonActivatingKeyReleaseSink {
 
     private init() {}
 
-    func releaseKey(from panel: NSPanel) {
+    func releaseKey(from panel: NSPanel, deferOrderOut: Bool = false) {
         guard !isReleasing, panel.isKeyWindow else { return }
         isReleasing = true
         defer { isReleasing = false }
@@ -62,12 +62,24 @@ final class NonActivatingKeyReleaseSink {
             mainWindow.makeKey()
             return
         }
-        // Transfer key momentarily to an offscreen 1×1 invisible non-activating panel and immediately
-        // order it out: AppKit resets `NSApp.keyWindow = nil` cleanly while `panel` stays continuously
-        // ordered on screen with zero visual flicker and zero tracking-area teardown.
+        // Transfer key momentarily to an offscreen 1×1 invisible non-activating panel and order it out:
+        // AppKit resets `NSApp.keyWindow = nil` cleanly while `panel` stays continuously ordered on screen
+        // with zero visual flicker and zero tracking-area teardown. When `deferOrderOut` is enabled on
+        // live collapse springs, `makeKey()` immediately drops key focus on Turn 1 (~6 ms IMK deactivate)
+        // and `orderOut(nil)` runs on Turn 2 (~7 ms SkyLight key-candidate resolution) so both stay inside
+        // the 8.33 ms 120 Hz frame budget instead of stacking into a single 15+ ms frame drop.
         sink.orderFrontRegardless()
         sink.makeKey()
-        sink.orderOut(nil)
+        if deferOrderOut {
+            let sinkPanel = sink
+            DispatchQueue.main.async {
+                if sinkPanel.isVisible {
+                    sinkPanel.orderOut(nil)
+                }
+            }
+        } else {
+            sink.orderOut(nil)
+        }
     }
 }
 
@@ -359,27 +371,50 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
         }
 
         let pointer = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
-        let frame = NSRect(x: pointer.x - 24, y: pointer.y - 24, width: 48, height: 48)
-        let items = pasteboardItems.enumerated().map { index, pasteboardItem in
-            let dragItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-            let type = pasteboardItem.types.lazy.compactMap { UTType($0.rawValue) }.first {
-                $0.conforms(to: .image)
-            }
+        let primaryType: UTType = pasteboardItems.first.flatMap { pasteboardItem in
             let fileType = pasteboardItem.string(forType: .fileURL).flatMap(URL.init(string:)).flatMap {
                 UTType(filenameExtension: $0.pathExtension)
             }
+            let imageType = pasteboardItem.types.lazy.compactMap { UTType($0.rawValue) }.first {
+                $0.conforms(to: .image)
+            }
             let fallbackType: UTType = pasteboardItem.types.contains(.string) ? .plainText : .item
-            let image = (index == 0 ? drag.thumbnail : nil)
-                ?? JadeFileIconCache.icon(for: fileType ?? type ?? fallbackType)
-            dragItem.setDraggingFrame(frame, contents: image)
+            return fileType ?? imageType ?? fallbackType
+        } ?? .item
+        let fallbackIcon: NSImage? = drag.thumbnail == nil ? JadeFileIconCache.icon(for: primaryType) : nil
+        let plaque = JadeDragPlaqueRenderer.render(
+            JadeDragPlaqueSpec(
+                title: drag.assets.first?.preferredDisplayTitle ?? "WeavePivot",
+                thumbnail: drag.thumbnail,
+                icon: fallbackIcon,
+                itemCount: max(1, pasteboardItems.count),
+                palette: .obsidianGold,
+                isDark: true
+            ),
+            scale: window.backingScaleFactor
+        )
+        let plaqueFrame = JadeDragPhysicsSpec.draggingFrame(around: pointer, plaqueSize: plaque.size)
+        let emptyStub = NSImage(size: NSSize(width: 1, height: 1))
+        let items = pasteboardItems.enumerated().map { index, pasteboardItem in
+            let dragItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
+            if index == 0 {
+                dragItem.setDraggingFrame(plaqueFrame, contents: plaque.image)
+            } else {
+                dragItem.setDraggingFrame(
+                    NSRect(x: plaqueFrame.midX, y: plaqueFrame.midY, width: 1, height: 1),
+                    contents: emptyStub
+                )
+            }
             return dragItem
         }
 
         let maskRaw = PasteboardBroker.outboundDragOperationMask(for: pasteboardItems).rawValue
         activeDragOperationMaskRaw.withLock { $0 = maskRaw }
         hasActiveDragSession = true
+        JadeDragFeedback.performLiftHaptic()
         let session = beginDraggingSession(with: items, event: event, source: self)
-        session.draggingFormation = .stack
+        session.draggingFormation = .none
+        session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
     nonisolated func draggingSession(
@@ -397,12 +432,18 @@ final class WeaveWeftDropHostView: NSView, NSDraggingSource {
         if Thread.isMainThread {
             MainActor.assumeIsolated {
                 self.hasActiveDragSession = false
+                if !operation.isEmpty {
+                    JadeDragFeedback.performDropSettleHaptic()
+                }
                 self.onOutboundDragChanged?(false)
             }
         } else {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.hasActiveDragSession = false
+                if !operation.isEmpty {
+                    JadeDragFeedback.performDropSettleHaptic()
+                }
                 self.onOutboundDragChanged?(false)
             }
         }

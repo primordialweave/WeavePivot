@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import WeavePluginKit
+import WeaveKernelCore
 import WeaveDesignSystem
 import WeaveMediaUI
 
@@ -15,12 +16,39 @@ import WeaveMediaUI
 /// - **Three Aesthetic Personas + Full Appearance Inheritance**: `.obsidianGlass` / `.pureObsidian` / `.celadonLustre`,
 ///   linked to `SurfaceTranslucencyLevel`, `CornerSoftness`, `showsFiligree`, `InterfaceFontStyle`, and all 9 `JadeMaterial`s.
 /// - **Native 120 Hz Multi-Jade Ripple**: Token-driven SwiftUI `Animatable` Metal shader (zero 60 Hz polling timers).
+/// Non-observed geometry cache for warm-retained Island layers (`MOTION_STANDARD §7.1`):
+/// recording live dimensions while visible never triggers a second SwiftUI `body` pass in `.onChange`,
+/// yet preserves exact frozen geometry when a layer fades to `opacity: 0`.
+@MainActor
+private final class IslandWarmGeometryCache {
+    var contentSize: CGSize = .zero
+    var searchBarWidth: CGFloat = 0
+    var searchBarHeight: CGFloat = 0
+    var searchBarTopOffset: CGFloat = 0
+    var expandedBodyWidth: CGFloat = 0
+    var expandedBodyHeight: CGFloat = 0
+    var expandedBodyTopOffset: CGFloat = 0
+}
+
+@MainActor
+private final class IslandCompartmentSlotWidthCache {
+    var widths: [IslandCompartment: CGFloat] = [:]
+}
+
 struct IslandStageView: View {
     @Environment(\.accessibilityReduceMotion) private var envReduceMotion
     @Environment(\.accessibilityReduceTransparency) private var envReduceTransparency
 
     @Bindable var host: IslandStageHost
     @State private var copiedResultFeedback = false
+    /// Warm-retained chrome, search bar, and expanded deck state (`MOTION_STANDARD §7.1`): once mounted,
+    /// each layer stays alive at its frozen geometry inside a dedicated `IslandNonAnimatingCanvasBox`
+    /// (`opacity: 0` when hidden) so repeat `dormant ↔ compact ↔ expanded` cycles incur zero AppKit
+    /// `NSTextField` teardown/remount, zero `FocusBridge.invalidateKeyViewLoop`, and zero Bento cold-mount.
+    @State private var hasMountedContentLayer = false
+    @State private var hasMountedSearchBar = false
+    @State private var hasMountedExpandedDeck = false
+    @State private var warmGeometryCache = IslandWarmGeometryCache()
 
     private var effectiveReduceMotion: Bool {
         host.reduceMotion || envReduceMotion
@@ -34,10 +62,119 @@ struct IslandStageView: View {
         host.effectiveIslandOptics
     }
 
+    private func searchBarGeometry(for layout: IslandLayout, state: IslandDisplayState) -> (width: CGFloat, height: CGFloat, topOffset: CGFloat) {
+        let headerHeight: CGFloat
+        if layout.mode == .notchFused {
+            let wingHeight = max(32, layout.safeAreaTop)
+            headerHeight = state == .expanded
+                ? (wingHeight + IslandExpandedContentMetrics.notchDividerHeight)
+                : wingHeight
+        } else {
+            headerHeight = layout.detachedCollarHeight
+        }
+        let bottomPad: CGFloat = state == .compact ? 8 : IslandExpandedContentMetrics.searchSpacingAfter
+        let height = IslandExpandedContentMetrics.searchSpacingBefore + 35 + bottomPad
+        return (layout.islandRect.width, height, headerHeight)
+    }
+
+    private func expandedBodyGeometry(for layout: IslandLayout, assumesSearchBar: Bool? = nil) -> (width: CGFloat, height: CGFloat, topOffset: CGFloat) {
+        let headerHeight = layout.mode == .notchFused
+            ? (max(32, layout.safeAreaTop) + IslandExpandedContentMetrics.notchDividerHeight)
+            : layout.detachedCollarHeight
+        let searchHeight: CGFloat = (assumesSearchBar ?? host.showsSearchField)
+            ? (IslandExpandedContentMetrics.searchSpacingBefore + 35 + IslandExpandedContentMetrics.searchSpacingAfter)
+            : 0
+        let topOffset = headerHeight + searchHeight + IslandExpandedContentMetrics.bodyPaddingBefore
+        let bodyHeight = max(0, layout.islandRect.height - topOffset - IslandExpandedContentMetrics.bodyPaddingAfter)
+        return (layout.islandRect.width, bodyHeight, topOffset)
+    }
+
+    private func syncWarmGeometryCaches() {
+        let currentLayout = host.layout
+        let currentState = host.context.state
+        let hasDormantWingsGeom = currentLayout.mode != .notchFused || currentLayout.leftWingRect != nil
+        let showTransientStrip = currentState == .dormant && host.showsTransientPulseActionStrip && hasDormantWingsGeom
+        let showCollar = currentState == .dormant
+            && (host.hasLiveDormantWings || host.isHoveringDormantIsland || host.isWeftVisible || showTransientStrip)
+            && hasDormantWingsGeom
+        if currentState != .dormant || showCollar {
+            if !hasMountedContentLayer { hasMountedContentLayer = true }
+            let size = currentLayout.islandRect.size
+            if abs(warmGeometryCache.contentSize.width - size.width) > 0.5
+                || abs(warmGeometryCache.contentSize.height - size.height) > 0.5 {
+                warmGeometryCache.contentSize = size
+            }
+        }
+        if host.showsSearchField {
+            let sGeom = searchBarGeometry(for: currentLayout, state: currentState)
+            if !hasMountedSearchBar { hasMountedSearchBar = true }
+            if abs(warmGeometryCache.searchBarWidth - sGeom.width) > 0.5 { warmGeometryCache.searchBarWidth = sGeom.width }
+            if abs(warmGeometryCache.searchBarHeight - sGeom.height) > 0.5 { warmGeometryCache.searchBarHeight = sGeom.height }
+            if abs(warmGeometryCache.searchBarTopOffset - sGeom.topOffset) > 0.5 { warmGeometryCache.searchBarTopOffset = sGeom.topOffset }
+        }
+        if currentState == .expanded {
+            let geom = expandedBodyGeometry(for: currentLayout)
+            if !hasMountedExpandedDeck { hasMountedExpandedDeck = true }
+            if abs(warmGeometryCache.expandedBodyWidth - geom.width) > 0.5 { warmGeometryCache.expandedBodyWidth = geom.width }
+            if abs(warmGeometryCache.expandedBodyHeight - geom.height) > 0.5 { warmGeometryCache.expandedBodyHeight = geom.height }
+            if abs(warmGeometryCache.expandedBodyTopOffset - geom.topOffset) > 0.5 { warmGeometryCache.expandedBodyTopOffset = geom.topOffset }
+        }
+    }
+
+    @MainActor
+    private func prewarmWarmLayersWhenQuiet() async {
+        guard !host.suppressesMotion, !effectiveReduceMotion else { return }
+        guard !hasMountedContentLayer || !hasMountedSearchBar || !hasMountedExpandedDeck else { return }
+        try? await Task.sleep(for: .milliseconds(150))
+        for _ in 0..<24 {
+            guard !Task.isCancelled else { return }
+            if host.context.state == .dormant && JadeTransitionActivity.shared.hasBeenQuiet(for: 0.15) {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !Task.isCancelled,
+              host.context.state == .dormant,
+              JadeTransitionActivity.shared.hasBeenQuiet(for: 0.15) else { return }
+        let compactLayout = host.prewarmLayout(for: .compact)
+        let expandedLayout = host.prewarmLayout(for: .expanded)
+        if warmGeometryCache.contentSize.width <= 1 {
+            warmGeometryCache.contentSize = compactLayout.islandRect.size
+        }
+        if warmGeometryCache.searchBarWidth <= 1 {
+            let sGeom = searchBarGeometry(for: compactLayout, state: .compact)
+            warmGeometryCache.searchBarWidth = sGeom.width
+            warmGeometryCache.searchBarHeight = sGeom.height
+            warmGeometryCache.searchBarTopOffset = sGeom.topOffset
+        }
+        if !hasMountedContentLayer { hasMountedContentLayer = true }
+        if !hasMountedSearchBar { hasMountedSearchBar = true }
+        try? await Task.sleep(for: .milliseconds(60))
+        for _ in 0..<20 {
+            guard !Task.isCancelled, !hasMountedExpandedDeck else { return }
+            if host.context.state == .dormant && JadeTransitionActivity.shared.hasBeenQuiet(for: 0.15) {
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !Task.isCancelled,
+              !hasMountedExpandedDeck,
+              host.context.state == .dormant,
+              JadeTransitionActivity.shared.hasBeenQuiet(for: 0.15) else { return }
+        if warmGeometryCache.expandedBodyWidth <= 1 {
+            let eGeom = expandedBodyGeometry(for: expandedLayout, assumesSearchBar: true)
+            warmGeometryCache.expandedBodyWidth = eGeom.width
+            warmGeometryCache.expandedBodyHeight = eGeom.height
+            warmGeometryCache.expandedBodyTopOffset = eGeom.topOffset
+        }
+        hasMountedExpandedDeck = true
+    }
+
     var body: some View {
         let _ = host.localizationGeneration
         let layout = host.layout
         let state = host.context.state
+        let isExpandedState = state == .expanded
         let hasDormantWingsGeometry = layout.mode != .notchFused || layout.leftWingRect != nil
         let showLiveDormantWings = state == .dormant && host.hasLiveDormantWings && !host.isWeftVisible && hasDormantWingsGeometry
         let showTransientActionStrip = state == .dormant && host.showsTransientPulseActionStrip && hasDormantWingsGeometry
@@ -46,18 +183,55 @@ struct IslandStageView: View {
             && (host.hasLiveDormantWings || host.isHoveringDormantIsland || host.isWeftVisible || showTransientActionStrip)
             && hasDormantWingsGeometry
 
+        let showContentLayer = state != .dormant || showDormantCollar
+        let shouldMountContentLayer = showContentLayer || hasMountedContentLayer
+        let warmContentSize = showContentLayer
+            ? layout.islandRect.size
+            : (warmGeometryCache.contentSize.width > 1 ? warmGeometryCache.contentSize : layout.islandRect.size)
+        let isInteractiveContent = showContentLayer
+            && (showTransientActionStrip || (!showDormantCollar && (state != .awake || host.context.isDragMagnetActive)))
+
+        let showsSearchBar = host.showsSearchField
+        let shouldMountSearchBar = showsSearchBar || hasMountedSearchBar
+        let liveSearchGeom = searchBarGeometry(for: layout, state: state)
+        let warmSearchWidth = showsSearchBar
+            ? liveSearchGeom.width
+            : (warmGeometryCache.searchBarWidth > 1 ? warmGeometryCache.searchBarWidth : liveSearchGeom.width)
+        let warmSearchHeight = showsSearchBar
+            ? liveSearchGeom.height
+            : (warmGeometryCache.searchBarHeight > 1 ? warmGeometryCache.searchBarHeight : liveSearchGeom.height)
+        let warmSearchTopOffset = showsSearchBar
+            ? liveSearchGeom.topOffset
+            : (warmGeometryCache.searchBarTopOffset > 1 ? warmGeometryCache.searchBarTopOffset : liveSearchGeom.topOffset)
+
+        let liveExpandedGeom = expandedBodyGeometry(for: layout)
+        let shouldMountExpandedDeck = isExpandedState || hasMountedExpandedDeck
+        let warmExpandedWidth = isExpandedState
+            ? liveExpandedGeom.width
+            : (warmGeometryCache.expandedBodyWidth > 1 ? warmGeometryCache.expandedBodyWidth : liveExpandedGeom.width)
+        let warmExpandedHeight = isExpandedState
+            ? liveExpandedGeom.height
+            : (warmGeometryCache.expandedBodyHeight > 1 ? warmGeometryCache.expandedBodyHeight : liveExpandedGeom.height)
+        let warmExpandedTopOffset = isExpandedState
+            ? liveExpandedGeom.topOffset
+            : (warmGeometryCache.expandedBodyTopOffset > 1 ? warmGeometryCache.expandedBodyTopOffset : liveExpandedGeom.topOffset)
+
         IslandAnimatedShellContainer(
             host: host,
             motion: host.motion,
             layout: layout,
             state: state,
             showLiveDormantWings: showDormantCollar,
+            contentSize: warmContentSize,
+            searchBarSize: CGSize(width: warmSearchWidth, height: warmSearchHeight),
+            searchBarTopOffset: warmSearchTopOffset,
+            expandedBodySize: CGSize(width: warmExpandedWidth, height: warmExpandedHeight),
+            expandedBodyTopOffset: warmExpandedTopOffset,
             optics: optics,
             reduceMotion: effectiveReduceMotion,
-            reduceTransparency: effectiveReduceTransparency
-        ) {
-            ZStack(alignment: .top) {
-                if state != .dormant || showDormantCollar {
+            reduceTransparency: effectiveReduceTransparency,
+            content: {
+                if shouldMountContentLayer {
                     islandContent(
                         layout: layout,
                         state: state,
@@ -65,18 +239,72 @@ struct IslandStageView: View {
                         showTransientActionStrip: showTransientActionStrip,
                         belowNotchProgress: belowNotchProgress
                     )
-                    .allowsHitTesting(showTransientActionStrip || (!showDormantCollar && (state != .awake || host.context.isDragMagnetActive)))
-                    .transition(IslandMotion.contentRevealTransition(reduceMotion: effectiveReduceMotion))
+                    .opacity(showContentLayer ? 1 : 0)
+                    .allowsHitTesting(isInteractiveContent)
+                    .accessibilityHidden(!showContentLayer)
+                    .animation(
+                        IslandMotion.contentChoreography(
+                            isOpening: showContentLayer,
+                            reduceMotion: effectiveReduceMotion,
+                            style: host.islandPreferences.motionStyle
+                        ),
+                        value: showContentLayer
+                    )
+                }
+            },
+            warmSearchBar: {
+                if shouldMountSearchBar {
+                    IslandCompactSearchBarView(host: host, state: state, optics: optics)
+                        .padding(.horizontal, 14)
+                        .padding(.top, IslandExpandedContentMetrics.searchSpacingBefore)
+                        .padding(.bottom, state == .compact ? 8 : IslandExpandedContentMetrics.searchSpacingAfter)
+                        .opacity(showsSearchBar ? 1 : 0)
+                        .allowsHitTesting(showsSearchBar)
+                        .accessibilityHidden(!showsSearchBar)
+                        .animation(
+                            IslandMotion.contentChoreography(
+                                isOpening: showsSearchBar,
+                                reduceMotion: effectiveReduceMotion,
+                                style: host.islandPreferences.motionStyle
+                            ),
+                            value: showsSearchBar
+                        )
+                }
+            },
+            warmExpandedBody: {
+                if shouldMountExpandedDeck {
+                    expandedCompartmentBody(containerWidth: warmExpandedWidth)
+                        .opacity(isExpandedState ? 1 : 0)
+                        .allowsHitTesting(isExpandedState)
+                        .accessibilityHidden(!isExpandedState)
+                        .animation(
+                            IslandMotion.contentChoreography(
+                                isOpening: isExpandedState,
+                                reduceMotion: effectiveReduceMotion,
+                                style: host.islandPreferences.motionStyle
+                            ),
+                            value: isExpandedState
+                        )
                 }
             }
-            .animation(
-                IslandMotion.expand(
-                    isFullExpand: state == .expanded,
-                    reduceMotion: effectiveReduceMotion,
-                    style: host.islandPreferences.motionStyle
-                ),
-                value: state != .dormant || showDormantCollar
-            )
+        )
+        .onAppear {
+            syncWarmGeometryCaches()
+        }
+        .task {
+            await prewarmWarmLayersWhenQuiet()
+        }
+        .onChange(of: state) { _, _ in
+            syncWarmGeometryCaches()
+        }
+        .onChange(of: showContentLayer) { _, _ in
+            syncWarmGeometryCaches()
+        }
+        .onChange(of: showsSearchBar) { _, _ in
+            syncWarmGeometryCaches()
+        }
+        .onChange(of: layout.islandRect.size) { _, _ in
+            syncWarmGeometryCaches()
         }
         // AppKit assigns the canvas size immediately while the SwiftUI silhouette animates.
         // Fit the root to that live viewport so an intermediate height cannot center the collar.
@@ -105,6 +333,7 @@ struct IslandStageView: View {
         showTransientActionStrip: Bool,
         belowNotchProgress: IslandWingStatusView.Indicator?
     ) -> some View {
+        let isExpandedState = state == .expanded
         VStack(spacing: 0) {
             if layout.mode == .notchFused {
                 IslandWingHeaderView(
@@ -116,31 +345,17 @@ struct IslandStageView: View {
                     reduceMotion: effectiveReduceMotion
                 )
                 .allowsHitTesting(!showTransientActionStrip)
-                if state == .expanded {
-                    JadeDivider()
+                if isExpandedState {
+                    Color.clear
                         .frame(height: IslandExpandedContentMetrics.notchDividerHeight)
-                        .padding(.horizontal, 16)
-                        .opacity(0.68)
+                        .accessibilityHidden(true)
                 }
             } else if state != .result {
                 detachedCollar(layout: layout, state: state)
                     .allowsHitTesting(!showTransientActionStrip)
             }
 
-            if host.showsSearchField {
-                // Keep the same responder field across compact search and the three built-in compartments.
-                IslandCompactSearchBarView(host: host, state: state, optics: optics)
-                    .padding(.horizontal, 14)
-                    .padding(.top, IslandExpandedContentMetrics.searchSpacingBefore)
-                    .padding(.bottom, state == .compact ? 8 : IslandExpandedContentMetrics.searchSpacingAfter)
-                    .transition(
-                        effectiveReduceMotion
-                            ? .opacity
-                            : .opacity.combined(with: .move(edge: .top))
-                    )
-            }
-
-            Group {
+            ZStack(alignment: .topLeading) {
                 switch state {
                 case .dormant:
                     if showTransientActionStrip, let pulse = host.activeTransientPulse {
@@ -196,14 +411,14 @@ struct IslandStageView: View {
                         resultBody(layout: layout)
                     }
                 case .expanded:
-                    expandedCompartmentBody
-                        .padding(.top, IslandExpandedContentMetrics.bodyPaddingBefore)
-                        .padding(.bottom, IslandExpandedContentMetrics.bodyPaddingAfter)
+                    // Rendered in the warm-retained `warmExpandedBody` layer inside `IslandAnimatedShellContainer`
+                    // so closing/reopening the Island never cold-remounts the Bento/Shelf/Activity deck.
+                    EmptyView()
                 case .error:
                     IslandErrorBodyView(host: host, optics: optics)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
@@ -287,16 +502,19 @@ struct IslandStageView: View {
         }
     }
 
-    private var expandedCompartmentBody: some View {
+    private func expandedCompartmentBody(containerWidth: CGFloat) -> some View {
         let hasQuery = host.showsSearchField
             && !host.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let activeKey: IslandCompartmentDeckKey = host.context.activePluginCompartmentID.map { .plugin($0) }
             ?? .builtIn(host.context.activeCompartment)
-        return ZStack(alignment: .top) {
+        let isDeckVisible = host.context.state == .expanded && !hasQuery
+        return ZStack(alignment: .topLeading) {
             IslandWarmCompartmentDeckContainer(
                 host: host,
                 motion: host.motion,
                 activeKey: activeKey,
+                isDeckVisible: isDeckVisible,
+                containerWidth: containerWidth,
                 transitionDirection: host.context.compartmentTransitionDirection,
                 optics: optics,
                 reduceMotion: effectiveReduceMotion
@@ -335,71 +553,199 @@ struct IslandCompartmentDeckToken: Equatable {
     let reduceMotion: Bool
 }
 
-/// Isolated container rendering the active expanded Weave Island compartment directly in SwiftUI
-/// with directional slide transitions and 120 Hz two-finger horizontal scrubbing.
-/// Avoids nesting `NSHostingView` inside `IslandPanel`'s live-morphing `NSHostingView`, which
-/// triggers `AttributeGraph` re-entrant layout cycles on macOS 26/27 and stalls compartment switches.
+/// Pure SwiftUI lazy-warm compartment deck (`MOTION_STANDARD §7.1`):
+/// - Mounts only the active built-in compartment on open (cutting cold `.expanded` mount cost), then keeps
+///   every visited built-in compartment warm inside a single `ZStack` while expanded.
+/// - Freezes each inactive compartment at its own recorded natural width (`slotWidths`) so switching
+///   `.hub (636 pt) ↔ .shelf (560 pt) ↔ .activity (476 pt)` NEVER triggers horizontal layout reflow or
+///   card re-rasterization on inactive slots — only GPU `opacity` + `offset` transitions.
 private struct IslandWarmCompartmentDeckContainer: View {
     @Bindable var host: IslandStageHost
     @Bindable var motion: IslandMotionTransientState
     let activeKey: IslandCompartmentDeckKey
+    let isDeckVisible: Bool
+    let containerWidth: CGFloat
     let transitionDirection: Int
     let optics: IslandAccentOptics
     let reduceMotion: Bool
 
+    @State private var mountedBuiltInCompartments: Set<IslandCompartment> = []
+    @State private var slotWidthCache = IslandCompartmentSlotWidthCache()
+    @State private var hubSlotActivity = JadeWarmTabSlotActivity(isActive: false)
+    @State private var shelfSlotActivity = JadeWarmTabSlotActivity(isActive: false)
+    @State private var activitySlotActivity = JadeWarmTabSlotActivity(isActive: false)
+
+    private static let builtInOrder: [IslandCompartment] = [.hub, .shelf, .activity]
+
+    private func slotActivity(for compartment: IslandCompartment) -> JadeWarmTabSlotActivity {
+        switch compartment {
+        case .hub: hubSlotActivity
+        case .shelf: shelfSlotActivity
+        case .activity: activitySlotActivity
+        }
+    }
+
+    private func syncSlotActivities() {
+        for compartment in Self.builtInOrder {
+            let active = isDeckVisible && activeKey == .builtIn(compartment)
+            slotActivity(for: compartment).setActive(active)
+        }
+    }
+
+    private func builtInIndex(for compartment: IslandCompartment) -> Int {
+        Self.builtInOrder.firstIndex(of: compartment) ?? 0
+    }
+
+    private func isMounted(_ compartment: IslandCompartment) -> Bool {
+        if case .builtIn(let active) = activeKey, active == compartment {
+            return true
+        }
+        return mountedBuiltInCompartments.contains(compartment)
+    }
+
+    private func resolvedWidth(for compartment: IslandCompartment) -> CGFloat {
+        if case .builtIn(let active) = activeKey, active == compartment {
+            return containerWidth
+        }
+        return slotWidthCache.widths[compartment] ?? containerWidth
+    }
+
+    private var isSwipeDrivenCompartmentMotion: Bool {
+        abs(motion.swipeScrubOffset) > 0.5 || abs(host.lastCompartmentReleaseVelocity) > 40
+    }
+
+    private func slotOffsetX(for compartment: IslandCompartment) -> CGFloat {
+        guard !reduceMotion else { return 0 }
+        let scrub = motion.swipeScrubOffset
+        switch activeKey {
+        case .builtIn(let active):
+            if active == compartment {
+                return scrub
+            }
+            guard isSwipeDrivenCompartmentMotion else { return 0 }
+            let activeIdx = builtInIndex(for: active)
+            let slotIdx = builtInIndex(for: compartment)
+            let side: CGFloat = slotIdx < activeIdx ? -1 : 1
+            return side * 16 + scrub * 0.65
+        case .plugin:
+            return isSwipeDrivenCompartmentMotion ? (-16 + scrub * 0.65) : 0
+        }
+    }
+
+    private func recordActiveSlotState() {
+        if case .builtIn(let active) = activeKey {
+            if !mountedBuiltInCompartments.contains(active) {
+                mountedBuiltInCompartments.insert(active)
+            }
+            if containerWidth > 1, slotWidthCache.widths[active] != containerWidth {
+                slotWidthCache.widths[active] = containerWidth
+            }
+        }
+    }
+
     var body: some View {
-        compartmentSlot(for: activeKey)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .id(activeKey)
-            .transition(
-                IslandMotion.compartmentSlideTransition(
-                    direction: transitionDirection,
-                    reduceMotion: reduceMotion
+        let remainingHorizontalSpan = max(8.0, 16.0 - min(12.0, abs(motion.swipeScrubOffset)))
+        let switchAnimation = IslandMotion.compartmentSwitch(
+            reduceMotion: reduceMotion,
+            style: host.islandPreferences.motionStyle,
+            initialVelocityNormalized: MotionVelocityTracker.normalizedSpringVelocity(
+                velocityPtPerSec: host.lastCompartmentReleaseVelocity,
+                remainingDistancePt: remainingHorizontalSpan
+            )
+        )
+        ZStack(alignment: .topLeading) {
+            if isMounted(.hub) {
+                builtInSlot(.hub) {
+                    IslandCompartmentScrollSlot(host: host, compartment: .hub) {
+                        IslandBlackGoldBentoDeckView(
+                            host: host,
+                            optics: optics,
+                            reduceMotion: reduceMotion
+                        )
+                    }
+                }
+            }
+
+            if isMounted(.shelf) {
+                builtInSlot(.shelf) {
+                    IslandCompartmentScrollSlot(host: host, compartment: .shelf) {
+                        IslandWarmShelfCompartmentSlot(host: host, optics: optics)
+                    }
+                }
+            }
+
+            if isMounted(.activity) {
+                builtInSlot(.activity) {
+                    IslandActivityCompartmentView(host: host, optics: optics)
+                }
+            }
+
+            if case .plugin(let widgetID) = activeKey {
+                IslandNonAnimatingWidthBox(width: containerWidth) {
+                    IslandPluginCompartmentView(host: host, widgetID: widgetID, optics: optics)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+                .id(widgetID)
+                .transition(
+                    isSwipeDrivenCompartmentMotion
+                        ? IslandMotion.compartmentSlideTransition(
+                            direction: transitionDirection,
+                            reduceMotion: reduceMotion
+                        )
+                        : IslandMotion.compartmentDepthTransition(reduceMotion: reduceMotion)
                 )
-            )
-            .offset(x: reduceMotion ? 0 : motion.swipeScrubOffset)
-            .animation(
-                IslandMotion.compartmentSwitch(
-                    reduceMotion: reduceMotion,
-                    style: host.islandPreferences.motionStyle
-                ),
-                value: activeKey
-            )
+                .offset(x: reduceMotion ? 0 : motion.swipeScrubOffset)
+                .zIndex(2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(switchAnimation, value: activeKey)
+        .onAppear {
+            recordActiveSlotState()
+            syncSlotActivities()
+        }
+        .onChange(of: activeKey) { _, _ in
+            recordActiveSlotState()
+            syncSlotActivities()
+        }
+        .onChange(of: isDeckVisible) { _, _ in
+            syncSlotActivities()
+        }
+        .onChange(of: containerWidth) { _, _ in
+            recordActiveSlotState()
+        }
     }
 
     @ViewBuilder
-    private func compartmentSlot(for key: IslandCompartmentDeckKey) -> some View {
-        switch key {
-        case .plugin(let widgetID):
-            IslandPluginCompartmentView(host: host, widgetID: widgetID, optics: optics)
-        case .builtIn(.hub):
-            IslandCompartmentScrollSlot(host: host, compartment: .hub) {
-                IslandBlackGoldBentoDeckView(
-                    host: host,
-                    optics: optics,
-                    reduceMotion: reduceMotion
-                )
-            }
-        case .builtIn(.shelf):
-            IslandCompartmentScrollSlot(host: host, compartment: .shelf) {
-                IslandWarmShelfCompartmentSlot(host: host, optics: optics)
-            }
-        case .builtIn(.activity):
-            IslandActivityCompartmentView(host: host, optics: optics)
+    private func builtInSlot<Content: View>(
+        _ compartment: IslandCompartment,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        let isActive = activeKey == .builtIn(compartment)
+        let slotWidth = resolvedWidth(for: compartment)
+        IslandNonAnimatingWidthBox(width: slotWidth, reportedWidth: containerWidth) {
+            content()
+                .environment(\.jadeWarmTabActivity, slotActivity(for: compartment))
         }
+        .opacity(isActive ? 1 : 0)
+        .scaleEffect(isActive || reduceMotion ? 1.0 : 0.985, anchor: .top)
+        .offset(x: slotOffsetX(for: compartment))
+        .allowsHitTesting(isActive)
+        .accessibilityHidden(!isActive)
+        .zIndex(isActive ? 1 : 0)
     }
 }
 
-/// Wraps a warm compartment slot in `JadeScrollViewport` without reading `host.context` or
-/// `host.layout` inside the isolated `NSHostingView`, preventing `AttributeGraph` cycles and
-/// cross-slot re-evaluation during compartment switches.
+/// Wraps a warm compartment slot in a lightweight vertical `ScrollView` without `JadeScrollViewport`'s
+/// continuous `.onScrollGeometryChange` preference-key propagation, so inactive warm slots never trigger
+/// `ScrollGeometryPreferenceKey` graph storms during 120 Hz shell morphs (`MOTION_STANDARD §7.1`).
 private struct IslandCompartmentScrollSlot<Content: View>: View {
     let host: IslandStageHost
     let compartment: IslandCompartment
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        JadeScrollViewport {
+        ScrollView(.vertical, showsIndicators: false) {
             content().fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -475,16 +821,23 @@ private struct IslandWarmShelfCompartmentSlot: View {
 /// Stores pre-evaluated `content: Content` (never a `@ViewBuilder` closure) and delegates
 /// 120 Hz `cursorSpecularX` hover tracking to `IslandCursorSpecularLeaf` so pointer motion
 /// never invalidates `IslandObsidianSurface`, `GlassEffectContainer`, or inner compartments.
-private struct IslandAnimatedShellContainer<Content: View>: View {
+private struct IslandAnimatedShellContainer<Content: View, WarmSearchBar: View, WarmExpandedBody: View>: View {
     let host: IslandStageHost
     @Bindable var motion: IslandMotionTransientState
     let layout: IslandLayout
     let state: IslandDisplayState
     let showLiveDormantWings: Bool
+    let contentSize: CGSize
+    let searchBarSize: CGSize
+    let searchBarTopOffset: CGFloat
+    let expandedBodySize: CGSize
+    let expandedBodyTopOffset: CGFloat
     let optics: IslandAccentOptics
     let reduceMotion: Bool
     let reduceTransparency: Bool
     let content: Content
+    let warmSearchBar: WarmSearchBar
+    let warmExpandedBody: WarmExpandedBody
 
     init(
         host: IslandStageHost,
@@ -492,20 +845,34 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
         layout: IslandLayout,
         state: IslandDisplayState,
         showLiveDormantWings: Bool,
+        contentSize: CGSize,
+        searchBarSize: CGSize,
+        searchBarTopOffset: CGFloat,
+        expandedBodySize: CGSize,
+        expandedBodyTopOffset: CGFloat,
         optics: IslandAccentOptics,
         reduceMotion: Bool,
         reduceTransparency: Bool,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder warmSearchBar: () -> WarmSearchBar,
+        @ViewBuilder warmExpandedBody: () -> WarmExpandedBody
     ) {
         self.host = host
         self.motion = motion
         self.layout = layout
         self.state = state
         self.showLiveDormantWings = showLiveDormantWings
+        self.contentSize = contentSize
+        self.searchBarSize = searchBarSize
+        self.searchBarTopOffset = searchBarTopOffset
+        self.expandedBodySize = expandedBodySize
+        self.expandedBodyTopOffset = expandedBodyTopOffset
         self.optics = optics
         self.reduceMotion = reduceMotion
         self.reduceTransparency = reduceTransparency
         self.content = content()
+        self.warmSearchBar = warmSearchBar()
+        self.warmExpandedBody = warmExpandedBody()
     }
 
     var body: some View {
@@ -604,21 +971,56 @@ private struct IslandAnimatedShellContainer<Content: View>: View {
                 .allowsHitTesting(false)
             }
 
-            // Inner content snaps ONCE to its target layout width/height (`.transaction { $0.animation = nil }`
-            // prevents 35× per-frame `NSHostingView` resize storms inside `JadeWarmTabDeck` during height morphs)
-            // while CoreAnimation's native `CALayer.cornerRadius` clips the outer silhouette smoothly at 120 Hz.
+            // Inner chrome, persistent search bar, and warm-retained expanded deck sit on a constant-size
+            // `panelFrame` canvas clipped by `IslandAnimatedRoundedClipShape`. Because `ProposedViewSize`
+            // stays fixed at `panelFrame` across all 120 Hz spring frames, inner subtrees incur zero
+            // `NSWindow._layoutViewTree` reflow while the GPU render-phase clip silhouette morphs smoothly.
             let clipTopExtend: CGFloat = layout.isTopDocked ? liveBottomRadius : 0
-            Color.clear
-                .frame(width: liveWidth, height: liveHeight + clipTopExtend)
-                .overlay(alignment: .top) {
+            ZStack(alignment: .topLeading) {
+                IslandNonAnimatingCanvasBox(
+                    canvasWidth: layout.panelFrame.width,
+                    canvasHeight: layout.panelFrame.height,
+                    midX: liveMidX,
+                    minY: liveIslandRect.minY,
+                    contentWidth: contentSize.width,
+                    contentHeight: contentSize.height
+                ) {
                     content
-                        .frame(width: layout.islandRect.width, height: layout.islandRect.height, alignment: .top)
-                        .animation(nil, value: layout.islandRect.size)
-                        .offset(y: clipTopExtend)
                 }
-                .clipShape(RoundedRectangle(cornerRadius: liveBottomRadius, style: .continuous))
-                .offset(y: liveIslandRect.minY - clipTopExtend)
-                .modifier(IslandMidXPinEffect(midX: liveMidX))
+
+                IslandNonAnimatingCanvasBox(
+                    canvasWidth: layout.panelFrame.width,
+                    canvasHeight: layout.panelFrame.height,
+                    midX: liveMidX,
+                    minY: liveIslandRect.minY + searchBarTopOffset,
+                    contentWidth: searchBarSize.width,
+                    contentHeight: searchBarSize.height
+                ) {
+                    warmSearchBar
+                }
+
+                IslandNonAnimatingCanvasBox(
+                    canvasWidth: layout.panelFrame.width,
+                    canvasHeight: layout.panelFrame.height,
+                    midX: liveMidX,
+                    minY: liveIslandRect.minY + expandedBodyTopOffset,
+                    contentWidth: expandedBodySize.width,
+                    contentHeight: expandedBodySize.height
+                ) {
+                    warmExpandedBody
+                }
+            }
+            .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
+            .clipShape(
+                IslandAnimatedRoundedClipShape(
+                    midX: liveMidX,
+                    minY: liveIslandRect.minY,
+                    width: liveWidth,
+                    height: liveHeight,
+                    cornerRadius: liveBottomRadius,
+                    topExtend: clipTopExtend
+                )
+            )
 
             // Four-layer Diegetic Wukong Companion, Somersault Cloud, Hair Clones & Conserved Ruyi Staff (`ADR-029`).
             // Rendered outside `clipShape(liveShape)` inside the full transparent `IslandPanel` canvas so Wukong's
@@ -747,18 +1149,80 @@ private struct IslandCursorSpecularLeaf: View {
         if let rawX = motion.cursorSpecularX, bodyBox.width > 40 {
             let inset = min(shape.bottomRadius * 0.72, bodyBox.width * 0.22)
             let trackWidth = max(12, bodyBox.width - inset * 2)
-            let glowWidth = min(trackWidth, max(56, trackWidth * 0.42))
+            let glowWidth = min(trackWidth, max(48, trackWidth * 0.28))
             let focus = min(0.95, max(0.05, CGFloat(rawX)))
             let centerX = bodyBox.minX + inset + trackWidth * focus
             let clampedX = min(bodyBox.maxX - inset - glowWidth * 0.5, max(bodyBox.minX + inset + glowWidth * 0.5, centerX))
 
             LinearGradient(
-                colors: [.clear, accentHighlightColor.opacity(0.82), .clear],
+                colors: [.clear, accentHighlightColor.opacity(0.56), .clear],
                 startPoint: .leading,
                 endPoint: .trailing
             )
-            .frame(width: glowWidth, height: 1.4)
-            .offset(x: clampedX - glowWidth * 0.5, y: max(0, bodyBox.maxY - 1.4))
+            .frame(width: glowWidth, height: 1.1)
+            .offset(x: clampedX - glowWidth * 0.5, y: max(0, bodyBox.maxY - 1.25))
         }
+    }
+}
+
+/// Non-animating fixed-width box (`EmptyAnimatableData` `Layout`) for warm compartment slots.
+/// Replaces `.frame(width: slotWidth)` so compartment switches never run `AnimatableFrameAttribute`
+/// or recursive `explicitAlignment` queries across inactive Bento/Shelf/Activity subtrees.
+/// When `reportedWidth` is supplied (the live `containerWidth`), `sizeThatFits` reports `reportedWidth`
+/// so a wider inactive warm slot (e.g. `.hub` at 650 pt) never inflates the enclosing `ZStack` and
+/// over-proposes width to a narrower active plugin compartment or search-results overlay, while the
+/// inactive child still receives its frozen `width` centered horizontally with zero reflow.
+private struct IslandNonAnimatingWidthBox: Layout {
+    let width: CGFloat
+    var reportedWidth: CGFloat? = nil
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let childWidth = max(0, width)
+        let boxWidth = max(0, reportedWidth ?? childWidth)
+        let resolvedHeight = proposal.height ?? subviews.first?.sizeThatFits(
+            ProposedViewSize(width: childWidth, height: nil)
+        ).height ?? 0
+        return CGSize(width: boxWidth, height: max(0, resolvedHeight))
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let childWidth = max(0, width)
+        let origin = CGPoint(
+            x: bounds.minX + (bounds.width - childWidth) * 0.5,
+            y: bounds.minY
+        )
+        let childProposal = ProposedViewSize(width: childWidth, height: bounds.height)
+        for subview in subviews {
+            subview.place(at: origin, anchor: .topLeading, proposal: childProposal)
+        }
+    }
+
+    func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGFloat? {
+        nil
     }
 }

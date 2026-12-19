@@ -172,46 +172,67 @@ struct IslandWingHeaderView: View {
     }
 }
 
-// MARK: - Backgroundless Enlarged Sculpted Jade Icon Button (`ADR-030` V4.5)
+// MARK: - Top Collar Uniform Fine-Engraved Jade Icon Button (`ADR-030` V4.3)
 
 struct IslandBareJadeIconButton: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
     let icon: JadeIconName
     let title: String
     var shortcut: String? = nil
-    var iconSize: CGFloat = 19
+    var iconSize: CGFloat = 17.5
     var hitSize: CGFloat = 28
     var material: JadeMaterial = .obsidianGold
     var isActive: Bool = false
     let action: @MainActor () -> Void
 
     @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    private var activeAccent: Color {
+        if material != .obsidianGold && material != .muttonFatWhite && material != .obsidianInk {
+            return JadeObsidianPalette.accentColor(for: material)
+        }
+        return accentMaterial == .obsidianGold
+            ? JadeObsidianPalette.champagne
+            : JadeObsidianPalette.accentColor(for: accentMaterial)
+    }
 
     var body: some View {
+        let shape = Circle()
+        let glyphColor: Color = if isActive {
+            activeAccent
+        } else if isHovered {
+            JadeObsidianPalette.primaryInk
+        } else {
+            JadeObsidianPalette.secondaryInk.opacity(0.86)
+        }
+
         Button(action: action) {
-            ZStack(alignment: .bottom) {
+            ZStack {
+                if isActive {
+                    shape
+                        .fill(activeAccent.opacity(0.15))
+                        .overlay(shape.strokeBorder(activeAccent.opacity(0.28), lineWidth: 0.65))
+                } else if isHovered {
+                    shape.fill(JadeObsidianPalette.warmWash)
+                }
+
                 JadeIcon(
                     name: icon,
                     size: iconSize,
-                    style: .duoJade,
-                    material: material,
-                    active: isActive || isHovered
+                    style: .engraved,
+                    monochromeColor: glyphColor
                 )
-                .scaleEffect(isHovered && !reduceMotion ? 1.09 : 1.0)
-                .opacity(isActive || isHovered ? 1.0 : 0.88)
-                .frame(width: hitSize, height: hitSize)
-
-                if isActive {
-                    Capsule(style: .circular)
-                        .fill(ObsidianGoldPalette.champagne)
-                        .frame(width: 8, height: 2)
-                        .offset(y: 0.5)
-                }
             }
-            .contentShape(Rectangle())
+            .frame(width: hitSize, height: hitSize)
+            .contentShape(shape)
         }
-        .buttonStyle(JadePressableStyle(scale: 0.91))
-        .focusEffectDisabled()
+        .buttonStyle(JadePressableStyle(scale: 0.94))
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: shape, outset: 0)
+        .environment(\.jadeIconHovered, isHovered)
+        .environment(\.jadeIconSuppressLocalHover, true)
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
                 isHovered = hovering
@@ -487,8 +508,8 @@ struct IslandCompartmentSwitcher: View {
 
                 if !visibleBuiltIns.isEmpty && !visiblePlugins.isEmpty {
                     Circle()
-                        .fill(ObsidianGoldPalette.champagne.opacity(0.32))
-                        .frame(width: 3, height: 3)
+                        .fill(JadeObsidianPalette.tertiaryInk.opacity(0.55))
+                        .frame(width: 2.5, height: 2.5)
                         .frame(width: separatorWidth, height: 26)
                 }
 
@@ -520,22 +541,28 @@ struct IslandCompartmentSwitcher: View {
                 }
             }
             .background(alignment: .leading) {
-                // Single constant-size lozenge translated purely on GPU transform (zero matchedGeometryEffect
-                // layout thrashing and zero PaintShapeLayer redraws).
+                // Single constant-size low-saturation selection backing translated purely on GPU transform
+                // (zero matchedGeometryEffect layout thrashing and zero PaintShapeLayer redraws).
                 if let activeOffsetX {
-                    JadeSelectionLozenge(
-                        radius: 13,
-                        material: .obsidianGold
-                    )
-                    .frame(width: itemWidth, height: 26)
-                    .offset(x: activeOffsetX)
-                    .animation(
-                        IslandMotion.compartmentSwitch(
-                            reduceMotion: reduceMotion,
-                            style: host.islandPreferences.motionStyle
-                        ),
-                        value: activeOffsetX
-                    )
+                    let activeTint = host.islandPreferences.rimPalette == .goldenWeft
+                        ? JadeObsidianPalette.champagne
+                        : optics.crown
+                    let ringShape = Circle()
+                    ringShape
+                        .fill(activeTint.opacity(0.15))
+                        .overlay(
+                            ringShape.strokeBorder(activeTint.opacity(0.28), lineWidth: 0.65)
+                        )
+                        .frame(width: 26, height: 26)
+                        .frame(width: itemWidth, height: 26)
+                        .offset(x: activeOffsetX)
+                        .animation(
+                            IslandMotion.compartmentSwitch(
+                                reduceMotion: reduceMotion,
+                                style: host.islandPreferences.motionStyle
+                            ),
+                            value: activeOffsetX
+                        )
                 }
             }
             .onChange(of: host.context.state) { _, newState in
@@ -593,36 +620,20 @@ struct IslandCompartmentSwitcher: View {
         let baseTitle = host.text("island.compartment.more")
         let tooltipTitle = activeOverflowTitle.map { "\(baseTitle) · \($0)" } ?? baseTitle
         let isHighlighted = hasActiveOverflow || isOverflowPresented
+        let activeTint = host.islandPreferences.rimPalette == .goldenWeft
+            ? JadeObsidianPalette.champagne
+            : optics.crown
 
-        return Button {
-            isOverflowPresented.toggle()
-        } label: {
-            JadeIcon(
-                name: .more,
-                size: 16.5,
-                style: .duoJade,
-                material: .obsidianGold,
-                active: isHighlighted
-            )
-            .opacity(isHighlighted ? 1.0 : 0.80)
-            .overlay(alignment: .topTrailing) {
-                if showsActivityDot {
-                    Circle()
-                        .fill(optics.crown)
-                        .frame(width: 5, height: 5)
-                        .offset(x: 4, y: -2)
-                }
-            }
-            .frame(width: itemWidth, height: 26)
-            .contentShape(Rectangle())
-        }
-        // MOTION_STANDARD V3.0: Popover anchor triggers use scale 1.0 so the anchored callout never jumps.
-        .buttonStyle(JadePressableStyle(scale: 1.0))
-        .focusEffectDisabled()
-        .jadeTooltip(tooltipTitle, icon: .more)
-        .accessibilityLabel(tooltipTitle)
-        .accessibilityIdentifier("island.compartment.more")
-        .accessibilityAddTraits(hasActiveOverflow ? .isSelected : [])
+        return IslandCompartmentOverflowTriggerButton(
+            tooltipTitle: tooltipTitle,
+            isHighlighted: isHighlighted,
+            hasActiveOverflow: hasActiveOverflow,
+            showsActivityDot: showsActivityDot,
+            activeTint: activeTint,
+            dotColor: optics.crown,
+            itemWidth: itemWidth,
+            action: { isOverflowPresented.toggle() }
+        )
         .jadePopover(isPresented: $isOverflowPresented, edge: .bottom, colorScheme: .dark) {
             IslandCompartmentOverflowMenuList(
                 host: host,
@@ -643,33 +654,153 @@ struct IslandCompartmentSwitcher: View {
         itemWidth: CGFloat,
         action: @escaping () -> Void
     ) -> some View {
+        let activeTint = host.islandPreferences.rimPalette == .goldenWeft
+            ? JadeObsidianPalette.champagne
+            : optics.crown
+        return IslandCompartmentBeadButton(
+            title: title,
+            icon: icon,
+            active: active,
+            showsDot: showsDot,
+            compact: compact,
+            itemWidth: itemWidth,
+            activeTint: activeTint,
+            dotColor: optics.crown,
+            action: action
+        )
+    }
+
+}
+
+private struct IslandCompartmentBeadButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let icon: JadeIconName
+    let active: Bool
+    let showsDot: Bool
+    let compact: Bool
+    let itemWidth: CGFloat
+    let activeTint: Color
+    let dotColor: Color
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let shape = Circle()
+        let glyphColor: Color = if active {
+            activeTint
+        } else if isHovered {
+            JadeObsidianPalette.primaryInk
+        } else {
+            JadeObsidianPalette.secondaryInk.opacity(0.84)
+        }
+
         Button(action: action) {
             JadeIcon(
                 name: icon,
-                size: compact ? 17 : 18,
-                style: .duoJade,
-                material: .obsidianGold,
-                active: active
+                size: compact ? 15.5 : 16.5,
+                style: .engraved,
+                monochromeColor: glyphColor
             )
-            .opacity(active ? 1.0 : 0.78)
             .overlay(alignment: .topTrailing) {
                 if showsDot {
                     Circle()
-                        .fill(optics.crown)
-                        .frame(width: 5, height: 5)
+                        .fill(dotColor)
+                        .frame(width: 4.5, height: 4.5)
                         .offset(x: 4, y: -2)
                 }
             }
+            .frame(width: 26, height: 26)
+            .background {
+                if isHovered && !active {
+                    shape.fill(JadeObsidianPalette.warmWash)
+                }
+            }
             .frame(width: itemWidth, height: 26)
-            .contentShape(Rectangle())
+            .contentShape(Circle())
         }
-        .buttonStyle(JadePressableStyle(scale: 0.93))
-        .focusEffectDisabled()
+        .buttonStyle(JadePressableStyle(scale: 0.94))
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Circle(), outset: 0)
+        .environment(\.jadeIconHovered, isHovered)
+        .environment(\.jadeIconSuppressLocalHover, true)
+        .onHover { hovering in
+            withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
         .jadeTooltip(title, icon: icon)
         .accessibilityLabel(title)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
+}
 
+private struct IslandCompartmentOverflowTriggerButton: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let tooltipTitle: String
+    let isHighlighted: Bool
+    let hasActiveOverflow: Bool
+    let showsActivityDot: Bool
+    let activeTint: Color
+    let dotColor: Color
+    let itemWidth: CGFloat
+    let action: () -> Void
+
+    @State private var isHovered = false
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        let shape = Circle()
+        let glyphColor: Color = if isHighlighted {
+            activeTint
+        } else if isHovered {
+            JadeObsidianPalette.primaryInk
+        } else {
+            JadeObsidianPalette.secondaryInk.opacity(0.82)
+        }
+
+        Button(action: action) {
+            JadeIcon(
+                name: .more,
+                size: 16,
+                style: .engraved,
+                monochromeColor: glyphColor
+            )
+            .overlay(alignment: .topTrailing) {
+                if showsActivityDot {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 4.5, height: 4.5)
+                        .offset(x: 4, y: -2)
+                }
+            }
+            .frame(width: 26, height: 26)
+            .background {
+                if isHovered && !hasActiveOverflow {
+                    shape.fill(JadeObsidianPalette.warmWash)
+                }
+            }
+            .frame(width: itemWidth, height: 26)
+            .contentShape(Circle())
+        }
+        // MOTION_STANDARD V3.0: Popover anchor triggers use scale 1.0 so the anchored callout never jumps.
+        .buttonStyle(JadePressableStyle(scale: 1.0))
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Circle(), outset: 0)
+        .environment(\.jadeIconHovered, isHovered)
+        .environment(\.jadeIconSuppressLocalHover, true)
+        .onHover { hovering in
+            withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
+                isHovered = hovering
+            }
+        }
+        .jadeTooltip(tooltipTitle, icon: .more)
+        .accessibilityLabel(tooltipTitle)
+        .accessibilityIdentifier("island.compartment.more")
+        .accessibilityAddTraits(hasActiveOverflow ? .isSelected : [])
+    }
 }
 
 /// Hosted Obsidian Gold dropdown menu inside the Island compartment overflow popover.
@@ -825,7 +956,7 @@ struct IslandCompactSearchBarView: View {
         HStack(spacing: 8) {
             JadeSearchCapsule(
                 hasQuery: !host.queryText.isEmpty,
-                focused: host.context.holdsKey,
+                focused: false,
                 clearLabel: host.text("component.search.clear"),
                 shortcut: "⌘F",
                 clear: { host.queryText = "" }
@@ -835,7 +966,8 @@ struct IslandCompactSearchBarView: View {
                     text: $host.queryText,
                     focusToken: host.focusToken,
                     resetToken: host.searchResetToken,
-                    shouldHoldFocus: host.context.holdsKey,
+                    shouldHoldFocus: host.context.holdsKey && host.showsSearchField,
+                    isInteractive: host.showsSearchField && (state == .compact || state == .expanded),
                     accentColor: accentNSColor,
                     accessibilityID: "island-search-field",
                     onRequestFocus: { host.focusSearch() },
@@ -848,13 +980,7 @@ struct IslandCompactSearchBarView: View {
 
             if state == .compact {
                 Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [.clear, ObsidianGoldPalette.burnished.opacity(0.45), .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .fill(JadeObsidianPalette.specularRimHover)
                     .frame(width: 1, height: 16)
                     .padding(.horizontal, 1)
 
@@ -998,13 +1124,7 @@ struct IslandDropDockView: View {
         )
         .overlay(
             shape.strokeBorder(
-                LinearGradient(
-                    colors: isActive
-                        ? [accent.opacity(0.90), bodyTint.opacity(0.45)]
-                        : [Color.white.opacity(0.18), Color.white.opacity(0.06)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
+                isActive ? accent.opacity(0.82) : Color.white.opacity(0.14),
                 lineWidth: isActive ? 1.35 : 0.85
             )
         )

@@ -153,8 +153,10 @@ extension IslandStageHost {
             || pulseModeChanged
             || staleDormantLayout
 
-        // Commit state + layout + gesture stretch reset inside ONE SwiftUI animation transaction
-        // so the outer superellipse morph and inner blur-reveal stay 100% phase-locked (`ADR-024`).
+        let willAcquireKeyFocus = nextContext.holdsKey && !previousHoldsKey
+        let willFocusSearch = willAcquireKeyFocus || effects.contains(.focusSearchInput)
+        let shouldIncrementFocusToken = willFocusSearch
+            && (nextContext.state == .compact || (nextContext.state == .expanded && nextContext.activePluginCompartmentID == nil))
         if needsLayout {
             let previousExternalCompanion = layout.externalCompanionRect
             let screen = activeScreen()
@@ -176,17 +178,21 @@ extension IslandStageHost {
                 sizePreset: islandPreferences.sizePreset,
                 detachedStyle: islandPreferences.detachedStyle
             )
-            let releaseVelPt = pendingReleaseVelocityPtPerSec
+            let verticalReleaseVelPt = pendingReleaseVelocityPtPerSec
             pendingReleaseVelocityPtPerSec = 0
-            lastCompartmentReleaseVelocity = compartmentChanged ? releaseVelPt : 0
+            let horizontalReleaseVelPt = pendingCompartmentReleaseVelocityPtPerSec
+            pendingCompartmentReleaseVelocityPtPerSec = 0
+            lastCompartmentReleaseVelocity = compartmentChanged ? horizontalReleaseVelPt : 0
             let effectiveCurrentHeight = layout.islandRect.height + motion.pullDeltaY
-            let remainingSpan: CGFloat = compartmentChanged
-                ? 44.0
-                : (nextLayout.islandRect.height - effectiveCurrentHeight)
-            let normalizedVelocity = MotionVelocityTracker.normalizedSpringVelocity(
-                velocityPtPerSec: releaseVelPt,
-                remainingDistancePt: remainingSpan
-            )
+            let remainingVerticalSpan = nextLayout.islandRect.height - effectiveCurrentHeight
+            // Strictly isolate X-axis compartment swipe velocity from Y-axis shell height resizing:
+            // vertical velocity only injects when a vertical pull/push caused a height transition.
+            let normalizedVelocity = compartmentChanged
+                ? 0
+                : MotionVelocityTracker.normalizedSpringVelocity(
+                    velocityPtPerSec: verticalReleaseVelPt,
+                    remainingDistancePt: remainingVerticalSpan
+                )
             let animation: Animation?
             if isScreenChange {
                 animation = nil
@@ -203,28 +209,52 @@ extension IslandStageHost {
             if !isScreenChange && residentWukongActive(for: nextContext) {
                 if previousExternalCompanion != nil && nextLayout.externalCompanionRect == nil {
                     motion.triggerWukongWingVault(enteringWing: true, reduceMotion: reduceMotion)
-                } else if previousExternalCompanion == nil && nextLayout.externalCompanionRect != nil && nextContext.state == .dormant {
+                } else if previousState == .dormant
+                    && previousExternalCompanion == nil
+                    && nextLayout.externalCompanionRect != nil
+                    && nextContext.state == .dormant {
+                    // Only play the dormant wing-out hop when retracting from dormant hover wings;
+                    // open -> dormant collapse keeps Wukong strictly locked to the single collapse spring.
                     motion.triggerWukongWingVault(enteringWing: false, reduceMotion: reduceMotion)
+                } else if previousState != .dormant && nextContext.state == .dormant {
+                    motion.wukongWingVaultDirection = 0
                 }
+            } else if previousState != .dormant && nextContext.state == .dormant {
+                motion.wukongWingVaultDirection = 0
             }
             if let animation {
+                JadeTransitionActivity.shared.markTransition(
+                    duration: nextContext.isDragMagnetActive ? 0.60 : 0.45
+                )
                 withAnimation(animation) {
                     context = nextContext
                     layout = nextLayout
                     motion.pullDeltaY = 0
                     motion.pullWidthDelta = 0
                     motion.swipeScrubOffset = 0
+                    if shouldIncrementFocusToken {
+                        focusToken &+= 1
+                    }
                 }
             } else {
+                if nextContext.isDragMagnetActive {
+                    JadeTransitionActivity.shared.markTransition(duration: 0.60)
+                }
                 context = nextContext
                 layout = nextLayout
                 motion.pullDeltaY = 0
                 motion.pullWidthDelta = 0
                 motion.swipeScrubOffset = 0
+                if shouldIncrementFocusToken {
+                    focusToken &+= 1
+                }
             }
             applyResolvedLayoutToPanel(nextLayout, screen: screen)
         } else {
             context = nextContext
+            if shouldIncrementFocusToken {
+                focusToken &+= 1
+            }
         }
 
         if context.state == .dormant {
@@ -275,9 +305,16 @@ extension IslandStageHost {
             resumeDeferredTransientPulseDismissIfNeeded()
         }
 
-        syncPanelWindowState(previousHoldsKey: previousHoldsKey)
+        syncPanelWindowState(
+            previousHoldsKey: previousHoldsKey,
+            stateChanged: previousState != context.state,
+            incrementFocusTokenOnKeyAcquire: !shouldIncrementFocusToken
+        )
 
         for effect in effects {
+            if case .focusSearchInput = effect, shouldIncrementFocusToken {
+                continue
+            }
             applyEffect(effect)
         }
 
@@ -415,7 +452,11 @@ extension IslandStageHost {
         }
     }
 
-    func syncPanelWindowState(previousHoldsKey: Bool) {
+    func syncPanelWindowState(
+        previousHoldsKey: Bool,
+        stateChanged: Bool = true,
+        incrementFocusTokenOnKeyAcquire: Bool = true
+    ) {
         guard let panel else { return }
 
         panel.activeHitCanvasRect = layout.islandRect
@@ -443,25 +484,28 @@ extension IslandStageHost {
         if context.holdsKey && !previousHoldsKey {
             panel.holdsKey = true
             panel.makeKeyAndOrderFront(nil)
-            if showsSearchField {
+            if incrementFocusTokenOnKeyAcquire && showsSearchField {
                 focusToken &+= 1
             }
         } else if !context.holdsKey && (previousHoldsKey || panel.isKeyWindow) {
-            panel.releaseKeyboard()
-        } else if context.state != .dormant && !isWeftVisible {
-            // Ensure IslandPanel stays ordered above a dismissing WeftPanel (same `.statusBar + 1` level).
+            panel.releaseKeyboard(immediate: suppressesMotion)
+        } else if context.state != .dormant && !isWeftVisible && stateChanged && !panel.isKeyWindow {
+            // Ensure IslandPanel stays ordered above a dismissing WeftPanel (same `.statusBar + 1` level)
+            // on state entry without re-issuing WindowServer ordering IPC when already key/frontmost.
             panel.orderFrontRegardless()
         }
 
         if context.state == .dormant {
             JadeTooltipPresenter.shared.hideImmediate()
-            queryText = ""
-            isBentoEditing = false
-            searchSession = IslandSearchSession()
-            searchHits = []
-            searchSelection = 0
-            latestResultPreview = nil
-            latestResultThumbnail = nil
+            if !queryText.isEmpty { queryText = "" }
+            if isBentoEditing { isBentoEditing = false }
+            if searchSession != IslandSearchSession() {
+                searchSession = IslandSearchSession()
+            }
+            if !searchHits.isEmpty { searchHits = [] }
+            if searchSelection != 0 { searchSelection = 0 }
+            if latestResultPreview != nil { latestResultPreview = nil }
+            if latestResultThumbnail != nil { latestResultThumbnail = nil }
         }
     }
 

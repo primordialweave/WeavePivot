@@ -327,17 +327,13 @@ struct IslandWukongStageOverlay: View {
             if proj.showsSomersaultCloud {
                 let cloudSpan = min(124, max(60, liveIslandRect.width * 0.42))
                 let fillOpacity = reduceTransparency ? 0.72 : 0.24
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Self.brightGold.opacity(fillOpacity), Self.warmGold.opacity(fillOpacity * 0.65)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .frame(width: cloudSpan, height: 8)
-                    .position(x: liveIslandRect.midX, y: liveIslandRect.maxY - 1.5)
-                    .allowsHitTesting(false)
+                IslandAnimatableSomersaultCloudView(
+                    midX: liveIslandRect.midX,
+                    anchorY: liveIslandRect.maxY - 1.5,
+                    span: cloudSpan,
+                    brightColor: Self.brightGold.opacity(fillOpacity),
+                    warmColor: Self.warmGold.opacity(fillOpacity * 0.65)
+                )
             }
 
             if proj.companionMode.usesRuyiStaffProps {
@@ -389,6 +385,11 @@ struct IslandWukongStageOverlay: View {
     /// Tightly bounded synchronous vector `Canvas` delegating to the shared `RuyiStaffCanvasRenderer`
     /// so Weave Island's bottom Jingu Bang shares identical obsidian-cinnabar shaft metallurgy and
     /// sculpted dual cloud-scroll end-hoops with Golden Weft — without full-panel offscreen surfaces.
+    ///
+    /// Keeps a single persistent `RuyiUnifiedHorizontalStaffView` identity across `.dormant` (needle / progress morph),
+    /// `.awake` / `.result` (awake shimmer), and `.compact` / `.expanded` (expanded frame / search ring) so the
+    /// conserved Jingu Bang interpolates `(midX, anchorY, span, shaftThickness, ferruleLength, ferruleRadius, morphProgress)`
+    /// in 120 Hz lockstep with `NotchIslandShape` and never detaches or teleports across `if/else` branch swaps.
     @ViewBuilder
     private func ruyiSpineOverlay(
         form: RuyiPropForm,
@@ -398,92 +399,104 @@ struct IslandWukongStageOverlay: View {
         let showDormantProgressMorph = state == .dormant
             && !host.isWeftVisible
             && (form == .dormantNeedle || belowNotchProgress != nil)
+        let isProgressMode = showDormantProgressMorph && (belowNotchProgress?.progress != nil)
+        let clampedFill = isProgressMode
+            ? min(1.0, max(0.0, belowNotchProgress?.progress ?? lastRuyiProgressValue))
+            : lastRuyiProgressValue
+        let activeTone = belowNotchProgress?.tone ?? lastRuyiProgressTone
 
-        if showDormantProgressMorph {
-            let isProgressMode = belowNotchProgress?.progress != nil
-            let clampedFill = isProgressMode
-                ? min(1.0, max(0.0, belowNotchProgress?.progress ?? lastRuyiProgressValue))
-                : lastRuyiProgressValue
-            let activeTone = belowNotchProgress?.tone ?? lastRuyiProgressTone
-            let targetSpan = isProgressMode
-                ? max(84, rect.width - 28)
-                : min(92, rect.width * 0.60)
-            let targetY = isProgressMode
-                ? (rect.maxY - 9.0)
-                : (rect.maxY - 0.3)
+        if showDormantProgressMorph
+            || form == .dormantNeedle
+            || form == .awakeShimmer
+            || form == .expandedFrame
+            || form == .searchRing {
+            let spec: (y: CGFloat, span: CGFloat, thickness: CGFloat, ferruleLen: CGFloat, ferruleRad: CGFloat, opacity: Double) = {
+                if isProgressMode {
+                    return (
+                        y: rect.maxY - 9.0,
+                        span: max(84, rect.width - 28),
+                        thickness: 5.4,
+                        ferruleLen: 17.5,
+                        ferruleRad: 4.1,
+                        opacity: 0.99
+                    )
+                }
+                if showDormantProgressMorph || form == .dormantNeedle {
+                    return (
+                        y: rect.maxY - 0.3,
+                        span: min(92, rect.width * 0.60),
+                        thickness: 2.5,
+                        ferruleLen: 14.0,
+                        ferruleRad: 2.8,
+                        opacity: 0.90
+                    )
+                }
+                if form == .awakeShimmer {
+                    let inset: CGFloat = min(22, rect.width * 0.10)
+                    return (
+                        y: rect.maxY,
+                        span: max(56, rect.width - inset * 2),
+                        thickness: 3.4,
+                        ferruleLen: 21.0,
+                        ferruleRad: 3.9,
+                        opacity: 0.98
+                    )
+                }
+                return (
+                    y: rect.maxY,
+                    span: min(260, max(152, rect.width * 0.56)),
+                    thickness: 2.4,
+                    ferruleLen: 18.0,
+                    ferruleRad: 3.0,
+                    opacity: 0.94
+                )
+            }()
 
-            RuyiDormantStaffMorphView(
+            RuyiUnifiedHorizontalStaffView(
+                midX: rect.midX,
+                anchorY: spec.y,
+                span: spec.span,
+                shaftThickness: spec.thickness,
+                ferruleLength: spec.ferruleLen,
+                ferruleRadius: spec.ferruleRad,
+                opacity: spec.opacity,
                 morphProgress: isProgressMode ? 1.0 : 0.0,
                 fillProgress: clampedFill,
-                targetSpan: targetSpan,
-                targetAnchorY: targetY,
-                maxSpan: max(296, rect.width),
-                midX: rect.midX,
+                maxCanvasWidth: layout.panelFrame.width,
                 tone: activeTone
             )
-            .animation(
-                reduceMotion ? nil : (isProgressMode ? .spring(duration: 0.24, bounce: 0.06) : .spring(duration: 0.15, bounce: 0.0)),
-                value: isProgressMode
-            )
-            .animation(
-                reduceMotion ? nil : (isProgressMode ? .spring(duration: 0.22, bounce: 0.0) : .spring(duration: 0.15, bounce: 0.0)),
-                value: targetSpan
-            )
-            .animation(
-                reduceMotion ? nil : (isProgressMode ? .spring(duration: 0.22, bounce: 0.0) : WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion)),
-                value: targetY
-            )
-            .animation(reduceMotion ? nil : .spring(duration: 0.14, bounce: 0.0), value: clampedFill)
             .accessibilityHidden(true)
-            .accessibilityIdentifier(isProgressMode ? "island.dormant.belowNotchProgress" : "island.dormant.ruyiNeedle")
+            .accessibilityIdentifier(
+                showDormantProgressMorph
+                    ? (isProgressMode ? "island.dormant.belowNotchProgress" : "island.dormant.ruyiNeedle")
+                    : "island.ruyiStaff"
+            )
         } else {
             switch form {
             case .nineToothedRake, .goldenWeftBeam:
                 EmptyView()
 
-            case .dormantNeedle:
-                horizontalRuyiLipView(
-                    midX: rect.midX,
-                    y: rect.maxY - 0.3,
-                    span: min(92, rect.width * 0.60),
-                    shaftThickness: 2.5,
-                    ferruleLength: 14.0,
-                    ferruleRadius: 2.8,
-                    opacity: 0.90
-                )
-
-            case .awakeShimmer:
-                let inset: CGFloat = min(22, rect.width * 0.10)
-                horizontalRuyiLipView(
-                    midX: rect.midX,
-                    y: rect.maxY,
-                    span: max(56, rect.width - inset * 2),
-                    shaftThickness: 3.4,
-                    ferruleLength: 21.0,
-                    ferruleRadius: 3.9,
-                    opacity: 0.98
-                )
-
-            case .expandedFrame, .searchRing:
-                horizontalRuyiLipView(
-                    midX: rect.midX,
-                    y: rect.maxY + 0.4,
-                    span: min(296, max(168, rect.width * 0.64)),
-                    shaftThickness: 3.8,
-                    ferruleLength: 25.0,
-                    ferruleRadius: 4.4,
-                    opacity: 0.99
-                )
-
             case .audioWaveString:
                 audioWaveStringLipView(rect: rect)
 
             case .fulcrumRake, .pillarBang:
-                Canvas(rendersAsynchronously: false) { ctx, _ in
-                    drawRuyiSpine(in: &ctx, form: form, rect: rect)
-                }
-                .frame(width: layout.panelFrame.width, height: layout.panelFrame.height)
-                .allowsHitTesting(false)
+                IslandAnimatableRuyiVerticalSpineView(
+                    midX: rect.midX,
+                    minY: rect.minY,
+                    width: rect.width,
+                    height: rect.height,
+                    form: form,
+                    mode: layout.mode,
+                    safeAreaTop: layout.safeAreaTop,
+                    hoveredDropZone: host.context.hoveredDropZone,
+                    canvasSize: layout.panelFrame.size,
+                    warmGold: Self.warmGold,
+                    brightGold: Self.brightGold,
+                    cinnabarWarn: Self.cinnabarWarn
+                )
+
+            case .dormantNeedle, .awakeShimmer, .expandedFrame, .searchRing:
+                EmptyView()
             }
         }
     }
@@ -506,215 +519,19 @@ struct IslandWukongStageOverlay: View {
         let yPos: CGFloat = isDormant ? (rect.maxY - 0.1) : (isExpanded ? (rect.maxY + 0.4) : (rect.maxY + 0.1))
 
         if span > 32 {
-            let padX: CGFloat = 14
-            let localWidth = span + padX * 2
-            let phase = motion.wukongAudioPhase
-            Canvas(rendersAsynchronously: false) { ctx, size in
-                let cy = size.height * 0.5
-                let x0 = padX
-                let x1 = size.width - padX
-                let stringInset = min(ferruleLength * 0.42, (x1 - x0) * 0.18)
-                let sx0 = x0 + stringInset
-                let sx1 = x1 - stringInset
-                let stringSpan = max(12, sx1 - sx0)
-
-                var primaryWave = Path()
-                var harmonicEcho = Path()
-                let steps = 44
-                let pi = CGFloat.pi
-                let breath: CGFloat = reduceMotion ? 1.0 : (0.78 + 0.22 * sin(phase * 0.65))
-                for i in 0...steps {
-                    let f = CGFloat(i) / CGFloat(steps)
-                    let x = sx0 + stringSpan * f
-                    let envBase: CGFloat = max(0, min(1, sin(pi * f)))
-                    let env: CGFloat = pow(envBase, 1.35)
-                    let primaryOffset: CGFloat
-                    let echoOffset: CGFloat
-                    if reduceMotion {
-                        primaryOffset = maxAmp * 0.55 * sin(f * pi * 4.0) * env
-                        echoOffset = -primaryOffset * 0.45
-                    } else {
-                        let h1: CGFloat = sin(f * pi * 4.0 + phase)
-                        let h2: CGFloat = 0.42 * sin(f * pi * 7.0 - phase * 1.45)
-                        let h3: CGFloat = 0.20 * sin(f * pi * 11.0 + phase * 2.15)
-                        primaryOffset = maxAmp * breath * (0.58 * h1 + h2 + h3) * env
-
-                        let e1: CGFloat = sin(f * pi * 3.0 - phase * 0.92 + 0.8)
-                        let e2: CGFloat = 0.35 * sin(f * pi * 6.0 + phase * 1.35)
-                        echoOffset = maxAmp * 0.62 * (0.65 * e1 + e2) * env
-                    }
-                    let py = cy + primaryOffset
-                    let ey = cy + echoOffset
-                    if i == 0 {
-                        primaryWave.move(to: CGPoint(x: x, y: py))
-                        harmonicEcho.move(to: CGPoint(x: x, y: ey))
-                    } else {
-                        primaryWave.addLine(to: CGPoint(x: x, y: py))
-                        harmonicEcho.addLine(to: CGPoint(x: x, y: ey))
-                    }
-                }
-
-                // Ground shadow
-                ctx.stroke(
-                    primaryWave.offsetBy(dx: 0, dy: 1.15),
-                    with: .color(Color.black.opacity(0.42)),
-                    style: StrokeStyle(lineWidth: 4.2, lineCap: .round, lineJoin: .round)
-                )
-                // Warm acoustic golden aura
-                ctx.stroke(
-                    primaryWave,
-                    with: .color(RuyiStaffCanvasRenderer.burnishedGold.opacity(0.30)),
-                    style: StrokeStyle(lineWidth: 5.2, lineCap: .round, lineJoin: .round)
-                )
-                // Secondary harmonic resonance overtone thread
-                ctx.stroke(
-                    harmonicEcho,
-                    with: .linearGradient(
-                        Gradient(stops: [
-                            .init(color: RuyiStaffCanvasRenderer.burnishedGold.opacity(0.08), location: 0.0),
-                            .init(color: RuyiStaffCanvasRenderer.champagneGold.opacity(0.54), location: 0.50),
-                            .init(color: RuyiStaffCanvasRenderer.burnishedGold.opacity(0.08), location: 1.0)
-                        ]),
-                        startPoint: CGPoint(x: sx0, y: cy),
-                        endPoint: CGPoint(x: sx1, y: cy)
-                    ),
-                    style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
-                )
-                // Main Ruyi metallic cinnabar-gold acoustic string
-                ctx.stroke(
-                    primaryWave,
-                    with: .linearGradient(
-                        Gradient(stops: [
-                            .init(color: RuyiStaffCanvasRenderer.burnishedGold, location: 0.0),
-                            .init(color: RuyiStaffCanvasRenderer.cinnabarLacquer, location: 0.16),
-                            .init(color: RuyiStaffCanvasRenderer.emberSheen, location: 0.50),
-                            .init(color: RuyiStaffCanvasRenderer.cinnabarLacquer, location: 0.84),
-                            .init(color: RuyiStaffCanvasRenderer.burnishedGold, location: 1.0)
-                        ]),
-                        startPoint: CGPoint(x: sx0, y: cy),
-                        endPoint: CGPoint(x: sx1, y: cy)
-                    ),
-                    style: StrokeStyle(lineWidth: isDormant ? 2.3 : 2.7, lineCap: .round, lineJoin: .round)
-                )
-                // Luminous champagne dorsal specular sheen
-                ctx.stroke(
-                    primaryWave.offsetBy(dx: 0, dy: -0.6),
-                    with: .color(RuyiStaffCanvasRenderer.champagneGold.opacity(0.94)),
-                    style: StrokeStyle(lineWidth: 0.9, lineCap: .round, lineJoin: .round)
-                )
-                // Symmetrical sculpted golden end-hoops anchoring the vibrating string
-                RuyiStaffCanvasRenderer.drawSculptedGoldenEndHoop(
-                    in: &ctx,
-                    center: CGPoint(x: x0 + 4, y: cy),
-                    tangentRadians: 0,
-                    pointsLeftOutward: true,
-                    length: ferruleLength,
-                    radius: ferruleRadius,
-                    opacity: 0.98
-                )
-                RuyiStaffCanvasRenderer.drawSculptedGoldenEndHoop(
-                    in: &ctx,
-                    center: CGPoint(x: x1 - 4, y: cy),
-                    tangentRadians: 0,
-                    pointsLeftOutward: false,
-                    length: ferruleLength,
-                    radius: ferruleRadius,
-                    opacity: 0.98
-                )
-            }
-            .frame(width: localWidth, height: canvasHeight)
-            .position(x: rect.midX, y: yPos)
-            .allowsHitTesting(false)
-        }
-    }
-
-    private func horizontalRuyiLipView(
-        midX: CGFloat,
-        y: CGFloat,
-        span: CGFloat,
-        shaftThickness: CGFloat,
-        ferruleLength: CGFloat,
-        ferruleRadius: CGFloat,
-        opacity: Double
-    ) -> some View {
-        let rodSpan = max(24, span)
-        let padX: CGFloat = 10
-        let localHeight = max(14, ferruleRadius * 2.8 + 4)
-        return Canvas(rendersAsynchronously: false) { ctx, size in
-            let cy = size.height * 0.5
-            RuyiStaffCanvasRenderer.drawStraightStaff(
-                in: &ctx,
-                from: CGPoint(x: padX, y: cy),
-                to: CGPoint(x: size.width - padX, y: cy),
-                shaftThickness: shaftThickness,
+            IslandAnimatableAudioWaveStringView(
+                midX: rect.midX,
+                anchorY: yPos,
+                span: span,
                 ferruleLength: ferruleLength,
                 ferruleRadius: ferruleRadius,
-                opacity: opacity
+                maxAmp: maxAmp,
+                canvasHeight: canvasHeight,
+                maxCanvasWidth: layout.panelFrame.width,
+                isDormant: isDormant,
+                reduceMotion: reduceMotion,
+                phase: motion.wukongAudioPhase
             )
-        }
-        .frame(width: rodSpan + padX * 2, height: localHeight)
-        .position(x: midX, y: y)
-        .allowsHitTesting(false)
-    }
-
-    private func drawRuyiSpine(in ctx: inout GraphicsContext, form: RuyiPropForm, rect: CGRect) {
-        switch form {
-        case .fulcrumRake:
-            let splitX = rect.minX + 14 + max(120, rect.width - 36) * 0.60 + 4
-            let topY = rect.minY + (layout.mode == .notchFused ? max(28, layout.safeAreaTop) + 8 : 12)
-            let bottomY = min(rect.maxY - 14, topY + 54)
-            let tilt: CGFloat = switch host.context.hoveredDropZone {
-            case .desk: -0.12
-            case .weft: 0.14
-            default: 0
-            }
-            ctx.drawLayer { layer in
-                layer.translateBy(x: splitX, y: (topY + bottomY) * 0.5)
-                layer.rotate(by: .radians(Double(tilt)))
-                let halfH = (bottomY - topY) * 0.5
-                RuyiStaffCanvasRenderer.drawStraightStaff(
-                    in: &layer,
-                    from: CGPoint(x: 0, y: -halfH + 6),
-                    to: CGPoint(x: 0, y: halfH),
-                    shaftThickness: 2.6,
-                    ferruleLength: 10.0,
-                    ferruleRadius: 2.8,
-                    opacity: 0.95,
-                    showCloudScroll: false
-                )
-                var beam = Path()
-                beam.move(to: CGPoint(x: -10.5, y: -halfH + 6))
-                beam.addQuadCurve(to: CGPoint(x: 10.5, y: -halfH + 6), control: CGPoint(x: 0, y: -halfH + 3.2))
-                layer.stroke(beam, with: .color(Self.brightGold), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
-                for idx in 0..<9 {
-                    let tx = -9.2 + CGFloat(idx) * 2.3
-                    var tine = Path()
-                    tine.move(to: CGPoint(x: tx, y: -halfH + 5.4))
-                    tine.addLine(to: CGPoint(x: tx, y: -halfH + 0.6))
-                    layer.stroke(tine, with: .color(Self.warmGold), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
-                }
-            }
-
-        case .pillarBang:
-            let px = rect.maxX - 18
-            let topY = rect.minY + (layout.mode == .notchFused ? max(28, layout.safeAreaTop) + 8 : 10)
-            let stemBottom = min(rect.maxY - 18, topY + 26)
-            guard stemBottom > topY + 8 else { return }
-            RuyiStaffCanvasRenderer.drawStraightStaff(
-                in: &ctx,
-                from: CGPoint(x: px, y: topY),
-                to: CGPoint(x: px, y: stemBottom),
-                shaftThickness: 3.0,
-                ferruleLength: 9.0,
-                ferruleRadius: 3.0,
-                opacity: 0.96,
-                showCloudScroll: false
-            )
-            let dotRect = CGRect(x: px - 2.3, y: stemBottom + 4.4, width: 4.6, height: 4.6)
-            ctx.fill(Path(ellipseIn: dotRect), with: .color(Self.cinnabarWarn))
-
-        default:
-            return
         }
     }
 
@@ -837,6 +654,8 @@ private struct WukongSomersaultRibbonArcCanvas: View, Animatable {
 /// Single persistent, unclipped Wukong collar overlay mounted in `IslandAnimatedShellContainer`:
 /// - Sits standalone `9 pt` to the left of the physical wingless notch in `.dormant` (`28 pt` menu-bar height).
 /// - On hover (alongside Golden Weft unfurl), vaults across the notch boundary with a 360° backflip into the expanding left wing.
+/// - Anchors Wukong's `(x, y)` center through a nonisolated `Animatable` `GeometryEffect` (`IslandAnimatablePointPositionEffect`)
+///   so Wukong stays locked to the Island's animated left collar edge across all 120 Hz spring transitions (`SE-0470`).
 struct IslandFloatingWukongCollarOverlay: View {
     @Bindable var host: IslandStageHost
     @Bindable var motion: IslandMotionTransientState
@@ -849,18 +668,31 @@ struct IslandFloatingWukongCollarOverlay: View {
     @State private var vaultProgress: Double = 1.0
     @State private var vaultOrigin: CGPoint = .zero
     @State private var vaultTarget: CGPoint = .zero
-    @State private var lastStableCenter: CGPoint?
 
     var body: some View {
-        if let basePillRect = layout.wukongCollarPillRect(hasDormantCollar: showDormantCollar) {
+        let basePillRect = layout.wukongCollarPillRect(hasDormantCollar: showDormantCollar)
+        let isVisible = basePillRect != nil
+        if isVisible || host.isWukongVisorEnabled {
             let isExternal = layout.externalCompanionRect != nil
             let stretchShiftX = isExternal ? 0 : (liveIslandRect.minX - layout.islandRect.minX)
-            let center = CGPoint(x: basePillRect.midX + stretchShiftX, y: basePillRect.midY)
+            let stretchShiftY = isExternal ? 0 : (liveIslandRect.minY - layout.islandRect.minY)
+            let fallbackAnchor = CGPoint(
+                x: liveIslandRect.minX + IslandLayout.wukongCollarPillSize.width * 0.5 + 8,
+                y: layout.mode == .notchFused
+                    ? max(16, layout.safeAreaTop * 0.5)
+                    : liveIslandRect.midY
+            )
+            let center = basePillRect.map {
+                CGPoint(x: $0.midX + stretchShiftX, y: $0.midY + stretchShiftY)
+            } ?? fallbackAnchor
+            let fixedMidX = layout.islandRect.midX
+            let offsetXFromMid = center.x - fixedMidX
+            let effectiveVaultProgress = (reduceMotion || motion.wukongWingVaultDirection == 0) ? 1.0 : vaultProgress
 
             ZStack(alignment: .topLeading) {
-                if !reduceMotion && motion.wukongWingVaultDirection > 0 && vaultProgress < 0.97 {
+                if !reduceMotion && isVisible && motion.wukongWingVaultDirection > 0 && effectiveVaultProgress < 0.97 {
                     WukongSomersaultRibbonArcCanvas(
-                        progress: vaultProgress,
+                        progress: effectiveVaultProgress,
                         origin: vaultOrigin,
                         destination: vaultTarget
                     )
@@ -875,25 +707,35 @@ struct IslandFloatingWukongCollarOverlay: View {
                 )
                 .modifier(
                     WukongWingVaultTransformModifier(
-                        progress: reduceMotion ? 1.0 : vaultProgress,
+                        progress: effectiveVaultProgress,
                         direction: motion.wukongWingVaultDirection
                     )
                 )
-                .position(x: center.x, y: center.y)
+                .modifier(
+                    IslandAnimatableRelativeCenterPinEffect(
+                        fixedMidX: fixedMidX,
+                        offsetXFromMid: offsetXFromMid,
+                        y: center.y
+                    )
+                )
+                .opacity(isVisible ? 1 : 0)
+                .allowsHitTesting(isVisible)
             }
             .frame(width: layout.panelFrame.width, height: layout.panelFrame.height, alignment: .topLeading)
-            .onAppear {
-                lastStableCenter = center
-            }
-            .onChange(of: center) { oldValue, newValue in
-                lastStableCenter = oldValue
-                vaultTarget = newValue
+            .onChange(of: motion.wukongWingVaultDirection) { _, newDirection in
+                if newDirection == 0 && vaultProgress < 1.0 {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        vaultProgress = 1.0
+                    }
+                }
             }
             .onChange(of: motion.wukongWingVaultToken) { _, _ in
-                guard !reduceMotion else { return }
-                let entering = motion.wukongWingVaultDirection >= 0
-                vaultOrigin = lastStableCenter ?? CGPoint(
-                    x: entering ? (center.x + 24) : (center.x - 24),
+                guard !reduceMotion, motion.wukongWingVaultDirection != 0 else { return }
+                let entering = motion.wukongWingVaultDirection > 0
+                vaultOrigin = CGPoint(
+                    x: entering ? (center.x - 28) : (center.x + 28),
                     y: center.y
                 )
                 vaultTarget = center
@@ -909,29 +751,131 @@ struct IslandFloatingWukongCollarOverlay: View {
     }
 }
 
-/// Conserved Ruyi Jingu Bang animatable morph bridging the `92 pt` resting bottom needle
-/// and the full-width below-notch progress bar framed by twin sculpted golden cloud-scroll end-hoops (`金箍变尺`).
-private struct RuyiDormantStaffMorphView: View, Animatable {
+/// Pure-GPU nonisolated `Animatable` `GeometryEffect` (`SE-0470`) translating a top-leading child
+/// vertically so its geometric center sits at `(fixedMidX, y)` inside the fixed-width canvas.
+/// Keeps `fixedMidX` out of `animatableData` (matching `IslandMidXPinEffect` / `DormantGoldRimAnimatableView`)
+/// so synchronous `IslandPanel.setFrame` horizontal shifts on detached displays never drift horizontally.
+struct IslandAnimatableVerticalPinEffect: GeometryEffect {
+    let fixedMidX: CGFloat
+    var y: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { y }
+        set { y = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(
+            CGAffineTransform(
+                translationX: fixedMidX - size.width * 0.5,
+                y: y - size.height * 0.5
+            )
+        )
+    }
+}
+
+/// Pure-GPU nonisolated `Animatable` `GeometryEffect` (`SE-0470`) positioning Wukong's collar pill
+/// at `(fixedMidX + offsetXFromMid, y)` so Wukong springs horizontally in lockstep with the Island's
+/// left wing (`-width / 2 + leading`) while staying immune to synchronous `panel.setFrame` canvas shifts.
+struct IslandAnimatableRelativeCenterPinEffect: GeometryEffect {
+    let fixedMidX: CGFloat
+    var offsetXFromMid: CGFloat
+    var y: CGFloat
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(offsetXFromMid, y) }
+        set {
+            offsetXFromMid = newValue.first
+            y = newValue.second
+        }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(
+            CGAffineTransform(
+                translationX: fixedMidX + offsetXFromMid - size.width * 0.5,
+                y: y - size.height * 0.5
+            )
+        )
+    }
+}
+
+/// Nonisolated `Animatable` somersault cloud lip (`筋斗云`) anchored to the Island bottom edge at 120 Hz.
+struct IslandAnimatableSomersaultCloudView: View, Animatable {
+    let midX: CGFloat
+    var anchorY: CGFloat
+    var span: CGFloat
+    let brightColor: Color
+    let warmColor: Color
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(anchorY, span) }
+        set {
+            anchorY = newValue.first
+            span = newValue.second
+        }
+    }
+
+    var body: some View {
+        let clampedSpan = max(16, span)
+        Capsule(style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [brightColor, warmColor],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .frame(width: clampedSpan, height: 8)
+            .transaction { $0.animation = nil }
+            .modifier(IslandAnimatableVerticalPinEffect(fixedMidX: midX, y: anchorY))
+            .allowsHitTesting(false)
+    }
+}
+
+/// Single conserved nonisolated `Animatable` horizontal Ruyi Jingu Bang (`如意金箍棒 · 单棒守恒`) bridging:
+/// - Dormant resting bottom needle (`92 pt`),
+/// - Dormant below-notch live progress ruler (`金箍变尺`),
+/// - Awake / Result horizontal lip (`awakeShimmer`),
+/// - Compact / Expanded bottom golden lip (`expandedFrame` / `searchRing`).
+/// Keeps a constant canvas width (`maxCanvasWidth`) and positions vertically/horizontally via
+/// `IslandAnimatableVerticalPinEffect` so zero SwiftUI `Canvas` `.frame()` layout invalidation occurs
+/// during 120 Hz Island spring morphs, and the staff never detaches from the Island's bottom rim.
+struct RuyiUnifiedHorizontalStaffView: View, Animatable {
+    let midX: CGFloat
+    var anchorY: CGFloat
+    var span: CGFloat
+    var shaftThickness: CGFloat
+    var ferruleLength: CGFloat
+    var ferruleRadius: CGFloat
+    var opacity: Double
     var morphProgress: Double
     var fillProgress: Double
-    var targetSpan: CGFloat
-    var targetAnchorY: CGFloat
-    let maxSpan: CGFloat
-    let midX: CGFloat
+    let maxCanvasWidth: CGFloat
     let tone: JadeDeclarativeTone
 
-    nonisolated var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<CGFloat, CGFloat>> {
+    nonisolated var animatableData: AnimatablePair<
+        AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>,
+        AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<Double, AnimatablePair<Double, Double>>>
+    > {
         get {
             AnimatablePair(
-                AnimatablePair(morphProgress, fillProgress),
-                AnimatablePair(targetSpan, targetAnchorY)
+                AnimatablePair(anchorY, AnimatablePair(span, shaftThickness)),
+                AnimatablePair(
+                    AnimatablePair(ferruleLength, ferruleRadius),
+                    AnimatablePair(opacity, AnimatablePair(morphProgress, fillProgress))
+                )
             )
         }
         set {
-            morphProgress = newValue.first.first
-            fillProgress = newValue.first.second
-            targetSpan = newValue.second.first
-            targetAnchorY = newValue.second.second
+            anchorY = newValue.first.first
+            span = newValue.first.second.first
+            shaftThickness = newValue.first.second.second
+            ferruleLength = newValue.second.first.first
+            ferruleRadius = newValue.second.first.second
+            opacity = newValue.second.second.first
+            morphProgress = newValue.second.second.second.first
+            fillProgress = newValue.second.second.second.second
         }
     }
 
@@ -956,33 +900,548 @@ private struct RuyiDormantStaffMorphView: View, Animatable {
     }
 
     var body: some View {
-        let m = CGFloat(min(1.0, max(0.0, morphProgress)))
-        let span = max(48, targetSpan)
-        let canvasWidth = max(maxSpan, span) + 28
-        let shaftThickness = 2.5 + (5.4 - 2.5) * m
-        let ferruleLength = 14.0 + (17.5 - 14.0) * m
-        let ferruleRadius = 2.8 + (4.1 - 2.8) * m
-        let opacity = 0.90 + 0.09 * Double(m)
+        let clampedMorph = CGFloat(min(1.0, max(0.0, morphProgress)))
+        let rodSpan = max(24, span)
+        let clampedOpacity = min(1.0, max(0.0, opacity))
 
+        if clampedMorph <= 0.004 {
+            RuyiStraightStaffGPURepresentable(
+                midX: midX,
+                anchorY: anchorY,
+                span: rodSpan,
+                shaftThickness: max(1.5, shaftThickness),
+                ferruleLength: max(8.0, ferruleLength),
+                ferruleRadius: max(2.0, ferruleRadius),
+                opacity: clampedOpacity
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .transaction { $0.animation = nil }
+            .allowsHitTesting(false)
+        } else {
+            let canvasWidth = max(340, min(maxCanvasWidth, max(340, rodSpan + 36)))
+            Canvas(rendersAsynchronously: false) { ctx, size in
+                let cy = size.height * 0.5
+                let cx = size.width * 0.5
+                let from = CGPoint(x: cx - rodSpan * 0.5, y: cy)
+                let to = CGPoint(x: cx + rodSpan * 0.5, y: cy)
+                RuyiStaffCanvasRenderer.drawProgressStaff(
+                    in: &ctx,
+                    from: from,
+                    to: to,
+                    morphProgress: clampedMorph,
+                    fillProgress: CGFloat(min(1.0, max(0.0, fillProgress))),
+                    fillColors: fillColors,
+                    isMuted: tone == .muted,
+                    shaftThickness: max(1.5, shaftThickness),
+                    ferruleLength: max(8.0, ferruleLength),
+                    ferruleRadius: max(2.0, ferruleRadius),
+                    opacity: clampedOpacity
+                )
+            }
+            .frame(width: canvasWidth, height: 26)
+            .transaction { $0.animation = nil }
+            .modifier(IslandAnimatableVerticalPinEffect(fixedMidX: midX, y: anchorY))
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+/// Pure-GPU CoreAnimation host for the horizontal resting Ruyi Jingu Bang (`morphProgress == 0`).
+/// Keeps zero `Canvas` / `RBLayer` IOSurface allocations during 120 Hz Island spring morphs by updating
+/// `CALayer` / `CAGradientLayer` frames directly via `CATransaction.setDisableActions(true)`, while
+/// caching the sculpted cloud-scroll golden end-hoop sprite once per quantized `(length, radius)`.
+private struct RuyiStraightStaffGPURepresentable: NSViewRepresentable {
+    let midX: CGFloat
+    let anchorY: CGFloat
+    let span: CGFloat
+    let shaftThickness: CGFloat
+    let ferruleLength: CGFloat
+    let ferruleRadius: CGFloat
+    let opacity: Double
+
+    func makeNSView(context: Context) -> RuyiStraightStaffGPUNSView {
+        let view = RuyiStraightStaffGPUNSView()
+        view.update(
+            midX: midX,
+            anchorY: anchorY,
+            span: span,
+            shaftThickness: shaftThickness,
+            ferruleLength: ferruleLength,
+            ferruleRadius: ferruleRadius,
+            opacity: opacity
+        )
+        return view
+    }
+
+    func updateNSView(_ nsView: RuyiStraightStaffGPUNSView, context: Context) {
+        nsView.update(
+            midX: midX,
+            anchorY: anchorY,
+            span: span,
+            shaftThickness: shaftThickness,
+            ferruleLength: ferruleLength,
+            ferruleRadius: ferruleRadius,
+            opacity: opacity
+        )
+    }
+}
+
+@MainActor
+private final class RuyiStraightStaffGPUNSView: NSView {
+    private struct HoopCacheKey: Hashable {
+        let lengthHalfPt: Int
+        let radiusHalfPt: Int
+    }
+
+    private struct CachedHoopSprite {
+        let image: CGImage
+        let size: CGSize
+    }
+
+    private static var hoopCache: [HoopCacheKey: CachedHoopSprite] = [:]
+
+    private let containerLayer = CALayer()
+    private let shadowLayer = CALayer()
+    private let shaftLayer = CAGradientLayer()
+    private let ridgeLayer = CAGradientLayer()
+    private let leftNodeLayer = CAGradientLayer()
+    private let rightNodeLayer = CAGradientLayer()
+    private let leftHoopLayer = CALayer()
+    private let rightHoopLayer = CALayer()
+
+    private var lastKey: HoopCacheKey?
+    private var lastState: (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat, Double)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        shadowLayer.backgroundColor = NSColor.black.withAlphaComponent(0.42).cgColor
+
+        shaftLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        shaftLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        shaftLayer.locations = [0.0, 0.34, 0.78, 1.0]
+        shaftLayer.colors = [
+            NSColor(red: 204.0 / 255.0, green: 98.0 / 255.0, blue: 62.0 / 255.0, alpha: 0.95).cgColor,
+            NSColor(red: 126.0 / 255.0, green: 42.0 / 255.0, blue: 33.0 / 255.0, alpha: 1.0).cgColor,
+            NSColor(red: 26.0 / 255.0, green: 21.0 / 255.0, blue: 24.0 / 255.0, alpha: 1.0).cgColor,
+            NSColor(red: 146.0 / 255.0, green: 108.0 / 255.0, blue: 46.0 / 255.0, alpha: 0.65).cgColor,
+        ]
+
+        ridgeLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+        ridgeLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+        ridgeLayer.locations = [0.0, 0.5, 1.0]
+        ridgeLayer.colors = [
+            NSColor(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0, alpha: 0.55).cgColor,
+            NSColor(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0, alpha: 0.92).cgColor,
+            NSColor(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0, alpha: 0.55).cgColor,
+        ]
+
+        let nodeColors: [CGColor] = [
+            NSColor(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0, alpha: 1.0).cgColor,
+            NSColor(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0, alpha: 1.0).cgColor,
+            NSColor(red: 146.0 / 255.0, green: 108.0 / 255.0, blue: 46.0 / 255.0, alpha: 1.0).cgColor,
+        ]
+        for node in [leftNodeLayer, rightNodeLayer] {
+            node.startPoint = CGPoint(x: 0.5, y: 0.0)
+            node.endPoint = CGPoint(x: 0.5, y: 1.0)
+            node.colors = nodeColors
+            node.cornerRadius = 0.9
+        }
+
+        leftHoopLayer.contentsGravity = .resize
+        leftHoopLayer.contentsScale = 2.0
+        rightHoopLayer.contentsGravity = .resize
+        rightHoopLayer.contentsScale = 2.0
+        rightHoopLayer.transform = CATransform3DMakeScale(-1.0, 1.0, 1.0)
+
+        containerLayer.addSublayer(shadowLayer)
+        containerLayer.addSublayer(shaftLayer)
+        containerLayer.addSublayer(ridgeLayer)
+        containerLayer.addSublayer(leftNodeLayer)
+        containerLayer.addSublayer(rightNodeLayer)
+        containerLayer.addSublayer(leftHoopLayer)
+        containerLayer.addSublayer(rightHoopLayer)
+        layer?.addSublayer(containerLayer)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private static func cachedHoopSprite(length: CGFloat, radius: CGFloat) -> (HoopCacheKey, CachedHoopSprite?) {
+        let lenQ = max(12, Int((length * 2.0).rounded()))
+        let radQ = max(4, Int((radius * 2.0).rounded()))
+        let key = HoopCacheKey(lengthHalfPt: lenQ, radiusHalfPt: radQ)
+        if let cached = hoopCache[key] {
+            return (key, cached)
+        }
+        let qLen = CGFloat(lenQ) * 0.5
+        let qRad = CGFloat(radQ) * 0.5
+        let spriteW = ceil(qLen * 1.45 + 6.0)
+        let spriteH = ceil(qRad * 3.4 + 6.0)
+        let canvas = Canvas(rendersAsynchronously: false) { ctx, size in
+            RuyiStaffCanvasRenderer.drawSculptedGoldenEndHoop(
+                in: &ctx,
+                center: CGPoint(x: size.width * 0.5, y: size.height * 0.5),
+                tangentRadians: 0,
+                pointsLeftOutward: true,
+                length: qLen,
+                radius: qRad,
+                opacity: 1.0,
+                showCloudScroll: true
+            )
+        }
+        .frame(width: spriteW, height: spriteH)
+        let renderer = ImageRenderer(content: canvas)
+        renderer.scale = 2.0
+        guard let cgImage = renderer.cgImage else {
+            return (key, nil)
+        }
+        let sprite = CachedHoopSprite(image: cgImage, size: CGSize(width: spriteW, height: spriteH))
+        if hoopCache.count > 24 {
+            hoopCache.removeAll(keepingCapacity: true)
+        }
+        hoopCache[key] = sprite
+        return (key, sprite)
+    }
+
+    func update(
+        midX: CGFloat,
+        anchorY: CGFloat,
+        span: CGFloat,
+        shaftThickness: CGFloat,
+        ferruleLength: CGFloat,
+        ferruleRadius: CGFloat,
+        opacity: Double
+    ) {
+        if let prev = lastState,
+           abs(prev.0 - midX) < 0.05,
+           abs(prev.1 - anchorY) < 0.05,
+           abs(prev.2 - span) < 0.05,
+           abs(prev.3 - shaftThickness) < 0.02,
+           abs(prev.4 - ferruleLength) < 0.05,
+           abs(prev.5 - ferruleRadius) < 0.02,
+           abs(prev.6 - opacity) < 0.005 {
+            return
+        }
+        lastState = (midX, anchorY, span, shaftThickness, ferruleLength, ferruleRadius, opacity)
+
+        let length = max(4.0, span)
+        let clampedFerruleLen = min(ferruleLength, length * 0.34)
+        let halfShaft = max(2.0, length * 0.5 - clampedFerruleLen * 0.35)
+        let halfThick = shaftThickness * 0.5
+        let endAnchorX = length * 0.5 - clampedFerruleLen * 0.48
+        let (hoopKey, sprite) = Self.cachedHoopSprite(length: clampedFerruleLen, radius: ferruleRadius)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        containerLayer.opacity = Float(min(1.0, max(0.0, opacity)))
+
+        shadowLayer.frame = CGRect(
+            x: midX - length * 0.5 - 1.0,
+            y: anchorY - halfThick + 1.1,
+            width: length + 2.0,
+            height: shaftThickness + 1.8
+        )
+        shadowLayer.cornerRadius = (shaftThickness + 1.8) * 0.5
+
+        shaftLayer.frame = CGRect(
+            x: midX - halfShaft,
+            y: anchorY - halfThick,
+            width: halfShaft * 2.0,
+            height: shaftThickness
+        )
+        shaftLayer.cornerRadius = halfThick
+
+        let ridgeH = max(0.65, shaftThickness * 0.24)
+        let ridgeW = max(0, (halfShaft - 2.0) * 2.0)
+        ridgeLayer.frame = CGRect(
+            x: midX - ridgeW * 0.5,
+            y: anchorY - halfThick * 0.42 - ridgeH * 0.5,
+            width: ridgeW,
+            height: ridgeH
+        )
+        ridgeLayer.cornerRadius = ridgeH * 0.5
+
+        let showNodes = length >= 72.0
+        leftNodeLayer.isHidden = !showNodes
+        rightNodeLayer.isHidden = !showNodes
+        if showNodes {
+            let nodeOffset = min(14.0, halfShaft * 0.22)
+            let nodeY = anchorY - halfThick - 0.35
+            let nodeH = shaftThickness + 0.7
+            leftNodeLayer.frame = CGRect(x: midX - nodeOffset - 0.9, y: nodeY, width: 1.8, height: nodeH)
+            rightNodeLayer.frame = CGRect(x: midX + nodeOffset - 0.9, y: nodeY, width: 1.8, height: nodeH)
+        }
+
+        if let sprite {
+            if lastKey != hoopKey {
+                lastKey = hoopKey
+                leftHoopLayer.contents = sprite.image
+                rightHoopLayer.contents = sprite.image
+                leftHoopLayer.bounds = CGRect(origin: .zero, size: sprite.size)
+                rightHoopLayer.bounds = CGRect(origin: .zero, size: sprite.size)
+            }
+            leftHoopLayer.isHidden = false
+            rightHoopLayer.isHidden = false
+            leftHoopLayer.position = CGPoint(x: midX - endAnchorX, y: anchorY)
+            rightHoopLayer.position = CGPoint(x: midX + endAnchorX, y: anchorY)
+        } else {
+            leftHoopLayer.isHidden = true
+            rightHoopLayer.isHidden = true
+        }
+
+        CATransaction.commit()
+    }
+}
+
+/// Nonisolated `Animatable` acoustic wave string lip (`琴弦金箍棒`) interpolating `(anchorY, span)` in lockstep with `NotchIslandShape`.
+struct IslandAnimatableAudioWaveStringView: View, Animatable {
+    let midX: CGFloat
+    var anchorY: CGFloat
+    var span: CGFloat
+    var ferruleLength: CGFloat
+    var ferruleRadius: CGFloat
+    var maxAmp: CGFloat
+    let canvasHeight: CGFloat
+    let maxCanvasWidth: CGFloat
+    let isDormant: Bool
+    let reduceMotion: Bool
+    let phase: CGFloat
+
+    nonisolated var animatableData: AnimatablePair<
+        CGFloat,
+        AnimatablePair<CGFloat, AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>>
+    > {
+        get {
+            AnimatablePair(
+                anchorY,
+                AnimatablePair(span, AnimatablePair(ferruleLength, AnimatablePair(ferruleRadius, maxAmp)))
+            )
+        }
+        set {
+            anchorY = newValue.first
+            span = newValue.second.first
+            ferruleLength = newValue.second.second.first
+            ferruleRadius = newValue.second.second.second.first
+            maxAmp = newValue.second.second.second.second
+        }
+    }
+
+    var body: some View {
+        let clampedSpan = max(32, span)
+        let canvasWidth = max(340, min(maxCanvasWidth, clampedSpan + 36))
         Canvas(rendersAsynchronously: false) { ctx, size in
             let cy = size.height * 0.5
             let cx = size.width * 0.5
-            RuyiStaffCanvasRenderer.drawProgressStaff(
+            let x0 = cx - clampedSpan * 0.5
+            let x1 = cx + clampedSpan * 0.5
+            let stringInset = min(ferruleLength * 0.42, (x1 - x0) * 0.18)
+            let sx0 = x0 + stringInset
+            let sx1 = x1 - stringInset
+            let stringSpan = max(12, sx1 - sx0)
+
+            var primaryWave = Path()
+            var harmonicEcho = Path()
+            let steps = 44
+            let pi = CGFloat.pi
+            let breath: CGFloat = reduceMotion ? 1.0 : (0.78 + 0.22 * sin(phase * 0.65))
+            for i in 0...steps {
+                let f = CGFloat(i) / CGFloat(steps)
+                let x = sx0 + stringSpan * f
+                let envBase: CGFloat = max(0, min(1, sin(pi * f)))
+                let env: CGFloat = pow(envBase, 1.35)
+                let primaryOffset: CGFloat
+                let echoOffset: CGFloat
+                if reduceMotion {
+                    primaryOffset = maxAmp * 0.55 * sin(f * pi * 4.0) * env
+                    echoOffset = -primaryOffset * 0.45
+                } else {
+                    let h1: CGFloat = sin(f * pi * 4.0 + phase)
+                    let h2: CGFloat = 0.42 * sin(f * pi * 7.0 - phase * 1.45)
+                    let h3: CGFloat = 0.20 * sin(f * pi * 11.0 + phase * 2.15)
+                    primaryOffset = maxAmp * breath * (0.58 * h1 + h2 + h3) * env
+
+                    let e1: CGFloat = sin(f * pi * 3.0 - phase * 0.92 + 0.8)
+                    let e2: CGFloat = 0.35 * sin(f * pi * 6.0 + phase * 1.35)
+                    echoOffset = maxAmp * 0.62 * (0.65 * e1 + e2) * env
+                }
+                let py = cy + primaryOffset
+                let ey = cy + echoOffset
+                if i == 0 {
+                    primaryWave.move(to: CGPoint(x: x, y: py))
+                    harmonicEcho.move(to: CGPoint(x: x, y: ey))
+                } else {
+                    primaryWave.addLine(to: CGPoint(x: x, y: py))
+                    harmonicEcho.addLine(to: CGPoint(x: x, y: ey))
+                }
+            }
+
+            ctx.stroke(
+                primaryWave.offsetBy(dx: 0, dy: 1.15),
+                with: .color(Color.black.opacity(0.42)),
+                style: StrokeStyle(lineWidth: 4.2, lineCap: .round, lineJoin: .round)
+            )
+            ctx.stroke(
+                primaryWave,
+                with: .color(RuyiStaffCanvasRenderer.burnishedGold.opacity(0.30)),
+                style: StrokeStyle(lineWidth: 5.2, lineCap: .round, lineJoin: .round)
+            )
+            ctx.stroke(
+                harmonicEcho,
+                with: .linearGradient(
+                    Gradient(stops: [
+                        .init(color: RuyiStaffCanvasRenderer.burnishedGold.opacity(0.08), location: 0.0),
+                        .init(color: RuyiStaffCanvasRenderer.champagneGold.opacity(0.54), location: 0.50),
+                        .init(color: RuyiStaffCanvasRenderer.burnishedGold.opacity(0.08), location: 1.0)
+                    ]),
+                    startPoint: CGPoint(x: sx0, y: cy),
+                    endPoint: CGPoint(x: sx1, y: cy)
+                ),
+                style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round)
+            )
+            ctx.stroke(
+                primaryWave,
+                with: .linearGradient(
+                    Gradient(stops: [
+                        .init(color: RuyiStaffCanvasRenderer.burnishedGold, location: 0.0),
+                        .init(color: RuyiStaffCanvasRenderer.cinnabarLacquer, location: 0.16),
+                        .init(color: RuyiStaffCanvasRenderer.emberSheen, location: 0.50),
+                        .init(color: RuyiStaffCanvasRenderer.cinnabarLacquer, location: 0.84),
+                        .init(color: RuyiStaffCanvasRenderer.burnishedGold, location: 1.0)
+                    ]),
+                    startPoint: CGPoint(x: sx0, y: cy),
+                    endPoint: CGPoint(x: sx1, y: cy)
+                ),
+                style: StrokeStyle(lineWidth: isDormant ? 2.3 : 2.7, lineCap: .round, lineJoin: .round)
+            )
+            ctx.stroke(
+                primaryWave.offsetBy(dx: 0, dy: -0.6),
+                with: .color(RuyiStaffCanvasRenderer.champagneGold.opacity(0.94)),
+                style: StrokeStyle(lineWidth: 0.9, lineCap: .round, lineJoin: .round)
+            )
+            RuyiStaffCanvasRenderer.drawSculptedGoldenEndHoop(
                 in: &ctx,
-                from: CGPoint(x: cx - span * 0.5, y: cy),
-                to: CGPoint(x: cx + span * 0.5, y: cy),
-                morphProgress: m,
-                fillProgress: CGFloat(fillProgress),
-                fillColors: fillColors,
-                isMuted: tone == .muted,
-                shaftThickness: shaftThickness,
-                ferruleLength: ferruleLength,
-                ferruleRadius: ferruleRadius,
-                opacity: opacity
+                center: CGPoint(x: x0 + 4, y: cy),
+                tangentRadians: 0,
+                pointsLeftOutward: true,
+                length: ferruleLength,
+                radius: ferruleRadius,
+                opacity: 0.98
+            )
+            RuyiStaffCanvasRenderer.drawSculptedGoldenEndHoop(
+                in: &ctx,
+                center: CGPoint(x: x1 - 4, y: cy),
+                tangentRadians: 0,
+                pointsLeftOutward: false,
+                length: ferruleLength,
+                radius: ferruleRadius,
+                opacity: 0.98
             )
         }
         .frame(width: canvasWidth, height: 24)
-        .position(x: midX, y: targetAnchorY)
+        .transaction { $0.animation = nil }
+        .modifier(IslandAnimatableVerticalPinEffect(fixedMidX: midX, y: anchorY))
+        .allowsHitTesting(false)
+    }
+}
+
+/// Nonisolated `Animatable` vertical Ruyi spine (`fulcrumRake` in Drop Dock / `pillarBang` in Error state).
+struct IslandAnimatableRuyiVerticalSpineView: View, Animatable {
+    let midX: CGFloat
+    var minY: CGFloat
+    var width: CGFloat
+    var height: CGFloat
+    let form: RuyiPropForm
+    let mode: IslandFusionMode
+    let safeAreaTop: CGFloat
+    let hoveredDropZone: IslandDropZone?
+    let canvasSize: CGSize
+    let warmGold: Color
+    let brightGold: Color
+    let cinnabarWarn: Color
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
+        get {
+            AnimatablePair(minY, AnimatablePair(width, height))
+        }
+        set {
+            minY = newValue.first
+            width = newValue.second.first
+            height = newValue.second.second
+        }
+    }
+
+    var body: some View {
+        let rect = CGRect(x: midX - width * 0.5, y: minY, width: max(0, width), height: max(0, height))
+        Canvas(rendersAsynchronously: false) { ctx, _ in
+            switch form {
+            case .fulcrumRake:
+                let splitX = rect.minX + 14 + max(120, rect.width - 36) * 0.60 + 4
+                let topY = rect.minY + (mode == .notchFused ? max(28, safeAreaTop) + 8 : 12)
+                let bottomY = min(rect.maxY - 14, topY + 54)
+                guard bottomY > topY + 6 else { return }
+                let tilt: CGFloat = switch hoveredDropZone {
+                case .desk: -0.12
+                case .weft: 0.14
+                default: 0
+                }
+                ctx.drawLayer { layer in
+                    layer.translateBy(x: splitX, y: (topY + bottomY) * 0.5)
+                    layer.rotate(by: .radians(Double(tilt)))
+                    let halfH = (bottomY - topY) * 0.5
+                    RuyiStaffCanvasRenderer.drawStraightStaff(
+                        in: &layer,
+                        from: CGPoint(x: 0, y: -halfH + 6),
+                        to: CGPoint(x: 0, y: halfH),
+                        shaftThickness: 2.6,
+                        ferruleLength: 10.0,
+                        ferruleRadius: 2.8,
+                        opacity: 0.95,
+                        showCloudScroll: false
+                    )
+                    var beam = Path()
+                    beam.move(to: CGPoint(x: -10.5, y: -halfH + 6))
+                    beam.addQuadCurve(to: CGPoint(x: 10.5, y: -halfH + 6), control: CGPoint(x: 0, y: -halfH + 3.2))
+                    layer.stroke(beam, with: .color(brightGold), style: StrokeStyle(lineWidth: 1.9, lineCap: .round))
+                    for idx in 0..<9 {
+                        let tx = -9.2 + CGFloat(idx) * 2.3
+                        var tine = Path()
+                        tine.move(to: CGPoint(x: tx, y: -halfH + 5.4))
+                        tine.addLine(to: CGPoint(x: tx, y: -halfH + 0.6))
+                        layer.stroke(tine, with: .color(warmGold), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                    }
+                }
+
+            case .pillarBang:
+                let px = rect.maxX - 18
+                let topY = rect.minY + (mode == .notchFused ? max(28, safeAreaTop) + 8 : 10)
+                let stemBottom = min(rect.maxY - 18, topY + 26)
+                guard stemBottom > topY + 8 else { return }
+                RuyiStaffCanvasRenderer.drawStraightStaff(
+                    in: &ctx,
+                    from: CGPoint(x: px, y: topY),
+                    to: CGPoint(x: px, y: stemBottom),
+                    shaftThickness: 3.0,
+                    ferruleLength: 9.0,
+                    ferruleRadius: 3.0,
+                    opacity: 0.96,
+                    showCloudScroll: false
+                )
+                let dotRect = CGRect(x: px - 2.3, y: stemBottom + 4.4, width: 4.6, height: 4.6)
+                ctx.fill(Path(ellipseIn: dotRect), with: .color(cinnabarWarn))
+
+            default:
+                return
+            }
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height)
+        .transaction { $0.animation = nil }
         .allowsHitTesting(false)
     }
 }

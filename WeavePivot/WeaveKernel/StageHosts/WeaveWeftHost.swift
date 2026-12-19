@@ -104,11 +104,14 @@ public final class WeaveWeftHost {
     @ObservationIgnored var searchHitRectInWindow: CGRect = .zero
     @ObservationIgnored var hoverLeaveTimer: Timer?
     @ObservationIgnored var hoverZoomTimer: Timer?
+    @ObservationIgnored var gapScrollReleaseTimer: Timer?
     @ObservationIgnored var dismissGeneration: UInt64 = 0
     @ObservationIgnored let pendulumPhysics = WeftPendulumPhysics()
     @ObservationIgnored let zoomSurfaceMotion = JadeFloatingSurfaceMotion()
     @ObservationIgnored var clickOutsideMonitor: Any?
     @ObservationIgnored var localClickOutsideMonitor: Any?
+    @ObservationIgnored var scrollMonitor: Any?
+    @ObservationIgnored var localScrollMonitor: Any?
     @ObservationIgnored var keyMonitor: Any?
     @ObservationIgnored var appHideObserver: NSObjectProtocol?
     @ObservationIgnored var isContextMenuOpen = false
@@ -116,6 +119,8 @@ public final class WeaveWeftHost {
     @ObservationIgnored var sharePreparationTask: Task<Void, Never>?
     @ObservationIgnored var isDraggingCard = false
     @ObservationIgnored var isExternalDropHovered = false
+    @ObservationIgnored var isGapScrollCaptureActive = false
+    @ObservationIgnored var isPointerInsideIslandZone = false
     @ObservationIgnored var retainsKeyForPendingUndo = false
     @ObservationIgnored var activeCopyCount = 0
     @ObservationIgnored var draftSourceCheck: Task<Void, Never>?
@@ -232,7 +237,7 @@ public final class WeaveWeftHost {
         created.alphaValue = 0
         created.onScroll = { [weak self] event in
             guard let self, self.isRevealed, !self.isInlineEditorVisible else { return false }
-            self.handleScrollWheel(event)
+            self.handlePanelScrollWheel(event)
             return true
         }
         created.onKeyEvent = { [weak self] event in
@@ -308,6 +313,8 @@ public final class WeaveWeftHost {
         retainedSearchResults = []
         retainedSearchQuery = nil
         isExternalDropHovered = false
+        isGapScrollCaptureActive = false
+        isPointerInsideIslandZone = false
         retainsKeyForPendingUndo = false
         resetDraftSourceCheck()
         editingAsset = nil
@@ -581,6 +588,8 @@ public final class WeaveWeftHost {
         JadeTooltipPresenter.shared.hideImmediate()
         isSearchActive = false
         isExternalDropHovered = false
+        isGapScrollCaptureActive = false
+        isPointerInsideIslandZone = false
         retainsKeyForPendingUndo = false
         retainedSearchTask?.cancel()
         retainedSearchTask = nil

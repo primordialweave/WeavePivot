@@ -225,7 +225,7 @@ struct IslandWingStatusView: View {
                         if values, let value = item.value {
                             Text(value)
                                 .monospacedDigit()
-                                .contentTransition(.numericText())
+                                .contentTransition(effectiveReduceMotion ? .identity : .numericText())
                                 .minimumScaleFactor(0.76)
                         }
                     }
@@ -254,7 +254,7 @@ struct IslandWingStatusView: View {
                         .font(.system(size: 9.5, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(item.tone == .muted ? Color.white.opacity(0.56) : tint)
-                        .contentTransition(.numericText())
+                        .contentTransition(effectiveReduceMotion ? .identity : .numericText())
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
@@ -289,7 +289,7 @@ struct IslandWingStatusView: View {
                 .font(.system(size: 11, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(foreground)
-                .contentTransition(.numericText())
+                .contentTransition(effectiveReduceMotion ? .identity : .numericText())
                 .lineLimit(1)
                 .minimumScaleFactor(0.76)
                 .frame(width: wingTargetW, alignment: .center)

@@ -414,7 +414,7 @@ extension IslandStageHost {
         if shouldRestoreKey {
             rebuilt.makeKeyAndOrderFront(nil)
         } else {
-            existingPanel.releaseKeyboard()
+            existingPanel.releaseKeyboard(immediate: true)
         }
         existingPanel.orderOut(nil)
         existingPanel.contentView = nil
@@ -685,16 +685,29 @@ extension IslandStageHost {
     }
 
     func openHubFromIsland() {
-        dispatch(.outsideClicked)
+        // Launch Hub FIRST so `makeIslandLaunchSource()` captures the live Island anchor and
+        // commits the 120 Hz GPU portal spring on Frame 0 before Island collapses.
         onOpenHub()
+        scheduleIslandCollapseAfterWindowLaunch()
     }
 
     func openSettingsFromIsland() {
-        dispatch(.outsideClicked)
         if let onOpenIslandSettings {
             onOpenIslandSettings()
         } else {
             onOpenSettings()
+        }
+        scheduleIslandCollapseAfterWindowLaunch()
+    }
+
+    private func scheduleIslandCollapseAfterWindowLaunch() {
+        if reduceMotion {
+            dispatch(.outsideClicked)
+            return
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(12))
+            self?.dispatch(.outsideClicked)
         }
     }
 

@@ -108,6 +108,8 @@ final class IslandStageHost {
     var focusToken: UInt64 = 0
     var searchResetToken: UInt64 = 0
     @ObservationIgnored var measuredPluginCompartment: (widgetID: String, height: CGFloat)?
+    @ObservationIgnored var measuredPluginCompartmentWidths: [String: CGFloat] = [:]
+    @ObservationIgnored var measuredPluginCompartmentHeights: [String: CGFloat] = [:]
     var localizationGeneration: UInt64 = 0
     var shortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] = [:]
     var shortcutStatusesByActionID: [String: ShortcutBindingStatus] = [:]
@@ -180,7 +182,11 @@ final class IslandStageHost {
         dormantScrollMonitor != nil || dormantLocalScrollMonitor != nil
     }
 
-    var usesGPUGoldRim: Bool { liveMonitoringEnabled }
+    /// Keeps `IslandObsidianSurface` on its 120 Hz fixed-frame GPU pipeline (CALayer shadowPath,
+    /// clipped GlassEffectContainer, CAGradientLayer glaze, CAShapeLayer collar/rim) whenever a live
+    /// panel is mounted and motion is not explicitly suppressed (e.g. `--smoke`), while ambient gold-rim
+    /// shimmer remains separately gated on `liveMonitoringEnabled` via `goldRimAmbientActive`.
+    var usesGPUGoldRim: Bool { liveMonitoringEnabled || (panel != nil && !suppressesMotion) }
 
     var queryText: String = "" {
         didSet {
@@ -190,6 +196,7 @@ final class IslandStageHost {
     }
 
     @ObservationIgnored var liveMonitoringEnabled = false
+    @ObservationIgnored var suppressesMotion = false
     @ObservationIgnored var currentDisplayID: UInt32?
     @ObservationIgnored var panel: IslandPanel?
     @ObservationIgnored var containerView: IslandHostContainerView?
@@ -284,10 +291,13 @@ final class IslandStageHost {
     @ObservationIgnored var dormantLocalScrollMonitor: Any?
     @ObservationIgnored var verticalPullRecognizer = IslandVerticalPullRecognizer()
     @ObservationIgnored var isVerticalGestureActive = false
-    /// Physical release velocity (`pt/s`) captured on gesture commit for C¹ spring handoff (`MOTION_STANDARD V2.0`).
+    /// Physical vertical release velocity (`pt/s`) captured on pull/push commit for C¹ height spring handoff (`MOTION_STANDARD V2.0`).
     @ObservationIgnored var pendingReleaseVelocityPtPerSec: CGFloat = 0
+    /// Physical horizontal swipe release velocity (`pt/s`) strictly isolated to compartment X-axis transition (never injected into vertical shell height).
+    @ObservationIgnored var pendingCompartmentReleaseVelocityPtPerSec: CGFloat = 0
     @ObservationIgnored var restingActivationPolicy: NSApplication.ActivationPolicy = .accessory
     @ObservationIgnored var globalHapticStyle: GeneralHapticStyle = .gentle
+    @ObservationIgnored var globalSoundEffectsEnabled = true
 
     @ObservationIgnored let dragPasteboard: NSPasteboard
     @ObservationIgnored var cachedDragChangeCount: Int?
@@ -358,13 +368,14 @@ final class IslandStageHost {
     var panelFrame: CGRect { panel?.frame ?? .zero }
     var panelSharingType: NSWindow.SharingType { panel?.sharingType ?? .readOnly }
 
-    /// Live visible AppKit screen rect of the Weave Island capsule/panel for Cross-Window Portal
-    /// Spatial Consistency and Dynamic Anchor Re-Query.
+    /// Live visible AppKit screen rect of the Weave Island silhouette (`layout.islandScreenRect`, e.g. `185 × 32`
+    /// at the top notch or detached pill, NEVER the `900 × 760` full-stage transparent canvas `panel.frame`)
+    /// for Cross-Window Portal Spatial Consistency and Dynamic Anchor Re-Query.
     var portalAnchorScreenRect: CGRect? {
         guard let panel, panel.isVisible, panel.alphaValue > 0.05 else { return nil }
-        let frame = panel.frame
-        guard frame.width >= 8, frame.height >= 8 else { return nil }
-        return frame
+        let rect = layout.islandScreenRect
+        guard rect.width >= 8, rect.height >= 8 else { return nil }
+        return rect
     }
     var activeShortcutStatuses: [GlobalShortcutAction: ShortcutBindingStatus] {
         shortcutManager?.statuses ?? [:]
@@ -373,6 +384,16 @@ final class IslandStageHost {
     func performHaptic(_ kind: WeaveHapticKind) {
         guard globalHapticStyle != .off, islandPreferences.hapticsEnabled else { return }
         haptics.perform(kind, style: globalHapticStyle, reduceMotion: reduceMotion)
+    }
+
+    func playAcousticCue(_ cue: JadeAcousticCue) {
+        guard liveMonitoringEnabled else { return }
+        JadeAcousticService.shared.play(
+            cue,
+            enabled: globalSoundEffectsEnabled,
+            reduceMotion: reduceMotion,
+            automated: !liveMonitoringEnabled
+        )
     }
 
     func text(_ key: String) -> String {
@@ -472,7 +493,7 @@ final class IslandStageHost {
         motion.resetInteractiveTransients()
         motion.swallowHeightDelta = 0
 
-        panel?.releaseKeyboard()
+        panel?.releaseKeyboard(immediate: true)
         panel?.orderOut(nil)
         panel?.contentView = nil
         panel = nil
@@ -682,6 +703,7 @@ final class IslandStageHost {
     /// Applies persisted Weave Island 2.0, Golden Weft & dormant rim preferences (`ADR-021`, `ADR-024`, `ADR-027`).
     func applyGoldRimSettings(_ settings: UserSettings) {
         globalHapticStyle = settings.general.hapticFeedbackStyle
+        globalSoundEffectsEnabled = settings.general.soundEffectsEnabled
         restingActivationPolicy = settings.general.appPresenceMode == .dockAndMenuBar ? .regular : .accessory
         applyAppearanceSettings(settings.appearance)
         applyIslandPreferences(settings.island)

@@ -25,6 +25,8 @@ private final class UnconstrainedOverlayWindow: NSWindow {
 final class ReturnFlightController {
     private var liveWindows: [NSWindow] = []
     private var scheduledTasks: [ObjectIdentifier: [Task<Void, Never>]] = [:]
+    private var globalInterruptMonitor: Any?
+    private var localInterruptMonitor: Any?
 
     var activeWindowCount: Int { liveWindows.count }
     var activeScheduledTaskCount: Int { scheduledTasks.values.reduce(0) { $0 + $1.count } }
@@ -41,7 +43,9 @@ final class ReturnFlightController {
         islandScreenID: UInt32?,
         reduceMotion: Bool,
         useWukongRake: Bool = false,
+        useCaptureArrivalCurve: Bool = false,
         thumbnail: NSImage? = nil,
+        aspectRatio: CGFloat? = nil,
         kind: AssetKind = .file,
         accentColor: Color = Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0),
         accentHighlight: Color = Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0),
@@ -59,6 +63,12 @@ final class ReturnFlightController {
 
         let start = CGPoint(x: sourcePoint.x - screenFrame.minX, y: screenFrame.maxY - sourcePoint.y)
         let end = CGPoint(x: targetPoint.x - screenFrame.minX, y: screenFrame.maxY - targetPoint.y)
+        let resolvedPath = useCaptureArrivalCurve
+            ? ReturnFlightSpec.captureArrival(start: start, end: end)
+            : ReturnFlightSpec(start: start, end: end)
+        let resolvedAspect: CGFloat? = aspectRatio ?? thumbnail.flatMap { img in
+            img.size.height > 0.5 ? (img.size.width / img.size.height) : nil
+        }
 
         let window = UnconstrainedOverlayWindow(
             contentRect: screenFrame,
@@ -85,9 +95,9 @@ final class ReturnFlightController {
             self.closeWindow(window)
         }
 
-        let totalDuration = useWukongRake ? WukongRakeFlightSpec.duration : ReturnFlightSpec.duration
+        let totalDuration = useWukongRake ? WukongRakeFlightSpec.duration : resolvedPath.flightDuration
         let leadSeconds = useWukongRake ? WukongRakeFlightSpec.receptiveLeadSeconds : 0.055
-        let safetyDeadline = useWukongRake ? (WukongRakeFlightSpec.duration + 0.14) : 0.36
+        let safetyDeadline = useWukongRake ? (WukongRakeFlightSpec.duration + 0.14) : (resolvedPath.flightDuration + 0.06)
 
         let host: NSHostingView<AnyView>
         if useWukongRake {
@@ -106,12 +116,12 @@ final class ReturnFlightController {
                 )
             )
         } else {
-            let path = ReturnFlightSpec(start: start, end: end)
             host = NSHostingView(
                 rootView: AnyView(
                     ReturnFlightView(
-                        path: path,
+                        path: resolvedPath,
                         thumbnail: thumbnail,
+                        aspectRatio: useCaptureArrivalCurve ? resolvedAspect : nil,
                         kind: kind,
                         accentColor: accentColor,
                         accentHighlight: accentHighlight,
@@ -127,6 +137,7 @@ final class ReturnFlightController {
         window.setFrame(screenFrame, display: false)
         window.orderFrontRegardless()
         liveWindows.append(window)
+        installInterruptMonitorsIfNeeded()
 
         let windowKey = ObjectIdentifier(window)
         var tasksForWindow: [Task<Void, Never>] = []
@@ -161,6 +172,7 @@ final class ReturnFlightController {
     }
 
     func dismissAll() {
+        removeInterruptMonitors()
         let tasks = scheduledTasks.values.flatMap { $0 }
         scheduledTasks.removeAll()
         for task in tasks {
@@ -185,6 +197,39 @@ final class ReturnFlightController {
         window.orderOut(nil)
         window.contentView = nil
         liveWindows.removeAll { $0 === window }
+        if liveWindows.isEmpty {
+            removeInterruptMonitors()
+        }
+    }
+
+    private func installInterruptMonitorsIfNeeded() {
+        guard globalInterruptMonitor == nil, localInterruptMonitor == nil else { return }
+        // Non-blocking mid-flight cancel (`MOTION_STANDARD §8.2`): pressing Escape or clicking
+        // mid-flight cleanly dismisses any active transient flight overlay without swallowing the user's event.
+        localInterruptMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+            if event.type == .leftMouseDown || event.keyCode == 53 {
+                MainActor.assumeIsolated {
+                    self?.dismissAll()
+                }
+            }
+            return event
+        }
+        globalInterruptMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.dismissAll()
+            }
+        }
+    }
+
+    private func removeInterruptMonitors() {
+        if let localInterruptMonitor {
+            NSEvent.removeMonitor(localInterruptMonitor)
+            self.localInterruptMonitor = nil
+        }
+        if let globalInterruptMonitor {
+            NSEvent.removeMonitor(globalInterruptMonitor)
+            self.globalInterruptMonitor = nil
+        }
     }
 }
 
@@ -493,6 +538,7 @@ private struct WukongRakeFlightFrame: View, Animatable {
 private struct ReturnFlightView: View {
     let path: ReturnFlightSpec
     let thumbnail: NSImage?
+    let aspectRatio: CGFloat?
     let kind: AssetKind
     let accentColor: Color
     let accentHighlight: Color
@@ -505,6 +551,7 @@ private struct ReturnFlightView: View {
             path: path,
             progress: progress,
             thumbnail: thumbnail,
+            aspectRatio: aspectRatio,
             kind: kind,
             accentColor: accentColor,
             accentHighlight: accentHighlight
@@ -514,7 +561,7 @@ private struct ReturnFlightView: View {
                 progress = 1
                 onComplete()
             } else {
-                let curve = Animation.timingCurve(0.32, 0.0, 0.16, 1.0, duration: ReturnFlightSpec.duration)
+                let curve = Animation.timingCurve(0.28, 0.0, 0.14, 1.0, duration: path.flightDuration)
                 withAnimation(curve, completionCriteria: .logicallyComplete) {
                     progress = 1
                 } completion: {
@@ -531,6 +578,7 @@ private struct ReturnFlightFrame: View, Animatable {
     let path: ReturnFlightSpec
     var progress: CGFloat
     let thumbnail: NSImage?
+    let aspectRatio: CGFloat?
     let kind: AssetKind
     let accentColor: Color
     let accentHighlight: Color
@@ -551,8 +599,16 @@ private struct ReturnFlightFrame: View, Animatable {
 
     var body: some View {
         let center = path.point(at: progress)
-        let side = ReturnFlightSpec.maxThumbnailSide * path.thumbnailScale(at: progress)
-        let corner = side * 0.26
+        let plaqueSize: CGSize = if let aspectRatio {
+            path.capturePlaqueSize(aspectRatio: aspectRatio, at: progress)
+        } else {
+            CGSize(
+                width: ReturnFlightSpec.maxThumbnailSide * path.thumbnailScale(at: progress),
+                height: ReturnFlightSpec.maxThumbnailSide * path.thumbnailScale(at: progress)
+            )
+        }
+        let minDim = min(plaqueSize.width, plaqueSize.height)
+        let corner = max(3.5, minDim * 0.24)
         // Slight speed-aligned fade in final 12% so the plaque dissolves seamlessly inside the notch mouth.
         let plaqueOpacity = progress > 0.88 ? Double((1.0 - progress) / 0.12) : 1.0
 
@@ -590,15 +646,15 @@ private struct ReturnFlightFrame: View, Animatable {
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
-                        JadeIcon(name: kindIcon, size: max(9, side * 0.46), style: .engraved, monochromeColor: .white)
+                        JadeIcon(name: kindIcon, size: max(9, minDim * 0.46), style: .engraved, monochromeColor: .white)
                     }
                 }
             }
-            .frame(width: max(8, side), height: max(8, side))
+            .frame(width: max(8, plaqueSize.width), height: max(8, plaqueSize.height))
             .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: corner, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.38), lineWidth: 0.75)
+                    .strokeBorder(Color.white.opacity(0.42), lineWidth: 0.85)
             )
             .shadow(color: accentColor.opacity(0.45), radius: 7, y: 2)
             .opacity(plaqueOpacity)

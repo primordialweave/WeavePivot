@@ -23,6 +23,8 @@ public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
     public static let switchTriggerThreshold: CGFloat = 36
     /// Projected swipe distance threshold on lift-off allowing brisk short flicks to switch compartments.
     public static let projectedSwitchThreshold: CGFloat = 48
+    /// Stiffer max rubber-band travel (`pt`) when pushing against the leading/trailing edge compartment.
+    public static let edgeBoundaryMaxScrubOffset: CGFloat = 12
 
     public init() {}
 
@@ -35,6 +37,8 @@ public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
         public let deltaY: CGFloat
         public let isDirectionInverted: Bool
         public let isInsideHorizontalScrollable: Bool
+        public let canStepPrevious: Bool
+        public let canStepNext: Bool
         public let timestamp: TimeInterval
 
         public init(
@@ -46,6 +50,8 @@ public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
             deltaY: CGFloat = 0,
             isDirectionInverted: Bool = true,
             isInsideHorizontalScrollable: Bool = false,
+            canStepPrevious: Bool = true,
+            canStepNext: Bool = true,
             timestamp: TimeInterval = 0
         ) {
             self.isBeganOrMayBegin = isBeganOrMayBegin
@@ -56,6 +62,8 @@ public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
             self.deltaY = deltaY
             self.isDirectionInverted = isDirectionInverted
             self.isInsideHorizontalScrollable = isInsideHorizontalScrollable
+            self.canStepPrevious = canStepPrevious
+            self.canStepNext = canStepNext
             self.timestamp = timestamp
         }
     }
@@ -112,7 +120,10 @@ public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
                     let signBasis = abs(projectedX) >= abs(finalAccumX) ? projectedX : finalAccumX
                     let rawStep = signBasis < 0 ? 1 : -1
                     let direction = inverted ? rawStep : -rawStep
-                    return .switchCompartment(direction)
+                    let canStep = direction < 0 ? sample.canStepPrevious : sample.canStepNext
+                    if canStep {
+                        return .switchCompartment(direction)
+                    }
                 }
                 return .cancelScrub
             }
@@ -147,15 +158,26 @@ public struct IslandSwipeCompartmentRecognizer: Sendable, Equatable {
             axisLock = .horizontalSwitch
         }
 
-        if abs(accumX) >= Self.switchTriggerThreshold {
+        let candidateRawStep = accumX < 0 ? 1 : -1
+        let candidateDirection = sample.isDirectionInverted ? candidateRawStep : -candidateRawStep
+        let canStepInDirection = candidateDirection < 0 ? sample.canStepPrevious : sample.canStepNext
+
+        if canStepInDirection, abs(accumX) >= Self.switchTriggerThreshold {
             consumed = true
             lastReleaseVelocity = velocityTracker.velocity(at: sample.timestamp)
-            let rawStep = accumX < 0 ? 1 : -1
-            let direction = sample.isDirectionInverted ? rawStep : -rawStep
-            return .switchCompartment(direction)
+            return .switchCompartment(candidateDirection)
         }
 
         let signedVisualOffset = sample.isDirectionInverted ? accumX : -accumX
+        if !canStepInDirection {
+            // Stiffer asymptotic edge rubber-band (`max 12 pt`) when pulling past first/last compartment;
+            // releasing springs cleanly back via `.cancelScrub` with C¹ release velocity.
+            let edgeRubber = (abs(signedVisualOffset) * 14.0) / (abs(signedVisualOffset) + 28.0)
+            let clampedEdge = min(Self.edgeBoundaryMaxScrubOffset, edgeRubber)
+            let scrubOffset = signedVisualOffset >= 0 ? clampedEdge : -clampedEdge
+            let progress = max(-0.35, min(0.35, scrubOffset / Self.switchTriggerThreshold))
+            return .scrubbing(offsetX: scrubOffset, progress: progress)
+        }
         let rubberMagnitude = (abs(signedVisualOffset) * 32.0) / (abs(signedVisualOffset) + 32.0)
         let scrubOffset = signedVisualOffset >= 0 ? min(26, rubberMagnitude) : -min(26, rubberMagnitude)
         let progress = max(-1, min(1, signedVisualOffset / Self.switchTriggerThreshold))
