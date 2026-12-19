@@ -1,4 +1,5 @@
 import AppKit
+import CoreBluetooth
 import SwiftUI
 import XCTest
 @testable import WeavePluginKit
@@ -710,6 +711,9 @@ extension ZhiweiPluginTests {
         try await plugin.activate(context: PluginContext(pluginID: WeaveZhiweiPlugin.pluginID, grantedCapabilities: [], kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0)))
         defer { Task { await plugin.deactivate() } }
 
+        XCTAssertFalse(headsetMock.enhancedModeActive, "Enhanced BLE bridge defaults off so cold launch triggers zero Bluetooth TCC prompts")
+        XCTAssertFalse(headsetMock.lastRequestedAuthorizationIfNeeded)
+
         let alreadyConnectedAtLaunch = ZhiweiBluetoothHeadsetTelemetry(
             id: "bt:existing:pods",
             address: "00:11:22:33:44:55",
@@ -760,7 +764,7 @@ extension ZhiweiPluginTests {
         XCTAssertEqual(headsetMock.lastSetListeningMode?.address, "AA:BB:CC:DD:EE:FF")
         XCTAssertEqual(pulses.value.last?.headsetCard?.listeningMode, .transparency)
 
-        // Proximity lid-open frame triggers card even when not yet connected as audio output
+        // Proximity lid-open frame stays ignored until user opts in to enhanced BLE bridge
         let lidOpenPods = ZhiweiBluetoothHeadsetTelemetry(
             id: "ble:8206",
             name: "AirPods Pro",
@@ -774,6 +778,16 @@ extension ZhiweiPluginTests {
             isRightCharging: false,
             isProximityLidOpen: true
         )
+        headsetMock.emitProximity(lidOpenPods)
+        XCTAssertNotEqual(pulses.value.last?.headsetCard?.isProximityLidOpen, true)
+
+        await plugin.handleSettingChanged(
+            key: WeaveZhiweiPlugin.SettingKey.bluetoothEnhancedBridgeEnabled,
+            value: .bool(true)
+        )
+        XCTAssertTrue(headsetMock.enhancedModeActive)
+        XCTAssertTrue(headsetMock.lastRequestedAuthorizationIfNeeded, "Explicitly toggling enhanced bridge on requests Bluetooth authorization on demand")
+
         headsetMock.emitProximity(lidOpenPods)
         XCTAssertEqual(pulses.value.last?.headsetCard?.isProximityLidOpen, true)
         XCTAssertEqual(pulses.value.last?.headsetCard?.shouldSplitEarbuds, true)
@@ -976,6 +990,9 @@ extension ZhiweiPluginTests {
 
         // 6. Finder copy progress stays visible even when browser downloads are turned off,
         //    and stale browser download rows are hidden once downloadsEnabled becomes false.
+        XCTAssertFalse(downloads.isObserving, "Browser Downloads tracking must default off on cold launch")
+        await plugin.handleSettingChanged(key: WeaveZhiweiPlugin.SettingKey.downloadsEnabled, value: .bool(true))
+        XCTAssertTrue(downloads.isObserving)
         downloads.emit([
             ZhiweiDownloadEntry(
                 id: "dl:1",
@@ -1053,5 +1070,68 @@ extension ZhiweiPluginTests {
             volumeInterceptor.stopIntercepting()
             XCTAssertFalse(volumeInterceptor.isTapActive)
         }
+    }
+
+    @MainActor
+    func testBluetoothEnhancedBridgeZeroTCCOnLaunchAndPermissionRecovery() async throws {
+        // 1. Pure CBCentralManager instantiation guard across all CBManagerAuthorization states
+        XCTAssertFalse(LiveBluetoothHeadsetProvider.shouldInstantiateCentralManager(enhancedMode: false, authorization: .allowedAlways, requestAuthorizationIfNeeded: true))
+        XCTAssertFalse(LiveBluetoothHeadsetProvider.shouldInstantiateCentralManager(enhancedMode: true, authorization: .notDetermined, requestAuthorizationIfNeeded: false))
+        XCTAssertTrue(LiveBluetoothHeadsetProvider.shouldInstantiateCentralManager(enhancedMode: true, authorization: .notDetermined, requestAuthorizationIfNeeded: true))
+        XCTAssertTrue(LiveBluetoothHeadsetProvider.shouldInstantiateCentralManager(enhancedMode: true, authorization: .allowedAlways, requestAuthorizationIfNeeded: false))
+        XCTAssertFalse(LiveBluetoothHeadsetProvider.shouldInstantiateCentralManager(enhancedMode: true, authorization: .denied, requestAuthorizationIfNeeded: true))
+        XCTAssertFalse(LiveBluetoothHeadsetProvider.shouldInstantiateCentralManager(enhancedMode: true, authorization: .restricted, requestAuthorizationIfNeeded: true))
+
+        // 2. Persisted enhanced setting after TCC reset must NOT prompt on cold launch,
+        //    and refreshAfterPermissionChange() must re-attach once granted.
+        final class PresetSettingsBroker: @unchecked Sendable, PluginSettingsBroker {
+            private let values: [String: PluginSettingValue]
+            init(_ values: [String: PluginSettingValue]) { self.values = values }
+            func value(forKey key: String) async -> PluginSettingValue? { values[key] }
+            func allValues() async -> [String: PluginSettingValue] { values }
+            func setValue(_ value: PluginSettingValue?, forKey key: String) async {}
+            func changes() -> AsyncStream<PluginSettingChange> { AsyncStream { $0.finish() } }
+        }
+
+        let headset = MockZhiweiBluetoothHeadsetProvider()
+        headset.isEnhancedBridgeAuthorized = false
+        let plugin = WeaveZhiweiPlugin(
+            powerProvider: MockZhiweiPowerProvider(),
+            audioProvider: MockZhiweiAudioProvider(),
+            cameraProvider: MockZhiweiCameraProvider(),
+            downloadProvider: MockZhiweiDownloadProvider(),
+            peripheralBatteryProvider: MockZhiweiPeripheralBatteryProvider(),
+            headsetProvider: headset,
+            networkProvider: MockZhiweiNetworkProvider(),
+            displayProvider: MockZhiweiDisplayProvider(),
+            inputProvider: MockZhiweiInputProvider(),
+            externalVolumeProvider: MockZhiweiExternalVolumeProvider(),
+            agentHookProvider: MockZhiweiAgentHookProvider(),
+            screenShareProvider: MockZhiweiScreenShareProvider(),
+            finderCopyProvider: MockZhiweiFinderCopyProvider(),
+            brightnessProvider: MockZhiweiBrightnessProvider(),
+            volumeKeyInterceptor: MockZhiweiHardwareVolumeKeyInterceptor(),
+            hostActions: ZhiweiPluginHostActions(localize: { $0 })
+        )
+        try await plugin.activate(
+            context: PluginContext(
+                pluginID: WeaveZhiweiPlugin.pluginID,
+                grantedCapabilities: [],
+                kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0),
+                services: PluginContextServices(settings: PresetSettingsBroker([
+                    WeaveZhiweiPlugin.SettingKey.bluetoothEnhancedBridgeEnabled: .bool(true),
+                ]))
+            )
+        )
+        defer { Task { await plugin.deactivate() } }
+
+        XCTAssertEqual(headset.startCount, 1)
+        XCTAssertTrue(headset.enhancedModeActive)
+        XCTAssertFalse(headset.lastRequestedAuthorizationIfNeeded, "Persisted setting must not trigger an unsolicited Bluetooth TCC prompt on cold launch")
+
+        headset.isEnhancedBridgeAuthorized = true
+        plugin.refreshAfterPermissionChange()
+        XCTAssertEqual(headset.startCount, 2, "Granting Bluetooth permission later must re-attach enhanced bridge")
+        XCTAssertFalse(headset.lastRequestedAuthorizationIfNeeded)
     }
 }

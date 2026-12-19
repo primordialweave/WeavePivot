@@ -415,6 +415,16 @@ def run_self_tests() -> int:
     assert manifest["schemaVersion"] == 1
     assert manifest["minMacOS"] == "26.0"
     assert manifest["signingMode"] == "adhoc-hardened"
+    assert "notes" not in manifest
+    manifest_with_notes = build_latest_manifest(
+        version="0.3.0",
+        tag="v0.3.0",
+        signing_mode="developer-id-notarized",
+        repo="primordialweave/WeavePivot",
+        artifacts=[{"name": "WeavePivot-v0.3.0-arm64.dmg", "kind": "dmg", "sizeBytes": 2048, "sha256": "def"}],
+        notes="### Added\n\n- **更新**：双语说明\n",
+    )
+    assert manifest_with_notes["notes"] == "### Added\n\n- **更新**：双语说明"
     with tempfile.TemporaryDirectory() as tmp_str:
         staging = Path(tmp_str)
         images = []

@@ -125,6 +125,153 @@ final class AppUpdateServiceTests: XCTestCase {
         }
     }
 
+    func testLatestManifestRedirectPolicyAllowsTagDownloadAndAssetCDNOnly() throws {
+        let route = "/github-production-release-asset-123/latest.json"
+        for allowed in [
+            "https://github.com/primordialweave/WeavePivot/releases/download/v0.3.0/latest.json",
+            "https://release-assets.githubusercontent.com\(route)?download=1",
+            "https://objects.githubusercontent.com\(route)",
+        ] {
+            XCTAssertTrue(AppUpdateOrigin.isLatestManifestRedirect(try XCTUnwrap(URL(string: allowed))), allowed)
+        }
+        for denied in [
+            "http://github.com/primordialweave/WeavePivot/releases/download/v0.3.0/latest.json",
+            "https://github.com/another/WeavePivot/releases/download/v0.3.0/latest.json",
+            "https://github.com/primordialweave/WeavePivot/releases/download/v0.3.0-rc.1/latest.json",
+            "https://github.com/primordialweave/WeavePivot/releases/download/v0.3.0/other.json",
+            "https://github.com/primordialweave/WeavePivot/releases/download/v0.3.0/latest.json?foo=bar",
+            "https://github.com:8443/primordialweave/WeavePivot/releases/download/v0.3.0/latest.json",
+        ] {
+            XCTAssertFalse(AppUpdateOrigin.isLatestManifestRedirect(try XCTUnwrap(URL(string: denied))), denied)
+        }
+    }
+
+    func testLatestManifestDecodesArtifactsNotesAndPinsOrigin() throws {
+        let tag = "v0.3.0"
+        let arm = "WeavePivot-\(tag)-arm64.dmg"
+        let universal = "WeavePivot-\(tag)-universal.dmg"
+        let armHash = String(repeating: "a", count: 64)
+        let uniHash = String(repeating: "b", count: 64)
+        let json = """
+            {
+              "schemaVersion": 1,
+              "version": "0.3.0",
+              "tag": "\(tag)",
+              "notes": "### Added\\n\\n- **控制中心**：液态青玉控制中心",
+              "artifacts": [
+                {"name": "\(arm)", "kind": "dmg", "architecture": "arm64", "sizeBytes": 1024, "sha256": "\(armHash)", "downloadUrl": "\(releasePath)/\(tag)/\(arm)"},
+                {"name": "\(universal)", "kind": "dmg", "architecture": "universal", "sizeBytes": 2048, "sha256": "\(uniHash)", "downloadUrl": "\(releasePath)/\(tag)/\(universal)"}
+              ]
+            }
+            """
+        let manifest = try AppUpdateLatestManifest.decode(Data(json.utf8))
+        XCTAssertEqual(try manifest.validatedVersion().string, "0.3.0")
+        XCTAssertEqual(manifest.changeNotes, "### Added\n\n- **控制中心**：液态青玉控制中心")
+        let (armAsset, armSHA) = try manifest.installer(architecture: .arm64)
+        XCTAssertEqual(armAsset.name, arm)
+        XCTAssertEqual(armAsset.size, 1024)
+        XCTAssertEqual(armAsset.digest, "sha256:\(armHash)")
+        XCTAssertEqual(armSHA, armHash)
+        XCTAssertEqual(try manifest.installer(architecture: .x86_64).asset.name, universal)
+
+        let foreign = """
+            {"schemaVersion":1,"version":"0.3.0","tag":"\(tag)","artifacts":[
+                {"name":"\(arm)","kind":"dmg","architecture":"arm64","sizeBytes":1024,"sha256":"\(armHash)","downloadUrl":"https://github.com/other/WeavePivot/releases/download/\(tag)/\(arm)"}
+            ]}
+            """
+        XCTAssertThrowsError(try AppUpdateLatestManifest.decode(Data(foreign.utf8)).installer(architecture: .arm64))
+
+        let badDigest = """
+            {"schemaVersion":1,"version":"0.3.0","tag":"\(tag)","artifacts":[
+                {"name":"\(arm)","kind":"dmg","architecture":"arm64","sizeBytes":1024,"sha256":"not-a-sha256","downloadUrl":"\(releasePath)/\(tag)/\(arm)"}
+            ]}
+            """
+        XCTAssertThrowsError(try AppUpdateLatestManifest.decode(Data(badDigest.utf8)).installer(architecture: .arm64))
+    }
+
+    func testCheckForUpdateUsesLatestManifestWhenGitHubAPIIsRateLimited() async throws {
+        let tag = "v0.3.0"
+        let arm = "WeavePivot-\(tag)-arm64.dmg"
+        let universal = "WeavePivot-\(tag)-universal.dmg"
+        let hash = String(repeating: "c", count: 64)
+        let manifestWithNotes = """
+            {"schemaVersion":1,"version":"0.3.0","tag":"\(tag)","notes":"### Fixed\\n\\n- **更新检查**：不限流更新源","artifacts":[
+                {"name":"\(arm)","kind":"dmg","architecture":"arm64","sizeBytes":4096,"sha256":"\(hash)","downloadUrl":"\(releasePath)/\(tag)/\(arm)"},
+                {"name":"\(universal)","kind":"dmg","architecture":"universal","sizeBytes":8192,"sha256":"\(hash)","downloadUrl":"\(releasePath)/\(tag)/\(universal)"}
+            ]}
+            """
+
+        // 1. Embedded notes in latest.json: succeeds with zero api.github.com calls even if API returns 403.
+        UpdateCheckProtocolFixture.configure(
+            manifestStatus: 200,
+            manifestBody: Data(manifestWithNotes.utf8),
+            apiStatus: 403,
+            apiBody: Data("{\"message\":\"API rate limit exceeded\"}".utf8)
+        )
+        defer { UpdateCheckProtocolFixture.reset() }
+        let service = AppUpdateService {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [UpdateCheckProtocolFixture.self]
+            return config
+        }
+        let fetchedWithNotes = try await service.checkForUpdate(currentVersion: "0.2.0")
+        let releaseWithNotes = try XCTUnwrap(fetchedWithNotes)
+        XCTAssertEqual(releaseWithNotes.version, "0.3.0")
+        XCTAssertEqual(releaseWithNotes.notes, "### Fixed\n\n- **更新检查**：不限流更新源")
+        XCTAssertEqual(releaseWithNotes.asset.digest, "sha256:\(hash)")
+        XCTAssertFalse(UpdateCheckProtocolFixture.requestedURLs.contains { $0.contains("api.github.com") })
+
+        // 2. Legacy latest.json without embedded notes: API 403 degrades gracefully to empty notes without failing update discovery.
+        let manifestWithoutNotes = """
+            {"schemaVersion":1,"version":"0.3.0","tag":"\(tag)","artifacts":[
+                {"name":"\(arm)","kind":"dmg","architecture":"arm64","sizeBytes":4096,"sha256":"\(hash)","downloadUrl":"\(releasePath)/\(tag)/\(arm)"},
+                {"name":"\(universal)","kind":"dmg","architecture":"universal","sizeBytes":8192,"sha256":"\(hash)","downloadUrl":"\(releasePath)/\(tag)/\(universal)"}
+            ]}
+            """
+        UpdateCheckProtocolFixture.configure(
+            manifestStatus: 200,
+            manifestBody: Data(manifestWithoutNotes.utf8),
+            apiStatus: 403,
+            apiBody: Data("{\"message\":\"API rate limit exceeded\"}".utf8)
+        )
+        let fetchedNoNotes = try await service.checkForUpdate(currentVersion: "0.2.0")
+        let releaseNoNotes = try XCTUnwrap(fetchedNoNotes)
+        XCTAssertEqual(releaseNoNotes.version, "0.3.0")
+        XCTAssertEqual(releaseNoNotes.notes, "")
+        let upToDate = try await service.checkForUpdate(currentVersion: "0.3.0")
+        XCTAssertNil(upToDate)
+    }
+
+    func testCheckForUpdateFallsBackToGitHubAPIWhenLatestManifestIsMissing() async throws {
+        let tag = "v0.3.0"
+        let arm = "WeavePivot-\(tag)-arm64.dmg"
+        let universal = "WeavePivot-\(tag)-universal.dmg"
+        let digest = "sha256:" + String(repeating: "d", count: 64)
+        let apiPayload = """
+            {"tag_name":"\(tag)","body":"### Added\\n\\n- Fallback release notes","draft":false,"prerelease":false,"assets":[
+                {"name":"\(arm)","size":1024,"digest":"\(digest)","browser_download_url":"\(releasePath)/\(tag)/\(arm)"},
+                {"name":"\(universal)","size":2048,"digest":"\(digest)","browser_download_url":"\(releasePath)/\(tag)/\(universal)"}
+            ]}
+            """
+        UpdateCheckProtocolFixture.configure(
+            manifestStatus: 404,
+            manifestBody: Data(),
+            apiStatus: 200,
+            apiBody: Data(apiPayload.utf8)
+        )
+        defer { UpdateCheckProtocolFixture.reset() }
+        let service = AppUpdateService {
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [UpdateCheckProtocolFixture.self]
+            return config
+        }
+        let fetchedFallback = try await service.checkForUpdate(currentVersion: "0.2.0")
+        let release = try XCTUnwrap(fetchedFallback)
+        XCTAssertEqual(release.version, "0.3.0")
+        XCTAssertEqual(release.notes, "### Added\n\n- Fallback release notes")
+        XCTAssertTrue(UpdateCheckProtocolFixture.requestedURLs.contains { $0.contains("api.github.com/repos/primordialweave/WeavePivot/releases/latest") })
+    }
+
     func testPublishedChecksumMustBeUniqueAndMatchTheSelectedFilename() {
         let asset = "WeavePivot-v0.1.0-arm64.dmg"
         let digest = String(repeating: "a", count: 64)
@@ -292,6 +439,74 @@ private final class UpdateDownloadProtocolFixture: URLProtocol, @unchecked Senda
         for _ in 0..<4 {
             client?.urlProtocol(self, didLoad: chunk)
             Thread.sleep(forTimeInterval: 0.02)
+        }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+private final class UpdateCheckProtocolFixture: URLProtocol, @unchecked Sendable {
+    private final class Store: @unchecked Sendable {
+        let lock = NSLock()
+        var manifestStatus = 404
+        var manifestBody = Data()
+        var apiStatus = 404
+        var apiBody = Data()
+        var requestedURLs: [String] = []
+    }
+
+    private static let store = Store()
+
+    static var requestedURLs: [String] {
+        store.lock.withLock { store.requestedURLs }
+    }
+
+    static func configure(manifestStatus: Int, manifestBody: Data, apiStatus: Int, apiBody: Data) {
+        store.lock.withLock {
+            store.manifestStatus = manifestStatus
+            store.manifestBody = manifestBody
+            store.apiStatus = apiStatus
+            store.apiBody = apiBody
+            store.requestedURLs = []
+        }
+    }
+
+    static func reset() {
+        configure(manifestStatus: 404, manifestBody: Data(), apiStatus: 404, apiBody: Data())
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let host = request.url?.host?.lowercased() else { return false }
+        return host == "github.com" || host == "api.github.com"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let (status, body): (Int, Data) = Self.store.lock.withLock {
+            Self.store.requestedURLs.append(url.absoluteString)
+            if url.host?.lowercased() == "github.com" {
+                return (Self.store.manifestStatus, Self.store.manifestBody)
+            }
+            return (Self.store.apiStatus, Self.store.apiBody)
+        }
+        guard let response = HTTPURLResponse(
+            url: url,
+            statusCode: status,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Length": String(body.count)]
+        ) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty {
+            client?.urlProtocol(self, didLoad: body)
         }
         client?.urlProtocolDidFinishLoading(self)
     }
