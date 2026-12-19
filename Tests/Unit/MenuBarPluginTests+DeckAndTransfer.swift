@@ -980,8 +980,45 @@ extension MenuBarPluginTests {
         XCTAssertEqual(measured.widgetID, WeaveMenuBarPlugin.widgetID)
         XCTAssertGreaterThanOrEqual(
             measured.height,
-            265,
-            "First-click 敛星 compartment must expand to full active deck height (~283 pt), not stay clipped at loading/252 pt"
+            320,
+            "First-click 敛星 compartment must expand to full active deck height (~332 pt) with unclamped multi-row viewport, not stay clipped at loading/252 pt"
+        )
+        XCTAssertGreaterThanOrEqual(
+            host.layout.islandRect.width,
+            600,
+            "敛星 standalone compartment must expand horizontally (>= 600 pt) so header pills, status filters, and 2-column app tiles are never clipped"
+        )
+        let bodyHeight = host.layout.islandRect.height
+            - (host.layout.mode == .notchFused
+                ? max(32, host.layout.safeAreaTop) + IslandExpandedContentMetrics.notchDividerHeight
+                : host.layout.detachedCollarHeight)
+            - IslandExpandedContentMetrics.bodyPaddingBefore
+            - IslandExpandedContentMetrics.bodyPaddingAfter
+        let expectedFittedBodyHeight: CGFloat
+        if let screen = host.activeScreen() {
+            let screenTop = IslandScreenTop(
+                displayID: 0,
+                screenFrame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                safeAreaTop: screen.safeAreaInsets.top,
+                auxLeft: screen.auxiliaryTopLeftArea,
+                auxRight: screen.auxiliaryTopRightArea,
+                backingScale: screen.backingScaleFactor
+            )
+            let maxDisplayBodyHeight = IslandLayoutEngine.maxElasticBelowNeckHeight(for: screenTop)
+                - (host.layout.mode == .notchFused
+                    ? IslandExpandedContentMetrics.notchDividerHeight
+                    : host.layout.detachedCollarHeight)
+                - IslandExpandedContentMetrics.bodyPaddingBefore
+                - IslandExpandedContentMetrics.bodyPaddingAfter
+            expectedFittedBodyHeight = min(measured.height, maxDisplayBodyHeight)
+        } else {
+            expectedFittedBodyHeight = measured.height
+        }
+        XCTAssertGreaterThanOrEqual(
+            bodyHeight,
+            expectedFittedBodyHeight - 1,
+            "Island shell body height must fit the measured 敛星 deck (up to the display elastic cap) without vertical occlusion"
         )
     }
 

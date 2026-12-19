@@ -1267,4 +1267,40 @@ final class IslandStageTests: XCTestCase {
         host.dismiss()
         XCTAssertFalse(host.isRevealed)
     }
+
+    func testConstantPanelCanvasWidthAndPreWarmedBaselineHeightAcrossLifecycle() throws {
+        let screen = IslandScreenTop(
+            displayID: 1,
+            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+            safeAreaTop: 38,
+            auxLeft: CGRect(x: 0, y: 944, width: 648, height: 38),
+            auxRight: CGRect(x: 864, y: 944, width: 648, height: 38)
+        )
+        let dormant = try XCTUnwrap(IslandLayoutEngine.layout(state: .dormant, on: screen))
+        let compact = try XCTUnwrap(IslandLayoutEngine.layout(state: .compact, on: screen))
+        let expandedHub = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded,
+            on: screen,
+            expandedContent: .hub(hasShelfItems: true)
+        ))
+        let expandedShelf = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded,
+            on: screen,
+            expandedContent: .shelf(itemCount: 4)
+        ))
+        let expandedActivity = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded,
+            on: screen,
+            expandedContent: .activity(taskCount: 2, hasActiveQueue: true)
+        ))
+
+        XCTAssertEqual(dormant.panelFrame.width, compact.panelFrame.width, accuracy: 0.001)
+        XCTAssertEqual(dormant.panelFrame.width, expandedHub.panelFrame.width, accuracy: 0.001)
+        XCTAssertEqual(expandedHub.panelFrame.width, expandedShelf.panelFrame.width, accuracy: 0.001)
+        XCTAssertEqual(expandedShelf.panelFrame.width, expandedActivity.panelFrame.width, accuracy: 0.001)
+        XCTAssertEqual(dormant.panelFrame.height, compact.panelFrame.height, accuracy: 0.001)
+        XCTAssertEqual(dormant.panelFrame.height, expandedShelf.panelFrame.height, accuracy: 0.001)
+        XCTAssertEqual(dormant.panelFrame.height, expandedActivity.panelFrame.height, accuracy: 0.001)
+    }
 }

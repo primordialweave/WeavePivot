@@ -1467,6 +1467,118 @@ final class ZhiweiPluginTests: XCTestCase {
         XCTAssertNotNil(element("island.collar.weft", in: view), "Right wing should display Golden Weft icon when hovering with no other active indicator")
     }
 
+    func testTenSecondPulseCoalescerInPlaceBatchBannerPostDismissQuietSummaryAndBatchActions() async throws {
+        let clock = LockedBox<TimeInterval>(100.0)
+        let pulses = LockedBox<[IslandTransientPulse]>([])
+        let batchRevealed = LockedBox<[[URL]]>([])
+        let batchCollected = LockedBox<[[URL]]>([])
+
+        let downloads = MockZhiweiDownloadProvider()
+        let plugin = WeaveZhiweiPlugin(
+            powerProvider: MockZhiweiPowerProvider(snapshot: ZhiweiPowerSnapshot()),
+            audioProvider: MockZhiweiAudioProvider(),
+            cameraProvider: MockZhiweiCameraProvider(),
+            downloadProvider: downloads,
+            headsetProvider: MockZhiweiBluetoothHeadsetProvider(),
+            hostActions: ZhiweiPluginHostActions(
+                localize: { key in
+                    switch key {
+                    case "zhiwei.pulse.batchLabel": "%@ 等 %lld 项"
+                    case "zhiwei.pulse.batchDoneValue": "已完成 %lld 项"
+                    case "zhiwei.pulse.downloadDone": "已完成"
+                    default: key
+                    }
+                },
+                onTransientPulse: { pulse in
+                    pulses.mutate { $0.append(pulse) }
+                },
+                revealFilesInFinder: { urls in
+                    batchRevealed.mutate { $0.append(urls) }
+                },
+                collectFilesToDesk: { urls in
+                    batchCollected.mutate { $0.append(urls) }
+                    return true
+                }
+            ),
+            uptimeNow: { clock.value }
+        )
+
+        try await plugin.activate(
+            context: PluginContext(
+                pluginID: WeaveZhiweiPlugin.pluginID,
+                grantedCapabilities: [],
+                kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0)
+            )
+        )
+
+        let url1 = URL(fileURLWithPath: "/tmp/weave-batch-1.pdf")
+        let url2 = URL(fileURLWithPath: "/tmp/weave-batch-2.png")
+        let url3 = URL(fileURLWithPath: "/tmp/weave-batch-3.zip")
+        let e1 = ZhiweiDownloadEntry(id: "d1", fileName: "report.pdf", browserLabel: "Safari", bytesCompleted: 100, bytesTotal: 100, isCompleted: true, targetURL: url1)
+        let e2 = ZhiweiDownloadEntry(id: "d2", fileName: "chart.png", browserLabel: "Safari", bytesCompleted: 100, bytesTotal: 100, isCompleted: true, targetURL: url2)
+        let e3 = ZhiweiDownloadEntry(id: "d3", fileName: "bundle.zip", browserLabel: "Safari", bytesCompleted: 100, bytesTotal: 100, isCompleted: true, targetURL: url3)
+
+        // 1. First arrival (t = 100.0): standard 6.0 s single-item action banner with [open, reveal, collect]
+        downloads.emit([e1], newlyCompleted: e1)
+        let p1 = try XCTUnwrap(pulses.value.last)
+        XCTAssertEqual(p1.id, "zhiwei.download.done")
+        XCTAssertEqual(p1.label, "report.pdf")
+        XCTAssertEqual(p1.value, "已完成")
+        XCTAssertEqual(p1.durationSeconds, 6.0, accuracy: 0.01)
+        XCTAssertEqual(p1.actions.map(\.id), ["open", "reveal", "collect"])
+
+        // 2. Second & third arrivals while banner is still live (t = 102.0, 104.0 < 106.0):
+        //    in-place banner update ("report.pdf 等 3 项"), 3.5 s dwell renewal, batch [reveal, collect] actions.
+        clock.mutate { $0 = 102.0 }
+        downloads.emit([e1, e2], newlyCompleted: e2)
+        clock.mutate { $0 = 104.0 }
+        downloads.emit([e1, e2, e3], newlyCompleted: e3)
+        let p3 = try XCTUnwrap(pulses.value.last)
+        XCTAssertEqual(p3.id, "zhiwei.download.done")
+        XCTAssertEqual(p3.label, "report.pdf 等 3 项")
+        XCTAssertEqual(p3.value, "已完成 3 项")
+        XCTAssertEqual(p3.durationSeconds, 3.5, accuracy: 0.01)
+        XCTAssertEqual(p3.actions.map(\.id), ["reveal", "collect"])
+
+        // 3. Post-dismiss arrival within 10 s window (banner expired at 104.0 + 3.5 = 107.5; t = 109.0 <= 114.0):
+        //    must NOT re-pop actionBanner — downgrades to quiet wingHUD (`actions: []`, `duration: 2.4 s`).
+        let url4 = URL(fileURLWithPath: "/tmp/weave-batch-4.txt")
+        let e4 = ZhiweiDownloadEntry(id: "d4", fileName: "notes.txt", browserLabel: "Safari", bytesCompleted: 100, bytesTotal: 100, isCompleted: true, targetURL: url4)
+        clock.mutate { $0 = 109.0 }
+        downloads.emit([e1, e2, e3, e4], newlyCompleted: e4)
+        let p4 = try XCTUnwrap(pulses.value.last)
+        XCTAssertEqual(p4.label, "report.pdf 等 4 项")
+        XCTAssertEqual(p4.value, "已完成 4 项")
+        XCTAssertEqual(p4.durationSeconds, 2.4, accuracy: 0.01)
+        XCTAssertTrue(p4.actions.isEmpty, "Post-dismiss arrival within 10 s must emit quiet wingHUD with zero action strip")
+
+        // 4. Executing batch collect action forwards all 4 deduplicated URLs in a single call and resets window.
+        let batchCollectActionID = try XCTUnwrap(p3.actions.first(where: { $0.id == "collect" })?.actionID)
+        let contributor: any IslandWidgetContributing = plugin
+        _ = await contributor.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: WeaveZhiweiPlugin.pluginID,
+                surfaceID: WeaveZhiweiPlugin.widgetID,
+                actionID: batchCollectActionID
+            ),
+            widgetID: WeaveZhiweiPlugin.widgetID,
+            size: .wide2x1,
+            isCompartment: true
+        )
+        XCTAssertEqual(batchCollected.value.count, 1)
+        XCTAssertEqual(batchCollected.value.first?.count, 4)
+
+        // 5. Next arrival after action reset (or > 10 s gap) starts a fresh single-item 6.0 s banner.
+        let url5 = URL(fileURLWithPath: "/tmp/weave-batch-5.md")
+        let e5 = ZhiweiDownloadEntry(id: "d5", fileName: "fresh.md", browserLabel: "Safari", bytesCompleted: 100, bytesTotal: 100, isCompleted: true, targetURL: url5)
+        clock.mutate { $0 = 125.0 }
+        downloads.emit([e5], newlyCompleted: e5)
+        let p5 = try XCTUnwrap(pulses.value.last)
+        XCTAssertEqual(p5.label, "fresh.md")
+        XCTAssertEqual(p5.durationSeconds, 6.0, accuracy: 0.01)
+        XCTAssertEqual(p5.actions.map(\.id), ["open", "reveal", "collect"])
+    }
+
     final class LockedBox<T>: @unchecked Sendable {
         private let lock = NSLock()
         private var storage: T

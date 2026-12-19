@@ -1,4 +1,5 @@
 import AppKit
+import os
 import QuartzCore
 import SwiftUI
 import XCTest
@@ -1456,6 +1457,140 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertEqual(deck.slotStageFrame(for: "B")?.origin, .zero)
     }
 
+    func testJadeWarmTabDeckLayeredDepthDissolveHasZeroPageTranslation() {
+        let deckBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckBounds)
+        var buildCounts: [String: Int] = [:]
+        let builder: @MainActor (String) -> Text = { key in
+            buildCounts[key, default: 0] += 1
+            return Text(key)
+        }
+
+        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve(
+            incomingScale: 0.992,
+            outgoingScale: 0.992
+        )
+
+        deck.apply(
+            activeKey: "desk",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(buildCounts["desk"], 1)
+
+        // Switch to "clipboard" using layered depth dissolve: both slots animate on GPU
+        // with pure center-anchored scale and exact zero horizontal/vertical page translation.
+        deck.apply(
+            activeKey: "clipboard",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "desk"))
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "clipboard"))
+
+        let exitTransform = deck.slotLayerTransform(for: "desk")
+        XCTAssertNotNil(exitTransform)
+        if let t = exitTransform {
+            let expectedScale: CGFloat = 0.992
+            let expectedPivotTx = deckBounds.width * 0.5 * (1.0 - expectedScale)
+            let expectedPivotTy = deckBounds.height * 0.5 * (1.0 - expectedScale)
+            XCTAssertEqual(t.m11, expectedScale, accuracy: 0.0005)
+            XCTAssertEqual(t.m22, expectedScale, accuracy: 0.0005)
+            XCTAssertEqual(t.m41, expectedPivotTx, accuracy: 0.01, "Layered depth dissolve must not translate horizontally")
+            XCTAssertEqual(t.m42, expectedPivotTy, accuracy: 0.01, "Layered depth dissolve must not translate vertically")
+        }
+
+        // Mid-flight switch back to "desk" reuses the warm slot without rebuilding SwiftUI content.
+        deck.apply(
+            activeKey: "desk",
+            direction: -1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(buildCounts["desk"], 1)
+        XCTAssertEqual(deck.isSlotActive(for: "desk"), true)
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "desk"))
+    }
+
+    func testJadeStageChoreographyThreeTierOrderingAndReduceMotion() {
+        XCTAssertEqual(JadeStageLayer.chrome.delay, 0.0)
+        XCTAssertLessThan(JadeStageLayer.chrome.delay, JadeStageLayer.primary.delay)
+        XCTAssertLessThan(JadeStageLayer.primary.delay, JadeStageLayer.inspector.delay)
+        XCTAssertGreaterThan(JadeStageLayer.chrome.initialScale, JadeStageLayer.primary.initialScale)
+        XCTAssertGreaterThan(JadeStageLayer.primary.initialScale, JadeStageLayer.inspector.initialScale)
+        XCTAssertEqual(JadeStageChoreography.scaledDelay(for: .inspector, rhythm: .reduced), 0.0)
+        XCTAssertGreaterThan(JadeStageChoreography.scaledDelay(for: .inspector, rhythm: .spring), 0.0)
+
+        let wave = JadeSimpleCascadeWave()
+        wave.allowsHeadlessExecution = true
+        wave.trigger(isTabEntry: true, reduceMotion: false, rhythm: .spring, now: 10.0)
+        XCTAssertTrue(wave.isSettled)
+        XCTAssertEqual(wave.startOpacity, 0.08, accuracy: 0.001)
+
+        // Reduced motion never transitions `isSettled` to false.
+        let reducedWave = JadeSimpleCascadeWave()
+        reducedWave.allowsHeadlessExecution = true
+        reducedWave.trigger(isTabEntry: true, reduceMotion: true, rhythm: .spring, now: 20.0)
+        XCTAssertTrue(reducedWave.isSettled)
+        XCTAssertEqual(reducedWave.startOpacity, 1.0, accuracy: 0.001)
+    }
+
+    func testJadeGlidingSelectionGeometryResolvesFiltersAndGuardsGlide() {
+        let frames: [String: CGRect] = [
+            "desk": CGRect(x: 8, y: 120, width: 180, height: 47),
+            "clipboard": CGRect(x: 8, y: 173, width: 180, height: 47),
+            "collapsed": CGRect(x: 0, y: 0, width: 0, height: 47)
+        ]
+
+        XCTAssertEqual(
+            JadeGlidingSelectionGeometry.resolvedFrame(for: "desk", in: frames),
+            CGRect(x: 8, y: 120, width: 180, height: 47)
+        )
+        XCTAssertNil(JadeGlidingSelectionGeometry.resolvedFrame(for: "collapsed", in: frames))
+        XCTAssertNil(JadeGlidingSelectionGeometry.resolvedFrame(for: "missing", in: frames))
+        XCTAssertNil(JadeGlidingSelectionGeometry.resolvedFrame(for: nil, in: frames))
+
+        // Sub-pixel jitter within tolerance does not trigger redundant relayout animations.
+        let base = CGRect(x: 8, y: 120, width: 180, height: 47)
+        let jittered = CGRect(x: 8.1, y: 120.2, width: 180.0, height: 47.0)
+        let moved = CGRect(x: 8, y: 173, width: 180, height: 47)
+        XCTAssertFalse(JadeGlidingSelectionGeometry.isSignificantlyDifferent(base, jittered))
+        XCTAssertTrue(JadeGlidingSelectionGeometry.isSignificantlyDifferent(base, moved))
+        XCTAssertFalse(JadeGlidingSelectionGeometry.isSignificantlyDifferent(nil, nil))
+        XCTAssertTrue(JadeGlidingSelectionGeometry.isSignificantlyDifferent(nil, base))
+
+        // Initial mount or re-entry from hidden never flies from stale coordinates; Reduce Motion snaps.
+        XCTAssertFalse(JadeGlidingSelectionGeometry.shouldAnimateGlide(wasVisible: false, hasTarget: true, reduceMotion: false))
+        XCTAssertFalse(JadeGlidingSelectionGeometry.shouldAnimateGlide(wasVisible: true, hasTarget: false, reduceMotion: false))
+        XCTAssertFalse(JadeGlidingSelectionGeometry.shouldAnimateGlide(wasVisible: true, hasTarget: true, reduceMotion: true))
+        XCTAssertTrue(JadeGlidingSelectionGeometry.shouldAnimateGlide(wasVisible: true, hasTarget: true, reduceMotion: false))
+    }
+
+    func testJadeStageChoreographyPhase3TransitionFactoriesSmoke() {
+        // Verify every Phase 3 transition factory constructs cleanly under both full motion and Reduce Motion.
+        for reduceMotion in [false, true] {
+            _ = JadeStageChoreography.inspectorSwapTransition(reduceMotion: reduceMotion)
+            _ = JadeStageChoreography.floatingDockTransition(reduceMotion: reduceMotion)
+            _ = JadeStageChoreography.workbenchDrillTransition(reduceMotion: reduceMotion)
+            _ = JadeStageChoreography.overviewZoomTransition(reduceMotion: reduceMotion)
+            _ = JadeStageChoreography.stepCardTransition(reduceMotion: reduceMotion)
+        }
+    }
+
     func testJadeActiveCursorCoordinatorGeometryResolutionAndIsolation() {
         let coordinator = JadeActiveCursorCoordinator.shared
         coordinator.resetForTesting()
@@ -1896,4 +2031,857 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertFalse(JadeTransitionActivity.shared.isTransitioning)
         XCTAssertTrue(shellWindow.isOpaque)
     }
+
+    func testWindowPortalParkedCloseLandingAvoidsOpaquePingPongAndPrewarmedSettingsDoesNotStealAnyTarget() async {
+        // Hidden prewarmed standalone Settings window (`standaloneVisible == false`) must NEVER steal `.any`
+        // requests meant for Hub's `.settings` tab, while still consuming explicit `.standalone` requests.
+        XCTAssertFalse(
+            SettingsDestinationTarget.any.shouldConsume(
+                standaloneWindow: true,
+                standaloneVisible: false,
+                hubSelectedTab: .settings
+            )
+        )
+        XCTAssertTrue(
+            SettingsDestinationTarget.any.shouldConsume(
+                standaloneWindow: false,
+                standaloneVisible: false,
+                hubSelectedTab: .settings
+            )
+        )
+        XCTAssertTrue(
+            SettingsDestinationTarget.any.shouldConsume(
+                standaloneWindow: true,
+                standaloneVisible: true,
+                hubSelectedTab: .desk
+            )
+        )
+        XCTAssertTrue(
+            SettingsDestinationTarget.standalone.shouldConsume(
+                standaloneWindow: true,
+                standaloneVisible: false,
+                hubSelectedTab: .desk
+            )
+        )
+
+        guard !NSScreen.screens.isEmpty else { return }
+        let screenFrame = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let shellWindow = ShellWindow(
+            kind: .settings,
+            frame: CGRect(x: screenFrame.midX - 240, y: screenFrame.midY - 160, width: 480, height: 320)
+        )
+        let stageController = JadePortalHostingContainerController(rootView: Text("ParkedClose"))
+        shellWindow.contentViewController = stageController
+        let coordinator = JadeWindowPortalCoordinator()
+        defer {
+            coordinator.cancelAllImmediately()
+            shellWindow.orderOut(nil)
+            shellWindow.contentViewController = nil
+        }
+
+        let source = WindowLaunchSource(id: "test.parked.close", cornerRadius: 16) {
+            CGRect(x: screenFrame.midX - 60, y: screenFrame.maxY - 90, width: 120, height: 40)
+        }
+        coordinator.preparkHiddenWindow(shellWindow)
+        XCTAssertFalse(shellWindow.isOpaque)
+
+        coordinator.present(
+            window: shellWindow,
+            source: source,
+            activate: false,
+            rhythm: .snappy,
+            reduceMotion: false
+        )
+        XCTAssertEqual(coordinator.flightDirection(for: shellWindow), .opening)
+
+        var didCloseLand = false
+        let allowImmediate = coordinator.interceptClose(
+            window: shellWindow,
+            rhythm: .snappy,
+            reduceMotion: false
+        ) { [weak shellWindow, weak coordinator] in
+            didCloseLand = true
+            if let shellWindow {
+                // Simulates `ShellWindowController.windowWillClose` calling `cancelImmediate(for:)`
+                // during `approvedFinalCloseWindowIDs` landing.
+                coordinator?.cancelImmediate(for: shellWindow)
+                shellWindow.orderOut(nil)
+            }
+        }
+        XCTAssertFalse(allowImmediate)
+
+        let deadline = Date().addingTimeInterval(1.5)
+        while !didCloseLand && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(didCloseLand, "Animated portal close must complete within settling window")
+        XCTAssertFalse(shellWindow.isVisible)
+        XCTAssertFalse(
+            shellWindow.isOpaque,
+            "Closed reusable ShellWindow stays parked in non-opaque flight state to avoid BGRX/BGRA BackingStore thrash"
+        )
+
+        // Subsequent teardown or synchronous Reduce-Motion open restores the original `isOpaque == true` style.
+        coordinator.cancelAllImmediately()
+        XCTAssertTrue(shellWindow.isOpaque)
+        XCTAssertTrue(shellWindow.hasShadow)
+        XCTAssertEqual(stageController.portalAnimStageView.layer?.opacity ?? 0, 1.0, accuracy: 0.001)
+    }
+
+    func testWarmTabDeckAlternateThemeTwinSwapAndShellWindowVisibilityFreeze() async {
+        let shellWindow = ShellWindow(kind: .settings, frame: CGRect(x: 100, y: 100, width: 640, height: 420))
+        defer { shellWindow.orderOut(nil) }
+        XCTAssertFalse(shellWindow.visibilityState.isVisible)
+
+        let deck = JadeWarmTabDeckView<String, Int, Text>(
+            frame: CGRect(x: 0, y: 0, width: 640, height: 420)
+        )
+        shellWindow.contentView = deck
+        shellWindow.orderFrontRegardless()
+        XCTAssertTrue(shellWindow.visibilityState.isVisible)
+
+        var lightBuilds = 0
+        var darkBuilds = 0
+        let lightBuilder: @MainActor (String) -> Text = { key in
+            lightBuilds += 1
+            return Text("\(key)-light")
+        }
+        let darkBuilder: @MainActor (String) -> Text = { key in
+            darkBuilds += 1
+            return Text("\(key)-dark")
+        }
+
+        // Initial Light mount on visible window builds Light slot once.
+        deck.apply(
+            activeKey: "clipboard",
+            direction: 0,
+            evictionSignature: "l|landscape|zh-Hans",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            pageBuilder: lightBuilder
+        )
+        XCTAssertEqual(lightBuilds, 1)
+        XCTAssertEqual(darkBuilds, 0)
+
+        // First animated flip to Dark defers building Dark slot off Frame 0 onto next runloop turn.
+        deck.apply(
+            activeKey: "clipboard",
+            direction: 0,
+            evictionSignature: "d|landscape|zh-Hans",
+            invalidationToken: 2,
+            rhythm: .spring,
+            disableMotion: false,
+            pageBuilder: darkBuilder
+        )
+        XCTAssertEqual(darkBuilds, 0, "Frame 0 must commit the GPU corona wavefront before building the opposite-theme slot")
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(darkBuilds, 1, "Turn 1 builds the Dark slot while parking the Light twin")
+
+        // Flipping back to Light swaps the parked Light twin in O(1) with ZERO SwiftUI rebuild!
+        deck.apply(
+            activeKey: "clipboard",
+            direction: 0,
+            evictionSignature: "l|landscape|zh-Hans",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            pageBuilder: lightBuilder
+        )
+        XCTAssertEqual(lightBuilds, 1, "Warm alternate-theme twin swap must not rebuild Light slot")
+
+        // Flipping to Dark again swaps the parked Dark twin in O(1) with ZERO SwiftUI rebuild!
+        deck.apply(
+            activeKey: "clipboard",
+            direction: 0,
+            evictionSignature: "d|landscape|zh-Hans",
+            invalidationToken: 2,
+            rhythm: .spring,
+            disableMotion: false,
+            pageBuilder: darkBuilder
+        )
+        XCTAssertEqual(darkBuilds, 1, "Warm alternate-theme twin swap must not rebuild Dark slot")
+
+        shellWindow.orderOut(nil)
+        XCTAssertFalse(shellWindow.visibilityState.isVisible)
+        deck.tearDownAllSlots()
+    }
+
+    func testWindowPortalAnchorRegistryResolvesVisibleSlotWhenHiddenTwinSharesID() throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        let registry = JadeWindowPortalAnchorRegistry()
+        let anchorID = "desk.inspector.\(UUID().uuidString)"
+
+        let window = NSWindow(
+            contentRect: CGRect(x: 160, y: 160, width: 640, height: 420),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let root = NSView(frame: CGRect(x: 0, y: 0, width: 640, height: 420))
+        window.contentView = root
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+
+        // 1. Active visible Desk/Clipboard inspector preview view registers `anchorID`.
+        let visibleInspector = NSView(frame: CGRect(x: 380, y: 180, width: 220, height: 160))
+        root.addSubview(visibleInspector)
+        registry.register(id: anchorID, view: visibleInspector, cornerRadius: 14)
+        let beforeTwin = try XCTUnwrap(registry.resolveAnchor(id: anchorID))
+        XCTAssertEqual(beforeTwin.cornerRadius, 14, accuracy: 0.01)
+
+        // 2. Hidden opposite-theme `JadeWarmTabDeck` twin mounts at `x = -20_000` and registers the SAME `anchorID`:
+        //    must NEVER clobber the active visible inspector view!
+        let hiddenTwinContainer = NSView(frame: CGRect(x: -20_000, y: -20_000, width: 640, height: 420))
+        hiddenTwinContainer.isHidden = true
+        let hiddenTwinInspector = NSView(frame: CGRect(x: 380, y: 180, width: 220, height: 160))
+        hiddenTwinContainer.addSubview(hiddenTwinInspector)
+        root.addSubview(hiddenTwinContainer)
+        registry.register(id: anchorID, view: hiddenTwinInspector, cornerRadius: 14)
+
+        let withHiddenTwin = try XCTUnwrap(
+            registry.resolveAnchor(id: anchorID),
+            "Hidden alternate-theme twin sharing anchorID must never clobber the visible slot anchor"
+        )
+        XCTAssertEqual(withHiddenTwin.rect.origin.x, beforeTwin.rect.origin.x, accuracy: 0.5)
+        XCTAssertEqual(withHiddenTwin.rect.origin.y, beforeTwin.rect.origin.y, accuracy: 0.5)
+
+        // 3. Unregistering the hidden twin preserves the visible anchor; unregistering the visible view clears cleanly.
+        registry.unregister(id: anchorID, view: hiddenTwinInspector)
+        XCTAssertNotNil(registry.resolveAnchor(id: anchorID))
+        registry.unregister(id: anchorID, view: visibleInspector)
+        XCTAssertNil(registry.resolveAnchor(id: anchorID))
+    }
+
+    func testIslandPortalAnchorUsesCapsuleSilhouetteAndReturnCallbacksFireOnCloseLanding() async throws {
+        guard !NSScreen.screens.isEmpty else { return }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let host = IslandStageHost(
+            haptics: IslandStageTests.SilentTestHaptics(),
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: board
+        )
+        host.install(liveMonitoring: false)
+        defer { host.shutDown() }
+
+        let anchorRect = try XCTUnwrap(host.portalAnchorScreenRect)
+        XCTAssertEqual(anchorRect.origin.x, host.layout.islandScreenRect.origin.x, accuracy: 0.5)
+        XCTAssertEqual(anchorRect.origin.y, host.layout.islandScreenRect.origin.y, accuracy: 0.5)
+        XCTAssertEqual(anchorRect.width, host.layout.islandScreenRect.width, accuracy: 0.5)
+        XCTAssertEqual(anchorRect.height, host.layout.islandScreenRect.height, accuracy: 0.5)
+        XCTAssertLessThan(
+            anchorRect.height,
+            host.panelFrame.height * 0.5,
+            "Island portal anchor must use the compact visible Island silhouette rather than the full-stage panel canvas"
+        )
+
+        let screenFrame = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let shellWindow = ShellWindow(
+            kind: .hub,
+            frame: CGRect(x: screenFrame.midX - 240, y: screenFrame.midY - 160, width: 480, height: 320)
+        )
+        shellWindow.contentViewController = JadePortalHostingContainerController(rootView: Text("IslandReturn"))
+        let coordinator = JadeWindowPortalCoordinator()
+        defer {
+            coordinator.cancelAllImmediately()
+            shellWindow.orderOut(nil)
+            shellWindow.contentViewController = nil
+        }
+
+        var willReturnCount = 0
+        var didReturnCount = 0
+        let islandSource = WindowLaunchSource(
+            id: "island",
+            cornerRadius: 16,
+            thumbnail: nil,
+            prefersObsidianCapsule: true,
+            onWillReturn: { willReturnCount += 1 },
+            onDidReturn: { didReturnCount += 1 }
+        ) {
+            anchorRect
+        }
+
+        coordinator.present(
+            window: shellWindow,
+            source: islandSource,
+            activate: false,
+            rhythm: .snappy,
+            reduceMotion: false
+        )
+        XCTAssertEqual(didReturnCount, 1, "Launch out of Island fires dock bloom once")
+
+        var landed = false
+        let immediate = coordinator.interceptClose(
+            window: shellWindow,
+            rhythm: .snappy,
+            reduceMotion: false
+        ) { [weak shellWindow] in
+            shellWindow?.orderOut(nil)
+            landed = true
+        }
+        XCTAssertFalse(immediate)
+        XCTAssertEqual(willReturnCount, 1, "Close toward Island fires receptive dip immediately")
+
+        let deadline = Date().addingTimeInterval(1.5)
+        while !landed && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(landed)
+        XCTAssertEqual(didReturnCount, 2, "Close landing into Island fires settle impulse")
+    }
+
+    func testQuickLookControllerProvidesSourceFrameAndTransitionImageAndRedactsUnderMist() async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weavepivot-ql-zoom-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let fileURL = directory.appendingPathComponent("preview.txt")
+        try Data("hello portal".utf8).write(to: fileURL)
+
+        let ql = ClipboardQuickLookController(stagingDirectory: directory.appendingPathComponent("stage"))
+        defer { ql.cleanUpStagedFiles() }
+
+        let expectedRect = CGRect(x: 420, y: 360, width: 220, height: 156)
+        let thumb = NSImage(size: NSSize(width: 80, height: 60), flipped: false) { rect in
+            NSColor.systemTeal.setFill()
+            rect.fill()
+            return true
+        }
+        ql.sourceAnchorProvider = { _, _ in
+            .init(screenRect: expectedRect, transitionImage: thumb)
+        }
+
+        let assetID = UUID()
+        _ = ql.present(filePaths: [fileURL.path], initialIndex: 0, assetID: assetID)
+        if let item = ql.previewPanel(nil, previewItemAt: 0) {
+            let resolvedRect = ql.previewPanel(nil, sourceFrameOnScreenFor: item)
+            XCTAssertEqual(resolvedRect.origin.x, expectedRect.origin.x, accuracy: 0.5)
+            XCTAssertEqual(resolvedRect.width, expectedRect.width, accuracy: 0.5)
+
+            var contentRect = NSRect.zero
+            let transitionObj = ql.previewPanel(nil, transitionImageFor: item, contentRect: &contentRect) as? NSImage
+            XCTAssertNotNil(transitionObj)
+            XCTAssertEqual(contentRect.size.width, 80, accuracy: 0.5)
+
+            // Enabling Mist Shield immediately suppresses both source frame and transition image.
+            ql.setMistEnabled(true)
+            XCTAssertEqual(ql.previewPanel(nil, sourceFrameOnScreenFor: item), .zero)
+            XCTAssertNil(ql.previewPanel(nil, transitionImageFor: item, contentRect: &contentRect))
+        }
+    }
+
+    func testShellWindowThemeLatchAvoidsUnchangedInvalidationAndTransitionWaitSettles() async {
+        let latch = ShellWindowThemeLatch()
+        let lightSnapshot = ShellWindowThemeSnapshot(
+            accent: .imperialEmerald,
+            appearance: .defaults,
+            resolvedScheme: .light,
+            language: .system
+        )
+        latch.syncIfChanged(lightSnapshot)
+        XCTAssertEqual(latch.snapshot, lightSnapshot)
+
+        // Syncing an identical snapshot must NOT trigger `@Observable` invalidation on Frame 0.
+        let invalidatedOnUnchanged = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = latch.snapshot
+        } onChange: {
+            invalidatedOnUnchanged.withLock { $0 = true }
+        }
+        latch.syncIfChanged(lightSnapshot)
+        XCTAssertFalse(
+            invalidatedOnUnchanged.withLock { $0 },
+            "Identical theme latch sync must not invalidate SwiftUI root body"
+        )
+
+        // Syncing a changed theme snapshot MUST trigger invalidation once.
+        let invalidatedOnChange = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = latch.snapshot
+        } onChange: {
+            invalidatedOnChange.withLock { $0 = true }
+        }
+        let darkSnapshot = ShellWindowThemeSnapshot(
+            accent: .imperialEmerald,
+            appearance: .defaults,
+            resolvedScheme: .dark,
+            language: .system
+        )
+        latch.syncIfChanged(darkSnapshot)
+        XCTAssertTrue(invalidatedOnChange.withLock { $0 })
+        XCTAssertEqual(latch.snapshot, darkSnapshot)
+
+        // `JadeTransitionActivity.waitUntilTransitionsSettle` returns immediately when idle
+        // and yields until an active portal transition window completes.
+        JadeTransitionActivity.shared.clear()
+        let idleStart = CFAbsoluteTimeGetCurrent()
+        await JadeTransitionActivity.shared.waitUntilTransitionsSettle(pollIntervalMs: 20, maxWaitMs: 300)
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - idleStart, 0.05)
+
+        JadeTransitionActivity.shared.markTransition(duration: 0.08)
+        let activeStart = CFAbsoluteTimeGetCurrent()
+        await JadeTransitionActivity.shared.waitUntilTransitionsSettle(pollIntervalMs: 20, maxWaitMs: 400)
+        XCTAssertGreaterThanOrEqual(CFAbsoluteTimeGetCurrent() - activeStart, 0.06)
+        XCTAssertFalse(JadeTransitionActivity.shared.isTransitioning)
+    }
+
+    func testFloatingSurfaceMotionMarksTransitionActivityOnPresentAndDismiss() {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 120, y: 120, width: 200, height: 120),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
+        contentView.wantsLayer = true
+        panel.contentView = contentView
+        let motion = JadeFloatingSurfaceMotion()
+        defer {
+            motion.snapHidden(panel: panel)
+            panel.orderOut(nil)
+            panel.contentView = nil
+            JadeTransitionActivity.shared.clear()
+        }
+
+        // Tier-0 instant present (context menu) must still mark transition activity so background
+        // JadeWarmTabDeck prewarmers defer until floating interaction settles.
+        JadeTransitionActivity.shared.clear()
+        XCTAssertFalse(JadeTransitionActivity.shared.isTransitioning)
+        motion.present(
+            on: panel,
+            anchor: .topLeading,
+            hiddenOffset: CGSize(width: 0, height: -4),
+            animatedEntry: false,
+            reduceMotion: true
+        )
+        XCTAssertTrue(JadeTransitionActivity.shared.isTransitioning)
+
+        // Animated present also marks transition activity.
+        JadeTransitionActivity.shared.clear()
+        motion.present(
+            on: panel,
+            anchor: .top,
+            hiddenOffset: CGSize(width: 0, height: -6),
+            animatedEntry: true,
+            reduceMotion: false
+        )
+        XCTAssertTrue(JadeTransitionActivity.shared.isTransitioning)
+
+        // Dismiss marks transition activity as well.
+        JadeTransitionActivity.shared.clear()
+        motion.dismiss(panel: panel, reduceMotion: true)
+        XCTAssertTrue(JadeTransitionActivity.shared.isTransitioning)
+    }
+
+    func testEmbeddedShellSettingsViewFixedThemeAndMistMarksTransitionActivity() {
+        let controller = ApplicationController(automated: true)
+        defer {
+            controller.cleanUp()
+            JadeTransitionActivity.shared.clear()
+        }
+
+        let lightTheme = ShellWindowThemeSnapshot(
+            accent: .imperialEmerald,
+            appearance: .defaults,
+            resolvedScheme: .light,
+            language: .system
+        )
+        let embedded = ShellSettingsView(
+            controller: controller,
+            standaloneWindow: false,
+            fixedTheme: lightTheme
+        )
+        XCTAssertEqual(embedded.fixedTheme, lightTheme)
+        XCTAssertFalse(embedded.standaloneWindow)
+
+        JadeTransitionActivity.shared.clear()
+        XCTAssertFalse(JadeTransitionActivity.shared.isTransitioning)
+        controller.setMistEnabled(true)
+        XCTAssertTrue(
+            JadeTransitionActivity.shared.isTransitioning,
+            "Mist Veil toggle must mark JadeTransitionActivity so idle warm-tab prewarmers yield"
+        )
+        controller.setMistEnabled(false)
+    }
+
+    func testIslandStageHostPrewarmLayoutAndSuppressesMotionDefaults() {
+        guard !NSScreen.screens.isEmpty else { return }
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+
+        let host = IslandStageHost(
+            haptics: IslandStageTests.SilentTestHaptics(),
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: board
+        )
+        XCTAssertFalse(host.suppressesMotion)
+        host.install(liveMonitoring: false)
+        defer { host.shutDown() }
+
+        // Prewarming expanded & awake geometry while dormant resolves valid frames without mutating live stage state.
+        XCTAssertEqual(host.context.state, .dormant)
+        let expandedPreview = host.prewarmLayout(for: .expanded)
+        let awakePreview = host.prewarmLayout(for: .awake)
+        XCTAssertGreaterThan(expandedPreview.islandRect.width, host.layout.islandRect.width)
+        XCTAssertGreaterThan(expandedPreview.islandRect.height, host.layout.islandRect.height)
+        XCTAssertGreaterThanOrEqual(awakePreview.islandRect.width, host.layout.islandRect.width)
+        XCTAssertEqual(host.context.state, .dormant)
+
+        // Enabling `suppressesMotion` keeps releaseKeyboard on the synchronous automated path.
+        host.suppressesMotion = true
+        XCTAssertTrue(host.suppressesMotion)
+        host.panel?.releaseKeyboard(immediate: true)
+    }
+
+    func testV32ThumbnailRevealOverlayRailAndDirectionalPageTransitionsHostCleanly() {
+        let testImage = NSImage(size: NSSize(width: 24, height: 24))
+        testImage.lockFocus()
+        NSColor.systemTeal.setFill()
+        NSRect(x: 0, y: 0, width: 24, height: 24).fill()
+        testImage.unlockFocus()
+
+        let items = ["a", "b", "c"]
+        let view = VStack(spacing: 8) {
+            JadeThumbnailImageView(image: testImage, cornerRadius: 10) {
+                Color.clear
+            }
+            .frame(width: 64, height: 48)
+
+            JadeThumbnailImageView(image: nil, cornerRadius: 10) {
+                JadeIcon(name: .image, size: 18, style: .duoJade)
+            }
+            .frame(width: 64, height: 48)
+
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(items, id: \.self) { item in
+                        Text(item)
+                            .frame(width: 120, height: 28)
+                            .jadeGlidingSelectionItem(item, in: "v32-test-overlay-rail")
+                    }
+                }
+                .jadeGlidingSelectionRail(
+                    selection: "b",
+                    in: "v32-test-overlay-rail",
+                    animatesChange: false,
+                    placement: .overlay
+                ) { _ in
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(JadePalette.selectionStroke, lineWidth: 1.5)
+                }
+            }
+            .jadeSoftScrollEdge(.top)
+            .frame(width: 140, height: 100)
+        }
+        .transition(JadeStageChoreography.directionalPageTransition(direction: 1, distance: 24, animatesScale: false, reduceMotion: false))
+
+        let hostView = NSHostingView(rootView: view)
+        hostView.frame = NSRect(x: 0, y: 0, width: 200, height: 240)
+        hostView.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(hostView.fittingSize.width, 0)
+        XCTAssertGreaterThan(hostView.fittingSize.height, 0)
+
+        // Reduced-motion directional transition falls back cleanly without throw/crash.
+        let reducedView = Text("Page 2")
+            .transition(JadeStageChoreography.directionalPageTransition(direction: -1, animatesScale: false, reduceMotion: true))
+        let reducedHost = NSHostingView(rootView: reducedView)
+        reducedHost.frame = NSRect(x: 0, y: 0, width: 120, height: 40)
+        reducedHost.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(reducedHost.fittingSize.width, 0)
+    }
+
+    func testGridListMorphSlotPreservesLayoutValuesOutsideEquatableLeaf() async throws {
+        // Regression test: SwiftUI's `EquatableView` (`.equatable()`) swallows `LayoutValueKey`,
+        // which previously caused `JadeGridListMorphLayout` to miss `JadeMorphItemIsListKey` and
+        // `JadeMorphItemOffsetPlacedKey` (producing 2x X/Y gaps & Frame-0 simultaneous jumps).
+        // Verify that a thin non-equatable slot wrapper around an `.equatable()` card leaf
+        // preserves exact 3-column Grid frames, List frames, and per-card staggered `isList` keys.
+        @MainActor
+        final class FrameRecorder {
+            var rects: [UUID: CGRect] = [:]
+        }
+
+        struct EquatableCardLeaf: View, Equatable {
+            let id: UUID
+            let itemIsList: Bool
+            let recorder: FrameRecorder
+
+            nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.id == rhs.id && lhs.itemIsList == rhs.itemIsList
+            }
+
+            var body: some View {
+                Color.clear
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named("morphRegressionSpace"))
+                    } action: { rect in
+                        recorder.rects[id] = rect
+                    }
+            }
+        }
+
+        struct MorphSlotWrapper: View {
+            let id: UUID
+            let slot: JadeGridListMorphCoordinator.ItemState
+            let rectPair: JadeGridListMorphRectPair
+            let recorder: FrameRecorder
+
+            var body: some View {
+                let itemIsList = slot.isList
+                let targetRect = itemIsList ? rectPair.listRect : rectPair.gridRect
+                EquatableCardLeaf(id: id, itemIsList: itemIsList, recorder: recorder)
+                    .equatable()
+                    .offset(x: targetRect.minX, y: targetRect.minY)
+                    .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
+                    .layoutValue(key: JadeMorphItemIsListKey.self, value: itemIsList)
+                    .layoutValue(key: JadeMorphItemOffsetPlacedKey.self, value: true)
+            }
+        }
+
+        struct MorphStageHostView: View {
+            let coordinator: JadeGridListMorphCoordinator
+            let ids: [UUID]
+            let recorder: FrameRecorder
+
+            var body: some View {
+                let rectPairs = JadeGridListMorphLayout.computeItemRectPairs(
+                    availableWidth: 680,
+                    sectionItemCounts: [ids.count],
+                    firstSectionHeaderHeight: 0,
+                    subsequentSectionHeaderHeight: 0,
+                    columns: .fixed(3),
+                    gridColumnSpacing: 10,
+                    gridRowSpacing: 10,
+                    listRowSpacing: 6,
+                    gridItemHeight: 186,
+                    listItemHeight: 76
+                )
+                JadeGridListMorphLayout(
+                    isList: coordinator.targetIsList,
+                    gridColumns: .fixed(3),
+                    gridColumnSpacing: 10,
+                    gridRowSpacing: 10,
+                    listRowSpacing: 6,
+                    gridItemHeight: 186,
+                    listItemHeight: 76
+                ) {
+                    ForEach(Array(ids.enumerated()), id: \.element) { index, id in
+                        MorphSlotWrapper(
+                            id: id,
+                            slot: coordinator.itemState(for: id),
+                            rectPair: rectPairs[index],
+                            recorder: recorder
+                        )
+                    }
+                }
+                .coordinateSpace(name: "morphRegressionSpace")
+                .frame(width: 680, alignment: .topLeading)
+            }
+        }
+
+        let ids = (0..<6).map { _ in UUID() }
+        let coordinator = JadeGridListMorphCoordinator(initialIsList: false)
+        let recorder = FrameRecorder()
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 80, y: 80, width: 680, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let hostView = NSHostingView(
+            rootView: MorphStageHostView(coordinator: coordinator, ids: ids, recorder: recorder)
+                .frame(width: 680, height: 600, alignment: .topLeading)
+        )
+        hostView.frame = NSRect(x: 0, y: 0, width: 680, height: 600)
+        window.contentView = hostView
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+
+        func pumpLayout(until condition: () -> Bool) async {
+            let deadline = Date().addingTimeInterval(1.0)
+            while !condition() && Date() < deadline {
+                hostView.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            hostView.layoutSubtreeIfNeeded()
+        }
+
+        // 1. Settled 3-column Grid mode: exact column widths, zero right-edge overflow, exact 196 pt Row 1 Y.
+        await pumpLayout { recorder.rects.count == 6 }
+        let expectedColW: CGFloat = (680.0 - 20.0) / 3.0
+        for index in 0..<6 {
+            let rect = try XCTUnwrap(recorder.rects[ids[index]], "Missing Grid rect for card \(index)")
+            let col = index % 3
+            let row = index / 3
+            let expectedX = CGFloat(col) * (expectedColW + 10.0)
+            let expectedY = CGFloat(row) * (186.0 + 10.0)
+            XCTAssertEqual(rect.minX, expectedX, accuracy: 1.0, "Card \(index) Grid minX must not double")
+            XCTAssertEqual(rect.minY, expectedY, accuracy: 1.0, "Card \(index) Grid minY must not double")
+            XCTAssertEqual(rect.width, expectedColW, accuracy: 1.0)
+            XCTAssertEqual(rect.height, 186.0, accuracy: 1.0)
+            XCTAssertLessThanOrEqual(rect.maxX, 680.5, "Card \(index) must not clip past container width")
+        }
+
+        // 2. Per-card stagger isolation: flipping ONLY card 0's `slot.isList = true` moves card 0
+        //    to List geometry while card 1 stays at Grid geometry (proving `JadeMorphItemIsListKey`
+        //    reaches `JadeGridListMorphLayout` past `.equatable()`).
+        coordinator.itemState(for: ids[0]).isList = true
+        await pumpLayout { (recorder.rects[ids[0]]?.width ?? 0) > 600 }
+        let card0Stagger = try XCTUnwrap(recorder.rects[ids[0]])
+        let card1Stagger = try XCTUnwrap(recorder.rects[ids[1]])
+        XCTAssertEqual(card0Stagger.width, 680.0, accuracy: 1.0)
+        XCTAssertEqual(card0Stagger.height, 76.0, accuracy: 1.0)
+        XCTAssertEqual(card1Stagger.minX, expectedColW + 10.0, accuracy: 1.0)
+        XCTAssertEqual(card1Stagger.width, expectedColW, accuracy: 1.0)
+        XCTAssertEqual(card1Stagger.height, 186.0, accuracy: 1.0)
+
+        // 3. Settled List mode: exact 76 pt height + 6 pt spacing (zero 2x vertical doubling).
+        coordinator.snap(to: true)
+        await pumpLayout { abs((recorder.rects[ids[2]]?.minY ?? -1) - 164.0) < 1.5 }
+        for index in 0..<6 {
+            let rect = try XCTUnwrap(recorder.rects[ids[index]], "Missing List rect for card \(index)")
+            let expectedY = CGFloat(index) * (76.0 + 6.0)
+            XCTAssertEqual(rect.minX, 0.0, accuracy: 1.0)
+            XCTAssertEqual(rect.minY, expectedY, accuracy: 1.0, "Card \(index) List minY must not double")
+            XCTAssertEqual(rect.width, 680.0, accuracy: 1.0)
+            XCTAssertEqual(rect.height, 76.0, accuracy: 1.0)
+        }
+    }
+
+    @MainActor
+    @Observable
+    fileprivate final class FilterFlipTestModel {
+        var ids: [UUID]
+        init(ids: [UUID]) { self.ids = ids }
+    }
+
+    func testGridListMorphLayoutFilterReorganizationPlacesSurvivingCardsWithoutStall() async throws {
+        @MainActor
+        final class FilterRecorder {
+            var rects: [UUID: CGRect] = [:]
+        }
+
+        struct FilterCardSlot: View {
+            let id: UUID
+            let slot: JadeGridListMorphCoordinator.ItemState
+            let choreoSlot: JadeCardChoreographyCoordinator<UUID>.ItemSlot
+            let recorder: FilterRecorder
+
+            var body: some View {
+                Color.clear
+                    .jadeCardChoreography(slot: choreoSlot)
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named("filterFlipSpace"))
+                    } action: { rect in
+                        recorder.rects[id] = rect
+                    }
+                    .transition(JadeCardChoreography.filterTransition(reduceMotion: false))
+                    .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
+                    .layoutValue(key: JadeMorphItemIsListKey.self, value: slot.isList)
+            }
+        }
+
+        struct FilterStageView: View {
+            let model: FilterFlipTestModel
+            let coordinator: JadeGridListMorphCoordinator
+            let choreography: JadeCardChoreographyCoordinator<UUID>
+            let recorder: FilterRecorder
+
+            var body: some View {
+                JadeGridListMorphLayout(
+                    isList: coordinator.targetIsList,
+                    gridColumns: .fixed(3),
+                    gridColumnSpacing: 10,
+                    gridRowSpacing: 10,
+                    listRowSpacing: 6,
+                    gridItemHeight: 186,
+                    listItemHeight: 76
+                ) {
+                    ForEach(model.ids, id: \.self) { id in
+                        FilterCardSlot(
+                            id: id,
+                            slot: coordinator.itemState(for: id),
+                            choreoSlot: choreography.slot(for: id),
+                            recorder: recorder
+                        )
+                    }
+                }
+                .animation(JadeCardChoreography.filterFlightAnimation, value: model.ids)
+                .frame(width: 680, height: 600, alignment: .topLeading)
+                .coordinateSpace(name: "filterFlipSpace")
+            }
+        }
+
+        let ids = (0..<6).map { _ in UUID() }
+        let model = FilterFlipTestModel(ids: ids)
+        let coordinator = JadeGridListMorphCoordinator(initialIsList: false)
+        let choreography = JadeCardChoreographyCoordinator<UUID>()
+        choreography.allowsHeadlessExecution = true
+        let recorder = FilterRecorder()
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 80, y: 80, width: 680, height: 600),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let hostView = NSHostingView(
+            rootView: FilterStageView(
+                model: model,
+                coordinator: coordinator,
+                choreography: choreography,
+                recorder: recorder
+            )
+        )
+        hostView.frame = NSRect(x: 0, y: 0, width: 680, height: 600)
+        window.contentView = hostView
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        func pumpLayout(until condition: () -> Bool) async {
+            let deadline = Date().addingTimeInterval(1.2)
+            while !condition() && Date() < deadline {
+                hostView.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            hostView.layoutSubtreeIfNeeded()
+        }
+
+        await pumpLayout { recorder.rects.count == 6 }
+        XCTAssertEqual(recorder.rects[ids[1]]?.minX ?? -1, 230, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[3]]?.minY ?? -1, 196, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[5]]?.minX ?? -1, 460, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[5]]?.minY ?? -1, 196, accuracy: 1.0)
+
+        // Filter to surviving cards [1, 3, 5]: surviving cards must re-home to row-0 slots (0, 230, 460), y = 0.
+        model.ids = [ids[1], ids[3], ids[5]]
+        await pumpLayout {
+            abs((recorder.rects[ids[1]]?.minX ?? -1) - 0) < 1.5
+                && abs((recorder.rects[ids[3]]?.minX ?? -1) - 230) < 1.5
+                && abs((recorder.rects[ids[5]]?.minY ?? -1) - 0) < 1.5
+        }
+        XCTAssertEqual(recorder.rects[ids[1]]?.minX ?? -1, 0, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[1]]?.minY ?? -1, 0, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[3]]?.minX ?? -1, 230, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[3]]?.minY ?? -1, 0, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[5]]?.minX ?? -1, 460, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[5]]?.minY ?? -1, 0, accuracy: 1.0)
+        XCTAssertEqual(recorder.rects[ids[5]]?.width ?? -1, 220, accuracy: 1.0)
+    }
 }
+
+

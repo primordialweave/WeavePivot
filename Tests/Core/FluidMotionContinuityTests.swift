@@ -1,7 +1,9 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import WeavePluginKit
 @testable import WeaveKernelCore
+@testable import WeaveServices
 @testable import WeaveDesignSystem
 
 final class FluidMotionContinuityTests: XCTestCase {
@@ -398,7 +400,8 @@ final class FluidMotionContinuityTests: XCTestCase {
         let expandOnSnappy = IslandMotion.expandSpringSpec(isFullExpand: true, rhythm: .snappy, style: .snappy)
         let expandOnSpring = IslandMotion.expandSpringSpec(isFullExpand: true, rhythm: .spring, style: .snappy)
         XCTAssertEqual(expandOnSnappy.duration, expandOnSpring.duration, accuracy: 0.0001)
-        XCTAssertEqual(expandOnSnappy.duration, 0.32 * 0.76, accuracy: 0.001)
+        XCTAssertEqual(expandOnSnappy.duration, 0.26 * 0.76, accuracy: 0.001)
+        XCTAssertEqual(expandOnSnappy.bounce, 0.08 * 0.55, accuracy: 0.001)
     }
 
     @MainActor
@@ -649,4 +652,898 @@ final class FluidMotionContinuityTests: XCTestCase {
         let reconstructed = split.headSections.flatMap(\.items) + split.tailSections.flatMap(\.items)
         XCTAssertEqual(reconstructed, Array(0..<45))
     }
+
+    func testGridListMorphComputeItemRectPairsAndFlipArcEffectEndpoints() {
+        // Multi-section 2-column layout (Clipboard-style) produces exact paired Grid/List slots.
+        let pairs = JadeGridListMorphLayout.computeItemRectPairs(
+            availableWidth: 510,
+            sectionItemCounts: [2, 2],
+            firstSectionHeaderHeight: 20,
+            subsequentSectionHeaderHeight: 26,
+            columns: .fixed(2),
+            gridColumnSpacing: 10,
+            gridRowSpacing: 10,
+            listRowSpacing: 6,
+            gridItemHeight: 170,
+            listItemHeight: 82
+        )
+        XCTAssertEqual(pairs.count, 4)
+        // Grid rects: 2 columns of width (510 - 10) / 2 = 250
+        XCTAssertEqual(pairs[0].gridRect, CGRect(x: 0, y: 0, width: 250, height: 170))
+        XCTAssertEqual(pairs[1].gridRect, CGRect(x: 260, y: 0, width: 250, height: 170))
+        XCTAssertEqual(pairs[2].gridRect, CGRect(x: 0, y: 180, width: 250, height: 170))
+        XCTAssertEqual(pairs[3].gridRect, CGRect(x: 260, y: 180, width: 250, height: 170))
+        // List rects include header heights + 6 pt spacing between entries
+        // Header 0: [0, 20], Item 0: [26, 108], Item 1: [114, 196], Header 1: [202, 228], Item 2: [234, 316]
+        XCTAssertEqual(pairs[0].listRect, CGRect(x: 0, y: 26, width: 510, height: 82))
+        XCTAssertEqual(pairs[1].listRect, CGRect(x: 0, y: 114, width: 510, height: 82))
+        XCTAssertEqual(pairs[2].listRect, CGRect(x: 0, y: 234, width: 510, height: 82))
+
+        // Invalid width or empty sections fail safely to an empty array.
+        XCTAssertTrue(
+            JadeGridListMorphLayout.computeItemRectPairs(
+                availableWidth: 0,
+                sectionItemCounts: [4],
+                columns: .fixed(2),
+                gridItemHeight: 170,
+                listItemHeight: 82
+            ).isEmpty
+        )
+
+        // Zero-reflow FLIP + arc GeometryEffect returns exact identity at settled endpoints.
+        let pair = pairs[0]
+        let settledList = JadeGridListMorphFlipArcModifier(
+            progress: 1,
+            layoutIsList: true,
+            gridRect: pair.gridRect,
+            listRect: pair.listRect,
+            containerWidth: pair.containerWidth,
+            side: 16,
+            lift: -7,
+            tilt: 2.8,
+            swell: 0.035
+        ).effectValue(size: pair.listRect.size)
+        XCTAssertEqual(settledList, ProjectionTransform(.identity))
+
+        let settledGrid = JadeGridListMorphFlipArcModifier(
+            progress: 0,
+            layoutIsList: false,
+            gridRect: pair.gridRect,
+            listRect: pair.listRect,
+            containerWidth: pair.containerWidth,
+            side: 16,
+            lift: -7,
+            tilt: 2.8,
+            swell: 0.035
+        ).effectValue(size: pair.gridRect.size)
+        XCTAssertEqual(settledGrid, ProjectionTransform(.identity))
+
+        // Mid-flight (progress = 0.5) yields a non-identity finite affine transform with arc + scale.
+        let midFlight = JadeGridListMorphFlipArcModifier(
+            progress: 0.5,
+            layoutIsList: true,
+            gridRect: pair.gridRect,
+            listRect: pair.listRect,
+            containerWidth: pair.containerWidth,
+            side: 16,
+            lift: -7,
+            tilt: 2.8,
+            swell: 0.035
+        ).effectValue(size: pair.listRect.size)
+        XCTAssertNotEqual(midFlight, ProjectionTransform(.identity))
+        XCTAssertTrue(midFlight.isAffine)
+
+        // Start of Grid -> List flight (progress = 0, layoutIsList = true) keeps the scaled card
+        // horizontally clamped within [0, containerWidth] so edge columns never clip off-canvas.
+        let startTransform = JadeGridListMorphFlipArcModifier(
+            progress: 0,
+            layoutIsList: true,
+            gridRect: pair.gridRect,
+            listRect: pair.listRect,
+            containerWidth: pair.containerWidth,
+            side: 0,
+            lift: 0,
+            tilt: 0,
+            swell: 0
+        ).effectValue(size: pair.listRect.size)
+        let affine = CGAffineTransform(
+            a: startTransform.m11,
+            b: startTransform.m12,
+            c: startTransform.m21,
+            d: startTransform.m22,
+            tx: startTransform.m31,
+            ty: startTransform.m32
+        )
+        let localBounds = CGRect(origin: .zero, size: pair.listRect.size)
+        let renderedBounds = localBounds.applying(affine)
+        XCTAssertGreaterThanOrEqual(renderedBounds.minX, -0.5)
+        XCTAssertLessThanOrEqual(renderedBounds.maxX, pair.containerWidth + 0.5)
+    }
+
+    // MARK: - Weave Island Zero-Reflow Choreography & Pre-Warmed Panel Geometry (MOTION_STANDARD V3.1)
+
+    func testIslandMotionContentChoreographyAndReduceMotionParity() {
+        XCTAssertNotNil(
+            IslandMotion.contentChoreography(isOpening: true, reduceMotion: true),
+            "Reduce Motion uses a short linear crossfade for Island content choreography"
+        )
+        XCTAssertNil(
+            IslandMotion.contentChoreography(isOpening: false, reduceMotion: false, rhythm: .reduced, style: .fluidSpring),
+            "Global .reduced rhythm must override IslandMotionStyle in contentChoreography"
+        )
+        XCTAssertNotNil(
+            IslandMotion.contentChoreography(isOpening: true, reduceMotion: false, rhythm: .spring, style: .fluidSpring)
+        )
+        XCTAssertNotNil(
+            IslandMotion.contentChoreography(isOpening: false, reduceMotion: false, rhythm: .snappy, style: .snappy)
+        )
+    }
+
+    func testIslandZeroReflowClipShapeAnimatableDataAndTopExtendBounds() {
+        var clip = IslandAnimatedRoundedClipShape(
+            midX: 370,
+            minY: 0,
+            width: 220,
+            height: 36,
+            cornerRadius: 16,
+            topExtend: 16
+        )
+        let target = IslandAnimatedRoundedClipShape(
+            midX: 370,
+            minY: 6,
+            width: 636,
+            height: 312,
+            cornerRadius: 24,
+            topExtend: 24
+        )
+        clip.animatableData = target.animatableData
+        XCTAssertEqual(clip.midX, 370, accuracy: 0.001)
+        XCTAssertEqual(clip.minY, 6, accuracy: 0.001)
+        XCTAssertEqual(clip.width, 636, accuracy: 0.001)
+        XCTAssertEqual(clip.height, 312, accuracy: 0.001)
+        XCTAssertEqual(clip.cornerRadius, 24, accuracy: 0.001)
+        XCTAssertEqual(clip.topExtend, 24, accuracy: 0.001)
+
+        let pathBounds = clip.path(in: CGRect(x: 0, y: 0, width: 740, height: 480)).boundingRect
+        XCTAssertEqual(pathBounds.minX, 370 - 318, accuracy: 0.5)
+        XCTAssertEqual(pathBounds.minY, 6 - 24, accuracy: 0.5)
+        XCTAssertEqual(pathBounds.width, 636, accuracy: 0.5)
+        XCTAssertEqual(pathBounds.height, 312 + 24, accuracy: 0.5)
+    }
+
+    // MARK: - Window Portal Prepark, Parked Close Landing & Quiet Cooldown (MOTION_STANDARD V3.1 §7.2)
+
+    @MainActor
+    func testTransitionActivityQuietCooldownAndPortalPreparkStyleRestoration() async {
+        JadeTransitionActivity.shared.clear()
+        XCTAssertTrue(JadeTransitionActivity.shared.hasBeenQuiet(for: 0.5))
+
+        JadeTransitionActivity.shared.markTransition(duration: 0.04)
+        XCTAssertTrue(JadeTransitionActivity.shared.isTransitioning)
+        XCTAssertFalse(JadeTransitionActivity.shared.hasBeenQuiet(for: 0.05))
+
+        try? await Task.sleep(for: .milliseconds(110))
+        XCTAssertFalse(JadeTransitionActivity.shared.isTransitioning)
+        XCTAssertTrue(JadeTransitionActivity.shared.hasBeenQuiet(for: 0.04))
+        JadeTransitionActivity.shared.clear()
+
+        guard !NSScreen.screens.isEmpty else { return }
+        let screen = NSScreen.main?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let coordinator = JadeWindowPortalCoordinator()
+        let window = NSWindow(
+            contentRect: CGRect(x: screen.midX - 220, y: screen.midY - 150, width: 440, height: 300),
+            styleMask: [.titled, .closable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.isOpaque = true
+        window.hasShadow = true
+        let stageController = JadePortalHostingContainerController(rootView: Text("PortalPrepark"))
+        window.contentViewController = stageController
+        defer {
+            coordinator.cancelAllImmediately()
+            window.orderOut(nil)
+            window.contentViewController = nil
+        }
+
+        // Preparking a hidden window switches it into portal-ready non-opaque state while preserving
+        // its resting opaque/shadow style for subsequent restoration.
+        coordinator.preparkHiddenWindow(window)
+        XCTAssertFalse(window.isOpaque)
+        XCTAssertFalse(window.hasShadow)
+        XCTAssertEqual(stageController.portalAnimStageView.layer?.opacity ?? 1, 0.0, accuracy: 0.001)
+
+        // Opening under Reduce Motion unparks and restores full resting opacity + shadow synchronously.
+        let source = WindowLaunchSource(id: "test.prepark", cornerRadius: 16) {
+            CGRect(x: screen.midX - 50, y: screen.maxY - 80, width: 100, height: 36)
+        }
+        coordinator.present(
+            window: window,
+            source: source,
+            activate: false,
+            rhythm: .spring,
+            reduceMotion: true
+        )
+        XCTAssertTrue(window.isOpaque)
+        XCTAssertTrue(window.hasShadow)
+        XCTAssertEqual(stageController.portalAnimStageView.layer?.opacity ?? 0, 1.0, accuracy: 0.001)
+    }
+
+    // MARK: - Theme Wavefront Transition Activity & Pure sRGB Token Parity (MOTION_STANDARD V3.1 §7.3)
+
+    @MainActor
+    func testThemeWavefrontMarksTransitionActivityAndResolvedPaletteColorsMatchSRGB() {
+        for token in JadePalette.AdaptiveToken.allCases {
+            for isDark in [false, true] {
+                for highContrast in [false, true] {
+                    let srgb = JadePalette.resolvedSRGB(for: token, isDark: isDark, highContrast: highContrast)
+                    let color = JadePalette.resolvedColor(token, isDark: isDark, highContrast: highContrast)
+                    let converted = NSColor(color).usingColorSpace(.sRGB)
+                    XCTAssertNotNil(converted)
+                    XCTAssertEqual(converted?.redComponent ?? -1, srgb.red, accuracy: 0.004)
+                    XCTAssertEqual(converted?.greenComponent ?? -1, srgb.green, accuracy: 0.004)
+                    XCTAssertEqual(converted?.blueComponent ?? -1, srgb.blue, accuracy: 0.004)
+                }
+            }
+        }
+
+        let coordinator = JadeWindowThemeTransitionCoordinator()
+        let window = NSWindow(
+            contentRect: CGRect(x: 100, y: 100, width: 480, height: 320),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = NSView(frame: CGRect(x: 0, y: 0, width: 480, height: 320))
+        defer {
+            coordinator.cancelAllImmediately()
+            window.orderOut(nil)
+            JadeTransitionActivity.shared.clear()
+        }
+
+        JadeTransitionActivity.shared.clear()
+        let token = coordinator.prepareTransition(
+            windows: [window],
+            primaryWindow: window,
+            screenOrigin: CGPoint(x: 420, y: 380),
+            accentMaterial: .imperialEmerald,
+            rhythm: .spring,
+            reduceMotion: false,
+            previousIsDark: false
+        )
+        XCTAssertNotNil(token)
+        XCTAssertTrue(
+            JadeTransitionActivity.shared.isTransitioning,
+            "Preparing a theme wavefront must mark JadeTransitionActivity so background prewarmers yield immediately"
+        )
+        coordinator.commitTransition(token)
+        XCTAssertTrue(JadeTransitionActivity.shared.isTransitioning)
+    }
+
+    // MARK: - Batch 1: JadeAcousticService, CaptureArrival Curve & Edge Rubber-Band
+
+    func testJadeAcousticSynthesizerProducesValidPCMHeadersAndRespectsAccessibilityGates() {
+        for cue in JadeAcousticCue.allCases {
+            XCTAssertLessThanOrEqual(cue.durationSeconds, 0.120, "\(cue) must stay <= 120 ms per MOTION_STANDARD §8.4")
+            let wav = JadeAcousticSynthesizer.synthesizeWAVData(for: cue)
+            let expectedFrames = max(1, Int((cue.durationSeconds * Double(JadeAcousticSynthesizer.sampleRate)).rounded()))
+            XCTAssertEqual(wav.count, 44 + expectedFrames * 2, "\(cue) WAV byte length must match 48kHz 16-bit mono")
+            XCTAssertEqual(String(data: wav.subdata(in: 0..<4), encoding: .ascii), "RIFF")
+            XCTAssertEqual(String(data: wav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+            XCTAssertEqual(String(data: wav.subdata(in: 12..<16), encoding: .ascii), "fmt ")
+            XCTAssertEqual(String(data: wav.subdata(in: 36..<40), encoding: .ascii), "data")
+
+            // Verify non-silent waveform energy
+            var maxAbsSample: Int32 = 0
+            for offset in stride(from: 44, to: wav.count, by: 2) {
+                let lo = UInt16(wav[offset])
+                let hi = UInt16(wav[offset + 1]) << 8
+                let sample = Int16(bitPattern: lo | hi)
+                maxAbsSample = max(maxAbsSample, abs(Int32(sample)))
+            }
+            XCTAssertGreaterThan(maxAbsSample, 500, "\(cue) PCM waveform must contain audible energy")
+        }
+
+        // Preference, automation, and Reduce Motion gating
+        for cue in JadeAcousticCue.allCases {
+            XCTAssertFalse(JadeAcousticService.shouldPlay(cue, enabled: false, reduceMotion: false, automated: false))
+            XCTAssertFalse(JadeAcousticService.shouldPlay(cue, enabled: true, reduceMotion: false, automated: true))
+            XCTAssertTrue(JadeAcousticService.shouldPlay(cue, enabled: true, reduceMotion: false, automated: false))
+        }
+        XCTAssertFalse(JadeAcousticService.shouldPlay(.islandBloom, enabled: true, reduceMotion: true, automated: false))
+        XCTAssertFalse(JadeAcousticService.shouldPlay(.liquidSwallow, enabled: true, reduceMotion: true, automated: false))
+        XCTAssertTrue(JadeAcousticService.shouldPlay(.jadeSettle, enabled: true, reduceMotion: true, automated: false))
+        XCTAssertTrue(JadeAcousticService.shouldPlay(.flowChime, enabled: true, reduceMotion: true, automated: false))
+        XCTAssertTrue(JadeAcousticService.shouldPlay(.softFault, enabled: true, reduceMotion: true, automated: false))
+    }
+
+    func testReturnFlightCaptureArrivalDistanceAdaptiveCurveAndAspectPlaque() {
+        let islandTop = CGPoint(x: 720, y: 880)
+        let nearStart = CGPoint(x: 680, y: 760)
+        let farStart = CGPoint(x: 80, y: 80)
+
+        let nearSpec = ReturnFlightSpec.captureArrival(start: nearStart, end: islandTop)
+        let farSpec = ReturnFlightSpec.captureArrival(start: farStart, end: islandTop)
+
+        XCTAssertGreaterThanOrEqual(nearSpec.flightDuration, ReturnFlightSpec.minCaptureArrivalDuration)
+        XCTAssertLessThanOrEqual(farSpec.flightDuration, ReturnFlightSpec.maxCaptureArrivalDuration)
+        XCTAssertLessThanOrEqual(farSpec.flightDuration, ReturnFlightSpec.maxAllowedDuration)
+        XCTAssertLessThan(nearSpec.flightDuration, farSpec.flightDuration)
+
+        let p0 = farSpec.point(at: 0)
+        let p1 = farSpec.point(at: 1)
+        XCTAssertEqual(p0.x, farStart.x, accuracy: 0.01)
+        XCTAssertEqual(p0.y, farStart.y, accuracy: 0.01)
+        XCTAssertEqual(p1.x, islandTop.x, accuracy: 0.01)
+        XCTAssertEqual(p1.y, islandTop.y, accuracy: 0.01)
+        XCTAssertGreaterThan(farSpec.control.y, (farStart.y + islandTop.y) * 0.5)
+
+        // Aspect-preserving plaque shrinks from 64 pt max side to 18 pt min side
+        let wideStart = farSpec.capturePlaqueSize(aspectRatio: 16.0 / 9.0, at: 0)
+        let wideEnd = farSpec.capturePlaqueSize(aspectRatio: 16.0 / 9.0, at: 1)
+        XCTAssertEqual(wideStart.width, ReturnFlightSpec.maxCapturePlaqueSide, accuracy: 0.01)
+        XCTAssertEqual(wideStart.width / wideStart.height, 16.0 / 9.0, accuracy: 0.02)
+        XCTAssertEqual(wideEnd.width, ReturnFlightSpec.minCapturePlaqueSide, accuracy: 0.01)
+
+        let tallStart = farSpec.capturePlaqueSize(aspectRatio: 9.0 / 16.0, at: 0)
+        XCTAssertEqual(tallStart.height, ReturnFlightSpec.maxCapturePlaqueSide, accuracy: 0.01)
+        XCTAssertEqual(tallStart.width / tallStart.height, 9.0 / 16.0, accuracy: 0.02)
+    }
+
+    func testIslandSwipeCompartmentRecognizerEdgeBoundaryRubberBand() {
+        var recognizer = IslandSwipeCompartmentRecognizer()
+        var lastScrub: CGFloat = 0
+
+        // At leftmost compartment (`canStepPrevious: false`), swiping right (positive deltaX -> delta -1)
+        // must clamp tightly within `edgeBoundaryMaxScrubOffset` (12 pt) and never switch.
+        for i in 0..<8 {
+            let outcome = recognizer.process(.init(
+                isBeganOrMayBegin: i == 0,
+                deltaX: 25,
+                deltaY: 0,
+                canStepPrevious: false,
+                canStepNext: true,
+                timestamp: Double(i) * (1.0 / 120.0)
+            ))
+            if case .scrubbing(offsetX: let offset, progress: _) = outcome {
+                lastScrub = offset
+                XCTAssertLessThanOrEqual(abs(offset), IslandSwipeCompartmentRecognizer.edgeBoundaryMaxScrubOffset + 0.001)
+            } else {
+                XCTFail("Edge rub must stay in .scrubbing, got \(outcome)")
+            }
+        }
+        XCTAssertGreaterThan(lastScrub, 4.0)
+
+        let ended = recognizer.process(.init(
+            isEndedOrCancelled: true,
+            deltaX: 0,
+            deltaY: 0,
+            canStepPrevious: false,
+            canStepNext: true,
+            timestamp: 8.0 / 120.0
+        ))
+        XCTAssertEqual(ended, .cancelScrub, "Blocked edge swipe must bounce back instead of switching")
+
+        // Swiping toward an available compartment (`canStepNext: true`, negative deltaX -> delta +1) still switches cleanly.
+        var switchedDelta: Int?
+        for i in 0..<6 {
+            let outcome = recognizer.process(.init(
+                isBeganOrMayBegin: i == 0,
+                deltaX: -18,
+                deltaY: 0,
+                canStepPrevious: false,
+                canStepNext: true,
+                timestamp: 1.0 + Double(i) * (1.0 / 120.0)
+            ))
+            if case .switchCompartment(let delta) = outcome {
+                switchedDelta = delta
+            }
+        }
+        let committed = recognizer.process(.init(
+            isEndedOrCancelled: true,
+            deltaX: 0,
+            deltaY: 0,
+            canStepPrevious: false,
+            canStepNext: true,
+            timestamp: 1.0 + 6.0 / 120.0
+        ))
+        if case .switchCompartment(let delta) = committed {
+            switchedDelta = delta
+        }
+        XCTAssertEqual(switchedDelta, 1)
+    }
+
+    // MARK: - Batch 2: Dual-Mode Drag Physics & Offscreen Jade Plaque Renderer
+
+    func testJadeDragPhysicsSpecSourceLiftDropMagnetAndPlaqueGeometry() {
+        // Mode A source lift transforms honor Reduce Motion (opacity-only, scale locked to 1.0)
+        let resting = JadeDragPhysicsSpec.resolveSourceLift(isDragging: false, reduceMotion: false)
+        XCTAssertEqual(resting.opacity, 1.0, accuracy: 0.001)
+        XCTAssertEqual(resting.scale, 1.0, accuracy: 0.001)
+
+        let lifted = JadeDragPhysicsSpec.resolveSourceLift(isDragging: true, reduceMotion: false)
+        XCTAssertEqual(lifted.opacity, JadeDragPhysicsSpec.sourceGhostOpacity, accuracy: 0.001)
+        XCTAssertEqual(lifted.scale, JadeDragPhysicsSpec.sourceGhostScale, accuracy: 0.001)
+
+        let liftedReduced = JadeDragPhysicsSpec.resolveSourceLift(isDragging: true, reduceMotion: true)
+        XCTAssertEqual(liftedReduced.opacity, JadeDragPhysicsSpec.reduceMotionSourceGhostOpacity, accuracy: 0.001)
+        XCTAssertEqual(liftedReduced.scale, 1.0, accuracy: 0.001)
+
+        // Mode B drop magnet aura locks scale to 1.0 under Reduce Motion while keeping highlight glow
+        let untargeted = JadeDragPhysicsSpec.resolveDropMagnet(isTargeted: false, reduceMotion: false)
+        XCTAssertEqual(untargeted.scale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(untargeted.glowOpacity, 0.0, accuracy: 0.001)
+
+        let targeted = JadeDragPhysicsSpec.resolveDropMagnet(isTargeted: true, reduceMotion: false)
+        XCTAssertEqual(targeted.scale, JadeDragPhysicsSpec.dropMagnetScale, accuracy: 0.001)
+        XCTAssertEqual(targeted.glowOpacity, JadeDragPhysicsSpec.dropAuraGlowOpacity, accuracy: 0.001)
+
+        let targetedReduced = JadeDragPhysicsSpec.resolveDropMagnet(isTargeted: true, reduceMotion: true)
+        XCTAssertEqual(targetedReduced.scale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(targetedReduced.glowOpacity, JadeDragPhysicsSpec.dropAuraGlowOpacity, accuracy: 0.001)
+
+        // Plaque sizing: text plaque vs aspect-preserving image plaque + multi-item stack margin
+        let singleText = JadeDragPhysicsSpec.plaqueSize(hasThumbnail: false, aspectRatio: nil, itemCount: 1)
+        let multiText = JadeDragPhysicsSpec.plaqueSize(hasThumbnail: false, aspectRatio: nil, itemCount: 4)
+        XCTAssertEqual(singleText, JadeDragPhysicsSpec.plaqueTextSize)
+        XCTAssertEqual(multiText.width, singleText.width + JadeDragPhysicsSpec.plaqueStackOffset, accuracy: 0.01)
+        XCTAssertEqual(multiText.height, singleText.height + JadeDragPhysicsSpec.plaqueStackOffset, accuracy: 0.01)
+
+        let wideThumb = JadeDragPhysicsSpec.plaqueSize(hasThumbnail: true, aspectRatio: 16.0 / 9.0, itemCount: 1)
+        XCTAssertGreaterThan(wideThumb.width, wideThumb.height)
+        XCTAssertGreaterThanOrEqual(wideThumb.height, JadeDragPhysicsSpec.plaqueMinImageHeight)
+        XCTAssertLessThanOrEqual(wideThumb.width, JadeDragPhysicsSpec.plaqueMaxImageWidth)
+
+        let tallThumb = JadeDragPhysicsSpec.plaqueSize(hasThumbnail: true, aspectRatio: 0.65, itemCount: 1)
+        XCTAssertLessThan(tallThumb.width, tallThumb.height)
+
+        // Pointer-centered dragging frame
+        let frame = JadeDragPhysicsSpec.draggingFrame(around: NSPoint(x: 200, y: 120), plaqueSize: singleText)
+        XCTAssertEqual(frame.midX, 200, accuracy: 1.0)
+        XCTAssertEqual(frame.midY, 120, accuracy: 1.0)
+        XCTAssertEqual(frame.size, singleText)
+    }
+
+    func testJadeDragPlaqueRendererProducesRetinaBitmapsAcrossPalettes() {
+        let sampleThumb = NSImage(size: NSSize(width: 160, height: 100))
+        sampleThumb.lockFocus()
+        NSColor(srgbRed: 0.16, green: 0.58, blue: 0.44, alpha: 1.0).setFill()
+        NSBezierPath(rect: NSRect(x: 0, y: 0, width: 160, height: 100)).fill()
+        sampleThumb.unlockFocus()
+
+        let specs: [JadeDragPlaqueSpec] = [
+            JadeDragPlaqueSpec(title: "Celadon Light.txt", thumbnail: nil, itemCount: 1, palette: .celadon, isDark: false),
+            JadeDragPlaqueSpec(title: "Celadon Dark Stack", thumbnail: nil, itemCount: 7, palette: .celadon, isDark: true),
+            JadeDragPlaqueSpec(title: "Obsidian Preview.png", thumbnail: sampleThumb, itemCount: 1, palette: .obsidianGold, isDark: true),
+            JadeDragPlaqueSpec(title: "Multi Weft Bundle", thumbnail: sampleThumb, itemCount: 12, palette: .obsidianGold, isDark: true),
+        ]
+
+        for spec in specs {
+            let rendered = JadeDragPlaqueRenderer.render(spec, scale: 2.0)
+            XCTAssertGreaterThan(rendered.size.width, 0)
+            XCTAssertGreaterThan(rendered.size.height, 0)
+            XCTAssertEqual(rendered.image.size, rendered.size)
+            let bitmap = rendered.image.representations.compactMap { $0 as? NSBitmapImageRep }.first
+            XCTAssertNotNil(bitmap, "Renderer must emit a concrete 2x Retina NSBitmapImageRep")
+            XCTAssertEqual(bitmap?.pixelsWide, Int((rendered.size.width * 2.0).rounded(.up)))
+            XCTAssertEqual(bitmap?.pixelsHigh, Int((rendered.size.height * 2.0).rounded(.up)))
+        }
+    }
+
+    // MARK: - Site-Wide Card Cascade & Zero-Reflow Filter FLIP Choreography
+
+    func testJadeCardChoreographyRowGroupedCascadeDelayAndClosedFormSpringDecay() {
+        // 1. Row-grouped stagger: same-row items advance by 10 ms, next-row items advance by 22 ms,
+        //    capped strictly at `maxCascadeDelaySeconds` (108 ms), and tail items (>= maxItems) return 0.
+        XCTAssertEqual(JadeCardChoreography.cascadeDelay(index: 0, columns: 3, rhythm: .spring, maxItems: 12), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(JadeCardChoreography.cascadeDelay(index: 1, columns: 3, rhythm: .spring, maxItems: 12), 0.010, accuracy: 0.0001)
+        XCTAssertEqual(JadeCardChoreography.cascadeDelay(index: 2, columns: 3, rhythm: .spring, maxItems: 12), 0.020, accuracy: 0.0001)
+        XCTAssertEqual(JadeCardChoreography.cascadeDelay(index: 3, columns: 3, rhythm: .spring, maxItems: 12), 0.022, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(
+            JadeCardChoreography.cascadeDelay(index: 11, columns: 1, rhythm: .spring, maxItems: 12),
+            JadeCardChoreography.maxCascadeDelaySeconds + 0.0001
+        )
+        XCTAssertEqual(JadeCardChoreography.cascadeDelay(index: 12, columns: 3, rhythm: .spring, maxItems: 12), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(JadeCardChoreography.cascadeDelay(index: 4, columns: 3, rhythm: .reduced, maxItems: 12), 0.0, accuracy: 0.0001)
+        XCTAssertLessThan(
+            JadeCardChoreography.cascadeDelay(index: 4, columns: 3, rhythm: .snappy, maxItems: 12),
+            JadeCardChoreography.cascadeDelay(index: 4, columns: 3, rhythm: .spring, maxItems: 12)
+        )
+
+        // 2. Closed-form critically damped spring decay for rapid mid-typing FLIP retargeting.
+        XCTAssertEqual(JadeCardChoreography.remainingFlipFraction(elapsed: 0, duration: 0.22), 1.0, accuracy: 0.0001)
+        let mid70ms = JadeCardChoreography.remainingFlipFraction(elapsed: 0.070, duration: 0.22)
+        let mid140ms = JadeCardChoreography.remainingFlipFraction(elapsed: 0.140, duration: 0.22)
+        XCTAssertGreaterThan(mid70ms, 0.25)
+        XCTAssertLessThan(mid70ms, 0.55)
+        XCTAssertGreaterThan(mid140ms, 0.04)
+        XCTAssertLessThan(mid140ms, mid70ms)
+        XCTAssertEqual(JadeCardChoreography.remainingFlipFraction(elapsed: 0.32, duration: 0.22), 0.0, accuracy: 0.0001)
+
+        // 3. Nonisolated GeometryEffect returns exact identity at rest and center-anchored transform in flight.
+        let restEffect = JadeCardChoreographyEffect(offsetX: 0, offsetY: 0, scale: 1.0)
+        XCTAssertEqual(restEffect.effectValue(size: CGSize(width: 200, height: 180)), ProjectionTransform(.identity))
+
+        let flightEffect = JadeCardChoreographyEffect(offsetX: 24, offsetY: -12, scale: 0.95)
+        let p = flightEffect.effectValue(size: CGSize(width: 200, height: 100))
+        let m = CGAffineTransform(a: p.m11, b: p.m12, c: p.m21, d: p.m22, tx: p.m31, ty: p.m32)
+        // Center (100, 50) under uniform scale around center + translation (24, -12) maps to (124, 38).
+        let mappedCenter = CGPoint(x: 100, y: 50).applying(m)
+        XCTAssertEqual(mappedCenter.x, 124, accuracy: 0.01)
+        XCTAssertEqual(mappedCenter.y, 38, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testJadeCardChoreographyCoordinatorFilterFlipRapidTypingInterruptAndReset() {
+        let coordinator = JadeCardChoreographyCoordinator<UUID>()
+        coordinator.allowsHeadlessExecution = true
+
+        let idA = UUID()
+        let idB = UUID()
+        let idC = UUID()
+        let idD = UUID()
+
+        let cell0 = CGRect(x: 0, y: 0, width: 180, height: 160)
+        let cell1 = CGRect(x: 190, y: 0, width: 180, height: 160)
+        let cell2 = CGRect(x: 0, y: 170, width: 180, height: 160)
+        let cell3 = CGRect(x: 190, y: 170, width: 180, height: 160)
+
+        // 1. Initial baseline mount: records geometry without triggering spurious motion.
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idC, idD],
+            rectsByID: [idA: cell0, idB: cell1, idC: cell2, idD: cell3],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 10.0
+        )
+        XCTAssertFalse(coordinator.slot(for: idB).isInFlight)
+        XCTAssertNil(coordinator.slot(for: idB).activeAnimation)
+
+        // 2. Narrow search to [idB, idD]: surviving cards settle to (0,0) with active filterReflow spring,
+        //    and flightInitialOffset records exact delta from cell1 -> cell0 (+190, 0) and cell3 -> cell1 (0, +170).
+        coordinator.reconcileLayout(
+            orderedIDs: [idB, idD],
+            rectsByID: [idB: cell0, idD: cell1],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 10.5
+        )
+        let slotB = coordinator.slot(for: idB)
+        let slotD = coordinator.slot(for: idD)
+        XCTAssertNotNil(slotB.activeAnimation)
+        XCTAssertNotNil(slotD.activeAnimation)
+        XCTAssertEqual(slotB.offsetX, 0, accuracy: 0.01)
+        XCTAssertEqual(slotD.offsetY, 0, accuracy: 0.01)
+
+        // 3. Rapid second keystroke 70 ms later (`[idD]` moves from cell1 -> cell0 while still mid-flight from cell3 -> cell1):
+        //    initial offset incorporates remaining vertical travel from cell3 so there is zero vertical snap!
+        coordinator.reconcileLayout(
+            orderedIDs: [idD],
+            rectsByID: [idD: cell0],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 10.57
+        )
+        XCTAssertGreaterThan(slotD.flightInitialOffset.width, 180, "Horizontal delta cell1 -> cell0 must be ~190 pt")
+        XCTAssertGreaterThan(slotD.flightInitialOffset.height, 40, "Mid-flight vertical remainder from cell3 -> cell1 must be preserved")
+
+        // 4. Clearing search restores [idA, idB, idC, idD]: newly returned cards bloom while idD glides back.
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idC, idD],
+            rectsByID: [idA: cell0, idB: cell1, idC: cell2, idD: cell3],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 11.0
+        )
+        XCTAssertNotNil(coordinator.slot(for: idA).activeAnimation)
+        XCTAssertEqual(coordinator.slot(for: idA).opacity, 1.0, accuracy: 0.001)
+
+        // 5. Mist Shield / tab exit `resetImmediately()` snaps all slots to exact rest synchronously.
+        coordinator.resetImmediately()
+        XCTAssertNil(coordinator.slot(for: idA).activeAnimation)
+        XCTAssertNil(coordinator.slot(for: idD).activeAnimation)
+        XCTAssertFalse(coordinator.slot(for: idD).isInFlight)
+
+        // 6. JadeSimpleCascadeWave settles cleanly and respects Reduce Motion.
+        let wave = JadeSimpleCascadeWave()
+        wave.allowsHeadlessExecution = true
+        XCTAssertTrue(wave.isSettled)
+        wave.trigger(isTabEntry: true, reduceMotion: false, rhythm: .spring, now: 20.0)
+        XCTAssertTrue(wave.isSettled)
+        wave.trigger(isTabEntry: false, reduceMotion: true, rhythm: .spring, now: 21.0)
+        XCTAssertTrue(wave.isSettled)
+    }
+
+    @MainActor
+    func testGridListMorphCoordinatorSettledIsListOffsetKeyAndZeroSettleInvalidation() async {
+        XCTAssertFalse(JadeMorphItemOffsetPlacedKey.defaultValue)
+
+        let ids = (0..<4).map { _ in UUID() }
+        let coordinator = JadeGridListMorphCoordinator(initialIsList: false)
+        XCTAssertFalse(coordinator.targetIsList)
+        XCTAssertFalse(coordinator.settledIsList)
+
+        let slots = ids.map { coordinator.itemState(for: $0) }
+        XCTAssertTrue(slots.allSatisfy { !$0.isList && !$0.inFlight && $0.flightAnimation == nil })
+
+        // 1. Animated transition flips `targetIsList` immediately while keeping `settledIsList`
+        //    pinned to the prior mode until the stagger wave settles so off-screen lazy tails
+        //    never tear down on Frame 0.
+        coordinator.transition(
+            to: true,
+            orderedItemIDs: ids,
+            reduceMotion: false,
+            rhythm: .snappy,
+            maxStaggeredItems: 4
+        )
+        XCTAssertTrue(coordinator.targetIsList)
+        XCTAssertFalse(coordinator.settledIsList)
+        XCTAssertTrue(coordinator.isMorphing)
+
+        // Wait for the leading stagger step to launch slot[0] with GPU flight metadata.
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(slots[0].isList)
+        XCTAssertNotNil(slots[0].flightAnimation)
+        XCTAssertGreaterThan(slots[0].flightToken, 0)
+
+        // 2. Reduce Motion transition snaps both `targetIsList` and `settledIsList` synchronously
+        //    and clears all `flightAnimation` tokens cleanly.
+        coordinator.transition(
+            to: false,
+            orderedItemIDs: ids,
+            reduceMotion: true,
+            rhythm: .spring
+        )
+        XCTAssertFalse(coordinator.targetIsList)
+        XCTAssertFalse(coordinator.settledIsList)
+        XCTAssertFalse(coordinator.isMorphing)
+        XCTAssertTrue(slots.allSatisfy { !$0.isList && $0.flightAnimation == nil && $0.flightToken == 0 })
+
+        // 3. `snap(to:)` also updates `settledIsList` synchronously.
+        coordinator.snap(to: true)
+        XCTAssertTrue(coordinator.targetIsList)
+        XCTAssertTrue(coordinator.settledIsList)
+        XCTAssertTrue(slots.allSatisfy(\.isList))
+    }
+
+    func testDistanceScaledLayoutFlightDurationAndV32MotionTokens() {
+        let short = JadeMotion.distanceScaledDuration(distance: 20)
+        let medium = JadeMotion.distanceScaledDuration(distance: 200)
+        let long = JadeMotion.distanceScaledDuration(distance: 900)
+
+        XCTAssertEqual(short, 0.20, accuracy: 0.001, "Short flights clamp to 200 ms floor")
+        XCTAssertGreaterThan(medium, short, "Longer flights scale duration smoothly upward")
+        XCTAssertLessThan(medium, long)
+        XCTAssertEqual(long, 0.31, accuracy: 0.001, "Long diagonal flights cap at 310 ms ceiling")
+
+        let spring = JadeMotion.layoutFlightSpring(distance: 260)
+        XCTAssertEqual(spring.bounce, 0.0, accuracy: 0.0001, "Tool-area FLIP flights must stay critically damped")
+        XCTAssertEqual(JadeMotion.heroPageSpring.duration, 0.24, accuracy: 0.001)
+        XCTAssertEqual(JadeMotion.heroPageSpring.bounce, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(JadeMotion.dragLiftSpring.duration, 0.14, accuracy: 0.001)
+        XCTAssertEqual(JadeMotion.dragSettleSpring.bounce, 0.10, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testCardChoreographyCoordinatorTriggersDiscreteWidthFlipAndSuppressesMicroResizeJitter() {
+        let coordinator = JadeCardChoreographyCoordinator<UUID>()
+        coordinator.allowsHeadlessExecution = true
+        let idA = UUID()
+        let idB = UUID()
+        let idC = UUID()
+
+        let baselineRects: [UUID: CGRect] = [
+            idA: CGRect(x: 0, y: 0, width: 180, height: 160),
+            idB: CGRect(x: 190, y: 0, width: 180, height: 160),
+            idC: CGRect(x: 380, y: 0, width: 180, height: 160),
+        ]
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idC],
+            rectsByID: baselineRects,
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 1.0
+        )
+
+        // Small per-frame live window-resize delta (+6 pt span) must NOT trigger spurious FLIP wobble.
+        let microResizeRects: [UUID: CGRect] = [
+            idA: CGRect(x: 0, y: 0, width: 182, height: 160),
+            idB: CGRect(x: 192, y: 0, width: 182, height: 160),
+            idC: CGRect(x: 384, y: 0, width: 182, height: 160),
+        ]
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idC],
+            rectsByID: microResizeRects,
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 1.2
+        )
+        XCTAssertNil(coordinator.slot(for: idC).activeAnimation, "Sub-threshold resize ticks must not trigger FLIP")
+
+        // Discrete width jump (e.g. sidebar collapse +76 pt) with unchanged `orderedIDs` MUST FLIP smoothly.
+        let collapsedSidebarRects: [UUID: CGRect] = [
+            idA: CGRect(x: 0, y: 0, width: 208, height: 160),
+            idB: CGRect(x: 218, y: 0, width: 208, height: 160),
+            idC: CGRect(x: 436, y: 0, width: 208, height: 160),
+        ]
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idC],
+            rectsByID: collapsedSidebarRects,
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 1.5
+        )
+        let slotC = coordinator.slot(for: idC)
+        XCTAssertNotNil(slotC.activeAnimation, "Discrete panel collapse width jump should launch GPU FLIP")
+        XCTAssertLessThan(slotC.flightInitialOffset.width, -40, "Card C should glide rightward from its prior x position")
+        XCTAssertGreaterThanOrEqual(slotC.flightDuration, 0.20)
+        XCTAssertLessThanOrEqual(slotC.flightDuration, 0.31)
+    }
+
+    func testGlidingSelectionRailSupportsTier0InstantSnapAndOverlayPlacement() {
+        XCTAssertTrue(
+            JadeGlidingSelectionGeometry.shouldAnimateGlide(
+                wasVisible: true,
+                hasTarget: true,
+                reduceMotion: false,
+                animatesChange: true
+            )
+        )
+        XCTAssertFalse(
+            JadeGlidingSelectionGeometry.shouldAnimateGlide(
+                wasVisible: true,
+                hasTarget: true,
+                reduceMotion: false,
+                animatesChange: false
+            ),
+            "Tier 0 keyboard navigation (`animatesChange: false`) must snap instantaneously"
+        )
+        XCTAssertNotEqual(JadeGlidingRailPlacement.background, JadeGlidingRailPlacement.overlay)
+    }
+
+    @MainActor
+    func testCardChoreographyPersistentSlotAndCurvedArcFilterFlip() {
+        let coordinator = JadeCardChoreographyCoordinator<UUID>()
+        coordinator.allowsHeadlessExecution = true
+
+        let idA = UUID()
+        let idB = UUID()
+        let idC = UUID()
+        let idD = UUID()
+
+        let cell0 = CGRect(x: 0, y: 0, width: 220, height: 186)
+        let cell1 = CGRect(x: 230, y: 0, width: 220, height: 186)
+        let cell2 = CGRect(x: 460, y: 0, width: 220, height: 186)
+        let cell3 = CGRect(x: 0, y: 196, width: 220, height: 186)
+
+        // Capture slots BEFORE first reconcile (mirrors real SwiftUI view body mounting before `.onChange`).
+        let mountedSlotB = coordinator.slot(for: idB)
+        let mountedSlotD = coordinator.slot(for: idD)
+        XCTAssertTrue(mountedSlotB === coordinator.slot(for: idB), "Slot lookup must return persistent per-ID instance")
+        XCTAssertEqual(mountedSlotB.flipArcParity, 0, accuracy: 0.0001)
+        XCTAssertFalse(mountedSlotB.flipArcActive)
+
+        // 1. Baseline hydration records rects without firing spurious arc flight.
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idC, idD],
+            rectsByID: [idA: cell0, idB: cell1, idC: cell2, idD: cell3],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            usesLayoutPositionAnimation: true,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 1.0
+        )
+        XCTAssertEqual(mountedSlotB.flipArcParity, 0, accuracy: 0.0001)
+        XCTAssertFalse(mountedSlotB.flipArcActive)
+
+        // 2. Search narrows to [idB, idD]: surviving mounted slots launch curved-arc FLIP parity (0 -> 1)
+        //    with zero duplicate offset displacement (layout animates exact x/y).
+        coordinator.reconcileLayout(
+            orderedIDs: [idB, idD],
+            rectsByID: [idB: cell0, idD: cell1],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            usesLayoutPositionAnimation: true,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 1.5
+        )
+        XCTAssertEqual(mountedSlotB.flipArcParity, 1.0, accuracy: 0.0001)
+        XCTAssertTrue(mountedSlotB.flipArcActive)
+        XCTAssertNotNil(mountedSlotB.flipArcAnimation)
+        XCTAssertGreaterThan(abs(mountedSlotB.flipArcSide), 1.0)
+        XCTAssertLessThan(mountedSlotB.flipArcLift, -1.0)
+        XCTAssertGreaterThan(mountedSlotB.flipArcSwell, 0.005)
+        XCTAssertEqual(mountedSlotB.offsetX, 0, accuracy: 0.0001)
+        XCTAssertEqual(mountedSlotB.offsetY, 0, accuracy: 0.0001)
+
+        XCTAssertEqual(mountedSlotD.flipArcParity, 1.0, accuracy: 0.0001)
+        XCTAssertTrue(mountedSlotD.flipArcActive)
+
+        // 3. Rapid next keystroke narrows to [idD] at cell0: parity flips 1 -> 0 for continuous C1 retargeting.
+        coordinator.reconcileLayout(
+            orderedIDs: [idD],
+            rectsByID: [idD: cell0],
+            isList: false,
+            groupSignature: "all",
+            isTabActive: true,
+            isMorphingGridList: false,
+            usesLayoutPositionAnimation: true,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 1.62
+        )
+        XCTAssertEqual(mountedSlotD.flipArcParity, 0.0, accuracy: 0.0001)
+        XCTAssertTrue(mountedSlotD.flipArcActive)
+
+        // 4. Overlapping group switch (e.g. Pinboard filter keeping idD moved to cell2) preserves FLIP arc.
+        coordinator.reconcileLayout(
+            orderedIDs: [idA, idB, idD],
+            rectsByID: [idA: cell0, idB: cell1, idD: cell2],
+            isList: false,
+            groupSignature: "pinboard-design",
+            isTabActive: true,
+            isMorphingGridList: false,
+            usesLayoutPositionAnimation: true,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 2.0
+        )
+        XCTAssertEqual(mountedSlotD.flipArcParity, 1.0, accuracy: 0.0001)
+        XCTAssertTrue(mountedSlotD.flipArcActive)
+
+        // 5. Completely disjoint group switch resets curved arc and runs clean cascade.
+        let idE = UUID()
+        coordinator.reconcileLayout(
+            orderedIDs: [idE],
+            rectsByID: [idE: cell0],
+            isList: false,
+            groupSignature: "pinboard-other",
+            isTabActive: true,
+            isMorphingGridList: false,
+            usesLayoutPositionAnimation: true,
+            reduceMotion: false,
+            rhythm: .spring,
+            now: 2.5
+        )
+        XCTAssertEqual(coordinator.slot(for: idE).opacity, 1.0, accuracy: 0.001)
+    }
 }
+
+
+

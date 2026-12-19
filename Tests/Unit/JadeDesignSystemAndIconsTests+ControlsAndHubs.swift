@@ -17,15 +17,6 @@ import XCTest
 @testable import WeaveMediaControlPlugin
 
 @MainActor
-private final class JadeWindowActionSpy: NSWindow {
-    private(set) var actions: [String] = []
-
-    override func performClose(_ sender: Any?) { actions.append("close") }
-    override func miniaturize(_ sender: Any?) { actions.append("minimize") }
-    override func toggleFullScreen(_ sender: Any?) { actions.append("full-screen") }
-}
-
-@MainActor
 extension JadeDesignSystemAndIconsTests {
     func testJadeBadgeAndTagPillFormattingAndAccessibility() throws {
         XCTAssertEqual(JadeBadge.formatted(0), "0")
@@ -59,91 +50,104 @@ extension JadeDesignSystemAndIconsTests {
         XCTAssertTrue(removed)
     }
 
-    func testFullHeightSidebarRailWrapsJadeWindowControlsAtMinAndDefaultSizes() throws {
+    func testFullHeightSidebarRailWrapsNativeTrafficLightsAtMinAndDefaultSizes() throws {
         _ = NSApplication.shared
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: JadeLayout.windowDefaultWidth, height: JadeLayout.windowDefaultHeight),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.applyJadeTitlebar()
-        let controls = JadeWindowControls(window: window, localize: { $0 })
-        let content = ZStack(alignment: .leading) {
-            JadeWallpaper().ignoresSafeArea()
-            ZStack(alignment: .leading) {
-                Color.clear
-                    .jadeSurface(.floatingGlass, radius: 23)
-                    .frame(width: JadeLayout.sidebarWidth)
-                    .padding([.leading, .vertical], JadeLayout.windowInset)
-                    .accessibilityElement()
-                    .accessibilityIdentifier("sidebar-glass-rail")
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .ignoresSafeArea()
-
-            HStack(spacing: 11) {
-                Color.clear
-                    .frame(width: JadeLayout.sidebarWidth)
-                    .overlay(alignment: .topLeading) {
-                        controls
-                            .frame(height: 36)
-                            .padding(.leading, 9)
-                    }
-                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .padding(JadeLayout.windowInset)
-            .ignoresSafeArea(.container, edges: .top)
-        }
-
-        let hosting = NSHostingController(rootView: content.environment(\.accessibilityEnabled, true))
-        hosting.sizingOptions = []
-        window.contentViewController = hosting
-        defer { window.orderOut(nil) }
-
-        for size in [
-            NSSize(width: JadeLayout.windowMinWidth, height: JadeLayout.windowMinHeight),
-            NSSize(width: JadeLayout.windowDefaultWidth, height: JadeLayout.windowDefaultHeight)
-        ] {
-            window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false)
-            window.orderBack(nil)
-            window.contentView?.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-
-            let host = try XCTUnwrap(window.contentView)
-            let contentElements = elements(in: host)
-            let railElement = try XCTUnwrap(contentElements.first { $0.accessibilityIdentifier?() == "sidebar-glass-rail" })
-            let railScreen = try XCTUnwrap(railElement.accessibilityFrame?())
-            let railInWindow = CGRect(
-                x: railScreen.minX - window.frame.minX,
-                y: railScreen.minY - window.frame.minY,
-                width: railScreen.width,
-                height: railScreen.height
+        for sidebarWidth in [JadeLayout.sidebarWidth, JadeLayout.compactSidebarWidth] {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: JadeLayout.windowDefaultWidth, height: JadeLayout.windowDefaultHeight),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
             )
-            XCTAssertEqual(railInWindow.minX, JadeLayout.windowInset, accuracy: 1.5)
-            XCTAssertEqual(railInWindow.minY, JadeLayout.windowInset, accuracy: 1.5)
-            XCTAssertEqual(railInWindow.width, JadeLayout.sidebarWidth, accuracy: 1.5)
-            XCTAssertEqual(railInWindow.height, host.bounds.height - 2 * JadeLayout.windowInset, accuracy: 1.5)
+            window.isReleasedWhenClosed = false
+            window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotHubTitlebar")
+            let content = ZStack(alignment: .leading) {
+                JadeWallpaper().ignoresSafeArea()
+                ZStack(alignment: .leading) {
+                    Color.clear
+                        .jadeSurface(.floatingGlass, radius: 23)
+                        .frame(width: sidebarWidth)
+                        .padding([.leading, .vertical], JadeLayout.windowInset)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("sidebar-glass-rail")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .ignoresSafeArea()
 
-            for identifier in ["jade-window-close", "jade-window-minimize", "jade-window-full-screen"] {
-                let button = try XCTUnwrap(contentElements.first { $0.accessibilityIdentifier?() == identifier })
-                let frame = try XCTUnwrap(button.accessibilityFrame?())
-                XCTAssertFalse(frame.isEmpty)
-                XCTAssertEqual(button.accessibilityRole?(), .button)
-                XCTAssertTrue(railScreen.contains(frame), "\(identifier) \(frame) outside sidebar rail \(railScreen)")
+                HStack(spacing: 11) {
+                    Color.clear
+                        .frame(width: sidebarWidth)
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(JadeLayout.windowInset)
+                .ignoresSafeArea(.container, edges: .top)
             }
 
-            if size.width == JadeLayout.windowDefaultWidth,
-               let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty,
-               let themeFrame = window.contentView?.superview {
-                let cropRect = NSRect(x: 0, y: themeFrame.bounds.height - 260, width: 320, height: 260)
-                if let rep = themeFrame.bitmapImageRepForCachingDisplay(in: cropRect) {
-                    themeFrame.cacheDisplay(in: cropRect, to: rep)
-                    if let cgImage = rep.cgImage {
-                        let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
-                        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
-                        try savePNG(cgImage, to: dirURL.appendingPathComponent("live-sidebar-rail.png"))
+            let hosting = NSHostingController(rootView: content.environment(\.accessibilityEnabled, true))
+            hosting.sizingOptions = []
+            window.contentViewController = hosting
+            defer { window.orderOut(nil) }
+
+            XCTAssertNotNil(window.toolbar)
+            XCTAssertEqual(window.toolbar?.items.count, 0)
+            XCTAssertEqual(window.toolbarStyle, .unified)
+            XCTAssertEqual(window.titlebarSeparatorStyle, .none)
+
+            for size in [
+                NSSize(width: JadeLayout.windowMinWidth, height: JadeLayout.windowMinHeight),
+                NSSize(width: JadeLayout.windowDefaultWidth, height: JadeLayout.windowDefaultHeight)
+            ] {
+                window.setFrame(NSRect(origin: window.frame.origin, size: size), display: false)
+                window.orderBack(nil)
+                window.contentView?.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+
+                let host = try XCTUnwrap(window.contentView)
+                let contentElements = elements(in: host)
+                let railElement = try XCTUnwrap(contentElements.first { $0.accessibilityIdentifier?() == "sidebar-glass-rail" })
+                let railScreen = try XCTUnwrap(railElement.accessibilityFrame?())
+                let railInWindow = CGRect(
+                    x: railScreen.minX - window.frame.minX,
+                    y: railScreen.minY - window.frame.minY,
+                    width: railScreen.width,
+                    height: railScreen.height
+                )
+                XCTAssertEqual(railInWindow.minX, JadeLayout.windowInset, accuracy: 1.5)
+                XCTAssertEqual(railInWindow.minY, JadeLayout.windowInset, accuracy: 1.5)
+                XCTAssertEqual(railInWindow.width, sidebarWidth, accuracy: 1.5)
+                XCTAssertEqual(railInWindow.height, host.bounds.height - 2 * JadeLayout.windowInset, accuracy: 1.5)
+
+                let filigreeInset: CGFloat = 4.5
+                let filigreeInnerRect = railInWindow.insetBy(dx: filigreeInset, dy: filigreeInset)
+                for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                    let button = try XCTUnwrap(window.standardWindowButton(type))
+                    XCTAssertFalse(button.isHidden)
+                    XCTAssertEqual(button.alphaValue, 1.0, accuracy: 0.001)
+                    XCTAssertTrue(button.isAccessibilityElement())
+                    let frameInWindow = button.convert(button.bounds, to: nil)
+                    XCTAssertFalse(frameInWindow.isEmpty)
+                    XCTAssertTrue(
+                        railInWindow.contains(frameInWindow),
+                        "Native traffic light \(type.rawValue) \(frameInWindow) outside sidebar rail \(railInWindow) (width=\(sidebarWidth))"
+                    )
+                    XCTAssertTrue(
+                        filigreeInnerRect.contains(frameInWindow),
+                        "Native traffic light \(type.rawValue) \(frameInWindow) overlaps sidebar filigree inset \(filigreeInnerRect) (width=\(sidebarWidth))"
+                    )
+                }
+
+                if sidebarWidth == JadeLayout.sidebarWidth,
+                   size.width == JadeLayout.windowDefaultWidth,
+                   let outputDir = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !outputDir.isEmpty,
+                   let themeFrame = window.contentView?.superview {
+                    let cropRect = NSRect(x: 0, y: themeFrame.bounds.height - 260, width: 320, height: 260)
+                    if let rep = themeFrame.bitmapImageRepForCachingDisplay(in: cropRect) {
+                        themeFrame.cacheDisplay(in: cropRect, to: rep)
+                        if let cgImage = rep.cgImage {
+                            let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+                            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                            try savePNG(cgImage, to: dirURL.appendingPathComponent("live-sidebar-rail.png"))
+                        }
                     }
                 }
             }
@@ -191,36 +195,51 @@ extension JadeDesignSystemAndIconsTests {
         }
     }
 
-    func testJadeWindowControlsRouteClosingMinimizingAndFullScreen() throws {
+    func testApplyJadeTitlebarAndPortalSyncPreserveNativeTrafficLights() throws {
         _ = NSApplication.shared
-        let window = JadeWindowActionSpy(
-            contentRect: NSRect(x: 0, y: 0, width: 240, height: 110),
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
         window.isReleasedWhenClosed = false
-        window.applyJadeTitlebar()
-        let hosting = NSHostingController(rootView:
-            JadeWindowControls(window: window, compact: true, localize: { $0 })
-                .environment(\.accessibilityEnabled, true)
-        )
-        hosting.sizingOptions = []
-        window.contentViewController = hosting
-        window.orderBack(nil)
+        window.contentViewController = JadePortalHostingContainerController(rootView: Color.clear)
+        window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotTestTitlebar")
         defer { window.orderOut(nil) }
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
 
-        for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
-            XCTAssertTrue(try XCTUnwrap(window.standardWindowButton(type)).isHidden)
+        XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+        XCTAssertTrue(window.titlebarAppearsTransparent)
+        XCTAssertEqual(window.titleVisibility, .hidden)
+        XCTAssertEqual(window.toolbar?.identifier, "WeavePivotTestTitlebar")
+        XCTAssertEqual(window.toolbar?.items.count, 0)
+        XCTAssertEqual(window.toolbarStyle, .unified)
+        XCTAssertEqual(window.titlebarSeparatorStyle, .none)
+
+        let buttonTypes: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for type in buttonTypes {
+            let button = try XCTUnwrap(window.standardWindowButton(type))
+            XCTAssertFalse(button.isHidden)
+            XCTAssertEqual(button.alphaValue, 1.0, accuracy: 0.001)
+            XCTAssertTrue(button.isAccessibilityElement())
         }
-        let controls = elements(in: try XCTUnwrap(window.contentView))
-        for identifier in ["jade-window-close", "jade-window-minimize", "jade-window-full-screen"] {
-            let button = try XCTUnwrap(controls.first { $0.accessibilityIdentifier?() == identifier })
-            XCTAssertTrue(button.accessibilityPerformPress?() ?? false)
+
+        // Portal pre-parking hides traffic lights via alphaValue (preventing floating dots mid-flight)
+        // without mutating `isHidden`, and immediate cancellation restores full opacity.
+        let coordinator = JadeWindowPortalCoordinator()
+        coordinator.preparkHiddenWindow(window)
+        for type in buttonTypes {
+            let button = try XCTUnwrap(window.standardWindowButton(type))
+            XCTAssertFalse(button.isHidden)
+            XCTAssertEqual(button.alphaValue, 0.0, accuracy: 0.001)
         }
-        XCTAssertEqual(window.actions, ["close", "minimize", "full-screen"])
+
+        coordinator.cancelImmediate(for: window)
+        for type in buttonTypes {
+            let button = try XCTUnwrap(window.standardWindowButton(type))
+            XCTAssertFalse(button.isHidden)
+            XCTAssertEqual(button.alphaValue, 1.0, accuracy: 0.001)
+        }
     }
 
     func testJadeSurfaceTiersRenderInStandardAndOpaqueFallbackModes() throws {
@@ -902,8 +921,16 @@ extension JadeDesignSystemAndIconsTests {
             XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
             XCTAssertTrue(window.titlebarAppearsTransparent)
             XCTAssertEqual(window.titleVisibility, .hidden)
-            XCTAssertNil(window.toolbar)
-            XCTAssertTrue(try XCTUnwrap(window.standardWindowButton(.closeButton)).isHidden)
+            XCTAssertNotNil(window.toolbar)
+            XCTAssertEqual(window.toolbar?.items.count, 0)
+            XCTAssertEqual(window.toolbarStyle, .unified)
+            XCTAssertEqual(window.titlebarSeparatorStyle, .none)
+            for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                let button = try XCTUnwrap(window.standardWindowButton(type))
+                XCTAssertFalse(button.isHidden)
+                XCTAssertEqual(button.alphaValue, 1.0, accuracy: 0.001)
+                XCTAssertTrue(button.isAccessibilityElement())
+            }
         }
 
         if let path = ProcessInfo.processInfo.environment["JADE_RENDER_PROOF_DIR"], !path.isEmpty {

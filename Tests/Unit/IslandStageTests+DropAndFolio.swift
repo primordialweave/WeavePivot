@@ -1273,7 +1273,7 @@ extension IslandStageTests {
             let leftWingX = Int(round((midX - scenario.width / 2 - 1.5) * 2))
             let rightWingX = Int(round((midX + scenario.width / 2 + 1.5) * 2))
             let wingY = Int(round(20 * 2)) // strictly inside wing collar band (earRadius 10 .. safeAreaTop 32)
-            let bottomY = Int(round((scenario.height + 1.5) * 2))
+            let bottomY = Int(round((scenario.height - 1.0) * 2))
             let centerX = Int(round(midX * 2))
 
             func peakWarmGoldAround(px: Int, py: Int) -> (red: CGFloat, blue: CGFloat) {
@@ -1293,17 +1293,17 @@ extension IslandStageTests {
                 return (bestRed, bestBlue)
             }
 
+            // V4.4 bottom-only fine-gold lip contract: expanded/compact Island keeps side wings free of
+            // glowing gold perimeter rings while preserving a crisp fine-gold lip along the bottom edge.
             let leftWing = peakWarmGoldAround(px: leftWingX, py: wingY)
-            XCTAssertGreaterThan(leftWing.red, 0.55, "Expected dormant-style golden rim on left wing for \(scenario.name)")
-            XCTAssertGreaterThan(leftWing.red - leftWing.blue, 0.25, "Expected rich warm gold hue on left wing for \(scenario.name)")
+            XCTAssertLessThan(leftWing.red - leftWing.blue, 0.12, "Expected clean left wing free of gold outer glow for \(scenario.name)")
 
             let rightWing = peakWarmGoldAround(px: rightWingX, py: wingY)
-            XCTAssertGreaterThan(rightWing.red, 0.55, "Expected dormant-style golden rim on right wing for \(scenario.name)")
-            XCTAssertGreaterThan(rightWing.red - rightWing.blue, 0.25, "Expected rich warm gold hue on right wing for \(scenario.name)")
+            XCTAssertLessThan(rightWing.red - rightWing.blue, 0.12, "Expected clean right wing free of gold outer glow for \(scenario.name)")
 
             let bottomCenter = peakWarmGoldAround(px: centerX, py: bottomY)
-            XCTAssertGreaterThan(bottomCenter.red, 0.55, "Expected dormant-style golden rim along bottom edge for \(scenario.name)")
-            XCTAssertGreaterThan(bottomCenter.red - bottomCenter.blue, 0.25, "Expected rich warm gold hue along bottom edge for \(scenario.name)")
+            XCTAssertGreaterThan(bottomCenter.red, 0.45, "Expected fine-gold bottom lip along bottom edge for \(scenario.name)")
+            XCTAssertGreaterThan(bottomCenter.red - bottomCenter.blue, 0.18, "Expected warm gold hue along bottom lip for \(scenario.name)")
 
             // Top hardware bezel seam (y = 0) and collar center stay strictly #000000 black (ADR-015).
             if let topSeam = bitmap.colorAt(x: centerX, y: 0)?.usingColorSpace(.sRGB) {
@@ -1481,5 +1481,72 @@ extension IslandStageTests {
         let transform = pin.effectValue(size: CGSize(width: 212, height: 32))
         XCTAssertEqual(transform.m31, 353 - 106, accuracy: 0.01)
         XCTAssertEqual(transform.m32, 0, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testVerticalPullDirectMidGestureBreachAndHorizontalVelocityIsolation() {
+        var recognizer = IslandVerticalPullRecognizer()
+
+        // Timed downward pull crossing `directOpenExpandedThreshold` (116 pt) commits immediately mid-gesture
+        // with positive real-time velocity and suppresses duplicate commits on `.ended`.
+        var committedOpen = false
+        for i in 0..<8 {
+            let outcome = recognizer.process(
+                .init(
+                    isBeganOrMayBegin: i == 0,
+                    deltaX: 0,
+                    deltaY: 18,
+                    timestamp: Double(i + 1) * (1.0 / 120.0)
+                ),
+                isCollapsed: true
+            )
+            if outcome == .commitOpen(expanded: true) {
+                committedOpen = true
+                break
+            }
+        }
+        XCTAssertTrue(committedOpen, "Timed pull > 116 pt must commit open mid-gesture without waiting for finger lift")
+        XCTAssertGreaterThan(abs(recognizer.lastReleaseVelocity), 100)
+
+        let postBreachEnded = recognizer.process(
+            .init(isEndedOrCancelled: true, deltaX: 0, deltaY: 0, timestamp: 0.12),
+            isCollapsed: true
+        )
+        XCTAssertEqual(postBreachEnded, .passThrough, "Post-breach ended event must passThrough without re-firing commit")
+
+        // Timed upward pull crossing `directDismissThreshold` (64 pt) while expanded commits dismiss mid-gesture.
+        var committedDismiss = false
+        for i in 0..<6 {
+            let outcome = recognizer.process(
+                .init(
+                    isBeganOrMayBegin: i == 0,
+                    deltaX: 0,
+                    deltaY: -15,
+                    timestamp: 1.0 + Double(i + 1) * (1.0 / 120.0)
+                ),
+                isCollapsed: false
+            )
+            if outcome == .commitDismiss {
+                committedDismiss = true
+                break
+            }
+        }
+        XCTAssertTrue(committedDismiss, "Timed upward pull > 64 pt must commit dismiss mid-gesture")
+        XCTAssertEqual(
+            recognizer.process(.init(isEndedOrCancelled: true, timestamp: 1.12), isCollapsed: false),
+            .passThrough
+        )
+
+        // Horizontal compartment step velocity stays isolated from vertical expansion velocity channel.
+        let host = IslandStageHost(localize: { $0 }, onOpenHub: {}, onOpenSettings: {})
+        host.dispatch(.verticalPullCommitted(expanded: true))
+        XCTAssertEqual(host.context.state, .expanded)
+        host.motion.swipeScrubOffset = 10
+        host.cancelSwipeScrub(releaseVelocityPtPerSec: 280)
+        XCTAssertEqual(host.motion.swipeScrubOffset, 0, accuracy: 0.001)
+
+        host.pendingReleaseVelocityPtPerSec = 0
+        host.stepCompartment(delta: 1, releaseVelocity: 620)
+        XCTAssertEqual(host.pendingReleaseVelocityPtPerSec, 0, accuracy: 0.001, "Horizontal swipe velocity must not leak into vertical spring channel")
     }
 }

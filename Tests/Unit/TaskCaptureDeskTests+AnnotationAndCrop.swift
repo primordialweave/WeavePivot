@@ -1262,4 +1262,105 @@ extension TaskCaptureDeskTests {
         XCTAssertEqual(storedBytes, output.pngData)
         await repository.close()
     }
+
+    @MainActor
+    func testCaptureCoordinatorDualTrackFlightAndRecordingSourceRegion() async throws {
+        let blobStore = try ManagedBlobStore(mode: .memoryOnly)
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: blobStore)
+        let displayID: CGDirectDisplayID = 42
+        let display = CaptureDisplayGeometry(
+            displayID: displayID,
+            framePoints: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            backingScaleFactor: 2
+        )
+        let frozenCG = makeSolidCGImage(width: 2880, height: 1800, r: 0.1, g: 0.6, b: 0.4)
+        let rect = CGRect(x: 200, y: 260, width: 320, height: 180)
+        let coordinator = CaptureCoordinator(
+            repository: repository,
+            permissionProvider: StubCapturePermissionProvider(state: .granted),
+            capturer: StubRegionCapturer(),
+            pasteboardResultWriter: { _, _ in true },
+            textPasteboardWriter: { _ in },
+            presentsOverlays: false
+        )
+        coordinator.autoIndexCapturesInBackground = false
+
+        var flights: [CaptureFlightPayload] = []
+        var collectedRegions: [CaptureRegion] = []
+        coordinator.onCaptureFlightRequested = { payload in flights.append(payload) }
+        coordinator.onAssetCollected = { _, region in collectedRegions.append(region) }
+
+        let snapshot = CaptureFrozenSnapshot(
+            displays: [display],
+            framesByDisplayID: [displayID: frozenCG],
+            windowHints: []
+        )
+
+        // 1. Inline Copy -> Tier-A `.quickArc`, real displayID + 16:9 aspect, no `.deskResident` collect.
+        coordinator.installFrozenSnapshotForTesting(snapshot)
+        coordinator.presentInlineAnnotationStage(globalRect: rect, windowID: nil, displays: [display])
+        await coordinator.commitInlineCapture(action: .copy)
+        XCTAssertEqual(flights.count, 1)
+        XCTAssertEqual(flights.first?.intent, .quickArc)
+        XCTAssertEqual(flights.first?.sourceScreenID, 42)
+        XCTAssertEqual(flights.first?.aspectRatio ?? 0, 320.0 / 180.0, accuracy: 0.01)
+        XCTAssertEqual(collectedRegions.count, 0)
+
+        // 2. Inline Collect to Desk -> Tier-B `.deliberateCollect` + `.deskResident` collect.
+        flights.removeAll()
+        coordinator.installFrozenSnapshotForTesting(snapshot)
+        coordinator.presentInlineAnnotationStage(globalRect: rect, windowID: nil, displays: [display])
+        await coordinator.commitInlineCapture(action: .collectToDesk)
+        XCTAssertEqual(flights.count, 1)
+        XCTAssertEqual(flights.first?.intent, .deliberateCollect)
+        XCTAssertEqual(collectedRegions.count, 1)
+
+        // 3. No-flight rule: Pin & OCR emit zero Island flights.
+        flights.removeAll()
+        coordinator.installFrozenSnapshotForTesting(snapshot)
+        coordinator.presentInlineAnnotationStage(globalRect: rect, windowID: nil, displays: [display])
+        await coordinator.commitInlineCapture(action: .pin)
+        coordinator.installFrozenSnapshotForTesting(snapshot)
+        coordinator.presentInlineAnnotationStage(globalRect: rect, windowID: nil, displays: [display])
+        await coordinator.commitInlineCapture(action: .ocr)
+        XCTAssertTrue(flights.isEmpty, "Pin and OCR must never trigger Island arrival flights")
+
+        // 4. Recording finish preserves real `sourceRegion` (displayID != 0) instead of synthetic 0.
+        collectedRegions.removeAll()
+        let recordingRegion = CaptureRegion(
+            displayID: 42,
+            globalPointsRect: rect,
+            displayLocalSourceRect: rect,
+            pixelWidth: 640,
+            pixelHeight: 360,
+            backingScaleFactor: 2
+        )
+        let dummyResult = CaptureRecordingResult(
+            format: .gif,
+            data: Data([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]),
+            pixelWidth: 640,
+            pixelHeight: 360,
+            durationSeconds: 1.5,
+            frameCount: 24
+        )
+        let deskScopes: Set<RetentionScope> = [.captureHistory, .deskResident]
+        let stored = await coordinator.publishRecordingOrAnimationBlob(
+            data: dummyResult.data,
+            fileExtension: "gif",
+            kind: .image,
+            titlePrefix: "Recording",
+            pixelWidth: 640,
+            pixelHeight: 360,
+            fingerprintPrefix: "capture-rec-gif",
+            scopes: deskScopes,
+            sourceRegion: recordingRegion,
+            recordingResult: dummyResult
+        )
+        XCTAssertNotNil(stored)
+        XCTAssertEqual(collectedRegions.last?.displayID, 42)
+        XCTAssertEqual(collectedRegions.last?.globalPointsRect, rect)
+
+        coordinator.shutDown()
+        await repository.close()
+    }
 }

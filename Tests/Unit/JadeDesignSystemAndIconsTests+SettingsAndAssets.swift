@@ -1144,4 +1144,29 @@ extension JadeDesignSystemAndIconsTests {
             XCTAssertNotNil(image)
         }
     }
+
+    func testSettingsWarmTabPassiveProbeTTLAndBatchPulseLocalizations() throws {
+        // 1. Privacy & About warm tab passive probes short-circuit inside 3.0 s TTL unless forced (e.g. didBecomeActive).
+        XCTAssertTrue(PrivacyPermissionsSettingsView.shouldRunPassiveProbe(lastUptime: 0, now: 50.0, force: false))
+        XCTAssertFalse(PrivacyPermissionsSettingsView.shouldRunPassiveProbe(lastUptime: 50.0, now: 52.4, force: false))
+        XCTAssertTrue(PrivacyPermissionsSettingsView.shouldRunPassiveProbe(lastUptime: 50.0, now: 53.1, force: false))
+        XCTAssertTrue(PrivacyPermissionsSettingsView.shouldRunPassiveProbe(lastUptime: 50.0, now: 50.5, force: true))
+
+        XCTAssertTrue(AboutSettingsView.shouldRefreshStorage(lastUptime: 0, now: 80.0, force: false))
+        XCTAssertFalse(AboutSettingsView.shouldRefreshStorage(lastUptime: 80.0, now: 82.9, force: false))
+        XCTAssertTrue(AboutSettingsView.shouldRefreshStorage(lastUptime: 80.0, now: 83.0, force: false))
+        XCTAssertTrue(AboutSettingsView.shouldRefreshStorage(lastUptime: 80.0, now: 80.2, force: true))
+
+        // 2. Bilingual Zhiwei batch pulse localizations exist in both zh-Hans and en.
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let (strings, _) = try TestResourceCatalogLoader.loadAllStrings(repoRoot: repoRoot)
+        for key in ["zhiwei.pulse.batchLabel", "zhiwei.pulse.batchDoneValue"] {
+            let locs = try XCTUnwrap(strings[key]?["localizations"] as? [String: [String: [String: String]]], "Missing \(key)")
+            let zh = try XCTUnwrap(locs["zh-Hans"]?["stringUnit"]?["value"], "Missing zh-Hans \(key)")
+            let en = try XCTUnwrap(locs["en"]?["stringUnit"]?["value"], "Missing en \(key)")
+            XCTAssertFalse(zh.isEmpty)
+            XCTAssertFalse(en.isEmpty)
+        }
+    }
 }
