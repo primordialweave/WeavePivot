@@ -10,6 +10,8 @@ public struct JadeDeclarativeViewRenderer: View {
     public let pluginID: String
     public let surfaceID: String
     public let snapshot: JadeDeclarativeViewSnapshot
+    /// When `false` (e.g. inside `JadeControlCardContainer`), Deck nodes render borderless to avoid double frames and fixed `minHeight` clipping.
+    public let embedDeckFrame: Bool
     public let resolveText: (String) -> String
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
@@ -20,12 +22,14 @@ public struct JadeDeclarativeViewRenderer: View {
         pluginID: String,
         surfaceID: String,
         snapshot: JadeDeclarativeViewSnapshot,
+        embedDeckFrame: Bool = true,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
         self.pluginID = pluginID
         self.surfaceID = surfaceID
         self.snapshot = snapshot
+        self.embedDeckFrame = embedDeckFrame
         self.resolveText = resolveText
         self.onAction = onAction
     }
@@ -107,7 +111,7 @@ public struct JadeDeclarativeViewRenderer: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .jadeSurface(.card, radius: 16)
+                .jadeSurface(.card, radius: 16, filigree: embedDeckFrame)
             )
 
         case .text(_, let content, let style):
@@ -134,7 +138,7 @@ public struct JadeDeclarativeViewRenderer: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
-                .jadeSurface(.inset, radius: 10)
+                .jadeSurface(.inset, radius: 10, filigree: embedDeckFrame)
             )
 
         case .badge(_, let title, let iconName, let tone):
@@ -257,7 +261,7 @@ public struct JadeDeclarativeViewRenderer: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 160)
                 .padding(16)
-                .jadeSurface(.inset, radius: 14)
+                .jadeSurface(.inset, radius: 14, filigree: embedDeckFrame)
             )
 
         case .metric(_, let value, let label, let detail, let iconName, let tone):
@@ -311,6 +315,20 @@ public struct JadeDeclarativeViewRenderer: View {
             return AnyView(Spacer(minLength: 0))
 
         case .mediaDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianMediaDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .padding(model.layout == .compact1x1 ? 0 : 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
             return AnyView(
                 JadeObsidianMediaDeckView(
                     pluginID: pluginID,
@@ -321,7 +339,7 @@ public struct JadeDeclarativeViewRenderer: View {
                 )
                 .padding(12)
                 .frame(maxWidth: .infinity, minHeight: 168)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: true))
             )
 
         case .noteDeck(_, let model):
@@ -333,9 +351,9 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 168)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(embedDeckFrame ? 12 : 10)
+                .frame(maxWidth: .infinity, minHeight: embedDeckFrame ? 168 : 0, maxHeight: embedDeckFrame ? nil : .infinity)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: embedDeckFrame))
             )
 
         case .menuBarDeck(_, let model):
@@ -351,6 +369,7 @@ public struct JadeDeclarativeViewRenderer: View {
             )
 
         case .calendarDeck(_, let model):
+            let framed = embedDeckFrame && model.layout != .compartment
             return AnyView(
                 JadeObsidianCalendarDeckView(
                     pluginID: pluginID,
@@ -359,14 +378,13 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(model.layout == .compartment ? 0 : 12)
-                .frame(maxWidth: .infinity, minHeight: model.layout == .compartment ? 244 : 168)
-                .background(
-                    model.layout == .compartment
-                        ? Color.clear
-                        : Color(red: 0.06, green: 0.065, blue: 0.062),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .padding(framed ? 12 : (embedDeckFrame ? 0 : 10))
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: embedDeckFrame ? (model.layout == .compartment ? 244 : 168) : 0,
+                    maxHeight: embedDeckFrame ? nil : .infinity
                 )
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: framed))
             )
 
         case .weatherDeck(_, let model):
@@ -394,7 +412,7 @@ public struct JadeDeclarativeViewRenderer: View {
                 cycleSceneActionID: model.cycleSceneActionID,
                 toggleUnitActionID: model.toggleUnitActionID,
                 locateActionID: model.locateActionID,
-                showsCardFrame: true
+                showsCardFrame: embedDeckFrame
             )
             return AnyView(
                 JadeObsidianWeatherDeckView(
@@ -404,7 +422,7 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: embedDeckFrame ? nil : .infinity)
             )
 
         case .livePulseDeck(_, let model):
@@ -416,9 +434,9 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 168)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(embedDeckFrame ? 12 : 10)
+                .frame(maxWidth: .infinity, minHeight: embedDeckFrame ? 168 : 0, maxHeight: embedDeckFrame ? nil : .infinity)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: embedDeckFrame))
             )
 
         case .flowDeck(_, let model):
@@ -430,10 +448,28 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 168)
-                .background(Color(red: 0.06, green: 0.065, blue: 0.062), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(embedDeckFrame ? 12 : 10)
+                .frame(maxWidth: .infinity, minHeight: embedDeckFrame ? 168 : 0, maxHeight: embedDeckFrame ? nil : .infinity)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: embedDeckFrame))
             )
+        }
+    }
+
+    private struct DeckRendererSurfaceModifier: ViewModifier {
+        let surfacePalette: JadeSurfacePalette
+        let showsBackground: Bool
+
+        func body(content: Content) -> some View {
+            if !showsBackground {
+                content
+            } else if surfacePalette == .obsidianGold {
+                content.background(
+                    Color(red: 0.06, green: 0.065, blue: 0.062),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                )
+            } else {
+                content.jadeSurface(.card, radius: 16)
+            }
         }
     }
 

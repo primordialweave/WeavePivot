@@ -15,6 +15,10 @@ public struct JadeObsidianFlowDeckView: View {
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     @State private var hoveredItemID: String?
     @State private var isStudioHovered = false
@@ -35,21 +39,30 @@ public struct JadeObsidianFlowDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Obsidian Gold Palette
+    // MARK: - Dual Palette (`JadeDeckPalette`)
 
-    private var champagne: Color { JadeObsidianPalette.champagne }
-    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
-    private var celadonGlow: Color { JadeObsidianPalette.emeraldGlow }
-    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
-    private var cinnabarSoft: Color { JadeObsidianPalette.cinnabar }
-    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
-    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
-    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
-    private var hairline: Color { champagne.opacity(0.14) }
-    private var subtleCellFill: Color { Color.white.opacity(0.034) }
-    private var subtleCellStroke: Color { champagne.opacity(0.09) }
-    private var hoverCellFill: Color { champagne.opacity(0.095) }
-    private var hoverCellStroke: Color { champagne.opacity(0.28) }
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var celadonGlow: Color { deckPalette.emeraldGlow }
+    private var amberGlow: Color { deckPalette.amberGlow }
+    private var cinnabarSoft: Color { deckPalette.cinnabar }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var tertiaryInk: Color { deckPalette.tertiaryInk }
+    private var hairline: Color { deckPalette.hairline }
+    private var subtleCellFill: Color { deckPalette.subtleCellFill }
+    private var subtleCellStroke: Color { deckPalette.subtleCellStroke }
+    private var hoverCellFill: Color { deckPalette.hoverCellFill }
+    private var hoverCellStroke: Color { deckPalette.hoverCellStroke }
 
     public var body: some View {
         deckContent
@@ -58,8 +71,6 @@ public struct JadeObsidianFlowDeckView: View {
                 maxHeight: model.layout == .compartment ? nil : .infinity,
                 alignment: .topLeading
             )
-            .environment(\.jadeSurfacePalette, .obsidianGold)
-            .environment(\.jadeAccentMaterial, .obsidianGold)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(resolveText(model.title))
     }
@@ -788,7 +799,11 @@ public struct JadeObsidianFlowDeckView: View {
                 emit(model.openStudioActionID)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: model.layout == .compartment ? 136 : nil,
+            maxHeight: model.layout == .compartment ? nil : .infinity
+        )
         .padding(.vertical, model.layout == .compartment ? 24 : 2)
     }
 
@@ -800,7 +815,11 @@ public struct JadeObsidianFlowDeckView: View {
                 .foregroundStyle(secondaryInk)
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: model.layout == .compartment ? 136 : nil,
+            maxHeight: model.layout == .compartment ? nil : .infinity
+        )
         .padding(.vertical, model.layout == .compartment ? 24 : 4)
     }
 

@@ -17,6 +17,9 @@ public struct JadeObsidianLivePulseDeckView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     public init(
         pluginID: String,
@@ -34,26 +37,35 @@ public struct JadeObsidianLivePulseDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Palette Shortcuts
+    // MARK: - Dual Palette (`JadeDeckPalette`)
 
-    private var champagne: Color { ZhiweiObsidianPalette.champagne }
-    private var champagneBright: Color { ZhiweiObsidianPalette.champagneBright }
-    private var primaryInk: Color { ZhiweiObsidianPalette.primaryInk }
-    private var secondaryInk: Color { ZhiweiObsidianPalette.secondaryInk }
-    private var tertiaryInk: Color { ZhiweiObsidianPalette.tertiaryInk }
-    private var emeraldGlow: Color { ZhiweiObsidianPalette.emeraldGlow }
-    private var amberGlow: Color { ZhiweiObsidianPalette.amberGlow }
-    private var cinnabarGlow: Color { ZhiweiObsidianPalette.cinnabarGlow }
-    private var skyGlow: Color { ZhiweiObsidianPalette.skyGlow }
-    private var lavenderGlow: Color { ZhiweiObsidianPalette.lavenderGlow }
-    private var obsidianGlyph: Color { ZhiweiObsidianPalette.obsidianGlyph }
-    private var surfaceFill: Color { reduceTransparency ? JadeObsidianPalette.wellTop : JadeObsidianPalette.warmWash }
-    private var surfaceBorder: Color { JadeObsidianPalette.champagne.opacity(0.16) }
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var tertiaryInk: Color { deckPalette.tertiaryInk }
+    private var emeraldGlow: Color { deckPalette.emeraldGlow }
+    private var amberGlow: Color { deckPalette.amberGlow }
+    private var cinnabarGlow: Color { deckPalette.cinnabar }
+    private var skyGlow: Color { deckPalette.blueWater }
+    private var lavenderGlow: Color { deckPalette.lavenderGlow }
+    private var obsidianGlyph: Color { deckPalette.onAccentGlyph }
+    private var surfaceFill: Color { deckPalette.isObsidianGold ? (reduceTransparency ? JadeObsidianPalette.wellTop : JadeObsidianPalette.warmWash) : deckPalette.subtleCellFill }
+    private var surfaceBorder: Color { deckPalette.hairline }
 
     private var activeDialAccent: Color {
         if model.timer.isBreakPhase { return emeraldGlow }
         if model.isFocusQuietActive { return lavenderGlow }
-        return model.timer.isRunning ? champagneBright : crownColor
+        return model.timer.isRunning ? champagneBright : (deckPalette.isObsidianGold ? crownColor : champagne)
     }
 
     public var body: some View {
@@ -72,7 +84,6 @@ public struct JadeObsidianLivePulseDeckView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity, alignment: .topLeading)
-        .environment(\.jadeSurfacePalette, .obsidianGold)
         .accessibilityElement(children: .contain)
     }
 

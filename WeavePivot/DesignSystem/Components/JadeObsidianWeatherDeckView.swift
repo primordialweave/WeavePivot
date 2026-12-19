@@ -21,6 +21,9 @@ public struct JadeObsidianWeatherDeckView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     @State private var isSurfaceActive = true
     @State private var ambientRunning = false
@@ -41,21 +44,28 @@ public struct JadeObsidianWeatherDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Obsidian Gold Palette (Unified `JadeObsidianPalette`)
+    // MARK: - Dual Palette (`JadeDeckPalette`)
 
-    private var champagne: Color { JadeObsidianPalette.champagne }
-    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
-    private var celadonGlow: Color { JadeObsidianPalette.emeraldGlow }
-    private var aquaRain: Color { JadeObsidianPalette.blueWater }
-    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
-    private var cinnabarSoft: Color { JadeObsidianPalette.cinnabar }
-    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
-    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
-    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
-    private var hairline: Color { JadeObsidianPalette.champagne.opacity(0.18) }
-    private var glassFill: Color {
-        reduceTransparency ? JadeObsidianPalette.tile.opacity(0.94) : Color.black.opacity(0.28)
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
     }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var celadonGlow: Color { deckPalette.emeraldGlow }
+    private var aquaRain: Color { deckPalette.blueWater }
+    private var amberGlow: Color { deckPalette.amberGlow }
+    private var cinnabarSoft: Color { deckPalette.cinnabar }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var tertiaryInk: Color { deckPalette.tertiaryInk }
+    private var hairline: Color { deckPalette.hairline }
+    private var glassFill: Color { deckPalette.glassOverlayFill }
 
     private var statusAccent: Color {
         switch model.status {
@@ -70,7 +80,7 @@ public struct JadeObsidianWeatherDeckView: View {
     private var statusMaterial: JadeMaterial {
         switch model.status {
         case .live, .mistRedacted: .imperialEmerald
-        case .preview, .offline: .obsidianGold
+        case .preview, .offline: deckPalette.iconAccentMaterial
         case .error: .cinnabarRed
         }
     }
@@ -85,7 +95,6 @@ public struct JadeObsidianWeatherDeckView: View {
                 bentoDeckBody
             }
         }
-        .environment(\.jadeSurfacePalette, .obsidianGold)
         .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: model.condition)
         .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: model.locationName)
         .onAppear {
@@ -171,7 +180,9 @@ public struct JadeObsidianWeatherDeckView: View {
         .overlay(
             shape.strokeBorder(
                 LinearGradient(
-                    colors: [champagne.opacity(0.32), Color.white.opacity(0.08), champagne.opacity(0.14)],
+                    colors: deckPalette.isObsidianGold
+                        ? [champagne.opacity(0.32), Color.white.opacity(0.08), champagne.opacity(0.14)]
+                        : [champagne.opacity(0.26), JadePalette.deep.opacity(0.16), champagne.opacity(0.14)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
@@ -191,9 +202,13 @@ public struct JadeObsidianWeatherDeckView: View {
                 .foregroundStyle(primaryInk.opacity(0.86))
                 .lineLimit(1)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: model.layout == .compartment ? 148 : nil,
+            maxHeight: model.layout == .compartment ? nil : .infinity
+        )
         .padding(12)
-        .background(JadeObsidianPalette.tile.opacity(0.94), in: shape)
+        .background(deckPalette.tileFill.opacity(0.94), in: shape)
     }
 
     // MARK: - 1×1 Compact Atmospheric Stamp (`~148 × 96 pt`)

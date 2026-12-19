@@ -24,6 +24,10 @@ public struct JadeObsidianNoteDeckView: View {
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     @State private var draftText: String = ""
     @State private var pendingDraft: (id: String, text: String)?
@@ -45,14 +49,23 @@ public struct JadeObsidianNoteDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Obsidian Gold Palette
+    // MARK: - Dual Palette (`JadeDeckPalette`)
 
-    private var champagne: Color { JadeObsidianPalette.champagne }
-    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
-    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
-    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
-    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
-    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var tertiaryInk: Color { deckPalette.tertiaryInk }
+    private var obsidianGlyph: Color { deckPalette.onAccentGlyph }
 
     public static func emptyStateText(
         for model: JadeNoteDeckModel,
@@ -75,9 +88,11 @@ public struct JadeObsidianNoteDeckView: View {
 
     public var body: some View {
         deckBody
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .environment(\.jadeSurfacePalette, .obsidianGold)
-            .environment(\.jadeAccentMaterial, .obsidianGold)
+            .frame(
+                maxWidth: .infinity,
+                maxHeight: model.layout == .compartment ? nil : .infinity,
+                alignment: .topLeading
+            )
             .onAppear {
                 if draftText.isEmpty && !model.draft.isEmpty {
                     draftText = model.draft
@@ -203,7 +218,9 @@ public struct JadeObsidianNoteDeckView: View {
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 0)
             } else {
-                let visibleItems = Array(model.items.prefix(maxItems))
+                // Prioritize uncompleted items so active todos always read before dimmed completed items.
+                let prioritizedItems = model.items.filter { !$0.isDone } + model.items.filter(\.isDone)
+                let visibleItems = Array(prioritizedItems.prefix(maxItems))
                 VStack(alignment: .leading, spacing: compact ? 2 : 1.5) {
                     ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
                         NoteDeckRowView(
@@ -212,7 +229,7 @@ public struct JadeObsidianNoteDeckView: View {
                             showTags: showTags,
                             showTime: showTime,
                             showHoverActions: showHoverActions,
-                            crownColor: crownColor,
+                            crownColor: champagne,
                             primaryInk: primaryInk,
                             secondaryInk: secondaryInk,
                             tertiaryInk: tertiaryInk,
@@ -275,8 +292,10 @@ public struct JadeObsidianNoteDeckView: View {
             isActive: isComposerOpen,
             compact: compact,
             small1x1: small1x1,
-            crownColor: crownColor,
-            champagneBright: champagneBright,
+            isObsidianGold: deckPalette.isObsidianGold,
+            crownColor: champagne,
+            primaryInk: primaryInk,
+            secondaryInk: secondaryInk,
             obsidianGlyph: obsidianGlyph,
             tooltip: resolveText("quicknote.action.add")
         ) {
@@ -343,20 +362,19 @@ public struct JadeObsidianNoteDeckView: View {
     // MARK: - Dedicated Compartment
 
     private var compartmentLayout: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let listViewportHeight = min(216, max(124, CGFloat(model.items.count) * 34 + 6))
+        return VStack(alignment: .leading, spacing: 6) {
             if model.totalCount > 0 {
                 progressAndUtilitiesBar(compact: false)
             }
 
             if model.items.isEmpty {
-                Spacer(minLength: 0)
                 Text(Self.emptyStateText(for: model, resolveText: resolveText))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(tertiaryInk)
                     .multilineTextAlignment(.center)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, minHeight: 132, alignment: .center)
             } else {
                 JadeScrollViewport {
                     VStack(alignment: .leading, spacing: 3) {
@@ -385,7 +403,8 @@ public struct JadeObsidianNoteDeckView: View {
                     }
                     .padding(.bottom, 2)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity)
+                .frame(height: listViewportHeight)
             }
 
             bottomComposerSlot(compact: false, showTrailingUtilities: false)
@@ -532,7 +551,9 @@ public struct JadeObsidianNoteDeckView: View {
 
     private var mistRedactedView: some View {
         VStack(spacing: 6) {
-            Spacer(minLength: 0)
+            if model.layout != .compartment {
+                Spacer(minLength: 0)
+            }
             JadeIcon(
                 name: .mistVeil,
                 size: 18,
@@ -552,9 +573,15 @@ public struct JadeObsidianNoteDeckView: View {
                         .background(Color.white.opacity(0.08), in: Capsule())
                 }
             }
-            Spacer(minLength: 0)
+            if model.layout != .compartment {
+                Spacer(minLength: 0)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: model.layout == .compartment ? 148 : nil,
+            maxHeight: model.layout == .compartment ? nil : .infinity
+        )
     }
 
     // MARK: - Action Dispatch
@@ -643,6 +670,7 @@ private struct NoteDeckRowView: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
+    @FocusState private var isRowFocused: Bool
 
     private var rowBackgroundOpacity: Double {
         if isHovered {
@@ -652,6 +680,7 @@ private struct NoteDeckRowView: View {
     }
 
     var body: some View {
+        let rowShape = RoundedRectangle(cornerRadius: compact ? 7 : 8, style: .continuous)
         HStack(spacing: compact ? 6 : 7) {
             if item.isPinned && !item.isDone {
                 Capsule()
@@ -664,8 +693,8 @@ private struct NoteDeckRowView: View {
                     checkRing
                     Text(item.text)
                         .font(.system(size: compact ? 11 : 11.5, weight: item.isPinned && !item.isDone ? .medium : .regular))
-                        .foregroundStyle(item.isDone ? tertiaryInk : primaryInk)
-                        .strikethrough(item.isDone, color: tertiaryInk.opacity(0.85))
+                        .foregroundStyle(item.isDone ? tertiaryInk.opacity(0.82) : primaryInk)
+                        .strikethrough(item.isDone, color: tertiaryInk.opacity(0.75))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -673,6 +702,8 @@ private struct NoteDeckRowView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($isRowFocused)
+            .jadeFocusRing(isRowFocused, in: rowShape, outset: 0)
 
             if showTags && !item.tags.isEmpty && !(showHoverActions && isHovered) {
                 HStack(spacing: 4) {
@@ -748,28 +779,28 @@ private struct NoteDeckRowView: View {
         let ringSize: CGFloat = compact ? 13 : 14.5
         return ZStack {
             if item.isDone {
-                JadeObsidianSculptedSurface(
-                    shape: Circle(),
-                    tone: .prominent,
-                    elevation: 0.60
-                )
+                // Completed items dim softly instead of rendering a glowing 3D gold orb that outshines pending todos.
+                Circle()
+                    .fill(crownColor.opacity(0.20))
+                Circle()
+                    .strokeBorder(crownColor.opacity(0.38), lineWidth: 1.0)
             } else {
                 Circle()
                     .fill(isHovered ? crownColor.opacity(0.10) : Color.clear)
                 Circle()
                     .strokeBorder(
                         isHovered
-                            ? crownColor.opacity(0.82)
-                            : (item.isPinned ? crownColor.opacity(0.72) : secondaryInk.opacity(0.52)),
+                            ? crownColor.opacity(0.86)
+                            : (item.isPinned ? crownColor.opacity(0.76) : secondaryInk.opacity(0.62)),
                         lineWidth: 1.25
                     )
             }
             if item.isDone {
                 JadeIcon(
                     name: .check,
-                    size: compact ? 8 : 8.5,
+                    size: compact ? 7.5 : 8.0,
                     style: .engraved,
-                    monochromeColor: obsidianGlyph
+                    monochromeColor: crownColor.opacity(0.82)
                 )
             }
         }
@@ -784,39 +815,58 @@ private struct NoteDeckAddTriggerButton: View {
     let isActive: Bool
     let compact: Bool
     let small1x1: Bool
+    let isObsidianGold: Bool
     let crownColor: Color
-    let champagneBright: Color
+    let primaryInk: Color
+    let secondaryInk: Color
     let obsidianGlyph: Color
     let tooltip: String
     let action: () -> Void
 
     @State private var isHovered = false
-
-    private var isLit: Bool { isActive || isHovered }
+    @FocusState private var isFocused: Bool
 
     var body: some View {
-        let diameter: CGFloat = small1x1 ? 18 : (compact ? 21 : 23)
-        let iconSize: CGFloat = small1x1 ? 8.5 : (compact ? 9.5 : 10.5)
+        let diameter: CGFloat = small1x1 ? 21 : (compact ? 22 : 24)
+        let iconSize: CGFloat = small1x1 ? 9.0 : (compact ? 9.5 : 10.5)
         Button(action: action) {
             ZStack {
-                JadeObsidianSculptedSurface(
-                    shape: Circle(),
-                    tone: isLit ? .prominent : .soft,
-                    hovered: isHovered,
-                    elevation: isLit ? 0.95 : 0.65
-                )
+                if isActive {
+                    Circle()
+                        .fill(crownColor)
+                } else if isObsidianGold {
+                    Circle()
+                        .fill(isHovered ? JadeObsidianPalette.controlHoverBody : JadeObsidianPalette.controlBody)
+                    Circle()
+                        .strokeBorder(
+                            isHovered ? JadeObsidianPalette.specularRimHover : JadeObsidianPalette.specularRim,
+                            lineWidth: 0.75
+                        )
+                } else {
+                    JadeObsidianSculptedSurface(
+                        shape: Circle(),
+                        tone: isHovered ? .soft : .regular,
+                        hovered: isHovered,
+                        elevation: 0.55
+                    )
+                }
                 JadeIcon(
                     name: .plus,
                     size: iconSize,
                     style: .engraved,
-                    monochromeColor: isLit ? obsidianGlyph : champagneBright
+                    monochromeColor: isActive
+                        ? obsidianGlyph
+                        : (isHovered ? primaryInk : secondaryInk)
                 )
             }
             .frame(width: diameter, height: diameter)
             .contentShape(Circle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Circle(), outset: 0)
         .jadeTooltip(tooltip)
+        .accessibilityLabel(tooltip)
         .onHover { hovering in
             JadeScrollActivity.shared.applyHover(hovering, to: &isHovered)
         }

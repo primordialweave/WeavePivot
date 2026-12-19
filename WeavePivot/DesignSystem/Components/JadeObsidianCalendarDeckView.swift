@@ -18,6 +18,9 @@ public struct JadeObsidianCalendarDeckView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     @State private var hoveredDayID: String?
     @State private var hoveredEventID: String?
@@ -38,18 +41,27 @@ public struct JadeObsidianCalendarDeckView: View {
         self.onAction = onAction
     }
 
-    // MARK: - Obsidian Gold Palette (Unified `JadeObsidianPalette`)
+    // MARK: - Dual Palette (`JadeDeckPalette`)
 
-    private var champagne: Color { JadeObsidianPalette.champagne }
-    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
-    private var celadonGlow: Color { JadeObsidianPalette.emeraldGlow }
-    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
-    private var cinnabarSoft: Color { JadeObsidianPalette.cinnabar }
-    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
-    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
-    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
-    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
-    private var hairline: Color { champagne.opacity(0.15) }
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var celadonGlow: Color { deckPalette.emeraldGlow }
+    private var amberGlow: Color { deckPalette.amberGlow }
+    private var cinnabarSoft: Color { deckPalette.cinnabar }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var tertiaryInk: Color { deckPalette.tertiaryInk }
+    private var obsidianGlyph: Color { deckPalette.onAccentGlyph }
+    private var hairline: Color { deckPalette.hairline }
 
     public var body: some View {
         Group {
@@ -59,7 +71,6 @@ public struct JadeObsidianCalendarDeckView: View {
                 bentoBody
             }
         }
-        .environment(\.jadeSurfacePalette, .obsidianGold)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(resolveText(model.title))
     }
@@ -70,7 +81,11 @@ public struct JadeObsidianCalendarDeckView: View {
     private var bentoBody: some View {
         switch model.status {
         case .notDetermined, .denied, .mistRedacted:
-            bentoSpecialStatusView
+            if model.layout == .compartment {
+                compartmentSpecialStatusBody
+            } else {
+                bentoSpecialStatusView
+            }
         case .authorized:
             switch model.layout {
             case .compact1x1:
@@ -340,36 +355,32 @@ public struct JadeObsidianCalendarDeckView: View {
 
     private var tall1x2View: some View {
         VStack(alignment: .leading, spacing: 5) {
-            // Compact Month Header
+            // Compact Month Header (neutral alabaster primary ink; gold reserved for Today)
             HStack(spacing: 4) {
                 Text(model.monthTitle)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(champagneBright)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(primaryInk)
                     .lineLimit(1)
                 if !model.isViewingToday {
                     todayDotButton
                 }
                 Spacer(minLength: 2)
-                monthNavArrow(.arrowLeft, actionID: model.prevMonthActionID, tooltipKey: "calendar.action.prevMonth", size: 15)
-                monthNavArrow(.arrowRight, actionID: model.nextMonthActionID, tooltipKey: "calendar.action.nextMonth", size: 15)
+                monthNavArrow(.arrowLeft, actionID: model.prevMonthActionID, tooltipKey: "calendar.action.prevMonth", size: 17)
+                monthNavArrow(.arrowRight, actionID: model.nextMonthActionID, tooltipKey: "calendar.action.nextMonth", size: 17)
             }
 
             // Interactive Compact Month Matrix
             monthMatrixView(density: .compact)
 
-            Rectangle()
-                .fill(hairline)
-                .frame(height: 0.65)
-
-            // Selected Day Compact Agenda (up to 2 rows)
-            VStack(alignment: .leading, spacing: 4) {
+            // Selected Day Compact Agenda / Status (separated cleanly by whitespace, no hard hairline)
+            VStack(alignment: .leading, spacing: 3.5) {
                 if model.events.isEmpty {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(celadonGlow.opacity(0.70))
+                            .fill(celadonGlow.opacity(0.68))
                             .frame(width: 4.5, height: 4.5)
                         Text(resolveText("calendar.empty.clearShort"))
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(secondaryInk)
                             .lineLimit(1)
                     }
@@ -378,8 +389,8 @@ public struct JadeObsidianCalendarDeckView: View {
                     ForEach(model.events.prefix(2)) { event in
                         HStack(spacing: 5) {
                             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                .fill(accentColor(hex: event.accentHex))
-                                .frame(width: 2.5, height: 18)
+                                .fill(accentColor(hex: event.accentHex).opacity(0.85))
+                                .frame(width: 2.5, height: 17)
                             VStack(alignment: .leading, spacing: 0.5) {
                                 Text(event.title)
                                     .font(.system(size: 10, weight: .medium))
@@ -395,6 +406,7 @@ public struct JadeObsidianCalendarDeckView: View {
                     }
                 }
             }
+            .padding(.top, 3)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -411,8 +423,8 @@ public struct JadeObsidianCalendarDeckView: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 4) {
                     Text(model.monthTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(champagneBright)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(primaryInk)
                         .lineLimit(1)
                     if !model.isViewingToday {
                         todayDotButton
@@ -567,10 +579,10 @@ public struct JadeObsidianCalendarDeckView: View {
             // Left Almanac Column
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
-                    JadeIcon(name: .calendar, size: 15, style: .duoJade, material: .obsidianGold)
+                    JadeIcon(name: .calendar, size: 15, style: .engraved, monochromeColor: secondaryInk)
                     Text(model.monthTitle)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(champagneBright)
+                        .foregroundStyle(primaryInk)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     if !model.isViewingToday {
@@ -614,7 +626,7 @@ public struct JadeObsidianCalendarDeckView: View {
                         .background(Color.white.opacity(0.05), in: Capsule())
                 }
             }
-            .frame(width: 226)
+            .frame(width: 232)
             .frame(maxHeight: .infinity, alignment: .topLeading)
 
             Rectangle()
@@ -666,22 +678,31 @@ public struct JadeObsidianCalendarDeckView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
                 } else if !timelineEvents.isEmpty {
-                    JadeScrollViewport {
+                    if timelineEvents.count <= 3 {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(timelineEvents) { event in
                                 compartmentTimelineRow(event)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .topLeading)
+                    } else {
+                        JadeScrollViewport(reservesTrailingGutter: false) {
+                            VStack(alignment: .leading, spacing: 5) {
+                                ForEach(timelineEvents) { event in
+                                    compartmentTimelineRow(event)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .frame(height: spotlight == nil ? 176 : 128)
                     }
-                    .frame(maxHeight: spotlight == nil ? 176 : 112)
                 } else {
                     Spacer(minLength: 0)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .frame(height: 226, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func compartmentSpotlightCard(_ event: JadeCalendarDeckEvent) -> some View {
@@ -873,7 +894,7 @@ public struct JadeObsidianCalendarDeckView: View {
                 }
                 monthMatrixView(density: .compartment)
             }
-            .frame(width: 226)
+            .frame(width: 232)
 
             Rectangle()
                 .fill(hairline)
@@ -883,7 +904,7 @@ public struct JadeObsidianCalendarDeckView: View {
             specialStatusActionColumn(compact: false)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
-        .frame(height: 220, alignment: .center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var compactDateBadge: some View {
@@ -971,32 +992,39 @@ public struct JadeObsidianCalendarDeckView: View {
     }
 
     private func monthMatrixView(density: MatrixDensity) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: density == .compartment ? 2 : 1), count: 7)
         let rowCount = max(5, model.dayCells.count / 7)
         let cellHeight: CGFloat = switch density {
-        case .compact: rowCount > 5 ? 13.5 : 15.5
-        case .medium: rowCount > 5 ? 19.5 : 22.5
-        case .compartment: rowCount > 5 ? 23.5 : 27.5
+        case .compact: rowCount > 5 ? 16.5 : 18.5
+        case .medium: rowCount > 5 ? 20.0 : 22.5
+        case .compartment: rowCount > 5 ? 25.5 : 27.5
         }
         let headerFont: CGFloat = switch density {
-        case .compact: 7.5
-        case .medium: 8.5
+        case .compact: 8.5
+        case .medium: 9.0
         case .compartment: 9.5
         }
 
         return VStack(spacing: density == .compartment ? 3 : 2) {
-            LazyVGrid(columns: columns, spacing: 0) {
-                ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { idx, symbol in
+            HStack(spacing: density == .compartment ? 2 : 1) {
+                ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
                     Text(symbol)
-                        .font(.system(size: headerFont, weight: .semibold))
-                        .foregroundStyle((idx == 5 || idx == 6) ? champagne.opacity(0.62) : tertiaryInk)
+                        .font(.system(size: headerFont, weight: .medium))
+                        .foregroundStyle(tertiaryInk)
                         .frame(maxWidth: .infinity)
                 }
             }
 
-            LazyVGrid(columns: columns, spacing: density == .compartment ? 2 : 1) {
-                ForEach(model.dayCells) { cell in
-                    dayCellButton(cell, density: density, height: cellHeight)
+            let cellSpacing: CGFloat = density == .compartment ? 2 : 1.5
+            let rows = stride(from: 0, to: model.dayCells.count, by: 7).map { start in
+                Array(model.dayCells[start..<min(start + 7, model.dayCells.count)])
+            }
+            VStack(spacing: cellSpacing) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, rowCells in
+                    HStack(spacing: cellSpacing) {
+                        ForEach(rowCells) { cell in
+                            dayCellButton(cell, density: density, height: cellHeight)
+                        }
+                    }
                 }
             }
         }
@@ -1005,8 +1033,8 @@ public struct JadeObsidianCalendarDeckView: View {
     private func dayCellButton(_ cell: JadeCalendarDeckDayCell, density: MatrixDensity, height: CGFloat) -> some View {
         let isHovered = hoveredDayID == cell.id
         let numberSize: CGFloat = switch density {
-        case .compact: 8.5
-        case .medium: 9.5
+        case .compact: 9.5
+        case .medium: 10.0
         case .compartment: 10.5
         }
         let maxDots: Int = switch density {
@@ -1014,13 +1042,13 @@ public struct JadeObsidianCalendarDeckView: View {
         case .medium: 2
         case .compartment: 3
         }
-        let dotSize: CGFloat = density == .compartment ? 3.2 : 2.5
+        let dotSize: CGFloat = density == .compartment ? 3.0 : 2.2
 
         let textColor: Color = {
             if cell.isToday { return obsidianGlyph }
-            if !cell.isCurrentMonth { return tertiaryInk.opacity(0.35) }
+            if !cell.isCurrentMonth { return tertiaryInk.opacity(0.36) }
             if cell.isSelected { return champagneBright }
-            if cell.isWeekend { return champagne.opacity(0.84) }
+            if cell.isWeekend { return secondaryInk }
             return primaryInk.opacity(0.92)
         }()
 
@@ -1033,16 +1061,17 @@ public struct JadeObsidianCalendarDeckView: View {
                     .font(.system(size: numberSize, weight: (cell.isToday || cell.isSelected) ? .bold : .medium).monospacedDigit())
                     .foregroundStyle(textColor)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
                 if !cell.dotHexes.isEmpty {
                     HStack(spacing: 1.5) {
                         ForEach(Array(cell.dotHexes.prefix(maxDots).enumerated()), id: \.offset) { _, hex in
                             Circle()
-                                .fill(cell.isToday ? obsidianGlyph.opacity(0.75) : accentColor(hex: hex))
+                                .fill(cell.isToday ? obsidianGlyph.opacity(0.68) : accentColor(hex: hex).opacity(0.72))
                                 .frame(width: dotSize, height: dotSize)
                         }
                     }
-                    .frame(height: density == .compartment ? 7 : 3.5)
+                    .frame(height: density == .compartment ? 7 : 3)
                 } else if density == .compartment, let lunar = cell.lunarShort, cell.isCurrentMonth {
                     Text(lunar)
                         .font(.system(size: 7, weight: .regular))
@@ -1052,12 +1081,13 @@ public struct JadeObsidianCalendarDeckView: View {
                         .frame(height: 7)
                 } else {
                     Color.clear
-                        .frame(height: density == .compartment ? 7 : 3.5)
+                        .frame(height: density == .compartment ? 7 : 3)
                 }
             }
             .frame(maxWidth: .infinity)
             .frame(height: height)
             .background(dayCellBackground(cell: cell, isHovered: isHovered, density: density))
+            .contentShape(RoundedRectangle(cornerRadius: density == .compact ? 5.5 : 6.5, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -1072,26 +1102,26 @@ public struct JadeObsidianCalendarDeckView: View {
 
     @ViewBuilder
     private func dayCellBackground(cell: JadeCalendarDeckDayCell, isHovered: Bool, density: MatrixDensity) -> some View {
-        let radius: CGFloat = density == .compact ? 5 : 6.5
+        let radius: CGFloat = density == .compact ? 5.5 : 6.5
         if cell.isToday {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [champagneBright, champagne],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        colors: [champagneBright.opacity(0.95), champagne],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 )
         } else if cell.isSelected {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(champagne.opacity(0.18))
+                .fill(champagne.opacity(0.15))
                 .overlay(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(champagne.opacity(0.55), lineWidth: 0.85)
+                        .strokeBorder(champagne.opacity(0.55), lineWidth: 0.8)
                 )
         } else if isHovered {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(JadeObsidianPalette.warmWash)
         } else {
             Color.clear
         }

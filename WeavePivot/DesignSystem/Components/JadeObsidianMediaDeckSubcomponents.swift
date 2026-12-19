@@ -25,9 +25,9 @@ struct ObsidianTurntablePlatter: View {
                     .fill(
                         RadialGradient(
                             colors: [
-                                JadeObsidianPalette.controlBody,
-                                JadeObsidianPalette.wellBottom,
-                                JadeObsidianPalette.tile
+                                Color(red: 0.085, green: 0.095, blue: 0.092),
+                                Color(red: 0.032, green: 0.038, blue: 0.036),
+                                Color(red: 0.058, green: 0.068, blue: 0.065)
                             ],
                             center: .center,
                             startRadius: size * 0.12,
@@ -41,11 +41,11 @@ struct ObsidianTurntablePlatter: View {
                         AngularGradient(
                             gradient: Gradient(stops: [
                                 .init(color: Color.clear, location: 0.0),
-                                .init(color: champagneBright.opacity(0.11), location: 0.12),
-                                .init(color: Color.clear, location: 0.24),
+                                .init(color: Color.white.opacity(0.11), location: 0.11),
+                                .init(color: Color.clear, location: 0.23),
                                 .init(color: Color.clear, location: 0.50),
-                                .init(color: champagne.opacity(0.09), location: 0.62),
-                                .init(color: Color.clear, location: 0.74),
+                                .init(color: champagne.opacity(0.08), location: 0.61),
+                                .init(color: Color.clear, location: 0.73),
                                 .init(color: Color.clear, location: 1.0)
                             ]),
                             center: .center
@@ -54,24 +54,24 @@ struct ObsidianTurntablePlatter: View {
 
                 // Concentric LP micro-grooves
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.55)
-                    .padding(size * 0.10)
+                    .strokeBorder(Color.white.opacity(0.085), lineWidth: 0.55)
+                    .padding(size * 0.09)
                 Circle()
-                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.55)
-                    .padding(size * 0.18)
+                    .strokeBorder(Color.white.opacity(0.065), lineWidth: 0.55)
+                    .padding(size * 0.17)
                 Circle()
                     .strokeBorder(Color.white.opacity(0.055), lineWidth: 0.55)
-                    .padding(size * 0.26)
+                    .padding(size * 0.25)
 
-                // Burnished gold outer rim
+                // Subtle specular outer disc edge (no competing bright gold ring)
                 Circle()
                     .strokeBorder(
                         LinearGradient(
-                            colors: [champagneBright.opacity(0.55), champagne.opacity(0.16), Color.white.opacity(0.08)],
+                            colors: [Color.white.opacity(0.22), Color.white.opacity(0.05), Color.black.opacity(0.45)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
-                        lineWidth: 0.9
+                        lineWidth: 0.85
                     )
 
                 // Center label & spindle
@@ -79,38 +79,41 @@ struct ObsidianTurntablePlatter: View {
                     Image(nsImage: appIcon)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
-                        .frame(width: size * 0.44, height: size * 0.44)
+                        .frame(width: size * 0.42, height: size * 0.42)
                         .clipShape(Circle())
-                        .overlay(Circle().strokeBorder(champagne.opacity(0.50), lineWidth: 0.75))
+                        .overlay(Circle().strokeBorder(champagne.opacity(0.45), lineWidth: 0.75))
                 } else {
                     ZStack {
                         Circle()
                             .fill(
-                                RadialGradient(
-                                    colors: [accentColor.opacity(0.30), JadeObsidianPalette.tile],
-                                    center: .center,
-                                    startRadius: 2,
-                                    endRadius: size * 0.24
+                                LinearGradient(
+                                    colors: [champagneBright.opacity(0.88), champagne.opacity(0.76), JadeObsidianPalette.burnishedGold.opacity(0.82)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
                                 )
                             )
-                            .frame(width: size * 0.40, height: size * 0.40)
+                            .frame(width: size * 0.34, height: size * 0.34)
                             .overlay(
                                 Circle()
-                                    .strokeBorder(champagne.opacity(0.45), lineWidth: 0.7)
+                                    .strokeBorder(Color.black.opacity(0.28), lineWidth: 0.75)
                             )
 
                         JadeIcon(
                             name: JadeIconName.resolve(sourceIconName, fallback: .music),
-                            size: max(11, size * 0.20),
+                            size: max(10, size * 0.17),
                             style: .engraved,
-                            monochromeColor: champagneBright
+                            monochromeColor: JadeObsidianPalette.obsidianGlyph
                         )
                     }
                 }
             }
             .frame(width: size, height: size)
             .rotationEffect(.degrees(vinylSpinning ? 360 : 0))
-            .shadow(color: accentColor.opacity(isPlaying ? 0.24 : 0.08), radius: size > 70 ? 9 : 4, y: 2)
+            .shadow(
+                color: isPlaying ? accentColor.opacity(0.22) : Color.black.opacity(0.48),
+                radius: size > 70 ? 8 : 4,
+                y: 3
+            )
 
             // Minimalist pivoting champagne-gold tonearm
             if showTonearm {

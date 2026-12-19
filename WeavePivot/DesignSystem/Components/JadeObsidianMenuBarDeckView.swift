@@ -84,7 +84,7 @@ public struct JadeObsidianMenuBarDeckView: View {
     /// Uniform inter-cell spacing for `.compactStarGrid` (`MB-P3-01`).
     public static let starGridSpacing: CGFloat = 6
     /// Default scroll viewport height inside Weave Island's dedicated compartment.
-    public static let islandCompartmentViewportHeight: CGFloat = 158
+    public static let islandCompartmentViewportHeight: CGFloat = 212
     /// Default scroll viewport height when opened from the standalone pinned menu-bar icon popover.
     public static let standalonePopoverViewportHeight: CGFloat = 360
     /// Initial cold-load placeholder height matching the active standalone popover height so frame 0 opens full-height.
@@ -110,6 +110,9 @@ public struct JadeObsidianMenuBarDeckView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     @State private var searchQuery: String = ""
     @State private var searchFocused: Bool = false
@@ -142,16 +145,25 @@ public struct JadeObsidianMenuBarDeckView: View {
         self.onDismiss = onDismiss
     }
 
-    // MARK: - Obsidian Gold Palette (Unified `JadeObsidianPalette`)
+    // MARK: - Dual Palette (`JadeDeckPalette`: Obsidian Gold on Island, Liquid Celadon in Menu Bar / Hub)
 
-    private var champagne: Color { JadeObsidianPalette.champagne }
-    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
-    private var amberGlow: Color { JadeObsidianPalette.amberGlow }
-    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
-    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
-    private var tertiaryInk: Color { JadeObsidianPalette.tertiaryInk }
-    private var obsidianBase: Color { JadeObsidianPalette.wellBottom }
-    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var amberGlow: Color { deckPalette.amberGlow }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var tertiaryInk: Color { deckPalette.tertiaryInk }
+    private var obsidianBase: Color { deckPalette.wellBottom }
+    private var obsidianGlyph: Color { deckPalette.onAccentGlyph }
 
     private var trimmedQuery: String {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -234,21 +246,28 @@ public struct JadeObsidianMenuBarDeckView: View {
         }
     }
 
+    private var isCeladonPopover: Bool {
+        !showsBackdrop && !deckPalette.isObsidianGold
+    }
+
     public var body: some View {
         ZStack(alignment: .topLeading) {
             if showsBackdrop {
                 obsidianSurfaceBackdrop
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: isCeladonPopover ? 10 : 8) {
                 headerStrip
                 if model.status == .active {
                     searchCapsule
                     statusFilterStrip
+                    if isCeladonPopover {
+                        JadeDivider(opacity: 0.22)
+                    }
                 }
                 contentArea
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, isCeladonPopover ? 14 : 12)
+            .padding(.vertical, isCeladonPopover ? 14 : 10)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .clipShape(RoundedRectangle(cornerRadius: showsBackdrop ? 16 : 0, style: .continuous))
@@ -257,11 +276,17 @@ public struct JadeObsidianMenuBarDeckView: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(
                         LinearGradient(
-                            colors: [
-                                champagne.opacity(0.28),
-                                Color.white.opacity(0.08),
-                                Color.white.opacity(0.04)
-                            ],
+                            colors: deckPalette.isObsidianGold
+                                ? [
+                                    champagne.opacity(0.28),
+                                    Color.white.opacity(0.08),
+                                    Color.white.opacity(0.04)
+                                ]
+                                : [
+                                    champagne.opacity(0.26),
+                                    JadePalette.deep.opacity(0.14),
+                                    JadePalette.deep.opacity(0.10)
+                                ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
@@ -269,10 +294,6 @@ public struct JadeObsidianMenuBarDeckView: View {
                     )
             }
         }
-        .environment(\.jadeSurfacePalette, .obsidianGold)
-        .environment(\.jadeAccentMaterial, .obsidianGold)
-        .environment(\.jadeTooltipVisualStyle, .obsidianGold)
-        .preferredColorScheme(.dark)
         .onAppear {
             if searchQuery.isEmpty && !model.searchQuery.isEmpty {
                 searchQuery = model.searchQuery
@@ -352,27 +373,31 @@ public struct JadeObsidianMenuBarDeckView: View {
 
     private var obsidianSurfaceBackdrop: some View {
         ZStack {
-            obsidianBase.opacity(reduceTransparency ? 1.0 : 0.94)
-            if !reduceTransparency {
-                RadialGradient(
-                    colors: [
-                        crownColor.opacity(0.11),
-                        champagne.opacity(0.03),
-                        Color.clear
-                    ],
-                    center: .topLeading,
-                    startRadius: 8,
-                    endRadius: 240
-                )
-                RadialGradient(
-                    colors: [
-                        champagne.opacity(0.055),
-                        Color.clear
-                    ],
-                    center: .bottomTrailing,
-                    startRadius: 12,
-                    endRadius: 220
-                )
+            if deckPalette.isObsidianGold {
+                obsidianBase.opacity(reduceTransparency ? 1.0 : 0.94)
+                if !reduceTransparency {
+                    RadialGradient(
+                        colors: [
+                            crownColor.opacity(0.11),
+                            champagne.opacity(0.03),
+                            Color.clear
+                        ],
+                        center: .topLeading,
+                        startRadius: 8,
+                        endRadius: 240
+                    )
+                    RadialGradient(
+                        colors: [
+                            champagne.opacity(0.055),
+                            Color.clear
+                        ],
+                        center: .bottomTrailing,
+                        startRadius: 12,
+                        endRadius: 220
+                    )
+                }
+            } else {
+                deckPalette.tileFill
             }
         }
         .allowsHitTesting(false)
@@ -381,28 +406,50 @@ public struct JadeObsidianMenuBarDeckView: View {
     // MARK: - Header Strip
 
     private var headerStrip: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                JadeIcon(name: .menuBarStars, size: 16, style: .duoJade, material: .obsidianGold)
+        let isCeladon = !deckPalette.isObsidianGold
+        return HStack(spacing: 8) {
+            HStack(spacing: isCeladonPopover ? 7 : 6) {
+                JadeIcon(
+                    name: .menuBarStars,
+                    size: isCeladonPopover ? 17 : 16,
+                    style: isCeladon ? .relief : .duoJade,
+                    material: deckPalette.iconAccentMaterial
+                )
                 Text(resolveText(model.titleKey))
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.system(size: isCeladonPopover ? 13.5 : 12.5, weight: .semibold))
                     .foregroundStyle(primaryInk)
 
                 if model.status == .active {
                     Text(model.hiddenCount > 0 ? "\(model.hiddenCount)/\(model.totalCount)" : "\(model.totalCount)")
-                        .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(model.hiddenCount > 0 ? champagneBright : secondaryInk)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(model.hiddenCount > 0 ? champagne.opacity(0.14) : Color.white.opacity(0.07))
-                        )
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background {
+                            if isCeladon {
+                                if model.hiddenCount > 0 {
+                                    JadeStoneSurface(
+                                        shape: Capsule(style: .continuous),
+                                        spec: deckPalette.iconAccentMaterial.resolvedSoftSelectionSpec(for: colorScheme),
+                                        elevation: 0.42
+                                    )
+                                } else {
+                                    JadeStoneSurface(
+                                        shape: Capsule(style: .continuous),
+                                        material: .muttonFatWhite,
+                                        elevation: 0.40
+                                    )
+                                }
+                            } else {
+                                Capsule(style: .continuous)
+                                    .fill(model.hiddenCount > 0 ? champagne.opacity(0.14) : deckPalette.subtleCellFill)
+                            }
+                        }
 
                     Circle()
                         .fill(engineDotColor)
-                        .frame(width: 6, height: 6)
-                        .shadow(color: engineDotColor.opacity(0.65), radius: 3, x: 0, y: 0)
+                        .frame(width: 6.5, height: 6.5)
+                        .shadow(color: engineDotColor.opacity(0.55), radius: 3, x: 0, y: 0)
                         .jadeTooltip(resolveText(model.engineStatusKey))
 
                     if let warningKey = model.installWarningKey {
@@ -416,7 +463,7 @@ public struct JadeObsidianMenuBarDeckView: View {
             Spacer(minLength: 0)
 
             if model.status == .active {
-                HStack(spacing: 5) {
+                HStack(spacing: isCeladonPopover ? 6 : 5) {
                     if model.hiddenCount > 0 {
                         MenuBarDeckHeaderPill(
                             title: resolveText(
@@ -459,15 +506,16 @@ public struct JadeObsidianMenuBarDeckView: View {
                 .fixedSize(horizontal: true, vertical: false)
             }
         }
-        .frame(height: 24)
+        .frame(height: isCeladonPopover ? 28 : 24)
     }
 
-    /// Identical Obsidian Gold `JadeSearchCapsule` + `JadeResponderSearchField` used in Weave Island's top search bar.
+    /// Dual-palette `JadeSearchCapsule` + `JadeResponderSearchField` (Obsidian Gold in Island, clean Celadon in Menu Bar).
     private var searchCapsule: some View {
         JadeSearchCapsule(
             hasQuery: !searchQuery.isEmpty,
             focused: searchFocused,
             clearLabel: resolveText("component.search.clear"),
+            showsFiligree: deckPalette.isObsidianGold,
             clear: {
                 searchQuery = ""
                 searchFocusToken &+= 1
@@ -479,7 +527,7 @@ public struct JadeObsidianMenuBarDeckView: View {
                 focusToken: searchFocusToken,
                 resetToken: 0,
                 shouldHoldFocus: searchFocused,
-                accentColor: NSColor(crownColor),
+                accentColor: NSColor(deckPalette.isObsidianGold ? crownColor : deckPalette.accent),
                 accessibilityID: "menubar-deck-search-field",
                 onRequestFocus: {
                     searchFocused = true
@@ -507,10 +555,6 @@ public struct JadeObsidianMenuBarDeckView: View {
             )
             .frame(height: 20)
         }
-        .environment(\.jadeSurfacePalette, .obsidianGold)
-        .environment(\.jadeAccentMaterial, .obsidianGold)
-        .environment(\.jadeTooltipVisualStyle, .obsidianGold)
-        .preferredColorScheme(.dark)
     }
 
     // MARK: - Status Filter Strip (`MB-P3-03`)
@@ -575,8 +619,8 @@ public struct JadeObsidianMenuBarDeckView: View {
                             .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                     }
                     .foregroundStyle(amberGlow)
-                    .padding(.horizontal, 7)
-                    .frame(height: 20)
+                    .padding(.horizontal, 8)
+                    .frame(height: isCeladonPopover ? 24 : 20)
                     .background(
                         Capsule(style: .continuous)
                             .fill(amberGlow.opacity(reduceTransparency ? 0.22 : 0.13))
@@ -590,7 +634,7 @@ public struct JadeObsidianMenuBarDeckView: View {
                 .jadeTooltip(resolveText("plugin.menubar.action.cleanupUninstalled.tooltip"))
             }
         }
-        .frame(height: 22)
+        .frame(height: isCeladonPopover ? 26 : 22)
     }
 
     // MARK: - Main Content
@@ -623,10 +667,12 @@ public struct JadeObsidianMenuBarDeckView: View {
     }
 
     private var appGridViewport: some View {
+        let gridSpacing: CGFloat = isCeladonPopover ? 9 : 8
         let gridColumns = [
-            GridItem(.flexible(minimum: 150), spacing: 8),
-            GridItem(.flexible(minimum: 150), spacing: 8),
+            GridItem(.flexible(minimum: 150), spacing: gridSpacing),
+            GridItem(.flexible(minimum: 150), spacing: gridSpacing),
         ]
+        let rowSpacing: CGFloat = isCeladonPopover ? 8 : 7
         let favorites = favoriteItems
         let hidden = hiddenItems
         let visible = visibleItems
@@ -635,10 +681,11 @@ public struct JadeObsidianMenuBarDeckView: View {
         let favoriteIndexLookup: [String: Int] = Dictionary(
             uniqueKeysWithValues: favorites.enumerated().map { ($0.element.bundleID, $0.offset) }
         )
+        let usesBoxedSections = deckPalette.isObsidianGold
 
         return ScrollViewReader { proxy in
             JadeScrollViewport {
-                VStack(alignment: .leading, spacing: model.displayMode == .compactStarGrid ? 8 : 10) {
+                VStack(alignment: .leading, spacing: model.displayMode == .compactStarGrid ? 8 : (isCeladonPopover ? 12 : 10)) {
                     if model.displayMode == .compactStarGrid {
                         if !runningCombined.isEmpty {
                             LazyVGrid(columns: starGridColumns, alignment: .leading, spacing: Self.starGridSpacing) {
@@ -653,14 +700,14 @@ public struct JadeObsidianMenuBarDeckView: View {
                         }
                     } else {
                         if !favorites.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
+                            let favSection = VStack(alignment: .leading, spacing: 7) {
                                 sectionHeader(
                                     title: resolveText("plugin.menubar.section.favorites"),
                                     count: favorites.count,
                                     accent: amberGlow,
                                     icon: .starFilled
                                 )
-                                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 7) {
+                                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: rowSpacing) {
                                     ForEach(Array(favorites.enumerated()), id: \.element.id) { idx, item in
                                         tileView(
                                             for: item,
@@ -670,43 +717,53 @@ public struct JadeObsidianMenuBarDeckView: View {
                                     }
                                 }
                             }
-                            .padding(8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(amberGlow.opacity(reduceTransparency ? 0.14 : 0.065))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(amberGlow.opacity(0.24), lineWidth: 0.75)
-                            )
+                            if usesBoxedSections {
+                                favSection
+                                    .padding(8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(amberGlow.opacity(reduceTransparency ? 0.14 : 0.065))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(amberGlow.opacity(0.24), lineWidth: 0.75)
+                                    )
+                            } else {
+                                favSection
+                            }
                         }
 
                         if !hidden.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
+                            let hiddenSection = VStack(alignment: .leading, spacing: 7) {
                                 sectionHeader(
                                     title: resolveText("plugin.menubar.section.hidden"),
                                     count: hidden.count,
                                     accent: champagneBright
                                 )
-                                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 7) {
+                                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: rowSpacing) {
                                     ForEach(hidden) { item in
                                         tileView(for: item, favoriteIndex: nil, favoriteCount: favorites.count)
                                     }
                                 }
                             }
-                            .padding(8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(champagne.opacity(reduceTransparency ? 0.12 : 0.06))
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .strokeBorder(champagne.opacity(0.20), lineWidth: 0.75)
-                            )
+                            if usesBoxedSections {
+                                hiddenSection
+                                    .padding(8)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .fill(champagne.opacity(reduceTransparency ? 0.12 : 0.06))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(champagne.opacity(0.20), lineWidth: 0.75)
+                                    )
+                            } else {
+                                hiddenSection
+                            }
                         }
 
                         if !visible.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: 7) {
                                 if !favorites.isEmpty || !hidden.isEmpty {
                                     sectionHeader(
                                         title: resolveText("plugin.menubar.section.visible"),
@@ -714,7 +771,7 @@ public struct JadeObsidianMenuBarDeckView: View {
                                         accent: secondaryInk
                                     )
                                 }
-                                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 7) {
+                                LazyVGrid(columns: gridColumns, alignment: .leading, spacing: rowSpacing) {
                                     ForEach(visible) { item in
                                         tileView(for: item, favoriteIndex: nil, favoriteCount: favorites.count)
                                     }
@@ -731,9 +788,13 @@ public struct JadeObsidianMenuBarDeckView: View {
                         )
                     }
                 }
+                .padding(.horizontal, isCeladonPopover ? 4 : 0)
+                .padding(.vertical, isCeladonPopover ? 4 : 0)
                 .padding(.bottom, 2)
             }
             .frame(height: viewportHeight)
+            .padding(.leading, isCeladonPopover ? -4 : 0)
+            .padding(.trailing, isCeladonPopover ? -10 : 0)
             .onChange(of: selectedBundleID) { _, nextID in
                 guard let nextID else { return }
                 withAnimation(reduceMotion ? nil : JadeMotion.micro) {
@@ -760,9 +821,10 @@ public struct JadeObsidianMenuBarDeckView: View {
                         name: expanded ? .chevronDown : .chevronRight,
                         size: 9.5,
                         style: .engraved,
-                        material: .muttonFatWhite
+                        material: deckPalette.isObsidianGold ? .muttonFatWhite : deckPalette.iconAccentMaterial,
+                        monochromeColor: deckPalette.isObsidianGold ? nil : secondaryInk
                     )
-                    .opacity(0.75)
+                    .opacity(deckPalette.isObsidianGold ? 0.75 : 0.88)
                     Text(resolveText("plugin.menubar.section.notRunning"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(secondaryInk)
@@ -794,15 +856,24 @@ public struct JadeObsidianMenuBarDeckView: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(reduceTransparency ? 0.08 : 0.032))
-        )
+        .padding(.horizontal, isCeladonPopover ? 10 : 8)
+        .padding(.vertical, isCeladonPopover ? 8 : 6)
+        .background {
+            if isCeladonPopover {
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(
+                        colorScheme == .dark
+                            ? Color.black.opacity(reduceTransparency ? 0.34 : 0.20)
+                            : JadePalette.deep.opacity(reduceTransparency ? 0.10 : 0.05)
+                    )
+            } else {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(deckPalette.subtleCellFill)
+            }
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.65)
+            RoundedRectangle(cornerRadius: isCeladonPopover ? 13 : 11, style: .continuous)
+                .strokeBorder(deckPalette.subtleCellStroke, lineWidth: 0.7)
         )
     }
 
@@ -994,7 +1065,7 @@ public struct JadeObsidianMenuBarDeckView: View {
     private func sectionHeader(title: String, count: Int, accent: Color, icon: JadeIconName? = nil) -> some View {
         HStack(spacing: 5) {
             if let icon {
-                JadeIcon(name: icon, size: 10, style: .engraved, material: .obsidianGold)
+                JadeIcon(name: icon, size: 10, style: .engraved, material: deckPalette.iconAccentMaterial)
                     .foregroundStyle(accent)
             }
             Text(title)
@@ -1010,7 +1081,7 @@ public struct JadeObsidianMenuBarDeckView: View {
 
     private var mistStateView: some View {
         HStack(spacing: 8) {
-            JadeIcon(name: .mistVeil, size: 18, style: .duoJade, material: .obsidianGold)
+            JadeIcon(name: .mistVeil, size: 18, style: .duoJade, material: deckPalette.iconAccentMaterial)
             Text(resolveText("island.action.mist"))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(secondaryInk)
@@ -1023,13 +1094,13 @@ public struct JadeObsidianMenuBarDeckView: View {
         .frame(maxWidth: .infinity, minHeight: 88)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.white.opacity(0.035))
+                .fill(deckPalette.subtleCellFill)
         )
     }
 
     private var permissionStateView: some View {
         VStack(spacing: 10) {
-            JadeIcon(name: .accessibility, size: 24, style: .duoJade, material: .obsidianGold)
+            JadeIcon(name: .accessibility, size: 24, style: .duoJade, material: deckPalette.iconAccentMaterial)
             Text(resolveText("plugin.menubar.permission.title"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(primaryInk)
@@ -1037,7 +1108,7 @@ public struct JadeObsidianMenuBarDeckView: View {
                 resolveText("plugin.menubar.permission.authorize"),
                 icon: .permissionKey,
                 emphasis: .prominent,
-                material: .obsidianGold,
+                material: deckPalette.iconAccentMaterial,
                 height: 28,
                 horizontalPadding: 14,
                 fontSize: 11.5
@@ -1050,7 +1121,7 @@ public struct JadeObsidianMenuBarDeckView: View {
 
     private var emptyStateView: some View {
         VStack(spacing: 8) {
-            JadeIcon(name: .menuBarStars, size: 22, style: .duoJade, material: .obsidianGold)
+            JadeIcon(name: .menuBarStars, size: 22, style: .duoJade, material: deckPalette.iconAccentMaterial)
                 .opacity(0.75)
             Text(resolveText("plugin.menubar.empty.title"))
                 .font(.system(size: 12, weight: .medium))
@@ -1071,7 +1142,7 @@ public struct JadeObsidianMenuBarDeckView: View {
 
     private var noMatchingAppsStateView: some View {
         VStack(spacing: 8) {
-            JadeIcon(name: .search, size: 20, style: .duoJade, material: .obsidianGold)
+            JadeIcon(name: .search, size: 20, style: .duoJade, material: deckPalette.iconAccentMaterial)
                 .opacity(0.75)
             Text(resolveText("plugin.menubar.empty.noMatches"))
                 .font(.system(size: 12, weight: .medium))
