@@ -1,6 +1,6 @@
-# 织枢 WeavePivot — 全局动效与交互统一规范（Motion & Interaction Standard V3.2）
+# 织枢 WeavePivot — 全局动效与交互统一规范（Motion & Interaction Standard V3.3）
 
-> **文档状态**：正式强制标准（V3.2 · System-Wide Fluidity, Zero-Reflow FLIP & Spatial Continuity） · **最后更新**：2026-12-19 · **目标平台**：macOS 26.0+（120 Hz ProMotion）
+> **文档状态**：正式强制标准（V3.3 · Single Master Deck Timeline, Analytical $C^1$ Retargeting & Honest Rendering Boundaries） · **最后更新**：2026-12-19 · **目标平台**：macOS 26.0+（120 Hz ProMotion）
 > **上位权威**：[AGENTS.md](../../AGENTS.md) · [DECISIONS.md（ADR-012 / ADR-015 / ADR-019 / ADR-021 / ADR-024 / ADR-029 / ADR-030）](../decisions/DECISIONS.md) · [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)
 > **代码单一真源**：[JadeTokens.swift（`JadeMotion`）](../../WeavePivot/DesignSystem/Jade/JadeTokens.swift) · [WeaveMetricTokens.swift（`WeaveMotion`）](../../WeavePivot/DesignSystem/Tokens/WeaveMetricTokens.swift) · [WeaveMotionBridge.swift（`IslandMotion`）](../../WeavePivot/DesignSystem/Tokens/WeaveMotionBridge.swift) · [JadeCardChoreography.swift（`JadeCardChoreography` / `JadeStageChoreography` / `JadeGlidingSelectionRail` / `JadeThumbnailImageView`）](../../WeavePivot/DesignSystem/Jade/JadeCardChoreography.swift) · [JadeDragPhysics.swift](../../WeavePivot/DesignSystem/Jade/JadeDragPhysics.swift) · [JadeFloatingSurfaceCarrier.swift](../../WeavePivot/DesignSystem/Jade/JadeFloatingSurfaceCarrier.swift) · [JadeWarmTabDeck.swift](../../WeavePivot/DesignSystem/Jade/JadeWarmTabDeck.swift) · [JadeWindowPortal.swift](../../WeavePivot/DesignSystem/Jade/JadeWindowPortal.swift) · [JadeGridListMorph.swift](../../WeavePivot/DesignSystem/Jade/JadeGridListMorph.swift) · [JadeTransitions.swift](../../WeavePivot/DesignSystem/Jade/JadeTransitions.swift) · [MotionVelocityTracker.swift](../../WeavePivot/WeaveKernel/Utilities/MotionVelocityTracker.swift) · [WeftPendulumPhysics.swift](../../WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift) · [JadeAcousticService.swift](../../WeavePivot/WeaveServices/JadeAcousticService.swift)
 > **自动化门禁**：[scripts/check-engineering-standards.py](../../scripts/check-engineering-standards.py)（`MOT-01..12`）与 `EngineeringStandardsComplianceTests`
@@ -42,7 +42,7 @@
 | `JadeMotion.tactile` | `JadeMotion.interactive` | Tier 1 | `150 ms` · `bounce: 0.08` | 开关拨动、复选框、按钮按压回弹、轻触确认 | `nil` |
 | `JadeMotion.selection` / `JadeMotion.selectionFrame` | — | Tier 1 | `160 ms` · `bounce: 0.0` | 分段控件 GPU `.offset` 滑块、全站 `JadeGlidingSelectionRail` 单框跟随（严禁过冲与纵轨 `.frame` 重排） | `nil` |
 | `JadeMotion.thumbnailReveal` | — | Tier 1 | `110 ms` · `bounce: 0.0` | `JadeThumbnailImageView` 静止态异步缩略图交叉显影（快速滚动/缓存命中强制 `0 ms`，永不出现空白格） | `nil` |
-| `JadeMotion.deckSwitch` | `JadeMotion.page` | Tier 2 | `170 ms` · `bounce: 0.0` | `JadeWarmTabDeck` 主窗原地景深切页与织岛舱室热槽切换 | `nil` |
+| `JadeMotion.deckSwitch` / `deckEnterSpring` | `JadeMotion.page` | Tier 2 | `170 ms` · `bounce: 0.0`（退场 `deckExitSpring = 105 ms`，入场错峰 `deckEnterDelay = 16 ms`） | `JadeWarmTabDeck` 主窗与设置页唯一主切页配方（`.layeredDepthDissolve()`）；旧 `pageEnterSpring/pageExitSpring` 仅保留作 `.verticalSharedAxis` 兼容别名 | `nil` |
 | `JadeMotion.surfaceEnter` | `JadeMotion.enter` / `JadeMotion.sheet` | Tier 2 | `200 ms` · `bounce: 0.0` | 按钮触发 Popover、下拉菜单、Toast、Banner、浮条入场 | `.identity` |
 | `JadeMotion.surfaceExit` | `JadeMotion.exit` | Tier 2 | `135 ms` · `bounce: 0.0` | 非对称快速退场（比入场快 ~33%，右键菜单淡出、浮层收起） | `nil` |
 | `JadeMotion.spatial` | — | Tier 2–3 | `240 ms` · `bounce: 0.0` | 侧栏展开/收起（持久化图标身份 + 文字先淡出防截断闪烁）、抽屉、多选浮岛 | `nil` |
@@ -72,6 +72,28 @@
 | `IslandMotion.compartmentSwitch` | `190 ms` · `bounce: 0.0` | Tier 2 织岛舱室切换（严格无过冲，支持手势 $C^1$ 速度注入） | `90 ms` 线性透明 |
 | `IslandMotion.interactiveFollow` | `120 ms` · `bounce: 0.0` | 拖拽橡皮筋与横向 Scrubbing 紧致跟手 | `nil` |
 
+### 2.4 主窗与设置页切页单一主时间轴（V3.3 强制口径）
+
+为消除「感知时长 vs 透明时长 vs CA 静止时长 vs 槽位回收时钟」混用导致的设计/代码/验收漂移，主窗（`ShellHubView`）与设置页（`ShellSettingsView`）统一采用单一配方 **`JadeWarmTabTransitionStyle.layeredDepthDissolve()`**（缩放 `0.992 ↔ 1.0`，零整页平移），四类时钟明确拆分如下：
+
+| 时钟维度 | 入场（Incoming） | 退场（Outgoing） | 代码真源 / 说明 |
+|---|---:|---:|---|
+| **感知弹簧时长（Perceptual `Spring.duration`）** | **`170 ms`**（`+ 16 ms` 起步错峰） | **`105 ms`**（`0 ms` 延迟） | `JadeMotion.deckEnterSpring` / `JadeMotion.deckExitSpring` / `JadeMotion.deckEnterDelay`（`bounce: 0.0`） |
+| **透明度完成时长（Opacity `easeOut`）** | **`122 ms`**（`72%`） | **`89 ms`**（`85%`） | `JadeWarmTabDeck` `CABasicAnimation("opacity")`，确保旧页快速退清、零重影 |
+| **Core Animation 估计静止时长（`settlingDuration`）** | **`~292 ms`** | **`~200 ms`** | `CASpringAnimation` 临界阻尼尾段收敛至 `< 0.1%` 误差的物理时钟 |
+| **隐藏停泊回收时钟（Slot Park Clock）** | 立即解泊（`z = 2.0`） | **`121 ms`**（`105 + 16 ms`） | 仅在旧页透明至不可见后移至 `parkedHiddenOrigin`；`A→B→C` 连切时对仍在退场中的 `A` 降层至 `z = 0.0` 并加速淡出（`45–65 ms`）后再停泊，**严禁 1 帧硬切隐藏** |
+
+#### 页面内部节奏与冷/热/输入来源规则
+1. **三类激活生命周期（`JadeWarmTabActivationKind`）**：
+   - **`initialMount`（窗口首次冷挂载）**：由外层窗口 Portal 承担入场，页内 `stageWave` 保持静止（不二次叠跑）。
+   - **`coldSwitch`（首次切入该页或缓存淘汰后重建）**：主窗工作台与设置页标题/右侧预览可运行与主时间轴对齐的轻量入场。
+   - **`warmReturn`（返回已缓存热槽）**：
+     - **设置页**：严格克制，**仅运行外层 `.layeredDepthDissolve()`，不重播页内级联**（保持文字锐利与即切即用）；
+     - **主窗口工作台（织台 / 剪贴板 / 百宝箱 / 织流 / 截图）**：保留 3 层轻涌现层次感，但 `JadeStageChoreography` 统一收紧至 **`185 ms / bounce 0.0`**、分层错峰 **`0 / 10 / 20 ms`**（总跨度 `~205 ms`，严格对齐主时间轴，不再拖尾至 `322 ms`）。
+2. **输入来源分流（`JadeWarmTabNavigationCause`）**：
+   - **鼠标点击 / 程序深链（`.pointerClick` / `.deepLink`）**：走标准 `.layeredDepthDissolve()` 切页与侧栏选中轨滑动；
+   - **实时搜索定位 / 键盘连续方向键（`.search` / `.keyboard`）**：遵循 Tier 0 实时响应宪法，**禁用完整切页动画，采用 `0 ms` 瞬切**（侧栏选中轨亦同步关闭滑动动画）。
+
 ---
 
 ## 3. 全应用 8 大区域统一交互映射清单（按表施工，禁止自由发挥）
@@ -98,8 +120,10 @@
 2. **`JadeFloatingSurfaceCarrier`（A2 Render Server 浮窗承载）**：
    - 适用于 `JadePopover`、`JadeMenu`、`JadeToastPresenter`、`JadeTooltip`、`WeaveWeftZoomPanel`；
    - `NSPanel` 保持静态阴影留白与恒定 `alphaValue = 1`；进退场在解耦 `JadeFloatingStageView.animContainer.layer` 上通过 WindowServer GPU `CASpringAnimation`（支持 `animatedEntry: false` 的 0 ms 瞬现路径）完成，配合单调递增 `generation` 安全 `orderOut(nil)`。
-3. **`JadeWarmTabDeck`（零重建 GPU 热槽切页）**：
-   - 适用于主窗多 Tab 与顶部织岛 6 舱室；热槽常驻 `CALayer.opacity` / `zPosition` 切换并支持空闲错峰预热（`prewarmKeys`），绝不通过 `NSView.isHidden` 切换导致图层重建。
+3. **`JadeWarmTabDeck`（零重建 GPU 热槽切页与解析 $C^1$ 重定向）**：
+   - 适用于主窗多 Tab、设置页与顶部织岛 6 舱室；热槽常驻 `CALayer.opacity` / `zPosition` 切换并支持空闲错峰预热（`prewarmKeys`），绝不通过 `NSView.isHidden` 切换导致图层重建；
+   - **姿态连续（$C^0$）与速度连续（$C^1$）严格分离**：中途反向（如 `30% / 60%` `A→B→A`）不仅从 `layer.presentation()` 承接实时变换与透明度（$C^0$），还基于当前槽位记录的临界阻尼弹簧参数通过闭式导数公式计算瞬时缩放速度并归一化注入 `CASpringAnimation.initialVelocity`（$C^1$，夹紧 `[-12, 12]`）；手势跟手舱室则直接注入 `MotionVelocityTracker` 松手速度；
+   - **快速连切（`A→B→C`）无硬切退场**：仍在退场中的更早旧槽 `A` 不会被 `settleImmediately` 瞬间抹黑，而是降层至 `zPosition = 0.0` 并沿当前可见透明度加速淡出至 `0.0` 后再移至离屏停泊区。
 4. **`WeftPendulumSolver` + `WeftFreeFallSolver` + `WeftPendulumPhysics`（金纬自休眠物理）**：
    - 纯数学积分器驻留 `WeaveKernelCore`；共享 120 Hz `CADisplayLink` 按需唤醒、收敛即 `invalidate()` 归零 CPU；每卡独立 `@Observable` 通道与叶子 `.rotationEffect` 隔离，绝不触发正文 `body` 重算。
 
@@ -180,18 +204,14 @@
   - `06-theme-switch`：`>8.3ms` **`166 → 14`（-91.6%）**、`P95` `15.64 → 2.30 ms`（**-85.3%**）、`P99` **`79.51 → 3.22 ms`（-96.0%，红线 `≤ 20 ms`）**、超预算累计 `1,773.39 → 296.41 ms`（**-83.3%**，热态低至 `174.68 ms` / `Max 35.72 ms`）；
   - `06b-theme-switch-interrupt`（140 ms 中途反向打断）：`P99` `107.61 → 8.80 ms`（**-91.8%**）、`Max` `148.10 → 27.74 ms`、超预算累计 `436.82 → 53.92 ms`（**-87.7%**）。
 
-### 7.4 列表 ↔ 卡片弧线切换（`JadeGridListMorph`）— **已达成 V3.1 目标（2026-12-17）**
-- **实测根因（主线程 `sample` 采样 `475 / 768` 样本在 `ViewGraphRootValueUpdater.render`）**：
-  1. `JadeGridListMorphCoordinator` 此前用 `withAnimation(flightAnim)` 包裹被 `JadeGridListMorphLayout` 读取的 `isList` 状态，导致 SwiftUI 为每张卡片与外层 `ScrollView` 生成 `AnimatableFrameAttribute`，在 120 Hz 每帧触发 `ScrollViewLayoutComputer` + `Layout.explicitAlignment` + `JadeGridListMorphLayout.placeSubviews` + 卡片内部 `Layout` + `CoreText/CTLine` 重测（仅布局插值就占 `278` 样本）；
-  2. 24 张卡片同时挂载 `Animatable` 字体修饰符（`JadeGridListMorphTypeModifier`）且顶栏/主视图直读 `store.viewMode`，触发整棵 `ClipboardHubView` / `DeskHubView` 根视图重估（`181` 样本），导致每一帧稳定拖到 `7–22 ms`。
-- **落地架构（零重排 GPU FLIP + 正弦弧线飞行）**：
-  1. **完整保留视觉**：保留 55 ms 波浪错峰、正弦弧线侧摆（`side`）、微抬（`lift`）、轻倾（`tilt`）、中段微膨（`swell`）及中途反向打断；
-  2. **零重排（Zero-Reflow GPU FLIP）**：容器与每张卡片的布局槽位在 `withAnimation` 外一次性落位（消除每帧 `AnimatableFrameAttribute` / `ScrollViewLayoutComputer` / `CoreText` 重排），通过 `JadeGridListMorphLayout.computeItemRectPairs(...)` 预计算成对 `(gridRect, listRect)`，再由卡片级作用域 `.animation(slot.flightAnimation) { view in view.jadeMorphFlipArcFlight(...) }`（`JadeGridListMorphFlipArcModifier: GeometryEffect`，等比缩放且限幅于容器宽内）纯在 GPU `ProjectionTransform` 层完成 120 Hz 弹簧飞行与正弦弧线；
-  3. **叶节点观察隔离 + 阻断默认 `explicitAlignment`**：为 `JadeGridListMorphLayout` 及卡片内部 `Layout` 覆写 `explicitAlignment -> nil`（消除默认实现反向触发 `placeSubviews`）；将 `store.viewMode` 观察隔离进 `ClipboardViewModeSwitch` / `DeskViewModeSwitch` / `MorphHeadView` / `MorphTailView` 叶节点，并用每卡独立 `@Observable ItemState` 避免单步错峰波及兄弟卡片；`JadeGridListMorphTypeModifier` 改为无 `Animatable` 的离散字号切换；屏外尾部批次直接静默落位。
-- **实机复测结果（`open -n -W ... --motion-bench-grid-list-only`，24 条混合素材 × 6 次含 140 ms 中途打断）**：
-  - `13a-grid-list-morph-clipboard`：P50 `7.56 → 0.70 ms`（**-91%**）、P95 `19.02 → 6.07 ms`（**-68%**）、P99 `24.91 → 11.54 ms`（**-54%**）、`>8.3ms` `182 → 28`（**-85%**）、`>16.7ms` `43 → 7`（**-84%**）、超预算累计 `1136.2 → 132.4 ms`（**-88.3%**）；
-  - `13b-grid-list-morph-desk`：P50 `7.15 → 0.79 ms`（**-89%**）、P95 `22.00 → 6.76 ms`（**-69%**）、P99 `36.27 → 12.39 ms`（**-66%**）、`>8.3ms` `177 → 35`（**-80%**）、`>16.7ms` `45 → 7`（**-84%**）、超预算累计 `1313.1 → 152.1 ms`（**-88.4%**）；
-  - 全部 4 项 `TC-PERF-01` V3.1 红线（`P50 ≤ 2.5 ms`、`P95 ≤ 8.33 ms`、`P99 ≤ 14 ms`、`OverBudgetTotalMs ≤ 180 ms`）**双双通过**。
+### 7.4 列表 ↔ 卡片连续弧线飞行与「筛选/搜索重组」FLIP（`JadeGridListMorph` + `JadeCardChoreography`）— **V3.3 渲染边界与历史排障说明**
+- **历史排障教训（实测推翻过时认知，详见 `HANDOFF.MD`）**：
+  - 早期 V3.1 曾假设自定义 SwiftUI `GeometryEffect` / `ProjectionTransform` 会自动下沉到 WindowServer 渲染线程；经 macOS 26/27 实机 `sample` 火焰图验证，**自定义 `GeometryEffect` 仍由主线程每帧回调 `effectValue(size:)`**，并不会下沉至 WindowServer GPU！
+  - 因此：**全站高频导航、切页、选中轨、浮层与常规入场**必须 100% 采用原生合成属性（`CALayer` / `.offset` / `.scaleEffect` / `.opacity`），**严禁把自定义 `GeometryEffect` 当作零主线程成本的纯 GPU 路径复用**。
+- **当前生效的双层设计（显式权衡视觉连续性与性能）**：
+  1. **列表 ↔ 卡片连续弧线飞行（签名视觉保留）**：应用户实机体验要求，完整保留连续外框变身（`JadeGridListMorphLayout` 连续插值 `220×186 ↔ 680×76`）+ 卡片内 5 路元素分层 `.jadeMorphArcFlight(...)` 纯仿射正弦弧线 + `55 ms` 波浪错峰；同时固化全部零视觉代价优化——两层 `Slot + .equatable()` 叶（`.layoutValue` 严格位于 `.equatable()` 外侧防 2× 行距与右侧裁切）、`settledIsList` 隔离懒加载尾部、非 `Animatable` 字体切换、`ContentLayout.Cache` 高度缓存与 `explicitAlignment -> nil`。
+  2. **筛选/搜索结果重组弧线 FLIP**：在织台、剪贴板、百宝箱与截图记录中，由布局 `.animation(JadeCardChoreography.filterFlightAnimation, value: orderedIDs)` 在第 0 帧原生驱动留存卡片连续飞向目标槽位，并同步由持久化每 ID `ItemSlot` 翻转单调 `flipArcParity` 叠加正弦弧线浮升（彻底根治旧版孤儿 `settledSlot` 与同帧 `0→dx→0` 合并失效）。
+  3. **性能边界诚实记录**：上述连续外框插值在 Debug（`-Onone`）基准下会消耗较高主线程布局帧时（`13a/13b` Debug 实测 `P95 ≈ 19–21 ms`、`Over ≈ 1.15–1.30 s`），Release（`-O`）显著回落；后续切页/浮层等高频基础交互不得效仿此逐帧 `Layout` 插值路径。
 
 ---
 
@@ -247,7 +267,21 @@
    - `13a-grid-list-morph-clipboard` / `13b-grid-list-morph-desk`：`P50 ≤ 2.5 ms`，`P95 ≤ 8.33 ms`，`P99 ≤ 14 ms`，`OverBudgetTotalMs ≤ 180 ms`（基线 `1136.2 / 1313.1 ms`）；
    - `10/11/12` 滚动热态继续维持 `P99 < 8.33 ms`；后续新增 `14-drag-lifecycle` 拖拽场景。
 4. **首帧感知延迟（Input-to-Frame Latency）**：热键、点击或手势触发到首帧视觉变化目标 **`≤ 8.33 ms`（1 帧 @120 Hz）**，Tier 0 操作严禁引入人为等待定时器。
-5. **中途反向可打断性（Mid-Flight Reversal）**：在织岛展开、窗口 Portal、列表↔卡片 Morph 进行至 `30% / 60%` 时反向触发，要求位置无跳变、速度 $C^1$ 连续折返、零状态死锁。
+5. **中途反向可打断性（Mid-Flight Reversal）**：在织岛展开、窗口 Portal、主窗/设置切页进行至 `30% / 60%` 时反向触发（`A→B→A`）及快速三连切（`A→B→C`），要求姿态 $C^0$ 无跳变、速度 $C^1$ 连续折返、旧页不硬切闪空、零状态死锁。
+6. **双探针测量边界（RunLoop + DisplayLink + Instruments）**：`MainRunLoopTurnProbe` 仅负责定位主线程阻塞；`--motion-bench` 同步采集 `CADisplayLink` 实际呈现帧间隔（仅压测期运行、结束即 `invalidate`）并覆盖 `A→B→C`、`30%/60% A→B→A` 与设置搜索连跳；正式发版前须辅以 Xcode **Instruments Animation Hitches** 实机核验 60 Hz 与 120 Hz 屏幕呈现。
+
+### 9.1 切页与交互验收矩阵（V3.3）
+
+| 验收场景 | 必须确认的结果 |
+|---|---|
+| 主窗口冷切与热切 | 首帧无白屏，侧栏选中轨立即平滑跟手，内容层只交接一次；页内 3 层涌现与外层 `170 ms` 主时间轴同步收束 |
+| 设置页首次进入、热返回、缓存淘汰后重建 | `initialMount` 零重复动画；`coldSwitch`（含淘汰重建）轻柔落位；`warmReturn` 仅运行外层 `.layeredDepthDissolve()`，正文零缩放、零重播级联 |
+| `A→B→C` 快速连点 | 最新目标 `C` 立即从当前态接管，旧页 `A` 降层加速淡出至透明后再停泊，无硬切闪空 |
+| `A→B→A` 在 `30%` 与 `60%` 中途反向 | 读取 `presentation` 实时姿态并注入解析 $C^1$ 速度，无位置跳变或速度拐点，热槽零 SwiftUI 重建 |
+| 鼠标点击 / 键盘导航 / 搜索定位 / 程序深链 | 点击与深链跑标准切页动画；搜索实时输入与键盘连续导航走 Tier 0 瞬切，零动画阻塞 |
+| 长设置页、外观三列预览、插件设置页 | 文字锐利清晰（`animatesScale: false`），滚动位置与焦点行为稳定 |
+| 减少动态效果 / 降低透明度 / VoiceOver | 保留选中与状态反馈，移除位移与缩放，热槽隔离焦点与无障碍朗读树 |
+| 60 Hz 与 120 Hz 显示器 | 结合 RunLoop 探针、`CADisplayLink` 呈现帧间隔与 Instruments Animation Hitches 确认无可见掉帧 |
 
 ---
 
@@ -261,7 +295,7 @@
 - `MOT-04`：业务层（`App/`、`Plugins/`、`WeaveKernel/`）禁止 `.repeatForever(`；
 - `MOT-05`：业务层禁止脱离 `JadeMotion.resolve` 与 `reduceMotion` 守卫的裸 SwiftUI 动画；
 - `MOT-06`：全仓生产代码禁止旧式 `.spring(response:`；
-- `MOT-07`：`DesignSystem/Jade/` 禁止 `NSAnimationContext` 浮窗循环，且全仓 `CADisplayLink` 仅允许存在于自休眠物理白名单（`WeftPendulumPhysics.swift`、`IslandWukongStageOverlay.swift`）；
+- `MOT-07`：`DesignSystem/Jade/` 禁止 `NSAnimationContext` 浮窗循环，且全仓 `CADisplayLink` 仅允许存在于自休眠物理与 `#if DEBUG` 压测白名单（`WeftPendulumPhysics.swift`、`IslandWukongStageOverlay.swift`、`MotionBenchmarkHarness.swift`）；
 - `MOT-08`：全仓生产 UI 禁止 `.shadow(.inner` 离屏内阴影；
 - `MOT-09`：全仓生产 UI 禁止在 `GlassEffectContainer` 宿主/外壳结构体声明 `: Animatable`；
 - `MOT-10`：全仓生产代码禁止 `.matchedGeometryEffect(`；

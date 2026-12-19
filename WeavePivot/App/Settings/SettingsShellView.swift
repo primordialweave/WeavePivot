@@ -79,6 +79,7 @@ struct ShellSettingsView: View {
 
     @State private var selectedDestination: SettingsDestination
     @State private var navigationDirection: Int = 1
+    @State private var navigationCause: JadeWarmTabNavigationCause = .pointerClick
 
     private struct PluginSearchKeywordCacheKey: Hashable {
         let pluginID: String
@@ -263,13 +264,17 @@ struct ShellSettingsView: View {
             + SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings)
     }
 
-    private func selectDestination(_ destination: SettingsDestination) {
+    private func selectDestination(
+        _ destination: SettingsDestination,
+        cause: JadeWarmTabNavigationCause = .pointerClick
+    ) {
         guard destination != selectedDestination else { return }
         let order = orderedDestinations
         navigationDirection = JadeSharedAxisSpec.direction(
             from: order.firstIndex(of: selectedDestination),
             to: order.firstIndex(of: destination)
         )
+        navigationCause = cause
         // Mutate synchronously with zero SwiftUI transaction animation so `ScrollView` never enters
         // `AnimatableFrameAttribute` layout thrashing; `JadeWarmTabDeck` runs the 120 Hz GPU spring.
         selectedDestination = destination
@@ -352,17 +357,17 @@ struct ShellSettingsView: View {
                 controller: controller,
                 standaloneWindow: standaloneWindow
             ) { requested in
-                selectDestination(requested)
+                selectDestination(requested, cause: .deepLink)
             }
         }
         .onChange(of: visiblePluginSettingsDescriptors.map(\.pluginID)) { _, activeIDs in
             if case .plugin(let currentID) = selectedDestination, !activeIDs.contains(currentID) {
-                selectDestination(.plugins)
+                selectDestination(.plugins, cause: .deepLink)
             }
         }
         .onChange(of: controller.showsDesignSystemSettings) { _, visible in
             if !visible && selectedDestination == .designSystem {
-                selectDestination(.about)
+                selectDestination(.about, cause: .deepLink)
             }
         }
         .onChange(of: trimmedSearchQuery) { _, query in
@@ -381,7 +386,7 @@ struct ShellSettingsView: View {
             }
             let allMatches = coreMatches + pluginMatches + footerMatches
             if let first = allMatches.first, !allMatches.contains(selectedDestination) {
-                selectDestination(first)
+                selectDestination(first, cause: .search)
             }
         }
         .jadeModal(
@@ -468,6 +473,7 @@ struct ShellSettingsView: View {
                 rhythm: rhythm,
                 disableMotion: disableMotion,
                 transitionStyle: .layeredDepthDissolve(),
+                navigationCause: navigationCause,
                 maxCachedSlots: 7,
                 prewarmKeys: allowsBackgroundPrewarm ? [.appearance, .island].filter { $0 != selectedDestination } : [],
                 alternateTwinSignature: allowsInnerAlternateTwin ? oppositeEvictionSig : nil,
@@ -601,7 +607,8 @@ struct ShellSettingsView: View {
                     }
                     .jadeGlidingSelectionRail(
                         selection: selectedDestination,
-                        in: "settings-sidebar-rail"
+                        in: "settings-sidebar-rail",
+                        animatesChange: !disableMotion && navigationCause != .search && navigationCause != .keyboard
                     ) { _ in
                         JadeSelectionLozenge(radius: 13)
                     }
@@ -962,8 +969,10 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .onJadeWarmTabActiveChange { active in
-            if active {
+        .onJadeWarmTabActivation { active, kind in
+            // Settings warm returns stay calm (outer `.layeredDepthDissolve` only, zero inner cascade)
+            // while cold first reveal / evicted re-entry runs a subtle aligned reveal.
+            if active && kind == .coldSwitch {
                 if isEnabled {
                     stageWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                 }
@@ -982,8 +991,8 @@ private struct SettingsInspectorStageModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .jadeStageReveal(wave: stageWave, layer: .inspector)
-            .onJadeWarmTabActiveChange { active in
-                if active {
+            .onJadeWarmTabActivation { active, kind in
+                if active && kind == .coldSwitch {
                     if isEnabled {
                         stageWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                     }

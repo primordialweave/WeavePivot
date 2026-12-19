@@ -774,10 +774,11 @@ private struct JadeSimpleCardCascadeModifier: ViewModifier {
 /// Semantic emergence tiers for staged page entry (replaces whole-page lateral/vertical translation).
 ///
 /// Each tier lowers exclusively to WindowServer GPU transforms (`scaleEffect` + `offset` + `opacity`)
-/// driven by the page's single-token `JadeSimpleCascadeWave`:
+/// driven by the page's single-token `JadeSimpleCascadeWave`, tightened to finish inside the
+/// `JadeWarmTabDeck` `170 ms` master timeline (`185 ms / bounce 0.0`, stagger `0 / 10 / 20 ms`):
 /// - `.chrome`: top toolbars, search capsules, filter rails, section headers (`0 ms`, `scale 0.992`, `offsetY 4 pt`)
-/// - `.primary`: leading/main list, canvas, or settings scroll body (`+20 ms`, `scale 0.988`, `offsetY 7 pt`)
-/// - `.inspector`: trailing detail/preview inspector column (`+42 ms`, `scale 0.985`, `offsetX 6 pt`, `offsetY 4 pt`)
+/// - `.primary`: leading/main list, canvas, or settings scroll body (`+10 ms`, `scale 0.988`, `offsetY 6 pt`)
+/// - `.inspector`: trailing detail/preview inspector column (`+20 ms`, `scale 0.985`, `offsetX 5 pt`, `offsetY 3 pt`)
 public enum JadeStageLayer: Equatable, Sendable {
     case chrome
     case primary
@@ -786,8 +787,8 @@ public enum JadeStageLayer: Equatable, Sendable {
     public var delay: Double {
         switch self {
         case .chrome: 0.0
-        case .primary: 0.020
-        case .inspector: 0.042
+        case .primary: 0.010
+        case .inspector: 0.020
         }
     }
 
@@ -802,8 +803,8 @@ public enum JadeStageLayer: Equatable, Sendable {
     public var initialOffset: CGSize {
         switch self {
         case .chrome: CGSize(width: 0, height: 4)
-        case .primary: CGSize(width: 0, height: 7)
-        case .inspector: CGSize(width: 6, height: 4)
+        case .primary: CGSize(width: 0, height: 6)
+        case .inspector: CGSize(width: 5, height: 3)
         }
     }
 
@@ -817,15 +818,16 @@ public enum JadeStageLayer: Equatable, Sendable {
 
     public var minimumStartOpacity: Double {
         switch self {
-        case .chrome: 0.24
-        case .primary: 0.12
-        case .inspector: 0.08
+        case .chrome: 0.28
+        case .primary: 0.16
+        case .inspector: 0.12
         }
     }
 }
 
 public enum JadeStageChoreography {
-    public static let stageAnimation: Animation = .spring(duration: 0.28, bounce: 0.04)
+    /// Critically damped stage reveal aligned with the `170 ms` master deck timeline (zero overshoot, zero 322 ms tail).
+    public static let stageAnimation: Animation = .spring(duration: 0.185, bounce: 0.0)
 
     @MainActor
     public static func scaledDelay(

@@ -653,8 +653,16 @@ public enum JadeMotion {
     public static let selectionFrame = Preset.selection.animation
     /// Tier 1 non-scrolling async thumbnail cross-reveal (`110 ms`, `bounce: 0.0`; `0 ms` during active scroll).
     public static let thumbnailReveal = Preset.hover.animation
+    /// Tier 2 single-source warm tab & Settings deck enter spring (`170 ms`, `bounce: 0.0`).
+    /// Perceptual duration `170 ms` (+ `16 ms` stagger), opacity `122 ms`, CA settling `~292 ms`.
+    public static let deckEnterSpring = Preset.page.springSpec
+    /// Tier 2 single-source warm tab & Settings deck exit spring (`105 ms`, `bounce: 0.0`).
+    /// Perceptual duration `105 ms`, opacity `89 ms`, CA settling `~200 ms`, park clock `~121 ms`.
+    public static let deckExitSpring = Spring(duration: 0.105, bounce: 0.0)
+    /// Asymmetric start stagger for incoming warm deck pages so outgoing text clears before incoming peaks.
+    public static let deckEnterDelay: Double = 0.016
     /// Tier 2 warm tab & compartment deck transition (`170 ms`, `bounce: 0.0`).
-    public static let deckSwitch = Preset.page.animation
+    public static let deckSwitch = Animation.spring(deckEnterSpring)
     /// Tier 2 anchored floating surface entrance for popovers, dropdown menus, toasts, and banners (`200 ms`, `bounce: 0.0`).
     public static let surfaceEnter = Preset.sheet.animation
     /// Tier 2 asymmetric fast exit for menus, popovers, and toasts (`135 ms`, `bounce: 0.0`).
@@ -728,9 +736,11 @@ public enum JadeMotion {
     public static let weftReveal = Hero.weftReveal
     /// Tier 3 Golden Weft hanging strip retract (`170 ms`, `bounce: 0.0`).
     public static let weftDismiss = Hero.weftDismiss
-    /// Direction-aware Shared-Axis incoming page settle (`200 ms`, critically damped, zero wobble).
+    /// Legacy `.verticalSharedAxis` incoming page settle (`200 ms`, critically damped).
+    /// Primary Hub & Settings tabs use `deckEnterSpring` (`170 ms`) via `.layeredDepthDissolve()`.
     public static let pageEnterSpring = Spring(duration: 0.20, bounce: 0.0)
-    /// Fast Fade-Through outgoing page clear (`110 ms`, critically damped, prevents double-exposure ghosting).
+    /// Legacy `.verticalSharedAxis` outgoing page clear (`110 ms`, critically damped).
+    /// Primary Hub & Settings tabs use `deckExitSpring` (`105 ms`) via `.layeredDepthDissolve()`.
     public static let pageExitSpring = Spring(duration: 0.11, bounce: 0.0)
     public static let pageEnter = Animation.spring(pageEnterSpring)
     public static let pageExit = Animation.spring(pageExitSpring)
@@ -791,6 +801,41 @@ public enum JadeMotion {
             }
             return .spring(scaled)
         }
+    }
+
+    /// Analytical state `(value, velocity)` of a critically damped spring (`bounce == 0`, `mass = 1`,
+    /// `ω = 2π / duration`) at elapsed time `t >= 0` moving from `from` to `to` with `initialVelocity`
+    /// in raw value units per second. Used for exact C¹ velocity continuity when retargeting mid-flight.
+    public static func evaluateCriticallyDampedSpring(
+        from: Double,
+        to: Double,
+        duration: Double,
+        elapsed: Double,
+        initialVelocity: Double = 0
+    ) -> (value: Double, velocity: Double) {
+        let safeDuration = max(0.04, duration)
+        let t = max(0.0, elapsed)
+        let omega = (2.0 * Double.pi) / safeDuration
+        let delta = from - to
+        let decay = exp(-omega * t)
+        let b = initialVelocity + omega * delta
+        let value = to + (delta + b * t) * decay
+        let velocity = (initialVelocity - omega * b * t) * decay
+        return (value, velocity)
+    }
+
+    /// Normalizes a raw instantaneous velocity (units/sec) into `CASpringAnimation.initialVelocity`
+    /// (fraction of remaining distance per second, clamped to `[-12, 12]` for numerical stability).
+    public static func normalizedCASpringVelocity(
+        rawVelocity: Double,
+        from: Double,
+        to: Double,
+        clampLimit: Double = 12.0
+    ) -> CGFloat {
+        let distance = to - from
+        guard abs(distance) > 1e-5, abs(rawVelocity) > 1e-5 else { return 0 }
+        let normalized = rawVelocity / distance
+        return CGFloat(min(clampLimit, max(-clampLimit, normalized)))
     }
 
     /// Converts a perceptual `Spring(duration:bounce:)` into an exact WindowServer `CASpringAnimation`

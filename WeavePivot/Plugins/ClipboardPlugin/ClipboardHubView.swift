@@ -233,9 +233,9 @@ public struct ClipboardHubView: View {
             lastMissingScanUptime = ProcessInfo.processInfo.systemUptime
             Task { await store.scanMissingExternalReferences() }
         }
-        .onJadeWarmTabActiveChange { active in
+        .onJadeWarmTabActivation { active, kind in
             if active {
-                if !store.mistEnabled && !morphCoordinator.isMorphing && isEnabled {
+                if kind != .initialMount && !store.mistEnabled && !morphCoordinator.isMorphing && isEnabled {
                     tabCascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                 }
                 let now = ProcessInfo.processInfo.systemUptime

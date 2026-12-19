@@ -5,31 +5,65 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
+/// Lifecycle category describing why a `JadeWarmTabDeck` slot became active.
+public enum JadeWarmTabActivationKind: Equatable, Sendable {
+    /// Initial mount of the deck's first tab when the host window appears (window Portal owns entry).
+    case initialMount
+    /// First visible visit to a tab (including prewarmed first reveal or re-entry after cache eviction).
+    case coldSwitch
+    /// Warm return to a cached, previously visited tab.
+    case warmReturn
+}
+
+/// Input origin for a `JadeWarmTabDeck` switch so live search & rapid keyboard traversal can
+/// honor Tier 0 instant response while pointer clicks & deep links run the standard transition.
+public enum JadeWarmTabNavigationCause: Equatable, Sendable {
+    case pointerClick
+    case keyboard
+    case search
+    case deepLink
+}
+
 /// Zero-invalidation warm tab activity handle propagated via `@Environment(\.jadeWarmTabActivity)`.
 ///
 /// Intentionally NOT `@Observable` so switching tabs in `JadeWarmTabDeck` NEVER invalidates SwiftUI
 /// `body` trees of resting or incoming tabs (`0 ms` SwiftUI diff on warm switch). Views that hold
 /// transient monitors, shortcut recorders, live preview locks, or passive refresh hooks subscribe via
-/// `.onJadeWarmTabActiveChange { active in ... }` or inspect `warmTabActivity.isActive` inside callbacks.
+/// `.onJadeWarmTabActiveChange { active in ... }` or `.onJadeWarmTabActivation { active, kind in ... }`.
 @MainActor
 public final class JadeWarmTabSlotActivity {
-    public static let alwaysActive = JadeWarmTabSlotActivity(isActive: true)
+    public static let alwaysActive = JadeWarmTabSlotActivity(isActive: true, activationKind: .initialMount)
 
     public private(set) var isActive: Bool
-    private var listeners: [UUID: @MainActor (Bool) -> Void] = [:]
+    public private(set) var lastActivationKind: JadeWarmTabActivationKind
+    public private(set) var activationSequence: UInt64 = 0
+    private var listeners: [UUID: @MainActor (Bool, JadeWarmTabActivationKind) -> Void] = [:]
 
-    public init(isActive: Bool) {
+    public init(isActive: Bool, activationKind: JadeWarmTabActivationKind = .initialMount) {
         self.isActive = isActive
+        self.lastActivationKind = activationKind
+        if isActive {
+            self.activationSequence = 1
+        }
     }
 
     public func subscribe(
         initial: Bool = false,
         _ handler: @escaping @MainActor (Bool) -> Void
     ) -> UUID {
+        subscribeActivation(initial: initial) { active, _ in
+            handler(active)
+        }
+    }
+
+    public func subscribeActivation(
+        initial: Bool = false,
+        _ handler: @escaping @MainActor (Bool, JadeWarmTabActivationKind) -> Void
+    ) -> UUID {
         let token = UUID()
         listeners[token] = handler
         if initial {
-            handler(isActive)
+            handler(isActive, lastActivationKind)
         }
         return token
     }
@@ -38,13 +72,18 @@ public final class JadeWarmTabSlotActivity {
         listeners.removeValue(forKey: token)
     }
 
-    public func setActive(_ active: Bool) {
+    public func setActive(_ active: Bool, kind: JadeWarmTabActivationKind = .warmReturn) {
         guard isActive != active else { return }
         isActive = active
+        if active {
+            lastActivationKind = kind
+            activationSequence &+= 1
+        }
         guard !listeners.isEmpty else { return }
         let snapshot = Array(listeners.values)
+        let currentKind = lastActivationKind
         for handler in snapshot {
-            handler(active)
+            handler(active, currentKind)
         }
     }
 }
@@ -64,10 +103,11 @@ public extension EnvironmentValues {
 }
 
 @MainActor
-private final class JadeWarmTabActionBox {
-    var action: @MainActor (Bool) -> Void
+private final class JadeWarmTabActivationBox {
+    var action: @MainActor (Bool, JadeWarmTabActivationKind) -> Void
+    var lastDeliveredSequence: UInt64 = 0
 
-    init(_ action: @escaping @MainActor (Bool) -> Void) {
+    init(_ action: @escaping @MainActor (Bool, JadeWarmTabActivationKind) -> Void) {
         self.action = action
     }
 }
@@ -75,14 +115,20 @@ private final class JadeWarmTabActionBox {
 private struct JadeWarmTabActiveChangeModifier: ViewModifier {
     @Environment(\.jadeWarmTabActivity) private var activity
     let initial: Bool
-    let action: @MainActor (Bool) -> Void
+    let deliverColdSwitchOnAppear: Bool
+    let action: @MainActor (Bool, JadeWarmTabActivationKind) -> Void
     @State private var token: UUID?
-    @State private var actionBox: JadeWarmTabActionBox
+    @State private var actionBox: JadeWarmTabActivationBox
 
-    init(initial: Bool, action: @escaping @MainActor (Bool) -> Void) {
+    init(
+        initial: Bool,
+        deliverColdSwitchOnAppear: Bool,
+        action: @escaping @MainActor (Bool, JadeWarmTabActivationKind) -> Void
+    ) {
         self.initial = initial
+        self.deliverColdSwitchOnAppear = deliverColdSwitchOnAppear
         self.action = action
-        _actionBox = State(initialValue: JadeWarmTabActionBox(action))
+        _actionBox = State(initialValue: JadeWarmTabActivationBox(action))
     }
 
     func body(content: Content) -> some View {
@@ -95,12 +141,26 @@ private struct JadeWarmTabActiveChangeModifier: ViewModifier {
                 box.action = action
                 if let activity {
                     if token == nil {
-                        token = activity.subscribe(initial: initial) { active in
-                            box.action(active)
+                        let shouldFireOnSubscribe = initial
+                            || (deliverColdSwitchOnAppear
+                                && activity.isActive
+                                && activity.lastActivationKind == .coldSwitch
+                                && box.lastDeliveredSequence != activity.activationSequence)
+                        token = activity.subscribeActivation(initial: false) { active, kind in
+                            if active {
+                                box.lastDeliveredSequence = activity.activationSequence
+                            }
+                            box.action(active, kind)
+                        }
+                        if shouldFireOnSubscribe {
+                            if activity.isActive {
+                                box.lastDeliveredSequence = activity.activationSequence
+                            }
+                            box.action(activity.isActive, activity.lastActivationKind)
                         }
                     }
                 } else if initial {
-                    box.action(true)
+                    box.action(true, .initialMount)
                 }
             }
             .onDisappear {
@@ -118,7 +178,30 @@ public extension View {
         initial: Bool = false,
         _ action: @escaping @MainActor (Bool) -> Void
     ) -> some View {
-        modifier(JadeWarmTabActiveChangeModifier(initial: initial, action: action))
+        modifier(
+            JadeWarmTabActiveChangeModifier(
+                initial: initial,
+                deliverColdSwitchOnAppear: false
+            ) { active, _ in
+                action(active)
+            }
+        )
+    }
+
+    /// Observes warm tab activation/deactivation with explicit lifecycle kind
+    /// (`.initialMount`, `.coldSwitch` including post-eviction rebuild, and `.warmReturn`).
+    /// Automatically delivers `.coldSwitch` once on first appear even when `initial == false`.
+    func onJadeWarmTabActivation(
+        initial: Bool = false,
+        _ action: @escaping @MainActor (Bool, JadeWarmTabActivationKind) -> Void
+    ) -> some View {
+        modifier(
+            JadeWarmTabActiveChangeModifier(
+                initial: initial,
+                deliverColdSwitchOnAppear: true,
+                action: action
+            )
+        )
     }
 }
 
@@ -199,16 +282,16 @@ private struct JadeWarmTabSlotWrapper<PageContent: View>: View {
 public enum JadeWarmTabTransitionStyle: Equatable, Sendable {
     /// Vertical sidebar tab shared-axis (legacy lateral/vertical translation style).
     case verticalSharedAxis
-    /// In-place layered depth dissolve (default for ShellHub & Settings):
+    /// In-place layered depth dissolve (single canonical recipe for ShellHub & Settings):
     /// zero whole-page translation — outgoing recedes softly in place (`1.0 -> outgoingScale`, fast fade)
-    /// while incoming blooms in place (`incomingScale -> 1.0`, crisp fade), letting inner staged
-    /// chrome/cards/inspector layers own spatial motion.
+    /// while incoming blooms in place (`incomingScale -> 1.0`, crisp fade), sourcing all durations from
+    /// `JadeMotion` (`170 ms` enter / `105 ms` exit / `16 ms` stagger).
     case layeredDepthDissolve(
         incomingScale: CGFloat = 0.992,
         outgoingScale: CGFloat = 0.992,
-        enterDelay: Double = 0.016,
-        enterDuration: Double = 0.175,
-        exitDuration: Double = 0.105
+        enterDelay: Double = JadeMotion.deckEnterDelay,
+        enterDuration: Double = JadeMotion.deckEnterSpring.duration,
+        exitDuration: Double = JadeMotion.deckExitSpring.duration
     )
     /// Horizontal directional parallax depth slide (for Weave Island compartments):
     /// incoming glides in along `+dir * incomingOffsetX` with `incomingScale -> 1.0`,
@@ -247,6 +330,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
     public let rhythm: MotionRhythm
     public let disableMotion: Bool
     public let transitionStyle: JadeWarmTabTransitionStyle
+    public let navigationCause: JadeWarmTabNavigationCause
     public let interactiveScrubOffsetX: CGFloat
     public let releaseVelocityPtPerSec: CGFloat
     public let styleDurationScale: Double
@@ -266,6 +350,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
         rhythm: MotionRhythm,
         disableMotion: Bool,
         transitionStyle: JadeWarmTabTransitionStyle = .verticalSharedAxis,
+        navigationCause: JadeWarmTabNavigationCause = .pointerClick,
         interactiveScrubOffsetX: CGFloat = 0,
         releaseVelocityPtPerSec: CGFloat = 0,
         styleDurationScale: Double = 1.0,
@@ -284,6 +369,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
         self.rhythm = rhythm
         self.disableMotion = disableMotion
         self.transitionStyle = transitionStyle
+        self.navigationCause = navigationCause
         self.interactiveScrubOffsetX = interactiveScrubOffsetX
         self.releaseVelocityPtPerSec = releaseVelocityPtPerSec
         self.styleDurationScale = styleDurationScale
@@ -304,6 +390,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
         rhythm: MotionRhythm,
         disableMotion: Bool,
         transitionStyle: JadeWarmTabTransitionStyle = .verticalSharedAxis,
+        navigationCause: JadeWarmTabNavigationCause = .pointerClick,
         interactiveScrubOffsetX: CGFloat = 0,
         releaseVelocityPtPerSec: CGFloat = 0,
         styleDurationScale: Double = 1.0,
@@ -319,6 +406,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
         self.rhythm = rhythm
         self.disableMotion = disableMotion
         self.transitionStyle = transitionStyle
+        self.navigationCause = navigationCause
         self.interactiveScrubOffsetX = interactiveScrubOffsetX
         self.releaseVelocityPtPerSec = releaseVelocityPtPerSec
         self.styleDurationScale = styleDurationScale
@@ -341,6 +429,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
             rhythm: rhythm,
             disableMotion: disableMotion,
             transitionStyle: transitionStyle,
+            navigationCause: navigationCause,
             interactiveScrubOffsetX: interactiveScrubOffsetX,
             releaseVelocityPtPerSec: releaseVelocityPtPerSec,
             styleDurationScale: styleDurationScale,
@@ -367,6 +456,7 @@ public struct JadeWarmTabDeck<Key: Hashable, InvalidationToken: Equatable, PageC
             rhythm: rhythm,
             disableMotion: disableMotion,
             transitionStyle: transitionStyle,
+            navigationCause: navigationCause,
             interactiveScrubOffsetX: interactiveScrubOffsetX,
             releaseVelocityPtPerSec: releaseVelocityPtPerSec,
             styleDurationScale: styleDurationScale,
@@ -408,6 +498,20 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
 
     @MainActor
     private final class PageSlot {
+        struct ActiveScaleMotion {
+            let startTime: CFTimeInterval
+            let fromScale: Double
+            let toScale: Double
+            let duration: Double
+            let initialVelocity: Double
+        }
+
+        struct ActiveOpacityMotion {
+            let startTime: CFTimeInterval
+            let fromOpacity: Float
+            let duration: Double
+        }
+
         let key: Key
         let stageView: JadeWarmTabSlotStageView
         let activity: JadeWarmTabSlotActivity
@@ -421,7 +525,11 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         var generation: UInt64 = 0
         var lastAccessOrder: UInt64 = 0
         var needsVisibleBuild: Bool = false
+        var hasBeenVisiblyShown: Bool = false
         var hideTask: Task<Void, Never>?
+        var activeScaleMotion: ActiveScaleMotion?
+        var activeOpacityMotion: ActiveOpacityMotion?
+        var lastEnterInitialVelocity: CGFloat?
 
         init(
             key: Key,
@@ -429,7 +537,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             activity: JadeWarmTabSlotActivity,
             hostingView: NSHostingView<JadeWarmTabSlotWrapper<PageContent>>,
             token: InvalidationToken,
-            isRestingHidden: Bool
+            isRestingHidden: Bool,
+            hasBeenVisiblyShown: Bool
         ) {
             self.key = key
             self.stageView = stageView
@@ -437,6 +546,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             self.hostingView = hostingView
             self.lastToken = token
             self.isRestingHidden = isRestingHidden
+            self.hasBeenVisiblyShown = hasBeenVisiblyShown
             self.stageView.isRestingHidden = isRestingHidden
         }
     }
@@ -595,6 +705,22 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         slots[key]?.stageView.layer?.animation(forKey: Self.transformAnimKey) != nil
     }
 
+    public func slotHasActiveOpacityAnimation(for key: Key) -> Bool {
+        slots[key]?.stageView.layer?.animation(forKey: Self.opacityAnimKey) != nil
+    }
+
+    public func slotLayerZPosition(for key: Key) -> CGFloat? {
+        slots[key]?.stageView.layer?.zPosition
+    }
+
+    public func lastAppliedEnterInitialVelocity(for key: Key) -> CGFloat? {
+        slots[key]?.lastEnterInitialVelocity
+    }
+
+    public func slotLastActivationKind(for key: Key) -> JadeWarmTabActivationKind? {
+        slots[key]?.activity.lastActivationKind
+    }
+
     public override func layout() {
         super.layout()
         if window?.isVisible == true {
@@ -621,6 +747,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         rhythm: MotionRhythm,
         disableMotion: Bool,
         transitionStyle: JadeWarmTabTransitionStyle = .verticalSharedAxis,
+        navigationCause: JadeWarmTabNavigationCause = .pointerClick,
         interactiveScrubOffsetX: CGFloat = 0,
         releaseVelocityPtPerSec: CGFloat = 0,
         styleDurationScale: Double = 1.0,
@@ -740,7 +867,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                         stageView.autoresizingMask = []
                         stageView.appearance = Self.resolvedNSAppearance(from: targetSig)
 
-                        let activity = JadeWarmTabSlotActivity(isActive: true)
+                        let activity = JadeWarmTabSlotActivity(isActive: true, activationKind: .initialMount)
                         var tx = Transaction()
                         tx.disablesAnimations = true
                         tx.animation = nil
@@ -765,7 +892,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                             activity: activity,
                             hostingView: hostingView,
                             token: targetToken,
-                            isRestingHidden: false
+                            isRestingHidden: false,
+                            hasBeenVisiblyShown: true
                         )
                         self.slots[targetKey] = created
                         self.syncFrame(of: created)
@@ -833,7 +961,16 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                     deferredTokenRefreshGeneration &+= 1
                 }
                 if !existing.needsVisibleBuild {
-                    existing.activity.setActive(true)
+                    let activationKind: JadeWarmTabActivationKind
+                    if isInitialMount {
+                        activationKind = .initialMount
+                    } else if existing.hasBeenVisiblyShown {
+                        activationKind = .warmReturn
+                    } else {
+                        activationKind = .coldSwitch
+                    }
+                    existing.hasBeenVisiblyShown = true
+                    existing.activity.setActive(true, kind: activationKind)
                 }
             }
         } else {
@@ -843,7 +980,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             stageView.autoresizingMask = []
             stageView.appearance = Self.resolvedNSAppearance(from: evictionSignature)
 
-            let activity = JadeWarmTabSlotActivity(isActive: true)
+            let initialKind: JadeWarmTabActivationKind = isInitialMount ? .initialMount : .coldSwitch
+            let activity = JadeWarmTabSlotActivity(isActive: true, activationKind: initialKind)
             let hostingView = JadeFirstMouseHostingView(
                 rootView: JadeWarmTabSlotWrapper(
                     activity: activity,
@@ -865,7 +1003,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                 activity: activity,
                 hostingView: hostingView,
                 token: invalidationToken,
-                isRestingHidden: !isInitialMount
+                isRestingHidden: !isInitialMount,
+                hasBeenVisiblyShown: true
             )
             slots[activeKey] = created
             targetSlot = created
@@ -885,7 +1024,11 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                 )
             )
             targetSlot.needsVisibleBuild = false
-            targetSlot.activity.setActive(true)
+            let kind: JadeWarmTabActivationKind = isInitialMount
+                ? .initialMount
+                : (targetSlot.hasBeenVisiblyShown ? .warmReturn : .coldSwitch)
+            targetSlot.hasBeenVisiblyShown = true
+            targetSlot.activity.setActive(true, kind: kind)
         }
 
         // 3. Initial mount: appear immediately settled without any launch stutter.
@@ -944,6 +1087,10 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         lastScrubOffsetX = 0
         JadeTooltipPresenter.shared.hideImmediate()
         let normalizedDir: CGFloat = direction >= 0 ? 1.0 : -1.0
+        // Live search jump & keyboard arrow traversal bypass cross-dissolve for Tier 0 instant response.
+        let switchMotionDisabled = motionDisabled
+            || navigationCause == .search
+            || navigationCause == .keyboard
 
         // 5. Outgoing tab: mark inactive immediately (cleaning up monitors/recorders/previews),
         // resign any first responder residing inside it, and run GPU exit animation.
@@ -957,16 +1104,21 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                 slot: outgoingSlot,
                 direction: normalizedDir,
                 rhythm: rhythm,
-                motionDisabled: motionDisabled,
+                motionDisabled: switchMotionDisabled,
                 transitionStyle: transitionStyle,
                 styleDurationScale: styleDurationScale
             )
         }
-        // Defensively park any other non-active, non-outgoing slot that might still be unhidden
-        // (e.g. after rapid A -> B -> C retargeting or a skipped layout pass).
+        // Handle any other non-active, non-outgoing slot that is still visible (e.g., rapid A -> B -> C):
+        // instead of hard-cutting an in-flight exit in 1 frame, demote it behind B/C (zPosition = 0)
+        // and finish its fade smoothly over 45–65 ms before parking off-window.
         for (key, slot) in slots where key != activeKey && key != previousKey && !slot.isRestingHidden {
             slot.activity.setActive(false)
-            settleImmediately(slot: slot, hidden: true)
+            if !switchMotionDisabled && slot.hideTask != nil {
+                accelerateExitingSlot(slot: slot, motionDisabled: switchMotionDisabled)
+            } else {
+                settleImmediately(slot: slot, hidden: true)
+            }
         }
 
         // 6. Incoming tab enter animation on its plain stageView.layer (supports C¹ mid-exit retargeting & flick momentum).
@@ -974,7 +1126,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             slot: targetSlot,
             direction: normalizedDir,
             rhythm: rhythm,
-            motionDisabled: motionDisabled,
+            motionDisabled: switchMotionDisabled,
             transitionStyle: transitionStyle,
             releaseVelocityPtPerSec: releaseVelocityPtPerSec,
             styleDurationScale: styleDurationScale,
@@ -987,7 +1139,7 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         // 7. Refresh active-always panel cursor immediately, while deferring full-tree AppKit
         // `invalidateCursorRects(for:)` until the pageEnter spring settles off Frame 0.
         JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
-        scheduleSettledCursorRectInvalidation(motionDisabled: motionDisabled)
+        scheduleSettledCursorRectInvalidation(motionDisabled: switchMotionDisabled)
 
         // 8. Bound live cached slot count via LRU eviction of already-settled hidden tabs.
         evictExcessRestingSlots()
@@ -1048,7 +1200,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             activity: activity,
             hostingView: hostingView,
             token: invalidationToken,
-            isRestingHidden: true
+            isRestingHidden: true,
+            hasBeenVisiblyShown: false
         )
         slot.needsVisibleBuild = true
         slot.lastAccessOrder = 0
@@ -1225,7 +1378,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                 activity: activity,
                 hostingView: hostingView,
                 token: twinToken,
-                isRestingHidden: true
+                isRestingHidden: true,
+                hasBeenVisiblyShown: true
             )
             self.alternateSignatureSlot = (signature: twinSignature, slot: created)
             self.scheduleAlternateSignatureSlotIdleEviction()
@@ -1357,6 +1511,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         slot.hideTask = nil
         slot.generation &+= 1
         slot.isRestingHidden = hidden
+        slot.activeScaleMotion = nil
+        slot.activeOpacityMotion = nil
         if hidden {
             // Park origin off-window while preserving `frame.size` and `isHidden = false`:
             // keeps `CABackingStore` hot with zero SwiftUI relayout while preventing hidden
@@ -1379,6 +1535,70 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
         if hidden {
             evictExcessRestingSlots()
+        }
+    }
+
+    /// Accelerates an already-exiting third slot (e.g., slot A during rapid `A -> B -> C` switches)
+    /// from its live opacity to `0` over `45–65 ms` strictly beneath B (`zPosition = 1`) and
+    /// C (`zPosition = 2`), preventing a harsh 1-frame pop-out before parking off-window.
+    private func accelerateExitingSlot(slot: PageSlot, motionDisabled: Bool) {
+        guard !motionDisabled, let layer = slot.stageView.layer else {
+            settleImmediately(slot: slot, hidden: true)
+            return
+        }
+        let now = CACurrentMediaTime()
+        let liveOpacity: Float
+        if let presentation = layer.presentation() {
+            liveOpacity = presentation.opacity
+        } else if let opacityMotion = slot.activeOpacityMotion, opacityMotion.duration > 0 {
+            let progress = min(1.0, max(0.0, (now - opacityMotion.startTime) / opacityMotion.duration))
+            liveOpacity = opacityMotion.fromOpacity * Float(1.0 - progress)
+        } else {
+            liveOpacity = layer.opacity
+        }
+        guard liveOpacity > 0.02 else {
+            settleImmediately(slot: slot, hidden: true)
+            return
+        }
+
+        slot.hideTask?.cancel()
+        slot.hideTask = nil
+        slot.generation &+= 1
+        let exitGen = slot.generation
+        let exitingKey = slot.key
+        slot.isRestingHidden = false
+
+        let fadeDuration = max(0.045, min(0.065, Double(liveOpacity) * 0.08))
+        let settleMs = Int((fadeDuration * 1000.0).rounded()) + 16
+        slot.activeOpacityMotion = PageSlot.ActiveOpacityMotion(
+            startTime: now,
+            fromOpacity: liveOpacity,
+            duration: fadeDuration
+        )
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.zPosition = 0.0
+        layer.removeAnimation(forKey: Self.opacityAnimKey)
+        let opacityAnim = CABasicAnimation(keyPath: "opacity")
+        opacityAnim.fromValue = liveOpacity
+        opacityAnim.toValue = Float(0.0)
+        opacityAnim.duration = fadeDuration
+        opacityAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        opacityAnim.fillMode = .both
+        opacityAnim.isRemovedOnCompletion = false
+        layer.opacity = 0.0
+        layer.add(opacityAnim, forKey: Self.opacityAnimKey)
+        CATransaction.commit()
+
+        slot.hideTask = Task { @MainActor [weak self, weak slot] in
+            try? await Task.sleep(for: .milliseconds(settleMs))
+            guard !Task.isCancelled,
+                  let self,
+                  let slot,
+                  slot.generation == exitGen,
+                  self.currentKey != exitingKey else { return }
+            self.settleImmediately(slot: slot, hidden: true)
         }
     }
 
@@ -1519,6 +1739,34 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                 : 0
         }
 
+        let now = CACurrentMediaTime()
+        let layerBounds = (slot.stageView.layer?.bounds.width ?? 0) > 0
+            ? (slot.stageView.layer?.bounds ?? bounds)
+            : bounds
+
+        var resolvedInitialVelocity = normalizedInitialVelocity
+        var resolvedRawScaleVelocity: Double = 0
+        var analyticalLiveScale: Double?
+        if !wasHidden, abs(releaseVelocityPtPerSec) <= 1, let prior = slot.activeScaleMotion {
+            let elapsed = max(0.0, now - prior.startTime)
+            let sample = JadeMotion.evaluateCriticallyDampedSpring(
+                from: prior.fromScale,
+                to: prior.toScale,
+                duration: prior.duration,
+                elapsed: elapsed,
+                initialVelocity: prior.initialVelocity
+            )
+            analyticalLiveScale = sample.value
+            resolvedRawScaleVelocity = sample.velocity
+            let presentationScale = slot.stageView.layer?.presentation().map { Double($0.transform.m11) }
+            let liveScale = (presentationScale.map { $0 > 0.01 ? $0 : sample.value }) ?? sample.value
+            resolvedInitialVelocity = JadeMotion.normalizedCASpringVelocity(
+                rawVelocity: sample.velocity,
+                from: liveScale,
+                to: 1.0
+            )
+        }
+
         guard !motionDisabled,
               let layer = slot.stageView.layer,
               let transformSpring = JadeMotion.makeCASpringAnimation(
@@ -1526,16 +1774,17 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                   spring: enterSpringSpec,
                   reduceMotion: false,
                   rhythm: rhythm,
-                  initialVelocity: normalizedInitialVelocity
+                  initialVelocity: resolvedInitialVelocity
               ) else {
+            slot.lastEnterInitialVelocity = 0
             settleImmediately(slot: slot, hidden: false)
             return
         }
 
-        let layerBounds = layer.bounds.width > 0 ? layer.bounds : bounds
         let fromTransform: CATransform3D
         let fromOpacity: Float
         let delay: CFTimeInterval
+        let effectiveFromScale: Double
 
         if wasHidden {
             fromTransform = Self.sharedAxisTransform(
@@ -1547,17 +1796,51 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             )
             fromOpacity = 0.0
             delay = baseDelay * rhythm.durationScale
+            effectiveFromScale = Double(incomingScale)
         } else {
-            // C¹ Spring Retargeting: pick up seamlessly from live GPU presentation pose mid-exit.
-            fromTransform = layer.presentation()?.transform ?? layer.transform
-            fromOpacity = layer.presentation()?.opacity ?? layer.opacity
+            // C¹ Spring Retargeting: pick up seamlessly from live GPU presentation pose & velocity mid-exit.
+            if let presentation = layer.presentation() {
+                fromTransform = presentation.transform
+                fromOpacity = presentation.opacity
+                effectiveFromScale = Double(presentation.transform.m11) > 0.01
+                    ? Double(presentation.transform.m11)
+                    : (analyticalLiveScale ?? 1.0)
+            } else {
+                let liveScale = analyticalLiveScale ?? (Double(layer.transform.m11) > 0.01 ? Double(layer.transform.m11) : 1.0)
+                let fallbackOffsetX: CGFloat = incomingOffsetX == 0 ? 0 : layer.transform.m41
+                let fallbackOffsetY: CGFloat = incomingOffsetY == 0 ? 0 : layer.transform.m42
+                fromTransform = Self.sharedAxisTransform(
+                    offsetX: fallbackOffsetX,
+                    offsetY: fallbackOffsetY,
+                    scale: CGFloat(liveScale),
+                    bounds: layerBounds,
+                    anchorPoint: layer.anchorPoint
+                )
+                if let opacityMotion = slot.activeOpacityMotion, opacityMotion.duration > 0 {
+                    let progress = min(1.0, max(0.0, (now - opacityMotion.startTime) / opacityMotion.duration))
+                    fromOpacity = opacityMotion.fromOpacity * Float(1.0 - progress)
+                } else {
+                    fromOpacity = layer.opacity
+                }
+                effectiveFromScale = liveScale
+            }
             delay = 0.0
         }
 
-        let startTime = delay > 0 ? (CACurrentMediaTime() + delay) : 0.0
-        let opacityDuration = max(0.06, enterSpringSpec.duration * opacityFraction * rhythm.durationScale)
+        let startTime = delay > 0 ? (now + delay) : 0.0
+        let logicalEnterDuration = enterSpringSpec.duration * rhythm.durationScale
+        let opacityDuration = max(0.06, logicalEnterDuration * opacityFraction)
+        slot.lastEnterInitialVelocity = resolvedInitialVelocity
+        slot.activeScaleMotion = PageSlot.ActiveScaleMotion(
+            startTime: startTime > 0 ? startTime : now,
+            fromScale: effectiveFromScale,
+            toScale: 1.0,
+            duration: logicalEnterDuration,
+            initialVelocity: resolvedRawScaleVelocity
+        )
+        slot.activeOpacityMotion = nil
         JadeTransitionActivity.shared.markTransition(
-            duration: delay + max(enterSpringSpec.duration * rhythm.durationScale, 0.16) + 0.04
+            duration: delay + max(logicalEnterDuration, 0.16) + 0.04
         )
 
         // Pure-GPU zPosition + transform + opacity: zero NSView subview mutation & zero isHidden backing-store eviction.
@@ -1654,6 +1937,30 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
             opacityFraction = 0.78
         }
 
+        let now = CACurrentMediaTime()
+        var exitRawScaleVelocity: Double = 0
+        var exitNormalizedVelocity: CGFloat = 0
+        var analyticalLiveScale: Double?
+        if let prior = slot.activeScaleMotion {
+            let elapsed = max(0.0, now - prior.startTime)
+            let sample = JadeMotion.evaluateCriticallyDampedSpring(
+                from: prior.fromScale,
+                to: prior.toScale,
+                duration: prior.duration,
+                elapsed: elapsed,
+                initialVelocity: prior.initialVelocity
+            )
+            analyticalLiveScale = sample.value
+            exitRawScaleVelocity = sample.velocity
+            let presentationScale = slot.stageView.layer?.presentation().map { Double($0.transform.m11) }
+            let liveScale = (presentationScale.map { $0 > 0.01 ? $0 : sample.value }) ?? sample.value
+            exitNormalizedVelocity = JadeMotion.normalizedCASpringVelocity(
+                rawVelocity: sample.velocity,
+                from: liveScale,
+                to: Double(outgoingScale)
+            )
+        }
+
         guard !motionDisabled,
               !slot.isRestingHidden,
               let layer = slot.stageView.layer,
@@ -1661,7 +1968,8 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
                   keyPath: "transform",
                   spring: exitSpringSpec,
                   reduceMotion: false,
-                  rhythm: rhythm
+                  rhythm: rhythm,
+                  initialVelocity: exitNormalizedVelocity
               ) else {
             settleImmediately(slot: slot, hidden: true)
             return
@@ -1670,6 +1978,9 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         let layerBounds = layer.bounds.width > 0 ? layer.bounds : bounds
         let fromTransform = layer.presentation()?.transform ?? layer.transform
         let fromOpacity = layer.presentation()?.opacity ?? layer.opacity
+        let effectiveFromScale = Double(fromTransform.m11) > 0.01
+            ? Double(fromTransform.m11)
+            : (analyticalLiveScale ?? 1.0)
 
         // Preserve live horizontal scrub direction so an outgoing slot pushed past threshold never reverses.
         let resolvedExitOffsetX: CGFloat
@@ -1696,6 +2007,18 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         let logicalDuration = exitSpringSpec.duration * rhythm.durationScale
         let opacityDuration = max(0.06, logicalDuration * opacityFraction)
         let settleMs = max(65, Int((logicalDuration * 1000.0).rounded()) + 16)
+        slot.activeScaleMotion = PageSlot.ActiveScaleMotion(
+            startTime: now,
+            fromScale: effectiveFromScale,
+            toScale: Double(outgoingScale),
+            duration: logicalDuration,
+            initialVelocity: exitRawScaleVelocity
+        )
+        slot.activeOpacityMotion = PageSlot.ActiveOpacityMotion(
+            startTime: now,
+            fromOpacity: fromOpacity,
+            duration: opacityDuration
+        )
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)

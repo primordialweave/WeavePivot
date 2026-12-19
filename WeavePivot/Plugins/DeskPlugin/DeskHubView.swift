@@ -50,7 +50,6 @@ public struct DeskHubView: View {
     @State var morphCoordinator: JadeGridListMorphCoordinator
     @State var cardChoreography = JadeCardChoreographyCoordinator<UUID>()
     @State var tabCascadeWave = JadeSimpleCascadeWave()
-    @State private var hasObservedInitialTabMount = false
     @State private var passiveMaintenanceTask: Task<Void, Never>?
     @State private var lastMaintenanceUptime: TimeInterval = 0
     @FocusState var isListFocused: Bool
@@ -224,14 +223,12 @@ public struct DeskHubView: View {
                 searchDebouncer.submit(query) { updateSearch($0) }
             }
         }
-        .onJadeWarmTabActiveChange(initial: true) { active in
+        .onJadeWarmTabActivation(initial: true) { active, kind in
             if active {
-                if hasObservedInitialTabMount {
+                if kind != .initialMount {
                     if !store.mistEnabled && !morphCoordinator.isMorphing && isEnabled {
                         tabCascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                     }
-                } else {
-                    hasObservedInitialTabMount = true
                 }
                 let now = ProcessInfo.processInfo.systemUptime
                 guard lastMaintenanceUptime <= 0 || (now - lastMaintenanceUptime) >= 3.0 else { return }

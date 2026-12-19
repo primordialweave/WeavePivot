@@ -84,7 +84,6 @@ public struct ToolboxHubView: View {
     @State private var cascadeWave = JadeSimpleCascadeWave()
     @State private var filterChoreography = JadeCardChoreographyCoordinator<ToolboxToolID>()
     @State private var overviewWidth: CGFloat = 0
-    @State private var hasObservedInitialTabMount = false
 
     public init(
         store: ArchiveConvertStore,
@@ -166,14 +165,12 @@ public struct ToolboxHubView: View {
         .task {
             store.observeTasks()
         }
-        .onJadeWarmTabActiveChange(initial: true) { active in
+        .onJadeWarmTabActivation(initial: true) { active, kind in
             if active {
-                if hasObservedInitialTabMount {
+                if kind != .initialMount {
                     if !bridge.isMistEnabled && isEnabled {
                         cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                     }
-                } else {
-                    hasObservedInitialTabMount = true
                 }
                 let now = ProcessInfo.processInfo.systemUptime
                 guard lastSuggestionRefreshUptime <= 0 || (now - lastSuggestionRefreshUptime) >= 3.0 else { return }

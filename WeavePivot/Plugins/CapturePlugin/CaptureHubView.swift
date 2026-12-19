@@ -386,9 +386,9 @@ public struct CaptureHubView: View {
             selectedCaptureID = targetID
             onClearRequestedSelection()
         }
-        .onJadeWarmTabActiveChange { active in
+        .onJadeWarmTabActivation { active, kind in
             if active {
-                if !deskStore.mistEnabled && isEnabled {
+                if kind != .initialMount && !deskStore.mistEnabled && isEnabled {
                     cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                 }
             } else {

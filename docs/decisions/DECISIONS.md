@@ -170,15 +170,10 @@
 ---
 
 ### ADR-012 — 织岛标准动效令牌与「展示态 / 后台任务」正交解耦
-- **日期**：2026-11-17（初立） / 2026-11-18（消除旧文档与原型图冲突后定稿）
-- **状态**：已批准（Accepted）
+- **日期**：2026-11-17（初立） / 2026-11-18（消除旧文档与原型图冲突后定稿） / 2026-12-19（V3.3 单一数值真源修订）
+- **状态**：已批准（Accepted · 数值由 V3.3 `MOTION_STANDARD.md` 单一真源接管）
 - **决策**：
-  1. 统一冻结五项织岛核心动效令牌（解决 `原型 1.png` 与 `原型 2.png` 中 `120ms`/`150ms`、`200ms`/`220ms` 不一致问题）：
-     - `motion.hoverWake` = **150 ms**
-     - `motion.compactExpand` = **220 ms**
-     - `motion.fullExpand` = **280 ms**
-     - `motion.collapse` = **180 ms**
-     - `motion.completionHold` = **600 ms**（可配置）
+  1. 确立全仓动效令牌**单一数值真源**原则：禁止在多份文档中复制粘贴同一组毫秒值。2026-11-18 初版冻结的五项历史基线（`150 / 220 / 280 / 180 / 600 ms`）现已由 **`docs/design/MOTION_STANDARD.md`（§2）** 与代码真源 **`WeaveMetricTokens.swift` / `JadeTokens.swift`** 接管为唯一生效数值（当前 V3 生效值：`hoverWake = 110 ms`、`compactExpand = 240 ms`、`fullExpand = 300 ms`、`collapse = 190 ms`、`completionHold = 600 ms`）。其他文档引用织岛及全站切页参数时一律回指 `MOTION_STANDARD.md`，不再重复抄录数值表。
   2. **展示态与后台任务彻底解耦**（解决旧版 `WEAVE_ISLAND_SPEC.md` 第 3 节与第 11 节的自相矛盾）：织岛可视展示态固定为 6 种（`dormant` / `awake` / `compact` / `expanded` / `result` / `error`），后台任务集合 `activeTasks` 正交独立运行。按 `Esc` 收起面板**绝不取消后台任务**；后台任务完成时**绝不抢占前台应用输入焦点**。
 
 ---

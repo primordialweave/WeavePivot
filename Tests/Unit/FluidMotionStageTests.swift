@@ -1373,7 +1373,7 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertEqual(buildCounts["shelf"], 2, "Returning to a warmed page must keep the cached hierarchy")
     }
 
-    func testJadeWarmTabDeckParksRestingHiddenAndPrewarmedSlotsOffWindow() {
+    func testJadeWarmTabDeckParksRestingHiddenAndPrewarmedSlotsOffWindow() async {
         let deckFrame = NSRect(x: 0, y: 0, width: 640, height: 420)
         let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckFrame)
         let window = NSWindow(
@@ -1432,7 +1432,8 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertEqual(deck.slotStageFrame(for: "C"), deckFrame)
         XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "B")?.origin.x ?? 0, 100_000)
 
-        // Rapid C -> A -> B switch with motion enabled must immediately park C so only B (and exiting A) remain unparked.
+        // Rapid C -> A -> B switch with motion enabled must demote C to zPosition = 0 and accelerate
+        // its exit fade instead of hard-cutting, then cleanly park C off-window once the short fade settles.
         deck.apply(
             activeKey: "A",
             direction: -1,
@@ -1451,10 +1452,13 @@ final class FluidMotionStageTests: XCTestCase {
             disableMotion: false,
             transitionStyle: .horizontalDepthParallax()
         ) { Text($0) }
-        XCTAssertEqual(deck.isSlotHidden(for: "C"), true, "Rapid C -> A -> B switch must immediately park C")
-        XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "C")?.origin.x ?? 0, 100_000)
+        XCTAssertEqual(deck.slotLayerZPosition(for: "C") ?? -1, 0.0, accuracy: 0.001, "Rapid C -> A -> B demotes C behind A/B")
+        XCTAssertTrue(deck.slotHasActiveOpacityAnimation(for: "C"))
         XCTAssertEqual(deck.isSlotHidden(for: "B"), false)
         XCTAssertEqual(deck.slotStageFrame(for: "B")?.origin, .zero)
+        try? await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(deck.isSlotHidden(for: "C"), true, "Accelerated C exit must park off-window after settle")
+        XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "C")?.origin.x ?? 0, 100_000)
     }
 
     func testJadeWarmTabDeckLayeredDepthDissolveHasZeroPageTranslation() {
@@ -2881,6 +2885,238 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertEqual(recorder.rects[ids[5]]?.minX ?? -1, 460, accuracy: 1.0)
         XCTAssertEqual(recorder.rects[ids[5]]?.minY ?? -1, 0, accuracy: 1.0)
         XCTAssertEqual(recorder.rects[ids[5]]?.width ?? -1, 220, accuracy: 1.0)
+    }
+
+    func testJadeWarmTabDeckRapidABCAcceleratesExitingSlotWithoutHardCut() async {
+        let deckBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckBounds)
+        let builder: @MainActor (String) -> Text = { Text($0) }
+        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve()
+
+        deck.apply(
+            activeKey: "A",
+            direction: 0,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+
+        // A -> B starts exit on A.
+        deck.apply(
+            activeKey: "B",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.isSlotHidden(for: "A"), false)
+
+        // Immediate B -> C while A is still mid-exit: A must NOT hard-cut synchronously;
+        // instead it drops to zPosition = 0.0 and runs a short accelerated opacity fade.
+        try? await Task.sleep(for: .milliseconds(25))
+        deck.apply(
+            activeKey: "C",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.isSlotHidden(for: "A"), false, "Rapid A->B->C must accelerate exiting slot A instead of hard-cutting")
+        XCTAssertEqual(deck.slotLayerZPosition(for: "A") ?? -1, 0.0, accuracy: 0.001)
+        XCTAssertTrue(deck.slotHasActiveOpacityAnimation(for: "A"))
+        XCTAssertEqual(deck.isSlotActive(for: "C"), true)
+
+        // After the accelerated exit completes (45–65 ms), A is cleanly parked off-window.
+        try? await Task.sleep(for: .milliseconds(160))
+        XCTAssertEqual(deck.isSlotHidden(for: "A"), true)
+        XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "A")?.origin.x ?? 0, 100_000)
+        XCTAssertEqual(deck.isSlotHidden(for: "C"), false)
+        XCTAssertEqual(deck.slotStageFrame(for: "C")?.origin, .zero)
+    }
+
+    func testJadeWarmTabDeckMidFlightABAReversalInjectsNegativeC1Velocity() async {
+        let deckBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckBounds)
+        let window = NSWindow(
+            contentRect: deckBounds,
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = deck
+        window.orderBack(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        let builder: @MainActor (String) -> Text = { Text($0) }
+        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve()
+
+        deck.apply(
+            activeKey: "A",
+            direction: 0,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+
+        // Start A -> B exit (A scales from 1.0 toward 0.992, negative velocity).
+        deck.apply(
+            activeKey: "B",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+
+        // Reverse B -> A mid-flight (~45 ms into exit).
+        try? await Task.sleep(for: .milliseconds(45))
+        deck.apply(
+            activeKey: "A",
+            direction: -1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            pageBuilder: builder
+        )
+
+        let injectedVelocity = deck.lastAppliedEnterInitialVelocity(for: "A")
+        XCTAssertNotNil(injectedVelocity)
+        if let injectedVelocity {
+            XCTAssertLessThan(
+                injectedVelocity,
+                0.0,
+                "Mid-flight A->B->A reversal must preserve opposing C1 velocity instead of resetting to 0"
+            )
+            XCTAssertGreaterThanOrEqual(injectedVelocity, -12.0)
+        }
+        XCTAssertEqual(deck.isSlotActive(for: "A"), true)
+        XCTAssertTrue(deck.slotHasActiveTransformAnimation(for: "A"))
+    }
+
+    func testJadeWarmTabDeckActivationKindsAndSearchKeyboardInstantSwitch() {
+        let deckBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let deck = JadeWarmTabDeckView<String, Int, Text>(frame: deckBounds)
+        let builder: @MainActor (String) -> Text = { Text($0) }
+        let style: JadeWarmTabTransitionStyle = .layeredDepthDissolve()
+
+        // 1. Initial mount records `.initialMount`.
+        deck.apply(
+            activeKey: "A",
+            direction: 0,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .pointerClick,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.slotLastActivationKind(for: "A"), .initialMount)
+
+        // 2. First visit to B records `.coldSwitch`.
+        deck.apply(
+            activeKey: "B",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .pointerClick,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.slotLastActivationKind(for: "B"), .coldSwitch)
+
+        // 3. Return to cached A records `.warmReturn`.
+        deck.apply(
+            activeKey: "A",
+            direction: -1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .pointerClick,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.slotLastActivationKind(for: "A"), .warmReturn)
+
+        // 4. Search navigation uses Tier 0 instant cut (no transform/opacity animation, outgoing parked immediately).
+        deck.apply(
+            activeKey: "B",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .search,
+            pageBuilder: builder
+        )
+        XCTAssertFalse(deck.slotHasActiveTransformAnimation(for: "B"))
+        XCTAssertFalse(deck.slotHasActiveOpacityAnimation(for: "B"))
+        XCTAssertEqual(deck.isSlotHidden(for: "A"), true)
+
+        // 5. Keyboard traversal also uses Tier 0 instant cut.
+        deck.apply(
+            activeKey: "C",
+            direction: 1,
+            evictionSignature: "v1",
+            invalidationToken: 1,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .keyboard,
+            pageBuilder: builder
+        )
+        XCTAssertFalse(deck.slotHasActiveTransformAnimation(for: "C"))
+        XCTAssertEqual(deck.slotLastActivationKind(for: "C"), .coldSwitch)
+        XCTAssertEqual(deck.isSlotHidden(for: "B"), true)
+
+        // 6. Eviction signature change on active C drops inactive B so next visit to B is `.coldSwitch`.
+        deck.apply(
+            activeKey: "C",
+            direction: 0,
+            evictionSignature: "v2",
+            invalidationToken: 2,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .pointerClick,
+            pageBuilder: builder
+        )
+        XCTAssertFalse(deck.isSlotCached(for: "B"))
+        deck.apply(
+            activeKey: "B",
+            direction: -1,
+            evictionSignature: "v2",
+            invalidationToken: 2,
+            rhythm: .spring,
+            disableMotion: false,
+            transitionStyle: style,
+            navigationCause: .pointerClick,
+            pageBuilder: builder
+        )
+        XCTAssertEqual(deck.slotLastActivationKind(for: "B"), .coldSwitch)
     }
 }
 

@@ -4,23 +4,29 @@ import CoreFoundation
 import Darwin
 import Foundation
 import os
+import QuartzCore
 import SwiftUI
 import WeavePluginKit
 import WeaveKernelCore
 import WeaveDesignSystem
 
 @MainActor
-private final class MainRunLoopTurnProbe {
+private final class MainRunLoopTurnProbe: NSObject {
     private var entryObserver: CFRunLoopObserver?
     private var exitObserver: CFRunLoopObserver?
+    private var displayLink: CADisplayLink?
+    private var lastDisplayTimestamp: CFTimeInterval = 0
+    private var displayTargetIntervalMs: Double = 1000.0 / 120.0
     private var turnStartUptime: TimeInterval = 0
     private var activeScenario: String?
     var currentPhase: String = ""
     private var samplesByScenario: [String: [Double]] = [:]
+    private var displayIntervalsByScenario: [String: [Double]] = [:]
     private var spikesByScenario: [String: [[String: Any]]] = [:]
     private var windowBoundsByScenario: [String: (start: TimeInterval, end: TimeInterval)] = [:]
 
-    init() {
+    override init() {
+        super.init()
         let rl = CFRunLoopGetMain()
         let entry = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault,
@@ -76,7 +82,36 @@ private final class MainRunLoopTurnProbe {
         stop()
     }
 
+    private func startDisplayLinkIfNeeded() {
+        stopDisplayLink()
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        lastDisplayTimestamp = 0
+        let link = screen.displayLink(target: self, selector: #selector(handleDisplayLinkTick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastDisplayTimestamp = 0
+    }
+
+    @objc
+    private func handleDisplayLinkTick(_ link: CADisplayLink) {
+        if link.duration > 0 {
+            displayTargetIntervalMs = link.duration * 1000.0
+        }
+        let ts = link.timestamp
+        defer { lastDisplayTimestamp = ts }
+        guard lastDisplayTimestamp > 0, let scenario = activeScenario else { return }
+        let dtMs = (ts - lastDisplayTimestamp) * 1000.0
+        guard dtMs > 0 && dtMs < 2000 else { return }
+        displayIntervalsByScenario[scenario, default: []].append(dtMs)
+    }
+
     func stop() {
+        stopDisplayLink()
         let rl = CFRunLoopGetMain()
         if let entryObserver {
             CFRunLoopRemoveObserver(rl, entryObserver, .commonModes)
@@ -92,9 +127,11 @@ private final class MainRunLoopTurnProbe {
         activeScenario = name
         currentPhase = "init"
         samplesByScenario[name] = []
+        displayIntervalsByScenario[name] = []
         spikesByScenario[name] = []
         let now = ProcessInfo.processInfo.systemUptime
         windowBoundsByScenario[name] = (start: now, end: now)
+        startDisplayLinkIfNeeded()
     }
 
     func spikes(for name: String) -> [[String: Any]] {
@@ -108,6 +145,7 @@ private final class MainRunLoopTurnProbe {
         }
         if activeScenario == name {
             activeScenario = nil
+            stopDisplayLink()
         }
     }
 
@@ -117,15 +155,20 @@ private final class MainRunLoopTurnProbe {
         return samplesByScenario.keys.sorted().map { name in
             let raw = samplesByScenario[name] ?? []
             let sorted = raw.sorted()
-            func percentile(_ p: Double) -> Double {
-                guard !sorted.isEmpty else { return 0 }
-                let idx = min(sorted.count - 1, max(0, Int(Double(sorted.count - 1) * p)))
-                return sorted[idx]
+            func percentile(_ values: [Double], _ p: Double) -> Double {
+                guard !values.isEmpty else { return 0 }
+                let idx = min(values.count - 1, max(0, Int(Double(values.count - 1) * p)))
+                return values[idx]
             }
             let over1 = raw.filter { $0 > budget120Hz }
             let over2 = raw.filter { $0 > budget60Hz }
             let overBudgetTotal = over1.reduce(0.0) { $0 + ($1 - budget120Hz) }
             let bounds = windowBoundsByScenario[name] ?? (0, 0)
+            let displayRaw = displayIntervalsByScenario[name] ?? []
+            let displaySorted = displayRaw.sorted()
+            let targetMs = max(1000.0 / 120.0, displayTargetIntervalMs)
+            let hitches1_5x = displayRaw.filter { $0 > targetMs * 1.5 }.count
+            let hitches2x = displayRaw.filter { $0 > targetMs * 2.0 }.count
             return [
                 "scenario": name,
                 "durationSeconds": max(0, bounds.end - bounds.start),
@@ -134,11 +177,17 @@ private final class MainRunLoopTurnProbe {
                 "turns": raw.count,
                 "over1Frame120Hz": over1.count,
                 "over2Frames120Hz": over2.count,
-                "p50Ms": percentile(0.50),
-                "p95Ms": percentile(0.95),
-                "p99Ms": percentile(0.99),
+                "p50Ms": percentile(sorted, 0.50),
+                "p95Ms": percentile(sorted, 0.95),
+                "p99Ms": percentile(sorted, 0.99),
                 "maxMs": sorted.last ?? 0,
                 "overBudgetTotalMs": overBudgetTotal,
+                "displayFrameCount": displayRaw.count,
+                "displayTargetMs": targetMs,
+                "displayFrameP95Ms": percentile(displaySorted, 0.95),
+                "displayFrameMaxMs": displaySorted.last ?? 0,
+                "displayHitchesOver1_5x": hitches1_5x,
+                "displayHitchesOver2x": hitches2x,
             ]
         }
     }
@@ -176,6 +225,9 @@ enum MotionBenchmarkHarness {
         }
         if CommandLine.arguments.contains("--motion-bench-drag-only") {
             return await runDragLifecycleBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-tabs-only") {
+            return await runTabSwitchBench(controller, probe: probe, outputPath: outputPath)
         }
 
         // 0. Calibration Control: 3 x 60ms deliberate main-thread stalls.
@@ -278,6 +330,25 @@ enum MotionBenchmarkHarness {
                     controller.appearanceState.selectedHubTab = tab
                     try? await Task.sleep(for: .milliseconds(260))
                 }
+            }
+        }
+        await measure(probe: probe, name: "04c-shell-tab-interrupt") {
+            // Rapid A -> B -> C (50 ms cadence) + 30% (50 ms) & 60% (100 ms) A -> B -> A mid-flight reversals.
+            let rapidSequence: [ShellHubSidebarTab] = [.desk, .flow, .clipboard, .captures, .toolbox]
+            for tab in rapidSequence {
+                probe.currentPhase = "rapid-\(tab.rawValue)"
+                controller.appearanceState.selectedDynamicPluginTabID = nil
+                controller.appearanceState.selectedHubTab = tab
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(220))
+            for delayMs in [50, 100] {
+                probe.currentPhase = "reverse-\(delayMs)ms-to-clipboard"
+                controller.appearanceState.selectedHubTab = .clipboard
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                probe.currentPhase = "reverse-\(delayMs)ms-back-desk"
+                controller.appearanceState.selectedHubTab = .desk
+                try? await Task.sleep(for: .milliseconds(220))
             }
         }
 
@@ -487,6 +558,24 @@ enum MotionBenchmarkHarness {
                     settingsTabSwitchCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
                     try? await Task.sleep(for: .milliseconds(260))
                 }
+            }
+        }
+        await measure(probe: probe, name: "09c-settings-tab-interrupt") {
+            // Rapid A -> B -> C (50 ms cadence) + 30% (50 ms) & 60% (100 ms) A -> B -> A mid-flight reversals.
+            let rapidDestinations: [SettingsDestination] = [.general, .appearance, .island, .plugins, .shortcuts]
+            for destination in rapidDestinations {
+                probe.currentPhase = "settings-rapid-\(destination.accessibilityID)"
+                controller.appearanceState.requestedSettingsDestination = destination
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(220))
+            for delayMs in [50, 100] {
+                probe.currentPhase = "settings-reverse-\(delayMs)ms-to-appearance"
+                controller.appearanceState.requestedSettingsDestination = .appearance
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                probe.currentPhase = "settings-reverse-\(delayMs)ms-back-general"
+                controller.appearanceState.requestedSettingsDestination = .general
+                try? await Task.sleep(for: .milliseconds(220))
             }
         }
 
@@ -1278,6 +1367,93 @@ enum MotionBenchmarkHarness {
         } catch {
             return false
         }
+    }
+
+    private static func runTabSwitchBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        let tabs: [ShellHubSidebarTab] = [.desk, .flow, .clipboard, .captures, .toolbox, .settings]
+        await measure(probe: probe, name: "04a-shell-tab-cold") {
+            controller.apply(.openHub)
+            try? await Task.sleep(for: .milliseconds(350))
+            for tab in tabs {
+                probe.currentPhase = "tab-\(tab.rawValue)"
+                controller.appearanceState.selectedDynamicPluginTabID = nil
+                controller.appearanceState.selectedHubTab = tab
+                try? await Task.sleep(for: .milliseconds(260))
+            }
+        }
+        await measure(probe: probe, name: "04b-shell-tab-warm") {
+            for _ in 0..<2 {
+                for tab in tabs {
+                    controller.appearanceState.selectedDynamicPluginTabID = nil
+                    controller.appearanceState.selectedHubTab = tab
+                    try? await Task.sleep(for: .milliseconds(260))
+                }
+            }
+        }
+        await measure(probe: probe, name: "04c-shell-tab-interrupt") {
+            let rapidSequence: [ShellHubSidebarTab] = [.desk, .flow, .clipboard, .captures, .toolbox]
+            for tab in rapidSequence {
+                probe.currentPhase = "rapid-\(tab.rawValue)"
+                controller.appearanceState.selectedDynamicPluginTabID = nil
+                controller.appearanceState.selectedHubTab = tab
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(220))
+            for delayMs in [50, 100] {
+                controller.appearanceState.selectedHubTab = .clipboard
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                controller.appearanceState.selectedHubTab = .desk
+                try? await Task.sleep(for: .milliseconds(220))
+            }
+        }
+
+        let settingsDestinations: [SettingsDestination] = [
+            .general, .appearance, .island, .plugins, .shortcuts, .privacy, .about
+        ]
+        controller.apply(.openSettings)
+        try? await Task.sleep(for: .milliseconds(420))
+        await measure(probe: probe, name: "09a-settings-tab-cold") {
+            for destination in settingsDestinations {
+                controller.appearanceState.requestedSettingsDestination = destination
+                try? await Task.sleep(for: .milliseconds(260))
+            }
+        }
+        await measure(probe: probe, name: "09b-settings-tab-warm") {
+            for _ in 0..<2 {
+                for destination in settingsDestinations {
+                    controller.appearanceState.requestedSettingsDestination = destination
+                    try? await Task.sleep(for: .milliseconds(260))
+                }
+            }
+        }
+        await measure(probe: probe, name: "09c-settings-tab-interrupt") {
+            let rapidDestinations: [SettingsDestination] = [.general, .appearance, .island, .plugins, .shortcuts]
+            for destination in rapidDestinations {
+                controller.appearanceState.requestedSettingsDestination = destination
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(220))
+            for delayMs in [50, 100] {
+                controller.appearanceState.requestedSettingsDestination = .appearance
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                controller.appearanceState.requestedSettingsDestination = .general
+                try? await Task.sleep(for: .milliseconds(220))
+            }
+        }
+        controller.apply(.closeHub)
+        controller.apply(.closeSettings)
+        try? await Task.sleep(for: .milliseconds(250))
+
+        let payload: [String: Any] = [
+            "mode": "tabs-only",
+            "scenarios": probe.summaryRecords(),
+        ]
+        _ = writeReport(payload, to: outputPath)
+        return true
     }
 
     private static func measure(

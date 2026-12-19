@@ -1543,6 +1543,78 @@ final class FluidMotionContinuityTests: XCTestCase {
         )
         XCTAssertEqual(coordinator.slot(for: idE).opacity, 1.0, accuracy: 0.001)
     }
+
+    func testDeckMasterTimelineTokensAndAnalyticalCriticallyDampedSpring() {
+        XCTAssertEqual(JadeMotion.deckEnterSpring.duration, 0.170, accuracy: 0.0001)
+        XCTAssertEqual(JadeMotion.deckEnterSpring.bounce, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(JadeMotion.deckExitSpring.duration, 0.105, accuracy: 0.0001)
+        XCTAssertEqual(JadeMotion.deckExitSpring.bounce, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(JadeMotion.deckEnterDelay, 0.016, accuracy: 0.0001)
+
+        if case let .layeredDepthDissolve(incomingScale, outgoingScale, enterDelay, enterDuration, exitDuration) =
+            JadeWarmTabTransitionStyle.layeredDepthDissolve()
+        {
+            XCTAssertEqual(incomingScale, 0.992, accuracy: 0.0001)
+            XCTAssertEqual(outgoingScale, 0.992, accuracy: 0.0001)
+            XCTAssertEqual(enterDelay, JadeMotion.deckEnterDelay, accuracy: 0.0001)
+            XCTAssertEqual(enterDuration, JadeMotion.deckEnterSpring.duration, accuracy: 0.0001)
+            XCTAssertEqual(exitDuration, JadeMotion.deckExitSpring.duration, accuracy: 0.0001)
+        } else {
+            XCTFail("Expected layeredDepthDissolve default transition style")
+        }
+
+        // t = 0 preserves exact initial position & velocity.
+        let atZero = JadeMotion.evaluateCriticallyDampedSpring(
+            from: 0.992,
+            to: 1.0,
+            duration: 0.170,
+            elapsed: 0.0,
+            initialVelocity: 0.0
+        )
+        XCTAssertEqual(atZero.value, 0.992, accuracy: 0.0001)
+        XCTAssertEqual(atZero.velocity, 0.0, accuracy: 0.0001)
+
+        // Mid-flight at 45 ms moves strictly between from and to with positive velocity.
+        let atMid = JadeMotion.evaluateCriticallyDampedSpring(
+            from: 0.992,
+            to: 1.0,
+            duration: 0.170,
+            elapsed: 0.045,
+            initialVelocity: 0.0
+        )
+        XCTAssertGreaterThan(atMid.value, 0.992)
+        XCTAssertLessThan(atMid.value, 1.0)
+        XCTAssertGreaterThan(atMid.velocity, 0.0)
+
+        // Reversing toward 0.992 from a positive-velocity mid-flight sample yields negative CASpring initialVelocity.
+        let reversalVelocity = JadeMotion.normalizedCASpringVelocity(
+            rawVelocity: atMid.velocity,
+            from: atMid.value,
+            to: 0.992
+        )
+        XCTAssertLessThan(reversalVelocity, 0.0)
+        XCTAssertGreaterThanOrEqual(reversalVelocity, -12.0)
+
+        // Extreme raw velocities clamp cleanly to [-12, 12].
+        let clamped = JadeMotion.normalizedCASpringVelocity(
+            rawVelocity: 500.0,
+            from: 0.999,
+            to: 1.0
+        )
+        XCTAssertEqual(clamped, 12.0, accuracy: 0.0001)
+    }
+
+    func testJadeStageLayerTightenedDelaysAndOpacityFloors() {
+        XCTAssertEqual(JadeStageLayer.chrome.delay, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(JadeStageLayer.primary.delay, 0.010, accuracy: 0.0001)
+        XCTAssertEqual(JadeStageLayer.inspector.delay, 0.020, accuracy: 0.0001)
+        XCTAssertEqual(JadeStageLayer.chrome.initialOffset, CGSize(width: 0, height: 4))
+        XCTAssertEqual(JadeStageLayer.primary.initialOffset, CGSize(width: 0, height: 6))
+        XCTAssertEqual(JadeStageLayer.inspector.initialOffset, CGSize(width: 5, height: 3))
+        XCTAssertEqual(JadeStageLayer.chrome.minimumStartOpacity, 0.28, accuracy: 0.0001)
+        XCTAssertEqual(JadeStageLayer.primary.minimumStartOpacity, 0.16, accuracy: 0.0001)
+        XCTAssertEqual(JadeStageLayer.inspector.minimumStartOpacity, 0.12, accuracy: 0.0001)
+    }
 }
 
 

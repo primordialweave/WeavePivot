@@ -285,9 +285,9 @@ public struct FlowHubView: View {
                 orchestrator.pendingImportReview = nil
             }
         }
-        .onJadeWarmTabActiveChange { active in
+        .onJadeWarmTabActivation { active, kind in
             if active {
-                if !orchestrator.isMistShieldEnabled && !orchestrator.isMistShieldActive() && isEnabled {
+                if kind != .initialMount && !orchestrator.isMistShieldEnabled && !orchestrator.isMistShieldActive() && isEnabled {
                     cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
                 }
             } else {
