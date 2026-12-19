@@ -23,11 +23,71 @@ extension DeskStore {
     func fetchDiscoveryPage(
         from repository: SQLiteAssetRepository, after cursor: WeaveAsset? = nil, limit: Int?
     ) async throws -> [WeaveAsset] {
-        try await repository.queryPage(
-            AssetQuery(scope: .deskResident, kind: selectedKind, searchText: searchText, limit: limit),
+        let activeTags = mistEnabled ? [] : selectedTags
+        return try await repository.queryPage(
+            AssetQuery(scope: .deskResident, kind: selectedKind, searchText: searchText, limit: limit, tags: activeTags),
             after: cursor, reversed: isSortReversed, externalReferencesOnly: showsMissingReferences,
             sourceAvailability: showsMissingReferences ? .missingExternalFile : nil
         )
+    }
+
+    public func isTagSelected(_ tag: String) -> Bool {
+        selectedTags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
+    public func setSelectedTags(_ tags: [String]) async {
+        mistReloadTask?.cancel()
+        mistReloadTask = nil
+        let normalized = WeaveAsset.normalizedTags(tags)
+        guard normalized != selectedTags || revealedAssetIDs != nil else { return }
+        revealedAssetIDs = nil
+        resetDiscoveryPaging()
+        selectedTags = normalized
+        await reload(refreshingCaptures: false)
+    }
+
+    public func toggleTagFilter(_ tag: String) async {
+        let trimmed = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if isTagSelected(trimmed) {
+            let next = selectedTags.filter { $0.caseInsensitiveCompare(trimmed) != .orderedSame }
+            await setSelectedTags(next)
+        } else {
+            await setSelectedTags(selectedTags + [trimmed])
+        }
+    }
+
+    public func removeSelectedTag(_ tag: String) async {
+        let next = selectedTags.filter { $0.caseInsensitiveCompare(tag) != .orderedSame }
+        await setSelectedTags(next)
+    }
+
+    public func clearSelectedTags() async {
+        guard !selectedTags.isEmpty else { return }
+        await setSelectedTags([])
+    }
+
+    /// Lightweight refresh of Desk's tag-cloud inventory (e.g. when returning to the Desk tab after
+    /// tagging a shared asset in Clipboard).
+    public func refreshAvailableTags() async {
+        let activeRepository = repository
+        let privacy = privacyGeneration
+        guard let tagCounts = try? await activeRepository.distinctTagCounts(scope: .deskResident, limit: .max),
+              activeRepository === repository,
+              privacy == privacyGeneration,
+              !Task.isCancelled else {
+            return
+        }
+        availableTagCounts = tagCounts
+        if !selectedTags.isEmpty {
+            let availableLower = Set(tagCounts.map(\.id))
+            let pruned = selectedTags.filter { availableLower.contains($0.lowercased()) }
+            if pruned != selectedTags {
+                selectedTags = pruned
+                resetDiscoveryPaging()
+                await reload(refreshingCaptures: false)
+            }
+        }
     }
 
     public func loadMoreItems() async {
@@ -80,6 +140,7 @@ extension DeskStore {
         clearDiscoveryScope()
         resetDiscoveryPaging()
         selectedKind = nil
+        selectedTags = []
         searchText = ""
         revealedAssetIDs = ids
         items = []
@@ -94,6 +155,7 @@ extension DeskStore {
         clearDiscoveryScope()
         resetDiscoveryPaging()
         selectedKind = nil
+        selectedTags = []
         searchText = ""
         items = []
         showsMissingReferences = true

@@ -51,14 +51,11 @@ struct WukongGoldenVisorCollarPill: View {
     let reduceMotion: Bool
 
     @State private var isHoveringWukong = false
+    @FocusState private var isWukongFocused: Bool
 
     var body: some View {
         let expression = host.currentWukongVisorExpression
-        let isHoveredOrOpen = state != .dormant || host.isHoveringDormantIsland || isHoveringWukong
-        let visorScale: CGFloat = {
-            if state == .expanded || state == .compact { return 1.04 }
-            return isHoveringWukong ? 1.05 : 1.0
-        }()
+        let visorScale: CGFloat = isHoveringWukong ? 1.05 : 1.0
 
         Button {
             if state == .dormant && !host.isWeftVisible {
@@ -67,22 +64,25 @@ struct WukongGoldenVisorCollarPill: View {
                 host.handleWukongPoke()
             }
         } label: {
+            // Keep `WukongGoldenVisorView` at constant `unitScale: 1.0` so the `Canvas` backing texture
+            // never reallocates/ghosts during 120 Hz open/collapse morphs; apply hover feedback via GPU scale.
             WukongGoldenVisorView(
                 motion: host.motion,
                 expression: expression,
-                unitScale: visorScale,
+                unitScale: 1.0,
                 reduceMotion: reduceMotion
             )
             .frame(
                 width: IslandLayout.wukongCollarPillSize.width,
                 height: IslandLayout.wukongCollarPillSize.height
             )
+            .scaleEffect(visorScale)
             .contentShape(Rectangle())
-            .animation(WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion), value: isStandaloneExternal)
-            .animation(WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion), value: isHoveredOrOpen)
+            .animation(WeaveMotion.hoverWake.animation(reduceMotion: reduceMotion), value: isHoveringWukong)
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
-        .focusEffectDisabled()
+        .focused($isWukongFocused)
+        .jadeFocusRing(isWukongFocused, in: Capsule(), outset: 0)
         .onHover { hovering in
             isHoveringWukong = hovering
             if hovering && (state != .dormant || host.isWeftVisible) {
@@ -96,30 +96,6 @@ struct WukongGoldenVisorCollarPill: View {
 }
 
 // MARK: - V4.2 Modular Draggable `4 × 2` Bento & Smart Stack Deck (`ADR-030`)
-
-private struct BentoSlotFramePreferenceKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-}
-
-private struct BentoSlotCanvasFramePreferenceKey: PreferenceKey {
-    static let defaultValue: [String: CGRect] = [:]
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-}
-
-private struct BentoDeckCanvasFramePreferenceKey: PreferenceKey {
-    static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero {
-            value = next
-        }
-    }
-}
 
 /// Isolated leaf observing `motion.galleryDrag` so hovering a dragged gallery widget over the Bento deck
 /// draws a warm champagne drop highlight without invalidating individual widgets.
@@ -199,33 +175,40 @@ struct IslandBlackGoldBentoDeckView: View {
     @State private var lastDragSample: (x: CGFloat, time: TimeInterval)?
     @State private var stackMergeTargetSlotID: String?
     @State private var lastReorderTargetKey: String?
+    @State private var cascadeWave = JadeSimpleCascadeWave()
 
     @ViewBuilder
     private func bentoSlotFrameReporter(slotID: String) -> some View {
         if host.isBentoEditing {
-            GeometryReader { geo in
-                Color.clear
-                    .preference(
-                        key: BentoSlotFramePreferenceKey.self,
-                        value: [slotID: geo.frame(in: .named("weave.island.bentoStage"))]
-                    )
-                    .preference(
-                        key: BentoSlotCanvasFramePreferenceKey.self,
-                        value: [slotID: geo.frame(in: .named(IslandCanvasCoordinateSpace.name))]
-                    )
-            }
+            Color.clear
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named("weave.island.bentoStage"))
+                } action: { rect in
+                    slotFrames[slotID] = rect
+                }
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(IslandCanvasCoordinateSpace.name))
+                } action: { rect in
+                    host.motion.bentoSlotCanvasFrames[slotID] = rect
+                }
+                .onDisappear {
+                    slotFrames.removeValue(forKey: slotID)
+                    host.motion.bentoSlotCanvasFrames.removeValue(forKey: slotID)
+                }
         }
     }
 
     @ViewBuilder
     private var bentoDeckFrameReporter: some View {
         if host.isBentoEditing {
-            GeometryReader { geo in
-                Color.clear.preference(
-                    key: BentoDeckCanvasFramePreferenceKey.self,
-                    value: geo.frame(in: .named(IslandCanvasCoordinateSpace.name))
-                )
-            }
+            Color.clear
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(IslandCanvasCoordinateSpace.name))
+                } action: { deckRect in
+                    if deckRect != .zero {
+                        host.motion.bentoDeckCanvasRect = deckRect
+                    }
+                }
         }
     }
 
@@ -243,7 +226,7 @@ struct IslandBlackGoldBentoDeckView: View {
                     colSpacing: CGFloat(IslandBentoGridSolver.columnSpacing),
                     rowSpacing: CGFloat(IslandBentoGridSolver.rowSpacing)
                 ) {
-                    ForEach(deck.placedSlots) { placed in
+                    ForEach(Array(deck.placedSlots.enumerated()), id: \.element.id) { slotIndex, placed in
                         let cardHeight = CGFloat(placed.rowSpan) * CGFloat(IslandBentoGridSolver.unitCellHeight)
                             + CGFloat(max(0, placed.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
                         let isDraggingThis = draggingSlotID == placed.id
@@ -283,6 +266,13 @@ struct IslandBlackGoldBentoDeckView: View {
                             x: 0,
                             y: isDraggingThis ? 10 : 0
                         )
+                        .jadeCardCascade(
+                            wave: cascadeWave,
+                            index: slotIndex,
+                            columns: max(1, deck.gridSolution.columnBudget),
+                            maxItems: JadeCardChoreography.defaultIslandCascadeLimit,
+                            axis: .vertical(distance: 7)
+                        )
                         .zIndex(isDraggingThis ? 50 : (host.isBentoEditing ? 10 : 1))
                         .simultaneousGesture(
                             LongPressGesture(minimumDuration: 0.38)
@@ -295,24 +285,31 @@ struct IslandBlackGoldBentoDeckView: View {
                     }
                 }
                 .coordinateSpace(name: "weave.island.bentoStage")
-                .onPreferenceChange(BentoSlotFramePreferenceKey.self) { frames in
-                    slotFrames = frames
-                }
-                .onPreferenceChange(BentoSlotCanvasFramePreferenceKey.self) { canvasFrames in
-                    host.motion.bentoSlotCanvasFrames = canvasFrames
-                }
             }
         }
         .background(bentoDeckFrameReporter)
-        .onPreferenceChange(BentoDeckCanvasFramePreferenceKey.self) { deckRect in
-            host.motion.bentoDeckCanvasRect = deckRect
-        }
         .overlay {
-            IslandBentoDeckGalleryDropHighlight(motion: host.motion)
+            if host.isBentoEditing {
+                IslandBentoDeckGalleryDropHighlight(motion: host.motion)
+            }
         }
         .padding(.horizontal, 12)
+        .padding(.top, IslandExpandedContentMetrics.bentoTopGutter)
+        .padding(.bottom, IslandExpandedContentMetrics.bentoBottomGutter)
+        .onJadeWarmTabActiveChange { active in
+            if active {
+                if !host.isBentoEditing && !host.mistEnabled && host.liveMonitoringEnabled {
+                    cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                }
+            } else {
+                cascadeWave.snapSettled()
+            }
+        }
         .onChange(of: host.isBentoEditing) { _, editing in
             if !editing {
+                slotFrames = [:]
+                host.motion.bentoSlotCanvasFrames = [:]
+                host.motion.bentoDeckCanvasRect = .zero
                 draggingSlotID = nil
                 dragTranslation = .zero
                 dragVelocityTilt = 0
@@ -475,6 +472,25 @@ private struct IslandBlackGold2DBentoLayout: Layout {
         return CGSize(width: width, height: height)
     }
 
+    /// Explicitly opt out of recursive child alignment probing: Bento cards use uniform grid geometry,
+    /// so SwiftUI's default `Layout.explicitAlignment` fallback would otherwise invoke `placeSubviews`
+    /// (and re-measure every widget card) on every parent layout/overlay query.
+    func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGFloat? { nil }
+
+    func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGFloat? { nil }
+
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let safeCols = max(1, columns)
         let unitWidth = max(1, (bounds.width - colSpacing * CGFloat(safeCols - 1)) / CGFloat(safeCols))
@@ -529,32 +545,12 @@ private struct IslandBlackGoldBentoSlotCard: View {
     var body: some View {
         let flipDirection = host.bentoStackFlipDirection[slot.id] ?? 1
         let flipRev = host.bentoStackFlipRevision[slot.id] ?? 0
-        let cardRadius: CGFloat = 15
+        let cardRadius: CGFloat = 14
         let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
 
         ZStack(alignment: .topLeading) {
-            // Sculpted Smart Stack double-jade tablet under-lip below stacked slots
-            if slot.isSmartStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                JadeObsidianPalette.controlBody,
-                                ObsidianGoldPalette.stackUnderLip
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.28), lineWidth: 0.7)
-                    )
-                    .padding(.horizontal, 7)
-                    .offset(y: 4)
-            }
-
-            // Shared L4 inset and its configurable filigree across all widget footprints.
+            // Shared L4 inset across all widget footprints (Smart Stack slots communicate depth via
+            // trailing `smartStackDots` without a protruding dark bottom bar so all columns align cleanly).
             // During edit mode, disable inner widget hit-testing so pressing anywhere on the card
             // immediately initiates direct drag-to-reorder / Smart Stack merge without button interception.
             ZStack(alignment: .trailing) {
@@ -591,7 +587,8 @@ private struct IslandBlackGoldBentoSlotCard: View {
                 radius: cardRadius,
                 selected: isStackMergeTarget,
                 hovered: isHovered || isDraggingThis,
-                allowsCompactFiligree: true
+                filigree: false,
+                allowsCompactFiligree: false
             )
             .overlay {
                 if isStackMergeTarget {
@@ -604,11 +601,13 @@ private struct IslandBlackGoldBentoSlotCard: View {
                 }
             }
             .overlay {
-                IslandBentoSlotGalleryDropOverlay(
-                    motion: motion,
-                    slotID: slot.id,
-                    cornerRadius: cardRadius
-                )
+                if host.isBentoEditing {
+                    IslandBentoSlotGalleryDropOverlay(
+                        motion: motion,
+                        slotID: slot.id,
+                        cornerRadius: cardRadius
+                    )
+                }
             }
             .contentShape(cardShape)
             .jadeCursor(.grabbing, isActive: host.isBentoEditing && isDraggingThis)

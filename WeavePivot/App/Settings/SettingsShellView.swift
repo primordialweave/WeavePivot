@@ -70,13 +70,24 @@ struct ShellSettingsView: View {
     var standaloneWindow: Bool = false
     var searchQuery: String = ""
     weak var chromeWindow: NSWindow?
+    var fixedTheme: ShellWindowThemeSnapshot? = nil
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.jadeWarmTabActivity) private var enclosingWarmTabActivity
 
     @State private var selectedDestination: SettingsDestination
     @State private var navigationDirection: Int = 1
+    @State private var navigationCause: JadeWarmTabNavigationCause = .pointerClick
+
+    private struct PluginSearchKeywordCacheKey: Hashable {
+        let pluginID: String
+        let languageCode: String
+    }
+
+    @MainActor
+    private static var cachedPluginSearchKeywords: [PluginSearchKeywordCacheKey: String] = [:]
 
     init(
         controller: ApplicationController,
@@ -84,12 +95,14 @@ struct ShellSettingsView: View {
         startsOnClipboard: Bool = false,
         initialDestination: SettingsDestination? = nil,
         searchQuery: String = "",
-        chromeWindow: NSWindow? = nil
+        chromeWindow: NSWindow? = nil,
+        fixedTheme: ShellWindowThemeSnapshot? = nil
     ) {
         self.controller = controller
         self.standaloneWindow = standaloneWindow
         self.searchQuery = searchQuery
         self.chromeWindow = chromeWindow
+        self.fixedTheme = fixedTheme
         if let initialDestination {
             _selectedDestination = State(initialValue: initialDestination)
         } else if startsOnClipboard {
@@ -106,11 +119,12 @@ struct ShellSettingsView: View {
         searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func matchesSettingsSearch(title: String, keywords: String = "") -> Bool {
+    private func matchesSettingsSearch(title: String, keywords: @autoclosure () -> String = "") -> Bool {
         let query = trimmedSearchQuery
         guard !query.isEmpty else { return true }
         let lowered = query.lowercased()
-        let haystack = keywords.isEmpty ? title : "\(title) \(keywords)"
+        let resolvedKeywords = keywords()
+        let haystack = resolvedKeywords.isEmpty ? title : "\(title) \(resolvedKeywords)"
         if haystack.lowercased().contains(lowered) { return true }
         return ClipboardPinyinHelper.matchesPinyin(query: lowered, in: haystack)
     }
@@ -124,15 +138,31 @@ struct ShellSettingsView: View {
         case .shortcuts: "hotkey keybinding keyboard shortcut record rebind clear reset conflict island clipboard capture mist quick menu paste queue scrolling fullscreen delayed 快捷键 热键 键位 录制 修改 清除 恢复 默认 冲突 织岛 剪贴板 截图 录屏 雾隐 长图 队列"
         case .privacy: "permission screen recording accessibility redact mist calendar automation clipboard folder network revoke offline helper excluded apps 权限 隐私 脱敏 雾隐 屏幕录制 辅助功能 日历 自动化 剪贴板 文件夹 联网 撤权 离线 权限助手 排除应用 敏感过滤"
         case .plugin(let id):
-            Self.pluginSearchKeywords(
-                pluginID: id,
-                descriptor: controller.pluginSettingsDescriptor(for: id),
-                summaryKey: controller.pluginState.pluginSnapshots.first(where: { $0.id == id })?.manifest.summaryKey,
-                localize: { key in controller.localizedPluginText(key, pluginID: id) }
-            )
+            cachedSearchKeywordsForPlugin(id)
         case .about: "version build license gpl copyright github open source update check diagnostics logs data folder storage architecture system developer 关于 版本 构建 开源 协议 版权 更新 检查更新 诊断 日志 数据目录 存储 架构 系统 开发者"
         case .designSystem: "tokens components 设计系统 组件"
         }
+    }
+
+    private func cachedSearchKeywordsForPlugin(_ pluginID: String) -> String {
+        let key = PluginSearchKeywordCacheKey(
+            pluginID: pluginID,
+            languageCode: controller.appearanceState.language.rawValue
+        )
+        if let cached = Self.cachedPluginSearchKeywords[key] {
+            return cached
+        }
+        let computed = Self.pluginSearchKeywords(
+            pluginID: pluginID,
+            descriptor: controller.pluginSettingsDescriptor(for: pluginID),
+            summaryKey: controller.pluginState.pluginSnapshots.first(where: { $0.id == pluginID })?.manifest.summaryKey,
+            localize: { tokenKey in controller.localizedPluginText(tokenKey, pluginID: pluginID) }
+        )
+        if Self.cachedPluginSearchKeywords.count >= 64 {
+            Self.cachedPluginSearchKeywords.removeAll(keepingCapacity: true)
+        }
+        Self.cachedPluginSearchKeywords[key] = computed
+        return computed
     }
 
     static func pluginSearchKeywords(
@@ -234,13 +264,17 @@ struct ShellSettingsView: View {
             + SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings)
     }
 
-    private func selectDestination(_ destination: SettingsDestination) {
+    private func selectDestination(
+        _ destination: SettingsDestination,
+        cause: JadeWarmTabNavigationCause = .pointerClick
+    ) {
         guard destination != selectedDestination else { return }
         let order = orderedDestinations
         navigationDirection = JadeSharedAxisSpec.direction(
             from: order.firstIndex(of: selectedDestination),
             to: order.firstIndex(of: destination)
         )
+        navigationCause = cause
         // Mutate synchronously with zero SwiftUI transaction animation so `ScrollView` never enters
         // `AnimatableFrameAttribute` layout thrashing; `JadeWarmTabDeck` runs the 120 Hz GPU spring.
         selectedDestination = destination
@@ -263,47 +297,42 @@ struct ShellSettingsView: View {
     var body: some View {
         let appearanceState = controller.appearanceState
         let runtimeState = controller.runtimeState
-        let _ = appearanceState.language
-        let accent = appearanceState.accentMaterial
-        let appearance = appearanceState.appearancePreferences
-        let resolvedScheme = appearanceState.resolvedColorScheme
+        let theme = fixedTheme ?? (chromeWindow as? ShellWindow)?.themeLatch.snapshot ?? appearanceState.themeSnapshot
+        let accent = theme.accent
+        let appearance = theme.appearance
+        let resolvedScheme = theme.resolvedScheme
+        let language = theme.language
+
+        let chromeTheme = SettingsChromeThemeModifier(
+            accent: accent,
+            appearance: appearance,
+            language: language,
+            resolvedScheme: resolvedScheme
+        )
 
         Group {
             if standaloneWindow {
                 ZStack {
-                    JadeWallpaper()
+                    JadeWallpaper(useGPULayer: true)
+                        .modifier(chromeTheme)
                         .ignoresSafeArea()
                     VStack(spacing: 8) {
-                        if let chromeWindow {
-                            HStack(spacing: 8) {
-                                JadeWindowControls(window: chromeWindow, localize: controller.text)
-                                JadeWindowDragRegion()
-                            }
-                            .frame(height: 34)
-                        }
                         if runtimeState.isStorageDegraded {
                             storageDegradedBanner
+                                .modifier(chromeTheme)
                         }
-                        settingsColumns
+                        settingsColumns(theme: theme)
                     }
-                    .padding(12)
+                    .padding([.horizontal, .bottom], 12)
+                    .padding(.top, 52)
                     .ignoresSafeArea(.container, edges: .top)
                 }
             } else {
-                settingsColumns
+                settingsColumns(theme: theme)
             }
         }
-        .foregroundStyle(JadePalette.ink)
-        .tint(accent.resolvedSpec(for: resolvedScheme).body)
-        .environment(\.jadeAccentMaterial, accent)
-        .environment(\.jadeAppearance, appearance)
-        .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
-        .environment(\.jadeLanguage, appearanceState.language)
-        .environment(\.colorScheme, resolvedScheme)
-        .fontDesign(appearance.fontStyle.swiftUIDesign)
         .disabled(controller.automated)
         .task {
-            JadeWallpaper.prewarmAllBackdropThumbnails()
             if controller.pluginState.pluginSnapshots.isEmpty {
                 await controller.refreshPluginRegistryState()
             }
@@ -317,6 +346,10 @@ struct ShellSettingsView: View {
                 appearanceState.requestedSettingsDestination = nil
                 appearanceState.requestedSettingsTarget = .any
             }
+            // Yield until any active Window Portal spring finishes before decoding wallpaper thumbnails.
+            await JadeTransitionActivity.shared.waitUntilTransitionsSettle(pollIntervalMs: 80, maxWaitMs: 1_500)
+            guard !Task.isCancelled else { return }
+            JadeWallpaper.prewarmAllBackdropThumbnails()
         }
         .background {
             SettingsDestinationRequestObserver(
@@ -324,17 +357,17 @@ struct ShellSettingsView: View {
                 controller: controller,
                 standaloneWindow: standaloneWindow
             ) { requested in
-                selectDestination(requested)
+                selectDestination(requested, cause: .deepLink)
             }
         }
         .onChange(of: visiblePluginSettingsDescriptors.map(\.pluginID)) { _, activeIDs in
             if case .plugin(let currentID) = selectedDestination, !activeIDs.contains(currentID) {
-                selectDestination(.plugins)
+                selectDestination(.plugins, cause: .deepLink)
             }
         }
         .onChange(of: controller.showsDesignSystemSettings) { _, visible in
             if !visible && selectedDestination == .designSystem {
-                selectDestination(.about)
+                selectDestination(.about, cause: .deepLink)
             }
         }
         .onChange(of: trimmedSearchQuery) { _, query in
@@ -353,7 +386,7 @@ struct ShellSettingsView: View {
             }
             let allMatches = coreMatches + pluginMatches + footerMatches
             if let first = allMatches.first, !allMatches.contains(selectedDestination) {
-                selectDestination(first)
+                selectDestination(first, cause: .search)
             }
         }
         .jadeModal(
@@ -374,70 +407,144 @@ struct ShellSettingsView: View {
         )
     }
 
-    private var settingsColumns: some View {
-        let appearanceState = controller.appearanceState
-        let accent = appearanceState.accentMaterial
-        let appearance = appearanceState.appearancePreferences
-        let resolvedScheme = appearanceState.resolvedColorScheme
+    private func settingsColumns(theme: ShellWindowThemeSnapshot) -> some View {
+        let accent = theme.accent
+        let appearance = theme.appearance
+        let resolvedScheme = theme.resolvedScheme
+        let language = theme.language
+        let evictionSig = "\(resolvedScheme == .dark ? "d" : "l")|\(appearance.backdropStyle.rawValue)|\(language.rawValue)"
+        let oppositeScheme: ColorScheme = resolvedScheme == .dark ? .light : .dark
+        let oppositeEvictionSig = "\(oppositeScheme == .dark ? "d" : "l")|\(appearance.backdropStyle.rawValue)|\(language.rawValue)"
+        let normalizedAppearance: AppearancePreferences = {
+            var copy = appearance
+            copy.themeMode = resolvedScheme == .dark ? .obsidianDark : .celadonLight
+            return copy
+        }()
+        let oppositeAppearance: AppearancePreferences = {
+            var copy = appearance
+            copy.themeMode = oppositeScheme == .dark ? .obsidianDark : .celadonLight
+            return copy
+        }()
         let disableMotion = reduceMotion || controller.suppressesMotion
         let rhythm = appearance.motionRhythm
+        let highContrast = colorSchemeContrast == .increased
         let token = SettingsDeckInvalidationToken(
-            languageCode: appearanceState.language.rawValue,
+            languageCode: language.rawValue,
             accent: accent,
             resolvedScheme: resolvedScheme,
-            appearance: appearance,
+            appearance: normalizedAppearance,
             standaloneWindow: standaloneWindow,
             automated: controller.automated,
             reduceMotion: disableMotion,
             reduceTransparency: reduceTransparency,
-            highContrast: colorSchemeContrast == .increased
+            highContrast: highContrast
+        )
+        let oppositeToken = SettingsDeckInvalidationToken(
+            languageCode: language.rawValue,
+            accent: accent,
+            resolvedScheme: oppositeScheme,
+            appearance: oppositeAppearance,
+            standaloneWindow: standaloneWindow,
+            automated: controller.automated,
+            reduceMotion: disableMotion,
+            reduceTransparency: reduceTransparency,
+            highContrast: highContrast
+        )
+        let chromeTheme = SettingsChromeThemeModifier(
+            accent: accent,
+            appearance: appearance,
+            language: language,
+            resolvedScheme: resolvedScheme
         )
 
         return HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
             navigationColumn
+                .modifier(chromeTheme)
                 .frame(width: standaloneWindow ? 186 : 196)
                 .frame(maxHeight: .infinity, alignment: .top)
 
+            let allowsBackgroundPrewarm = standaloneWindow || enclosingWarmTabActivity.isActive
+            let allowsInnerAlternateTwin = standaloneWindow && !disableMotion
             JadeWarmTabDeck(
                 activeKey: selectedDestination,
                 direction: navigationDirection,
-                evictionSignature: currentThemeSignature,
+                evictionSignature: evictionSig,
                 invalidationToken: token,
                 rhythm: rhythm,
                 disableMotion: disableMotion,
+                transitionStyle: .layeredDepthDissolve(),
+                navigationCause: navigationCause,
                 maxCachedSlots: 7,
-                prewarmKeys: [.appearance, .island].filter { $0 != selectedDestination }
+                prewarmKeys: allowsBackgroundPrewarm ? [.appearance, .island].filter { $0 != selectedDestination } : [],
+                alternateTwinSignature: allowsInnerAlternateTwin ? oppositeEvictionSig : nil,
+                alternateTwinToken: allowsInnerAlternateTwin ? oppositeToken : nil,
+                alternateTwinBuilder: { destination in
+                    makeSettingsDeckPage(
+                        for: destination,
+                        accent: accent,
+                        language: language,
+                        scheme: oppositeScheme,
+                        pageAppearance: oppositeAppearance,
+                        highContrast: highContrast
+                    )
+                }
             ) { destination in
-                contentColumn(for: destination)
-                    .foregroundStyle(JadePalette.ink)
-                    .tint(accent.resolvedSpec(for: resolvedScheme).body)
-                    .environment(\.jadeAccentMaterial, accent)
-                    .environment(\.jadeAppearance, appearance)
-                    .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
-                    .environment(\.jadeLanguage, appearanceState.language)
-                    .environment(\.colorScheme, resolvedScheme)
-                    .fontDesign(appearance.fontStyle.swiftUIDesign)
-                    .disabled(controller.automated)
+                makeSettingsDeckPage(
+                    for: destination,
+                    accent: accent,
+                    language: language,
+                    scheme: resolvedScheme,
+                    pageAppearance: destination == .appearance ? appearance : normalizedAppearance,
+                    highContrast: highContrast
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
+    private func makeSettingsDeckPage(
+        for destination: SettingsDestination,
+        accent: JadeMaterial,
+        language: ShellLanguage,
+        scheme: ColorScheme,
+        pageAppearance: AppearancePreferences,
+        highContrast: Bool
+    ) -> some View {
+        contentColumn(for: destination)
+            .foregroundStyle(JadePalette.resolvedColor(.ink, isDark: scheme == .dark, highContrast: highContrast))
+            .tint(accent.resolvedSpec(for: scheme).body)
+            .environment(\.jadeAccentMaterial, accent)
+            .environment(\.jadeAppearance, pageAppearance)
+            .environment(\.jadeTypography, JadeTypographyScale(preferences: pageAppearance))
+            .environment(\.jadeLanguage, language)
+            .environment(\.colorScheme, scheme)
+            .fontDesign(pageAppearance.fontStyle.swiftUIDesign)
+            .disabled(controller.automated)
+    }
+
     private var navigationColumn: some View {
         let disableMotion = reduceMotion || controller.suppressesMotion
-        let filteredCore = SettingsDestination.coreDestinations.filter {
-            matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
-        }
-        let activePluginSettings = visiblePluginSettingsDescriptors.filter {
-            matchesSettingsSearch(
-                title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
-                keywords: searchKeywords(for: .plugin(id: $0.pluginID))
-            )
-        }
-        let filteredFooter = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings).filter {
-            matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
-        }
+        let hasSearch = !trimmedSearchQuery.isEmpty
+        let allFooter = SettingsDestination.footerDestinations(showDesignSystem: controller.showsDesignSystemSettings)
+        let filteredCore: [SettingsDestination] = hasSearch
+            ? SettingsDestination.coreDestinations.filter {
+                matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
+            }
+            : SettingsDestination.coreDestinations
+        let activePluginSettings: [PluginSettingsDescriptor] = hasSearch
+            ? visiblePluginSettingsDescriptors.filter {
+                matchesSettingsSearch(
+                    title: controller.localizedPluginText($0.titleKey, pluginID: $0.pluginID),
+                    keywords: searchKeywords(for: .plugin(id: $0.pluginID))
+                )
+            }
+            : visiblePluginSettingsDescriptors
+        let filteredFooter: [SettingsDestination] = hasSearch
+            ? allFooter.filter {
+                matchesSettingsSearch(title: controller.text($0.titleKey), keywords: searchKeywords(for: $0))
+            }
+            : allFooter
 
         return ZStack(alignment: .topLeading) {
             // Decoupled shell surface (mirrors ShellHubView.sidebarSurface): selection changes
@@ -461,8 +568,10 @@ struct ShellSettingsView: View {
                                     title: controller.text(destination.titleKey),
                                     icon: destination.icon,
                                     destination: destination,
+                                    rendersSelectionBackground: false,
                                     disableMotion: disableMotion
                                 )
+                                .jadeGlidingSelectionItem(destination, in: "settings-sidebar-rail")
                             }
 
                             if !activePluginSettings.isEmpty {
@@ -488,11 +597,20 @@ struct ShellSettingsView: View {
                                         destination: destination,
                                         height: 40,
                                         iconSize: 20,
+                                        rendersSelectionBackground: false,
                                         disableMotion: disableMotion
                                     )
+                                    .jadeGlidingSelectionItem(destination, in: "settings-sidebar-rail")
                                 }
                             }
                         }
+                    }
+                    .jadeGlidingSelectionRail(
+                        selection: selectedDestination,
+                        in: "settings-sidebar-rail",
+                        animatesChange: !disableMotion && navigationCause != .search && navigationCause != .keyboard
+                    ) { _ in
+                        JadeSelectionLozenge(radius: 13)
                     }
                     .padding(.bottom, 6)
                 }
@@ -533,6 +651,7 @@ struct ShellSettingsView: View {
         destination: SettingsDestination,
         height: CGFloat = 46,
         iconSize: CGFloat = 23,
+        rendersSelectionBackground: Bool = true,
         disableMotion: Bool
     ) -> some View {
         SettingsSidebarRowButton(
@@ -541,6 +660,7 @@ struct ShellSettingsView: View {
             selected: selectedDestination == destination,
             height: height,
             iconSize: iconSize,
+            rendersSelectionBackground: rendersSelectionBackground,
             accessibilityID: destination.accessibilityID
         ) {
             selectDestination(destination)
@@ -576,6 +696,7 @@ struct ShellSettingsView: View {
                         controller: controller,
                         appearanceState: controller.appearanceState
                     )
+                    .modifier(SettingsInspectorStageModifier())
                     .frame(width: previewWidth)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -669,6 +790,29 @@ struct ShellSettingsView: View {
     }
 }
 
+/// Applies theme/appearance environment strictly to Settings chrome siblings (`JadeWallpaper`,
+/// window controls, left navigation rail) rather than above `JadeWarmTabDeck`, preventing macOS 26
+/// `PlatformViewChild` environment bridging from invalidating parked alternate-theme Settings slots.
+private struct SettingsChromeThemeModifier: ViewModifier {
+    @Environment(\.colorSchemeContrast) private var contrast
+    let accent: JadeMaterial
+    let appearance: AppearancePreferences
+    let language: ShellLanguage
+    let resolvedScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(JadePalette.resolvedColor(.ink, isDark: resolvedScheme == .dark, highContrast: contrast == .increased))
+            .tint(accent.resolvedSpec(for: resolvedScheme).body)
+            .environment(\.jadeAccentMaterial, accent)
+            .environment(\.jadeAppearance, appearance)
+            .environment(\.jadeTypography, JadeTypographyScale(preferences: appearance))
+            .environment(\.jadeLanguage, language)
+            .environment(\.colorScheme, resolvedScheme)
+            .fontDesign(appearance.fontStyle.swiftUIDesign)
+    }
+}
+
 /// Zero-size observer isolating `requestedSettingsDestination` mutations so resetting it to `nil`
 /// never triggers a redundant second `ShellSettingsView.body` invalidation pass.
 private struct SettingsDestinationRequestObserver: View {
@@ -706,6 +850,7 @@ private struct SettingsSidebarRowButton: View, Equatable {
     let selected: Bool
     let height: CGFloat
     let iconSize: CGFloat
+    let rendersSelectionBackground: Bool
     let accessibilityID: String
     let action: () -> Void
 
@@ -715,6 +860,7 @@ private struct SettingsSidebarRowButton: View, Equatable {
         lhs.selected == rhs.selected &&
         lhs.height == rhs.height &&
         lhs.iconSize == rhs.iconSize &&
+        lhs.rendersSelectionBackground == rhs.rendersSelectionBackground &&
         lhs.accessibilityID == rhs.accessibilityID
     }
 
@@ -727,7 +873,8 @@ private struct SettingsSidebarRowButton: View, Equatable {
             fontSize: 15,
             horizontalPadding: 9,
             spacing: 8,
-            titleLineLimit: 2
+            titleLineLimit: 2,
+            rendersSelectionBackground: rendersSelectionBackground
         ) {
             action()
         } leading: {
@@ -747,10 +894,13 @@ private struct SettingsSidebarRowButton: View, Equatable {
 
 struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
     @Environment(\.jadeAppearance) private var appearance
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
     let icon: JadeIconName
     let title: String
     @ViewBuilder let headerTrailing: () -> HeaderTrailing
     @ViewBuilder let content: () -> Content
+    @State private var stageWave = JadeSimpleCascadeWave()
 
     init(
         icon: JadeIconName,
@@ -789,6 +939,7 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
             .padding(.horizontal, density.cardPadding + 2)
             .padding(.top, density.cardPadding)
             .padding(.bottom, max(8, density.rowSpacing))
+            .jadeStageReveal(wave: stageWave, layer: .chrome)
 
             JadeDivider(opacity: 0.22)
                 .padding(.horizontal, 16)
@@ -799,6 +950,12 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
                 }
                 .padding(density.cardPadding + 2)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
+                .jadeStageReveal(
+                    wave: stageWave,
+                    layer: .primary,
+                    animatesScale: false,
+                    animatesOpacity: false
+                )
             }
             .scrollIndicators(.hidden)
             .scrollClipDisabled(false)
@@ -812,6 +969,37 @@ struct SettingsPanelShell<HeaderTrailing: View, Content: View>: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .onJadeWarmTabActivation { active, kind in
+            // Settings warm returns stay calm (outer `.layeredDepthDissolve` only, zero inner cascade)
+            // while cold first reveal / evicted re-entry runs a subtle aligned reveal.
+            if active && kind == .coldSwitch {
+                if isEnabled {
+                    stageWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                }
+            } else {
+                stageWave.snapSettled()
+            }
+        }
+    }
+}
+
+private struct SettingsInspectorStageModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var stageWave = JadeSimpleCascadeWave()
+
+    func body(content: Content) -> some View {
+        content
+            .jadeStageReveal(wave: stageWave, layer: .inspector)
+            .onJadeWarmTabActivation { active, kind in
+                if active && kind == .coldSwitch {
+                    if isEnabled {
+                        stageWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                    }
+                } else {
+                    stageWave.snapSettled()
+                }
+            }
     }
 }
 

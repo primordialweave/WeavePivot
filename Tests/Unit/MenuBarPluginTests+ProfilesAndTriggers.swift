@@ -343,14 +343,17 @@ extension MenuBarPluginTests {
 
     @MainActor
     func testExternalWindowPopoverIsNotAnchoredToIslandWindow() {
+        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.frame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let statusX = min(max(screenFrame.minX + 120, screenFrame.maxX - 180), screenFrame.maxX - 40)
         let statusBarHost = NSWindow(
-            contentRect: NSRect(x: 800, y: 800, width: 28, height: 24),
+            contentRect: NSRect(x: statusX, y: screenFrame.maxY - 24, width: 28, height: 24),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
         let islandHost = NSWindow(
-            contentRect: NSRect(x: 400, y: 800, width: 220, height: 38),
+            contentRect: NSRect(x: screenFrame.midX - 110, y: screenFrame.maxY - 38, width: 220, height: 38),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false

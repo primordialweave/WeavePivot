@@ -150,6 +150,7 @@ extension ApplicationController {
         let hubTabs = await pluginRegistry.activeDeclarativeHubTabs()
         let tools = await pluginRegistry.activeToolboxTools()
         let menuItems = await pluginRegistry.activeMenuBarItems()
+        let ccControls = await pluginRegistry.availableControlCenterControls()
         let policies = await pluginRegistry.activeClipboardPolicyContributions()
         let flowSteps = await pluginRegistry.activeExecutableFlowSteps()
         let externalInstalled = await externalPluginManager.installedPlugins()
@@ -173,6 +174,7 @@ extension ApplicationController {
         activeDeclarativeHubTabs = hubTabs
         activeToolboxTools = tools
         activeMenuBarItems = menuItems
+        pluginState.activeControlCenterControls = ccControls
         activeClipboardPolicies = policies
         activeDeskContextCache = allDeskActions
         activeAssetTransformCache = allTransforms

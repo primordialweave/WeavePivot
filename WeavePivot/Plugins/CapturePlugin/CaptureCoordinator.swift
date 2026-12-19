@@ -35,6 +35,43 @@ public struct CaptureLoadedProject: Sendable {
     }
 }
 
+/// Dual-track arrival flight intent into Weave Island upon screenshot / recording completion (`MOTION_STANDARD.md §8.2`).
+public enum CaptureFlightIntent: Sendable, Equatable {
+    /// Tier-A fast zero-I/O quadratic Bézier arc (`260–340 ms`) + `Liquid Swallow` for routine copy/finish completions.
+    case quickArc
+    /// Tier-B deliberate "Collect to Desk" ritual (Five-Beat Nine-Toothed Rake in Wukong/Zen modes, `.quickArc` in Classic).
+    case deliberateCollect
+}
+
+/// Zero-I/O Frame-0 flight payload emitted by `CaptureCoordinator` immediately before SQLite persistence finishes.
+public struct CaptureFlightPayload {
+    public let intent: CaptureFlightIntent
+    public let sourcePoint: CGPoint
+    public let sourceScreenID: UInt32
+    public let aspectRatio: CGFloat?
+    public let kind: AssetKind
+    public let summary: String
+    public let thumbnail: NSImage?
+
+    public init(
+        intent: CaptureFlightIntent,
+        sourcePoint: CGPoint,
+        sourceScreenID: UInt32,
+        aspectRatio: CGFloat?,
+        kind: AssetKind,
+        summary: String,
+        thumbnail: NSImage?
+    ) {
+        self.intent = intent
+        self.sourcePoint = sourcePoint
+        self.sourceScreenID = sourceScreenID
+        self.aspectRatio = aspectRatio
+        self.kind = kind
+        self.summary = summary
+        self.thumbnail = thumbnail
+    }
+}
+
 /// Main-actor coordinator for Screen Capture (`CAP-01`, `CAP-P0-01..05`, `CAP-P1-01..07`):
 /// permission check + explainer, concurrent GPU freeze-frame, smart window & zero-permission visual edge snap,
 /// 10× pixel magnifier, 8-handle in-place Liquid Celadon annotation flow, stackable Quick Access corner cards,
@@ -64,6 +101,8 @@ public final class CaptureCoordinator {
     @ObservationIgnored public var onCaptureHistoryRecorded: (@MainActor (WeaveAsset, CaptureOutput) -> Void)?
     @ObservationIgnored public var recordingPasteboardWriter: (@MainActor (WeaveAsset, Data) -> Bool)?
     @ObservationIgnored public var onRecordingHistoryRecorded: (@MainActor (WeaveAsset, CaptureRecordingResult) -> Void)?
+    /// Fired on Frame 0 (zero SQLite I/O wait) to launch a dual-track Island arrival flight (`MOTION_STANDARD.md §8.2`).
+    @ObservationIgnored public var onCaptureFlightRequested: (@MainActor (CaptureFlightPayload) -> Void)?
     @ObservationIgnored public var onAssetCollected: (@MainActor (WeaveAsset, CaptureRegion) -> Void)?
     /// Fired when a capture asset's rendered image pixels change (e.g. Save Edits / Revert Original).
     @ObservationIgnored public var onAssetUpdated: (@MainActor (WeaveAsset) -> Void)?
@@ -120,6 +159,7 @@ public final class CaptureCoordinator {
     @ObservationIgnored var isQuickRecordingPendingSelection = false
     @ObservationIgnored var pendingRecordingOptions = CaptureRecordingOptions()
     @ObservationIgnored var activeRecorderSession: CaptureQuickRecorderSession?
+    @ObservationIgnored var activeRecordingRegion: CaptureRegion?
     @ObservationIgnored var activeRecordingSourceBundleID: String?
     @ObservationIgnored var recordingStartupTask: Task<Void, Never>?
     @ObservationIgnored var recordingHUDPanel: CaptureRecordingHUDPanel?
@@ -403,6 +443,7 @@ public final class CaptureCoordinator {
             session.cancelOrDismiss()
             return
         }
+        activeRecordingRegion = region
         if let snapshot {
             let hints = snapshot.windowHints
             activeRecordingSourceBundleID = windowID.flatMap { id in
@@ -467,6 +508,8 @@ public final class CaptureCoordinator {
         let generation = captureGeneration
         let completionGeneration = lifecycleGeneration
         let resultGeneration = recordingResultGeneration
+        let recordingRegion = activeRecordingRegion
+        activeRecordingRegion = nil
         let sourceBundleID = activeRecordingSourceBundleID
         activeRecordingSourceBundleID = nil
         defer {
@@ -481,9 +524,28 @@ public final class CaptureCoordinator {
             if captureGeneration == generation { session.cancelOrDismiss() }
             return nil
         }
+        if let recordingRegion {
+            let summary = captureFilename(
+                sourceBundleID: sourceBundleID,
+                pixelWidth: result.pixelWidth,
+                pixelHeight: result.pixelHeight,
+                fileExtension: result.format.fileExtension
+            )
+            emitCaptureFlight(
+                intent: .quickArc,
+                sourceRect: recordingRegion.globalPointsRect,
+                displayID: recordingRegion.displayID,
+                pixelWidth: result.pixelWidth,
+                pixelHeight: result.pixelHeight,
+                kind: result.format == .gif ? .image : .file,
+                summary: summary,
+                thumbnailImage: result.previewImageData.flatMap(NSImage.init(data:))
+            )
+        }
         let stored = await publishFinishedRecording(
             result,
             sourceBundleID: sourceBundleID,
+            sourceRegion: recordingRegion,
             lifecycleGeneration: completionGeneration
         )
         if captureGeneration == generation { session.cancelOrDismiss() }
@@ -496,6 +558,7 @@ public final class CaptureCoordinator {
             self.lastErrorMessage = LogRedactor.redact(error.localizedDescription)
             self.dismissRecordingHUD()
             self.activeRecorderSession = nil
+            self.activeRecordingRegion = nil
             self.activeRecordingSourceBundleID = nil
             if self.captureGeneration == generation {
                 self.endLiveCapturePresentation()
@@ -526,6 +589,7 @@ public final class CaptureCoordinator {
     func publishFinishedRecording(
         _ result: CaptureRecordingResult,
         sourceBundleID: String?,
+        sourceRegion: CaptureRegion? = nil,
         lifecycleGeneration expectedGeneration: UInt64? = nil
     ) async -> WeaveAsset? {
         let targetGeneration = expectedGeneration ?? lifecycleGeneration
@@ -547,6 +611,7 @@ public final class CaptureCoordinator {
             title: title,
             scopes: copyCaptureScopes(),
             sourceBundleID: sourceBundleID,
+            sourceRegion: sourceRegion,
             recordingResult: result
         )
         return asset
@@ -556,6 +621,7 @@ public final class CaptureCoordinator {
     public func cancelQuickRecording() async {
         dismissRecordingHUD()
         let generation = captureGeneration
+        activeRecordingRegion = nil
         activeRecordingSourceBundleID = nil
         if let recorder = activeRecorderSession {
             activeRecorderSession = nil
@@ -728,6 +794,7 @@ public final class CaptureCoordinator {
         title: String? = nil,
         scopes: Set<RetentionScope>? = nil,
         sourceBundleID: String? = nil,
+        sourceRegion: CaptureRegion? = nil,
         recordingResult: CaptureRecordingResult? = nil
     ) async -> WeaveAsset? {
         guard isAvailable, !isMistActive, !Task.isCancelled, !data.isEmpty else { return nil }
@@ -791,15 +858,21 @@ public final class CaptureCoordinator {
                 self.onRecordingHistoryRecorded?(stored, result)
                 if scopes.contains(.deskResident) {
                     self.lastCollectedAssetID = stored.id
-                    let bounds = CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight))
-                    self.onAssetCollected?(stored, CaptureRegion(
-                        displayID: 0,
-                        globalPointsRect: bounds,
-                        displayLocalSourceRect: bounds,
-                        pixelWidth: pixelWidth,
-                        pixelHeight: pixelHeight,
-                        backingScaleFactor: 2.0
-                    ))
+                    let resolvedRegion: CaptureRegion
+                    if let sourceRegion {
+                        resolvedRegion = sourceRegion
+                    } else {
+                        let bounds = CGRect(x: 0, y: 0, width: CGFloat(pixelWidth), height: CGFloat(pixelHeight))
+                        resolvedRegion = CaptureRegion(
+                            displayID: 0,
+                            globalPointsRect: bounds,
+                            displayLocalSourceRect: bounds,
+                            pixelWidth: pixelWidth,
+                            pixelHeight: pixelHeight,
+                            backingScaleFactor: 2.0
+                        )
+                    }
+                    self.onAssetCollected?(stored, resolvedRegion)
                 }
                 return stored
             } catch {

@@ -126,9 +126,13 @@ extension SQLiteAssetRepository {
             clauses.append("a.updated_at >= ?")
             bindings.append(.double(updatedSince.timeIntervalSince1970))
         }
-        if let tag = filter.tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-            clauses.append("a.tags_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(a.tags_json) WHERE LOWER(value) = LOWER(?))")
-            bindings.append(.text(tag))
+        let requiredTags = filter.effectiveTags
+        if !requiredTags.isEmpty {
+            clauses.append("a.tags_json IS NOT NULL")
+            for requiredTag in requiredTags {
+                clauses.append("EXISTS (SELECT 1 FROM json_each(a.tags_json) WHERE LOWER(value) = LOWER(?))")
+                bindings.append(.text(requiredTag))
+            }
         }
         if let boardID = filter.boardID {
             clauses.append("a.board_ids_json IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(a.board_ids_json) WHERE LOWER(value) = LOWER(?))")
@@ -289,8 +293,9 @@ extension SQLiteAssetRepository {
         return counts
     }
 
-    /// Returns distinct custom tags currently attached to assets in `scope`, sorted by frequency (`CLP-20`).
-    public func distinctTags(scope: RetentionScope, limit: Int = 24) async throws -> [String] {
+    /// Returns distinct custom tags with usage counts currently attached to assets in `scope`,
+    /// sorted by frequency descending then alphabetically (`CLP-20`).
+    public func distinctTagCounts(scope: RetentionScope, limit: Int = 24) async throws -> [AssetTagCount] {
         let db = try await openHandle()
         let sql = "SELECT tags_json FROM assets WHERE (scopes_mask & ?) != 0 AND tags_json IS NOT NULL;"
         let stmt = try prepare(sql, on: db)
@@ -324,7 +329,12 @@ extension SQLiteAssetRepository {
                 return lhs.label.localizedCaseInsensitiveCompare(rhs.label) == .orderedAscending
             }
             .prefix(max(0, limit))
-            .map(\.label)
+            .map { AssetTagCount(tag: $0.label, count: $0.count) }
+    }
+
+    /// Returns distinct custom tags currently attached to assets in `scope`, sorted by frequency (`CLP-20`).
+    public func distinctTags(scope: RetentionScope, limit: Int = 24) async throws -> [String] {
+        try await distinctTagCounts(scope: scope, limit: limit).map(\.tag)
     }
 
     /// Aggregates per-kind and pinned counts via SQL `GROUP BY` without decoding payloads.

@@ -173,6 +173,8 @@ public final class DeskStore: CaptureDeskBacking {
     public internal(set) var items: [WeaveAsset] = []
     public private(set) var captureItems: [WeaveAsset] = []
     public private(set) var allCountsByKind: [AssetKind: Int] = [:]
+    public internal(set) var availableTagCounts: [AssetTagCount] = []
+    public var availableTags: [String] { availableTagCounts.map(\.tag) }
     public private(set) var totalDeskCount: Int = 0
     public private(set) var pinnedDeskCount: Int = 0
     public private(set) var tasks: [TaskRecord] = []
@@ -218,6 +220,8 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored var requestedSearch = ""
     @ObservationIgnored var isReloading = false
     public var selectedKind: AssetKind?
+    /// Ordered multi-select tag filters evaluated with case-insensitive AND semantics.
+    public var selectedTags: [String] = []
     public var searchText: String = ""
     public var selection = DeskSelectionModel()
     public private(set) var mistEnabled = false
@@ -257,7 +261,7 @@ public final class DeskStore: CaptureDeskBacking {
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
     @ObservationIgnored var reloadGeneration: UInt64 = 0
-    @ObservationIgnored private var mistReloadTask: Task<Void, Never>?
+    @ObservationIgnored var mistReloadTask: Task<Void, Never>?
     @ObservationIgnored private var pendingInventorySync = false
     @ObservationIgnored private var activeRepositoryWrites: [ObjectIdentifier: Int] = [:]
     @ObservationIgnored private var repositoryWriteDrainWaiters: [ObjectIdentifier: [CheckedContinuation<Void, Never>]] = [:]
@@ -492,10 +496,19 @@ public final class DeskStore: CaptureDeskBacking {
         do {
             if shouldRefreshCaptures || !hasLoadedOnce {
                 let summary = try await activeRepository.summaryCounts(scope: .deskResident)
+                let tagCounts = try await activeRepository.distinctTagCounts(scope: .deskResident, limit: .max)
                 guard reloadGeneration == generation, activeRepository === repository else { return }
                 totalDeskCount = summary.totalCount
                 pinnedDeskCount = summary.pinnedCount
                 allCountsByKind = summary.countsByKind
+                availableTagCounts = tagCounts
+                if !selectedTags.isEmpty {
+                    let availableLower = Set(tagCounts.map(\.id))
+                    let pruned = selectedTags.filter { availableLower.contains($0.lowercased()) }
+                    if pruned != selectedTags {
+                        selectedTags = pruned
+                    }
+                }
             }
             if shouldRefreshCaptures {
                 let historyCaptures = try await activeRepository.query(
@@ -680,6 +693,8 @@ public final class DeskStore: CaptureDeskBacking {
         staleUnpinnedAssetIDs.removeAll()
         clearDiscoveryScope()
         resetDiscoveryPaging()
+        availableTagCounts = []
+        selectedTags = []
         items = []
         selection.clear()
         hasLoadedOnce = false
@@ -715,9 +730,10 @@ public final class DeskStore: CaptureDeskBacking {
         Task {
             try? await DeskDragProviderFactory.clearStagedFiles(stagingDirectory: stagingDir)
         }
-        if !searchText.isEmpty || revealedAssetIDs != nil || showsMissingReferences {
+        if !searchText.isEmpty || revealedAssetIDs != nil || showsMissingReferences || !selectedTags.isEmpty {
             clearDiscoveryScope()
             resetDiscoveryPaging()
+            selectedTags = []
             searchText = ""
             committedSearch = ""
             selection.clear()

@@ -69,6 +69,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     public var clearedShortcutActionIDs: Set<String>
     public var disabledPluginIDs: Set<String>
     public var pinnedMenuBarPluginIDs: Set<String>
+    /// Persisted layout for WeavePivot's Menu Bar Control Center (`ADR-039`).
+    public var controlCenter: ControlCenterPreferences
     public var activeProfileRawValue: String?
     public var customWorkspaceProfiles: [CustomWorkspaceProfile]
     public var activeCustomProfileID: UUID?
@@ -96,6 +98,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         case clearedShortcutActionIDs
         case disabledPluginIDs
         case pinnedMenuBarPluginIDs
+        case controlCenter
         case activeProfileRawValue
         case customWorkspaceProfiles
         case activeCustomProfileID
@@ -120,6 +123,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         clearedShortcutActionIDs: Set<String> = [],
         disabledPluginIDs: Set<String> = [],
         pinnedMenuBarPluginIDs: Set<String> = [],
+        controlCenter: ControlCenterPreferences = .defaults,
         activeProfile: WorkspaceProfile? = nil,
         customWorkspaceProfiles: [CustomWorkspaceProfile] = [],
         activeCustomProfileID: UUID? = nil,
@@ -152,6 +156,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.clearedShortcutActionIDs = clearedShortcutActionIDs.subtracting(mergedBindings.keys)
         self.disabledPluginIDs = disabledPluginIDs
         self.pinnedMenuBarPluginIDs = pinnedMenuBarPluginIDs
+        self.controlCenter = controlCenter.sanitized()
         self.activeProfileRawValue = activeProfile?.rawValue
         self.customWorkspaceProfiles = customWorkspaceProfiles
         self.activeCustomProfileID = activeCustomProfileID
@@ -191,6 +196,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.clearedShortcutActionIDs = decodedCleared.subtracting(decodedBindings.keys)
         self.disabledPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .disabledPluginIDs) ?? []
         self.pinnedMenuBarPluginIDs = try container.decodeIfPresent(Set<String>.self, forKey: .pinnedMenuBarPluginIDs) ?? []
+        self.controlCenter = (try container.decodeIfPresent(ControlCenterPreferences.self, forKey: .controlCenter) ?? .defaults).sanitized()
         self.activeProfileRawValue = try container.decodeIfPresent(String.self, forKey: .activeProfileRawValue)
         self.customWorkspaceProfiles = try container.decodeIfPresent([CustomWorkspaceProfile].self, forKey: .customWorkspaceProfiles) ?? []
         self.activeCustomProfileID = try container.decodeIfPresent(UUID.self, forKey: .activeCustomProfileID)
@@ -310,6 +316,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
             clearedShortcutActionIDs: clearedShortcutActionIDs.isEmpty ? nil : clearedShortcutActionIDs,
             disabledPluginIDs: disabledPluginIDs.subtracting(["builtin.desk"]),
             pinnedMenuBarPluginIDs: pinnedMenuBarPluginIDs,
+            controlCenter: controlCenter.sanitized(),
             activeProfileRawValue: activeProfileRawValue,
             customWorkspaceProfiles: customWorkspaceProfiles,
             activeCustomProfileID: activeCustomProfileID,
@@ -347,6 +354,9 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         }
         disabledPluginIDs = bundle.disabledPluginIDs.subtracting(["builtin.desk"])
         pinnedMenuBarPluginIDs = bundle.pinnedMenuBarPluginIDs
+        if let importedControlCenter = bundle.controlCenter {
+            controlCenter = importedControlCenter.sanitized()
+        }
         activeProfileRawValue = bundle.activeProfileRawValue
         customWorkspaceProfiles = bundle.customWorkspaceProfiles
         activeCustomProfileID = bundle.activeCustomProfileID
@@ -377,6 +387,7 @@ public struct PortablePreferencesBundle: Codable, Sendable, Equatable {
     public var clearedShortcutActionIDs: Set<String>?
     public var disabledPluginIDs: Set<String>
     public var pinnedMenuBarPluginIDs: Set<String>
+    public var controlCenter: ControlCenterPreferences?
     public var activeProfileRawValue: String?
     public var customWorkspaceProfiles: [CustomWorkspaceProfile]
     public var activeCustomProfileID: UUID?
@@ -478,6 +489,7 @@ public final class SettingsStore: @unchecked Sendable {
         sanitized.clipboardViewModeRawValue = PersistedPreferences.normalizedCollectionViewModeRawValue(preferences.clipboardViewModeRawValue)
         sanitized.deskViewModeRawValue = PersistedPreferences.normalizedCollectionViewModeRawValue(preferences.deskViewModeRawValue)
         sanitized.flowWorkspaceModeRawValue = PersistedPreferences.normalizedFlowWorkspaceModeRawValue(preferences.flowWorkspaceModeRawValue)
+        sanitized.controlCenter = preferences.controlCenter.sanitized()
         return sanitized
     }
 

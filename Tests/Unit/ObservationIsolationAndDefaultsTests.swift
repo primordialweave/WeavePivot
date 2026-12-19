@@ -530,14 +530,31 @@ final class ObservationIsolationAndDefaultsTests: XCTestCase {
             )
         )
 
-        // 3. Standalone Settings window title strips menu ellipsis and matches relabeled copy.
+        // 3. Standalone Settings & Hub windows expose system-native traffic lights with unified transparent titlebar.
         controller.apply(.chooseLanguage(.zhHans))
+        controller.windows.showHub(activate: false)
         controller.windows.showSettings(activate: false)
+        let hubWindow = try XCTUnwrap(controller.windows.hub)
         let settingsWindow = try XCTUnwrap(controller.windows.settings)
         let expectedTitle = controller.text("settings.title").replacingOccurrences(of: "…", with: "")
         XCTAssertFalse(settingsWindow.title.contains("…"))
         XCTAssertEqual(settingsWindow.title, expectedTitle)
         XCTAssertEqual(settingsWindow.accessibilityLabel(), expectedTitle)
+        for window in [hubWindow, settingsWindow] {
+            XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+            XCTAssertTrue(window.titlebarAppearsTransparent)
+            XCTAssertEqual(window.titleVisibility, .hidden)
+            XCTAssertNotNil(window.toolbar)
+            XCTAssertEqual(window.toolbar?.items.count, 0)
+            XCTAssertEqual(window.toolbarStyle, .unified)
+            XCTAssertEqual(window.titlebarSeparatorStyle, .none)
+            for type: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+                let button = try XCTUnwrap(window.standardWindowButton(type))
+                XCTAssertFalse(button.isHidden)
+                XCTAssertEqual(button.alphaValue, 1.0, accuracy: 0.001)
+                XCTAssertTrue(button.isAccessibilityElement())
+            }
+        }
 
         // 4. Updated shell bilingual copy keys resolve cleanly in the source xcstrings catalogs.
         let repoRoot = URL(fileURLWithPath: #filePath)

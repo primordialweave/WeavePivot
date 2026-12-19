@@ -50,8 +50,8 @@ public enum IslandSatelliteBadgeModel: Sendable, Equatable {
 /// - Strictly stops and removes all animations (`0.00%` idle CPU) whenever `isActive == false`.
 /// - Honors `reduceMotion` and `flat` (Reduce Transparency / Increase Contrast) with a static crisp jade arc.
 public struct IslandJadeBorderBeamLayerView: View, Animatable {
-    public static let defaultCycleDuration: CFTimeInterval = 2.15
-    public static let mediaPlaybackCycleDuration: CFTimeInterval = 1.35
+    public nonisolated static let defaultCycleDuration: CFTimeInterval = 2.15
+    public nonisolated static let mediaPlaybackCycleDuration: CFTimeInterval = 1.35
 
     public var shape: NotchIslandShape
     public let isActive: Bool
@@ -61,7 +61,7 @@ public struct IslandJadeBorderBeamLayerView: View, Animatable {
     public let accentColor: Color
     public let accentHighlightColor: Color
 
-    public init(
+    public nonisolated init(
         shape: NotchIslandShape,
         isActive: Bool,
         cycleDuration: CFTimeInterval = IslandJadeBorderBeamLayerView.defaultCycleDuration,

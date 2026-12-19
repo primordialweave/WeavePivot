@@ -9,6 +9,7 @@ public struct JadeResponderSearchField: NSViewRepresentable {
     let focusToken: UInt64
     let resetToken: UInt64
     let shouldHoldFocus: Bool
+    let isInteractive: Bool
     let accentColor: NSColor
     let accessibilityID: String
     let onRequestFocus: @MainActor () -> Void
@@ -23,6 +24,7 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         focusToken: UInt64,
         resetToken: UInt64 = 0,
         shouldHoldFocus: Bool,
+        isInteractive: Bool = true,
         accentColor: NSColor,
         accessibilityID: String,
         onRequestFocus: @escaping @MainActor () -> Void,
@@ -36,6 +38,7 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         self.focusToken = focusToken
         self.resetToken = resetToken
         self.shouldHoldFocus = shouldHoldFocus
+        self.isInteractive = isInteractive
         self.accentColor = accentColor
         self.accessibilityID = accessibilityID
         self.onRequestFocus = onRequestFocus
@@ -76,6 +79,10 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         if let searchField = field as? SearchField {
             searchField.onRequestFocus = onRequestFocus
             searchField.onSecondarySubmit = onSecondarySubmit
+            if searchField.isInteractive != isInteractive {
+                searchField.isInteractive = isInteractive
+                field.setAccessibilityHidden(!isInteractive)
+            }
         }
 
         if field.placeholderString != placeholder {
@@ -85,11 +92,11 @@ public struct JadeResponderSearchField: NSViewRepresentable {
 
         let fieldEditor = field.currentEditor() as? NSTextView
         let hasMarkedText = fieldEditor?.hasMarkedText() == true
-        if hasMarkedText && ((queryChanged && text.isEmpty) || resetRequested) {
+        if hasMarkedText && ((queryChanged && text.isEmpty) || resetRequested || !shouldHoldFocus || !isInteractive) {
             coordinator.isUpdatingText = true
             fieldEditor?.unmarkText()
-            field.stringValue = ""
-            fieldEditor?.string = ""
+            field.stringValue = text
+            fieldEditor?.string = text
             coordinator.isUpdatingText = false
         } else if !hasMarkedText && field.stringValue != text {
             field.stringValue = text
@@ -98,22 +105,60 @@ public struct JadeResponderSearchField: NSViewRepresentable {
         fieldEditor?.insertionPointColor = accentColor
 
         guard let window = field.window else { return }
-        if shouldHoldFocus, coordinator.focusToken != focusToken {
-            coordinator.focusToken = focusToken
-            if fieldEditor == nil || window.firstResponder !== fieldEditor {
-                window.makeFirstResponder(field)
+        if shouldHoldFocus, isInteractive {
+            if coordinator.focusToken != focusToken {
+                coordinator.focusToken = focusToken
+                if fieldEditor == nil || window.firstResponder !== fieldEditor {
+                    // Defer `makeFirstResponder` to the next main-runloop turn so frame 0's `CA::Transaction`
+                    // submits the opening spring to the GPU before AppKit activates synchronous IMK input-method XPC.
+                    let expectedToken = focusToken
+                    DispatchQueue.main.async { [weak field, weak window, weak coordinator] in
+                        guard let field,
+                              let window,
+                              let coordinator,
+                              field.window === window,
+                              coordinator.editor.shouldHoldFocus,
+                              coordinator.editor.isInteractive,
+                              coordinator.focusToken == expectedToken else { return }
+                        let currentEditor = field.currentEditor() as? NSTextView
+                        if currentEditor == nil || window.firstResponder !== currentEditor {
+                            window.makeFirstResponder(field)
+                        }
+                    }
+                }
             }
-        } else if !shouldHoldFocus, let fieldEditor, window.firstResponder === fieldEditor {
+        } else {
+            // Always clear `coordinator.focusToken` whenever `!shouldHoldFocus || !isInteractive` (even if
+            // another responder inside the window held focus) so returning to a searchable state restores focus.
             coordinator.focusToken = nil
-            window.makeFirstResponder(nil)
+            if let fieldEditor, window.firstResponder === fieldEditor, window.canBecomeKey {
+                // Only clear `window.firstResponder` when the window still holds key (e.g. switching to a
+                // standalone plugin compartment). When `IslandPanel` closes to dormant (`canBecomeKey == false`),
+                // retaining `fieldEditor` as the non-key panel's remembered responder avoids synchronous IMK
+                // deactivate/reactivate XPC on repeat Island opens.
+                DispatchQueue.main.async { [weak fieldEditor, weak window, weak coordinator] in
+                    guard let fieldEditor,
+                          let window,
+                          let coordinator,
+                          !coordinator.editor.shouldHoldFocus || !coordinator.editor.isInteractive,
+                          window.canBecomeKey,
+                          window.firstResponder === fieldEditor else { return }
+                    window.makeFirstResponder(nil)
+                }
+            }
         }
     }
 
     private final class SearchField: NSTextField {
+        var isInteractive: Bool = true
         var onRequestFocus: (@MainActor () -> Void)?
         var onSecondarySubmit: (@MainActor () -> Void)?
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var canBecomeKeyView: Bool { isInteractive && super.canBecomeKeyView }
+        override var acceptsFirstResponder: Bool { isInteractive && super.acceptsFirstResponder }
+        override func isAccessibilityElement() -> Bool { isInteractive && super.isAccessibilityElement() }
+        override func hitTest(_ point: NSPoint) -> NSView? { isInteractive ? super.hitTest(point) : nil }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isInteractive }
 
         override func mouseDown(with event: NSEvent) {
             onRequestFocus?()
@@ -183,6 +228,8 @@ public struct JadeResponderSearchField: NSViewRepresentable {
 /// Workspace search editor that refuses unsolicited automatic first-responder focus
 /// while honoring explicit clicks, programmatic focus tokens, click-outside blur, and Esc/Return.
 public struct JadeWorkspaceSearchInput: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     public let prompt: String
     @Binding public var text: String
     @Binding public var focused: Bool
@@ -238,6 +285,15 @@ public struct JadeWorkspaceSearchInput: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.field = field
         coordinator.text = $text
+        let desiredTextColor = JadePalette.resolvedSRGB(
+            for: .ink,
+            isDark: colorScheme == .dark,
+            highContrast: contrast == .increased
+        ).nsColor
+        if field.textColor != desiredTextColor {
+            field.textColor = desiredTextColor
+            (field.currentEditor() as? NSTextView)?.insertionPointColor = desiredTextColor
+        }
         if field.placeholderString != prompt {
             field.placeholderString = prompt
             field.setAccessibilityLabel(prompt)

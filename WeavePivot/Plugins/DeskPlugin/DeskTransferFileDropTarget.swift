@@ -20,6 +20,10 @@ struct DeskTransferFileDropTarget: NSViewRepresentable {
         view.target = self
     }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Destination, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     final class Destination: NSView {
         var target: DeskTransferFileDropTarget?
         override func hitTest(_ point: NSPoint) -> NSView? { nil }

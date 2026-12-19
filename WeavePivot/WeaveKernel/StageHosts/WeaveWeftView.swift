@@ -98,6 +98,14 @@ struct WeaveWeftView: View {
                 ),
                 value: host.pinnedCount
             )
+            .animation(
+                JadeMotion.resolve(
+                    JadeCardChoreography.filterReflowAnimation,
+                    reduceMotion: host.reduceMotion,
+                    rhythm: host.appearancePreferences.motionRhythm
+                ),
+                value: assets.map(\.id)
+            )
         }
         .coordinateSpace(name: "weft-window")
         .onPreferenceChange(WeftSearchHitRectKey.self) { rect in
@@ -214,22 +222,27 @@ private struct WeftBoardSwitcherPill: View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let labelColor: Color = isActive
             ? JadeObsidianPalette.obsidianGlyph
-            : (isHovered ? JadeObsidianPalette.champagneBright : JadeObsidianPalette.primaryInk)
+            : (isHovered ? JadeObsidianPalette.primaryInk : JadeObsidianPalette.secondaryInk)
         let cueColor: Color = isActive
             ? JadeObsidianPalette.obsidianGlyph.opacity(0.68)
-            : JadeObsidianPalette.champagne.opacity(isHovered ? 0.96 : 0.60)
-        let rimColor: Color = (isHovered || highContrast)
-            ? JadeObsidianPalette.champagneBright
-            : JadeObsidianPalette.champagne.opacity(0.78)
+            : (isHovered ? JadeObsidianPalette.champagne : JadeObsidianPalette.tertiaryInk)
+        let rimColor: Color = if highContrast {
+            JadeObsidianPalette.champagne
+        } else if isHovered {
+            JadeObsidianPalette.specularRimHover
+        } else {
+            JadeObsidianPalette.specularRim
+        }
 
         Button(action: action) {
             HStack(spacing: 5.5) {
                 JadeIcon(
                     name: icon,
                     size: 15,
-                    style: isActive ? .engraved : .duoJade,
-                    material: .obsidianGold,
-                    monochromeColor: isActive ? JadeObsidianPalette.obsidianGlyph : nil
+                    style: .engraved,
+                    monochromeColor: isActive
+                        ? JadeObsidianPalette.obsidianGlyph
+                        : (isHovered ? JadeObsidianPalette.champagne : JadeObsidianPalette.secondaryInk)
                 )
                 Text(title)
                     .font(.system(size: 12.5, weight: isActive ? .semibold : .medium))
@@ -249,20 +262,15 @@ private struct WeftBoardSwitcherPill: View {
                     shape: shape,
                     tone: isActive ? .prominent : .regular,
                     hovered: isHovered,
-                    elevation: isActive ? 1.0 : 0.92
+                    elevation: isActive ? 0.92 : 0.72
                 )
             }
             .overlay {
                 if !isActive {
-                    ZStack {
-                        shape.strokeBorder(rimColor, lineWidth: highContrast ? 2.0 : (isHovered ? 1.25 : 1.05))
-                        if appearance.showsFiligree {
-                            JadeFiligreeBorder(tier: .inset, radius: cornerRadius, isTitlePlaque: true, usesPolishedGold: true)
-                                .clipShape(shape)
-                        }
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                    shape
+                        .strokeBorder(rimColor, lineWidth: highContrast ? 1.8 : 0.85)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             .contentShape(shape)
@@ -311,7 +319,9 @@ private struct WeftCardTrack: View {
             .transition(
                 .asymmetric(
                     insertion: host.reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -18)),
-                    removal: .identity
+                    removal: host.reduceMotion
+                        ? .opacity
+                        : .opacity.combined(with: .offset(y: -14)).combined(with: .scale(scale: 0.94, anchor: .top))
                 )
             )
             .onAppear {

@@ -24,8 +24,14 @@ extension IslandStageTests {
         let initial = try XCTUnwrap(IslandLayoutEngine.layout(
             state: .expanded, on: screen, expandedContent: .activity(taskCount: 0, hasActiveQueue: false)
         ))
-        let taller = try XCTUnwrap(IslandLayoutEngine.layout(
+        let tallPlugin = try XCTUnwrap(IslandLayoutEngine.layout(
             state: .expanded, on: screen, expandedContent: .plugin(preferredWidth: 548, preferredHeight: 360)
+        ))
+        // Tall plugin compartments fit inside the invariant elastic baseline canvas without resizing `IslandPanel`;
+        // opening the below-Island widget drawer (`hasWidgetDrawer: true`) grows `panelFrame.height`.
+        XCTAssertEqual(tallPlugin.panelFrame.height, initial.panelFrame.height, accuracy: 0.01)
+        let taller = try XCTUnwrap(IslandLayoutEngine.layout(
+            state: .expanded, on: screen, expandedContent: .modularBento(solution: .empty, hasWidgetDrawer: true)
         ))
         XCTAssertGreaterThan(taller.panelFrame.height, initial.panelFrame.height)
 

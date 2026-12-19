@@ -78,6 +78,8 @@ MOT07_DISPLAYLINK_ALLOWLIST: set[str] = {
     "WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift",
     # On-demand auto-sleeping 120Hz procedural Wukong gaze & spring driver for Weave Island (ADR-029)
     "WeavePivot/WeaveKernel/StageHosts/IslandWukongStageOverlay.swift",
+    # #if DEBUG --motion-bench frame-interval probe (active only during benchmark scenarios)
+    "WeavePivot/App/MotionBenchmarkHarness.swift",
 }
 
 # Explicit 8-file App/ composition-root allowlist per docs/architecture/05-module-boundaries.md (BKD-08).

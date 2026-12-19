@@ -103,28 +103,34 @@ struct IslandPluginCompartmentView: View {
 
         Group {
             if isSelfFramedDeck, let snapshot, let desc {
-                IslandObsidianDeclarativeView(
-                    pluginID: desc.pluginID,
-                    surfaceID: widgetID,
-                    snapshot: snapshot,
-                    optics: optics,
-                    compact: false,
-                    resolveText: { host.text($0, pluginID: desc.pluginID) }
-                ) { event in
-                    host.dispatchIslandWidgetAction(
-                        event,
-                        widgetID: widgetID,
-                        size: size,
-                        isCompartment: true
-                    )
-                }
-                .padding(.horizontal, 14)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                    guard isDynamicHeightSelfFramedDeck else { return }
-                    host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+                JadeScrollViewport(reservesTrailingGutter: false) {
+                    IslandObsidianDeclarativeView(
+                        pluginID: desc.pluginID,
+                        surfaceID: widgetID,
+                        snapshot: snapshot,
+                        optics: optics,
+                        compact: false,
+                        resolveText: { host.text($0, pluginID: desc.pluginID) }
+                    ) { event in
+                        host.dispatchIslandWidgetAction(
+                            event,
+                            widgetID: widgetID,
+                            size: size,
+                            isCompartment: true
+                        )
+                    }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .padding(.horizontal, 14)
+                    .onGeometryChange(
+                        for: CGSize.self,
+                        of: { $0.size }
+                    ) { measuredSize in
+                        guard isDynamicHeightSelfFramedDeck else { return }
+                        host.updatePluginCompartmentSize(measuredSize, widgetID: widgetID)
+                    }
                 }
             } else if isInsetHeaderlessDeck, let snapshot, let desc {
-                JadeScrollViewport {
+                JadeScrollViewport(reservesTrailingGutter: false) {
                     IslandObsidianDeclarativeView(
                         pluginID: desc.pluginID,
                         surfaceID: widgetID,
@@ -144,12 +150,15 @@ struct IslandPluginCompartmentView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
                     .padding(.horizontal, 14)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
-                        host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+                    .onGeometryChange(
+                        for: CGSize.self,
+                        of: { $0.size }
+                    ) { measuredSize in
+                        host.updatePluginCompartmentSize(measuredSize, widgetID: widgetID)
                     }
                 }
             } else {
-                JadeScrollViewport {
+                JadeScrollViewport(reservesTrailingGutter: false) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 7) {
                             JadeIcon(name: icon, size: 17, style: .duoJade, material: .obsidianGold)
@@ -191,10 +200,38 @@ struct IslandPluginCompartmentView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .jadeSurface(.card, radius: 16)
                     .padding(.horizontal, 14)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                    .onGeometryChange(
+                        for: CGSize.self,
+                        of: { $0.size }
+                    ) { measuredSize in
                         guard snapshot != nil else { return }
-                        host.updatePluginCompartmentHeight(height, widgetID: widgetID)
+                        host.updatePluginCompartmentSize(measuredSize, widgetID: widgetID)
                     }
+                }
+            }
+        }
+        .background(alignment: .topLeading) {
+            // Measure horizontal ideal width only for generic/external declarative widgets whose header
+            // or control strips might exceed their declared `preferredCompartmentWidth`, without duplicating
+            // `@FocusState` search inputs or heavy canvases on built-in bespoke decks.
+            if !isSelfFramedDeck, !isInsetHeaderlessDeck, let snapshot, let desc {
+                IslandObsidianDeclarativeView(
+                    pluginID: desc.pluginID,
+                    surfaceID: widgetID,
+                    snapshot: snapshot,
+                    optics: optics,
+                    compact: false,
+                    resolveText: { host.text($0, pluginID: desc.pluginID) },
+                    onAction: { _ in }
+                )
+                .padding(12)
+                .padding(.horizontal, 14)
+                .fixedSize(horizontal: true, vertical: false)
+                .hidden()
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { idealWidth in
+                    host.updatePluginCompartmentIdealWidth(idealWidth, widgetID: widgetID)
                 }
             }
         }
@@ -234,7 +271,8 @@ struct IslandObsidianDeclarativeView: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else if snapshot.nodes.count == 1, case .noteDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianNoteDeckView(
                     pluginID: pluginID,
@@ -244,7 +282,8 @@ struct IslandObsidianDeclarativeView: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else if snapshot.nodes.count == 1, case .menuBarDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianMenuBarDeckView(
                     pluginID: pluginID,
@@ -266,6 +305,7 @@ struct IslandObsidianDeclarativeView: View {
                     onAction: onAction
                 )
                 .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else if snapshot.nodes.count == 1, case .weatherDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianWeatherDeckView(
                     pluginID: pluginID,
@@ -276,6 +316,7 @@ struct IslandObsidianDeclarativeView: View {
                     onAction: onAction
                 )
                 .frame(maxWidth: .infinity, maxHeight: (model.layout == .compartment || model.showsCardFrame) ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment || model.showsCardFrame)
             } else if snapshot.nodes.count == 1, case .livePulseDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianLivePulseDeckView(
                     pluginID: pluginID,
@@ -286,6 +327,7 @@ struct IslandObsidianDeclarativeView: View {
                     onAction: onAction
                 )
                 .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else if snapshot.nodes.count == 1, case .flowDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianFlowDeckView(
                     pluginID: pluginID,
@@ -296,6 +338,7 @@ struct IslandObsidianDeclarativeView: View {
                     onAction: onAction
                 )
                 .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else {
                 VStack(alignment: .leading, spacing: compact ? 4 : 7) {
                     ForEach(snapshot.nodes) { node in

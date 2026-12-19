@@ -508,6 +508,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
     public var assetTransforms: [PluginAssetTransformDescriptor]
     public var menuBarItems: [PluginMenuBarItemDescriptor]
     public var supportsMenuBarPin: Bool
+    public var controlCenterControls: [ControlCenterControlDescriptor]
     public var deepLinkActions: [String]
     public var mistSafeDeepLinkActions: Set<String>
     public var clipboardPolicy: PluginClipboardPolicyContribution?
@@ -530,6 +531,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
         assetTransforms: [PluginAssetTransformDescriptor] = [],
         menuBarItems: [PluginMenuBarItemDescriptor] = [],
         supportsMenuBarPin: Bool = false,
+        controlCenterControls: [ControlCenterControlDescriptor] = [],
         deepLinkActions: [String] = [],
         mistSafeDeepLinkActions: Set<String> = [],
         clipboardPolicy: PluginClipboardPolicyContribution? = nil,
@@ -551,6 +553,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
         self.assetTransforms = assetTransforms
         self.menuBarItems = menuBarItems
         self.supportsMenuBarPin = supportsMenuBarPin
+        self.controlCenterControls = controlCenterControls
         self.deepLinkActions = deepLinkActions
         self.mistSafeDeepLinkActions = mistSafeDeepLinkActions
         self.clipboardPolicy = clipboardPolicy
@@ -565,7 +568,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
 
     enum CodingKeys: String, CodingKey {
         case sidebarItem, quickCommands, deskContextActions, flowSteps, shortcuts, settings
-        case toolboxTools, assetTransforms, menuBarItems, supportsMenuBarPin, deepLinkActions, mistSafeDeepLinkActions
+        case toolboxTools, assetTransforms, menuBarItems, supportsMenuBarPin, controlCenterControls, deepLinkActions, mistSafeDeepLinkActions
         case clipboardPolicy, acceptedDropTypeIdentifiers, islandPanelActions, islandWidgets
         case supportsWorkspaceSearch, supportsContextSuggestions, supportsDiagnostics, islandWingSlotID
     }
@@ -582,6 +585,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
         self.assetTransforms = try c.decodeIfPresent([PluginAssetTransformDescriptor].self, forKey: .assetTransforms) ?? []
         self.menuBarItems = try c.decodeIfPresent([PluginMenuBarItemDescriptor].self, forKey: .menuBarItems) ?? []
         self.supportsMenuBarPin = try c.decodeIfPresent(Bool.self, forKey: .supportsMenuBarPin) ?? false
+        self.controlCenterControls = try c.decodeIfPresent([ControlCenterControlDescriptor].self, forKey: .controlCenterControls) ?? []
         self.deepLinkActions = try c.decodeIfPresent([String].self, forKey: .deepLinkActions) ?? []
         self.mistSafeDeepLinkActions = try c.decodeIfPresent(Set<String>.self, forKey: .mistSafeDeepLinkActions) ?? []
         self.clipboardPolicy = try c.decodeIfPresent(PluginClipboardPolicyContribution.self, forKey: .clipboardPolicy)
@@ -609,6 +613,7 @@ public struct ExternalPluginContributionsManifest: Codable, Sendable, Equatable 
         if !assetTransforms.isEmpty { points.insert(.assetTransform) }
         if supportsContextSuggestions { points.insert(.contextSuggestion) }
         if !menuBarItems.isEmpty { points.insert(.menuBar) }
+        if !controlCenterControls.isEmpty { points.insert(.controlCenter) }
         if clipboardPolicy != nil { points.insert(.clipboardPolicy) }
         if supportsDiagnostics { points.insert(.diagnostic) }
         if !deepLinkActions.isEmpty { points.insert(.deepLink) }

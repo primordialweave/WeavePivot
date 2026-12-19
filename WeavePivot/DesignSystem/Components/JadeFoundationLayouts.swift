@@ -18,9 +18,12 @@ public struct JadeBusyAction: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.jadeAccentMaterial) private var accent
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
 
     public var body: some View {
-        let fg = accent.resolvedSpec(for: colorScheme).foreground
+        let fg: Color = surfacePalette == .obsidianGold
+            ? JadeObsidianSculptedSurface<Capsule>.foregroundColor(for: .prominent, tint: accent)
+            : accent.resolvedSpec(for: colorScheme).foreground
         Button {
             guard !isBusy else { return }
             action()
@@ -581,11 +584,12 @@ public struct JadeCompactDisclosure<Content: View>: View {
                 HStack(spacing: 6) {
                     JadeSectionHeader(title, showsRule: true)
                     JadeIcon(
-                        name: expanded ? .chevronDown : .chevronRight,
+                        name: .chevronDown,
                         size: 11,
                         style: .engraved,
                         monochromeColor: JadePalette.muted
                     )
+                    .rotationEffect(.degrees(expanded ? 0 : -90))
                 }
                 .contentShape(Rectangle())
             }
@@ -595,8 +599,17 @@ public struct JadeCompactDisclosure<Content: View>: View {
 
             if expanded {
                 content()
+                    .transition(
+                        reduceMotion
+                            ? .identity
+                            : .asymmetric(
+                                insertion: .opacity.combined(with: .scale(scale: 0.985, anchor: .top)),
+                                removal: .opacity
+                            )
+                    )
             }
         }
+        .clipped()
     }
 }
 
@@ -648,7 +661,7 @@ public struct JadeFoundationDisclosure<Content: View>: View {
 
         VStack(alignment: .leading, spacing: 0) {
             Button {
-                withAnimation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion)) {
+                withAnimation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion)) {
                     expanded.toggle()
                 }
             } label: {
@@ -804,9 +817,17 @@ public struct JadeFoundationDisclosure<Content: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 12)
-                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+                .transition(
+                    reduceMotion
+                        ? .identity
+                        : .asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: 0.985, anchor: .top)),
+                            removal: .opacity
+                        )
+                )
             }
         }
+        .clipShape(containerShape)
         .background {
             if isObsidian {
                 containerShape.fill(

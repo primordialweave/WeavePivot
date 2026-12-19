@@ -24,9 +24,21 @@ enum SettingsDestinationTarget: Equatable, Sendable {
         case .hub:
             !standaloneWindow && hubSelectedTab == .settings
         case .any:
-            standaloneWindow || (!standaloneVisible && hubSelectedTab == .settings)
+            (standaloneWindow && standaloneVisible)
+                || (!standaloneWindow && !standaloneVisible && hubSelectedTab == .settings)
         }
     }
+}
+
+/// Value snapshot of all theme/locale inputs consumed by top-level `ShellWindow` hosts
+/// (`ShellHubView` and `ShellSettingsView`). Latched per-window on `ShellWindowThemeLatch` so
+/// toggling window visibility (`false -> true`) on Frame 0 of a Window Portal open triggers
+/// zero SwiftUI root `body` invalidations when the theme has not changed.
+struct ShellWindowThemeSnapshot: Equatable, Sendable {
+    let accent: JadeMaterial
+    let appearance: AppearancePreferences
+    let resolvedScheme: ColorScheme
+    let language: ShellLanguage
 }
 
 /// Focused `@Observable` UI state domain for Shell appearance, theme/material, language,
@@ -35,13 +47,33 @@ enum SettingsDestinationTarget: Equatable, Sendable {
 @MainActor
 @Observable
 final class ShellAppearanceState {
-    var appearancePreferences: AppearancePreferences = .defaults
+    var appearancePreferences: AppearancePreferences = .defaults {
+        didSet {
+            guard appearancePreferences != oldValue else { return }
+            onThemeChanged?()
+        }
+    }
     var islandPreferences: IslandPreferences = .defaults
     var weftHoverZoomEnabled: Bool = UserSettings.defaults.weftHoverZoomEnabled
     var weftSize: WeaveWeftSize = UserSettings.defaults.weftSize
-    var accentMaterial: JadeMaterial = .imperialEmerald
-    var systemIsDark: Bool = false
-    var language: ShellLanguage = .system
+    var accentMaterial: JadeMaterial = .imperialEmerald {
+        didSet {
+            guard accentMaterial != oldValue else { return }
+            onThemeChanged?()
+        }
+    }
+    var systemIsDark: Bool = false {
+        didSet {
+            guard systemIsDark != oldValue else { return }
+            onThemeChanged?()
+        }
+    }
+    var language: ShellLanguage = .system {
+        didSet {
+            guard language != oldValue else { return }
+            onThemeChanged?()
+        }
+    }
     var selectedHubTab: ShellHubSidebarTab = .desk {
         didSet {
             guard selectedHubTab != oldValue, selectedHubTab != .settings else { return }
@@ -54,6 +86,16 @@ final class ShellAppearanceState {
     var requestedCaptureSelectionID: UUID?
 
     @ObservationIgnored var onHubTabChanged: ((ShellHubSidebarTab) -> Void)?
+    @ObservationIgnored var onThemeChanged: (() -> Void)?
+
+    var themeSnapshot: ShellWindowThemeSnapshot {
+        ShellWindowThemeSnapshot(
+            accent: accentMaterial,
+            appearance: appearancePreferences,
+            resolvedScheme: resolvedColorScheme,
+            language: language
+        )
+    }
 
     var resolvedColorScheme: ColorScheme {
         appearancePreferences.themeMode.resolvedColorScheme(

@@ -13,12 +13,16 @@ public struct JadeObsidianMediaDeckView: View {
     public let surfaceID: String
     public let model: JadeMediaDeckModel
     public let crownColor: Color
+    public let compactControlCenterCard: Bool
     public let resolveText: (String) -> String
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.jadeWarmTabActivity) private var warmTabActivity
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
 
     @State private var isSurfaceActive = true
     @State private var liveClockDate: Date = Date()
@@ -34,6 +38,7 @@ public struct JadeObsidianMediaDeckView: View {
         surfaceID: String,
         model: JadeMediaDeckModel,
         crownColor: Color = JadeObsidianPalette.champagne,
+        compactControlCenterCard: Bool = false,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -41,6 +46,7 @@ public struct JadeObsidianMediaDeckView: View {
         self.surfaceID = surfaceID
         self.model = model
         self.crownColor = crownColor
+        self.compactControlCenterCard = compactControlCenterCard
         self.resolveText = resolveText
         self.onAction = onAction
         _cachedArtworkImage = State(initialValue: Self.resolveArtwork(model.artworkBase64))
@@ -57,21 +63,30 @@ public struct JadeObsidianMediaDeckView: View {
         return MediaDeckImageCache.shared.appIcon(for: path)
     }
 
-    // MARK: - Obsidian Gold Tokens (Unified `JadeObsidianPalette`)
+    // MARK: - Dual Palette (`JadeDeckPalette`)
 
-    private var champagne: Color { JadeObsidianPalette.champagne }
-    private var champagneBright: Color { JadeObsidianPalette.champagneBright }
-    private var primaryInk: Color { JadeObsidianPalette.primaryInk }
-    private var secondaryInk: Color { JadeObsidianPalette.secondaryInk }
-    private var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
-    private var solidObsidianSurface: Color { JadeObsidianPalette.tile }
-    private var solidTrackSurface: Color { JadeObsidianPalette.controlCrown }
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
+    private var champagne: Color { deckPalette.accent }
+    private var champagneBright: Color { deckPalette.accentBright }
+    private var primaryInk: Color { deckPalette.primaryInk }
+    private var secondaryInk: Color { deckPalette.secondaryInk }
+    private var obsidianGlyph: Color { deckPalette.onAccentGlyph }
+    private var solidObsidianSurface: Color { deckPalette.tileFill }
+    private var solidTrackSurface: Color { deckPalette.wellTop }
 
     private var accentColor: Color {
-        if let hex = model.ambientHex, let parsed = Self.color(fromHex: hex) {
+        if deckPalette.isObsidianGold, let hex = model.ambientHex, let parsed = Self.color(fromHex: hex) {
             return parsed
         }
-        return crownColor
+        return deckPalette.isObsidianGold ? crownColor : deckPalette.accent
     }
 
     private var decodedArtworkImage: NSImage? {
@@ -164,19 +179,29 @@ public struct JadeObsidianMediaDeckView: View {
 
     public var body: some View {
         Group {
-            switch model.status {
-            case .playing, .paused:
-                activeDeckBody
-            case .idle:
-                idleDeckBody
-            case .permissionNeeded:
-                permissionDeckBody
-            case .mistRedacted:
-                mistRedactedDeckBody
+            if compactControlCenterCard && model.layout == .compact1x1 {
+                switch model.status {
+                case .playing, .paused, .idle:
+                    controlCenterCard2x2Layout
+                case .permissionNeeded:
+                    permissionDeckBody
+                case .mistRedacted:
+                    mistRedactedDeckBody
+                }
+            } else {
+                switch model.status {
+                case .playing, .paused:
+                    activeDeckBody
+                case .idle:
+                    idleDeckBody
+                case .permissionNeeded:
+                    permissionDeckBody
+                case .mistRedacted:
+                    mistRedactedDeckBody
+                }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .environment(\.jadeSurfacePalette, .obsidianGold)
+        .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
         .onAppear {
             isSurfaceActive = warmTabActivity.isActive
             syncVinylSpin()
@@ -374,7 +399,8 @@ public struct JadeObsidianMediaDeckView: View {
                 compactActionPill(
                     title: resolveText("media.action.openPlayer"),
                     icon: .openExternal,
-                    actionID: model.openAppActionID
+                    actionID: model.openAppActionID,
+                    compact: false
                 )
             }
 
@@ -384,8 +410,8 @@ public struct JadeObsidianMediaDeckView: View {
     }
 
     private var idleCompartmentLayout: some View {
-        HStack(alignment: .center, spacing: 20) {
-            turntablePlatterButton(size: 126, showTonearm: true)
+        HStack(alignment: .center, spacing: 18) {
+            turntablePlatterButton(size: 118, showTonearm: true)
 
             VStack(alignment: .leading, spacing: 10) {
                 sourceChip(compact: false)
@@ -407,7 +433,9 @@ public struct JadeObsidianMediaDeckView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func idleFocalPlayButton(diameter: CGFloat, iconSize: CGFloat) -> some View {
@@ -426,14 +454,172 @@ public struct JadeObsidianMediaDeckView: View {
             resolveText("media.action.play"),
             icon: .play,
             emphasis: .prominent,
-            material: .obsidianGold,
+            material: deckPalette.iconAccentMaterial,
             height: compact ? 22 : 25,
-            horizontalPadding: compact ? 10 : 13,
+            horizontalPadding: compact ? 10 : 12,
             fontSize: compact ? 10 : 11
         ) {
             fire(model.playPauseActionID)
         }
         .accessibilityLabel(resolveText("media.action.play"))
+    }
+
+    // MARK: - Dedicated Control Center `2×2` Celadon Card (`158 × 140 pt`, `ADR-039`)
+
+    private var controlCenterCard2x2Layout: some View {
+        let isIdle = model.status == .idle
+        let isDark = deckPalette.isDark
+        let placeholderFill: LinearGradient = isDark
+            ? LinearGradient(
+                colors: [Color.white.opacity(0.11), Color.white.opacity(0.05)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            : LinearGradient(
+                colors: [JadePalette.celadonMist.opacity(0.85), JadePalette.recessedWell.opacity(0.65)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Button {
+                    fire(isIdle ? model.playPauseActionID : model.openAppActionID)
+                } label: {
+                    if let art = decodedArtworkImage, !model.isAppIconFallback {
+                        Image(nsImage: art)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 46, height: 46)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .strokeBorder(deckPalette.subtleCellStroke, lineWidth: 0.75)
+                            )
+                            .shadow(color: Color.black.opacity(isDark ? 0.28 : 0.12), radius: 5, y: 2)
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(placeholderFill)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .strokeBorder(deckPalette.subtleCellStroke, lineWidth: 0.75)
+                                )
+                            JadeIcon(
+                                name: .music,
+                                size: 20,
+                                style: .duoJade,
+                                material: deckPalette.iconAccentMaterial,
+                                active: isPlaying
+                            )
+                        }
+                        .frame(width: 46, height: 46)
+                    }
+                }
+                .buttonStyle(JadePressableStyle(scale: 0.96))
+                .accessibilityLabel(resolveText(isIdle ? "media.action.play" : "media.action.openPlayer"))
+
+                Spacer(minLength: 4)
+
+                if isPlaying {
+                    miniEqualizerPill
+                } else {
+                    JadeIconButton(
+                        icon: .openExternal,
+                        title: resolveText("media.action.openPlayer"),
+                        selected: false,
+                        size: 22,
+                        standAlone: false
+                    ) {
+                        fire(model.openAppActionID)
+                    }
+                    .opacity(0.82)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(resolveText(model.title))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(primaryInk)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !isIdle, let line = secondaryLineText, !line.isEmpty {
+                    Text(line)
+                        .font(.system(size: 10.5, weight: .regular))
+                        .foregroundStyle(secondaryInk)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Spacer(minLength: 0)
+
+            if !isIdle && effectiveDuration > 0 {
+                slimHairlineProgress
+            }
+
+            HStack(spacing: 14) {
+                JadeIconButton(
+                    icon: JadeIconName.resolve(model.previousActionIconName, fallback: .skipPrevious),
+                    title: resolveText(model.previousActionTitle),
+                    selected: false,
+                    size: 26,
+                    standAlone: false
+                ) {
+                    fire(model.previousActionID)
+                }
+                .opacity(isIdle ? 0.45 : 1.0)
+
+                Button {
+                    fire(model.playPauseActionID)
+                } label: {
+                    let playMaterial = deckPalette.iconAccentMaterial
+                    let playSpec = playMaterial.resolvedSpec(for: colorScheme)
+                    ZStack {
+                        if !isIdle {
+                            JadeGemSurface(shape: Circle(), material: playMaterial)
+                        } else {
+                            Circle()
+                                .fill(isDark ? Color.white.opacity(0.11) : JadePalette.deep.opacity(0.10))
+                                .overlay(
+                                    Circle().strokeBorder(
+                                        isDark ? Color.white.opacity(0.14) : JadePalette.deep.opacity(0.16),
+                                        lineWidth: 0.75
+                                    )
+                                )
+                        }
+                        JadeIcon(
+                            name: JadeIconName.resolve(model.playPauseActionIconName, fallback: isPlaying ? .pause : .play),
+                            size: 15,
+                            style: isIdle ? .duoJade : .engraved,
+                            material: playMaterial,
+                            monochromeColor: isIdle ? nil : playSpec.foreground,
+                            active: !isIdle
+                        )
+                    }
+                    .frame(width: 30, height: 30)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(JadePressableStyle(scale: 0.94))
+                .jadeTooltip(resolveText(model.playPauseActionTitle))
+                .accessibilityLabel(resolveText(model.playPauseActionTitle))
+
+                JadeIconButton(
+                    icon: JadeIconName.resolve(model.nextActionIconName, fallback: .skipNext),
+                    title: resolveText(model.nextActionTitle),
+                    selected: false,
+                    size: 26,
+                    standAlone: false
+                ) {
+                    fire(model.nextActionID)
+                }
+                .opacity(isIdle ? 0.45 : 1.0)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     // MARK: - Active Deck Switcher (5 Adaptive Layouts)
@@ -737,9 +923,6 @@ public struct JadeObsidianMediaDeckView: View {
 
                 if isShowingLyrics {
                     syncedLyricsStage(compact: false)
-                        .frame(height: 54)
-                } else {
-                    Spacer(minLength: 2)
                 }
 
                 waveformScrubber(barCount: 36, barHeight: isShowingLyrics ? 12 : 14, showTimestamps: hasPlaybackClock)
@@ -755,16 +938,22 @@ public struct JadeObsidianMediaDeckView: View {
                     Spacer(minLength: 0)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Permission / Mist States
 
     private var permissionDeckBody: some View {
-        VStack(spacing: 7) {
-            Spacer(minLength: 0)
+        let isCompartment = model.layout == .compartment
+        return VStack(spacing: 7) {
+            if !isCompartment {
+                Spacer(minLength: 0)
+            }
             JadeIcon(name: .music, size: model.layout == .compact1x1 ? 18 : 22, style: .engraved, monochromeColor: champagne)
             Text(resolveText(model.title))
                 .font(.system(size: 11.5, weight: .semibold))
@@ -782,14 +971,24 @@ public struct JadeObsidianMediaDeckView: View {
                 icon: .settings,
                 actionID: model.openSettingsActionID
             )
-            Spacer(minLength: 0)
+            if !isCompartment {
+                Spacer(minLength: 0)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(compactControlCenterCard ? 10 : 0)
+        .padding(.vertical, isCompartment ? 12 : 0)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: isCompartment ? nil : .infinity
+        )
     }
 
     private var mistRedactedDeckBody: some View {
-        VStack(spacing: 6) {
-            Spacer(minLength: 0)
+        let isCompartment = model.layout == .compartment
+        return VStack(spacing: 6) {
+            if !isCompartment {
+                Spacer(minLength: 0)
+            }
             JadeIcon(name: .mistVeil, size: model.layout == .compact1x1 ? 16 : 20, style: .engraved, monochromeColor: champagne)
             Text(resolveText(model.title))
                 .font(.system(size: 11, weight: .semibold))
@@ -801,9 +1000,16 @@ public struct JadeObsidianMediaDeckView: View {
                     .foregroundStyle(secondaryInk)
                     .lineLimit(1)
             }
-            Spacer(minLength: 0)
+            if !isCompartment {
+                Spacer(minLength: 0)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(compactControlCenterCard ? 10 : 0)
+        .padding(.vertical, isCompartment ? 12 : 0)
+        .frame(
+            maxWidth: .infinity,
+            maxHeight: isCompartment ? nil : .infinity
+        )
     }
 
     // MARK: - Turntable & Sleeve-Vinyl Subcomponents
@@ -960,7 +1166,7 @@ public struct JadeObsidianMediaDeckView: View {
         return JadePill(
             resolveText("media.action.lyricsShort"),
             emphasis: active ? .prominent : .regular,
-            material: .obsidianGold,
+            material: deckPalette.isObsidianGold ? .obsidianGold : deckPalette.iconAccentMaterial,
             height: compact ? 18 : 20,
             horizontalPadding: compact ? 6 : 7.5,
             fontSize: compact ? 9 : 10
@@ -1055,9 +1261,14 @@ public struct JadeObsidianMediaDeckView: View {
                     .lineLimit(1)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: compact ? .center : .leading)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: compact ? nil : 52,
+            maxHeight: compact ? .infinity : nil,
+            alignment: compact ? .center : .leading
+        )
         .padding(.horizontal, compact ? 5 : 9)
-        .padding(.vertical, 4)
+        .padding(.vertical, compact ? 4 : 5)
         .clipped()
         .jadeSurface(.inset, radius: 10)
     }
@@ -1067,7 +1278,7 @@ public struct JadeObsidianMediaDeckView: View {
             let width = max(1, proxy.size.width)
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(reduceTransparency ? solidTrackSurface : Color.white.opacity(0.12))
+                    .fill(reduceTransparency ? solidTrackSurface : deckPalette.subtleCellStroke)
                     .frame(height: 2.5)
                 if effectiveDuration > 0 && liveProgressFraction > 0 {
                     Capsule()
@@ -1170,15 +1381,20 @@ public struct JadeObsidianMediaDeckView: View {
         }
     }
 
-    private func compactActionPill(title: String, icon: JadeIconName, actionID: String) -> some View {
+    private func compactActionPill(
+        title: String,
+        icon: JadeIconName,
+        actionID: String,
+        compact: Bool = true
+    ) -> some View {
         JadePill(
             title,
             icon: icon,
             emphasis: .regular,
-            material: .obsidianGold,
-            height: 22,
-            horizontalPadding: 9,
-            fontSize: 10
+            material: deckPalette.isObsidianGold ? .obsidianGold : deckPalette.iconNeutralMaterial,
+            height: compact ? 22 : 25,
+            horizontalPadding: compact ? 9 : 11,
+            fontSize: compact ? 10 : 10.5
         ) {
             fire(actionID)
         }

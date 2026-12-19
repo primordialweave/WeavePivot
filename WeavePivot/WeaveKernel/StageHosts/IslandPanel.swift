@@ -20,8 +20,9 @@ final class IslandPanelCallbacks {
     var onDormantClick: (() -> Void)?
     var onShellContextMenu: ((CGPoint) -> Bool)?
     var isExpandedForSwipe: (() -> Bool)?
+    var swipeEdgeAvailability: (() -> (canStepPrevious: Bool, canStepNext: Bool))?
     var onSwipeScrub: ((CGFloat) -> Void)?
-    var onSwipeScrubCancelled: (() -> Void)?
+    var onSwipeScrubCancelled: ((CGFloat) -> Void)?
     var onSwipeCompartment: ((Int, CGFloat) -> Void)?
     /// Processes a trackpad `.scrollWheel` vertical pull/push sample; returns `true` when swallowed.
     var onVerticalScrollSample: ((IslandVerticalPullRecognizer.EventSample) -> Bool)?
@@ -87,11 +88,29 @@ final class IslandPanel: NSPanel {
         trackingDormantClick = false
     }
 
-    func releaseKeyboard() {
+    private var pendingKeyRelease = false
+
+    func releaseKeyboard(immediate: Bool = false) {
         holdsKey = false
         resetDormantClickTracking()
-        if isKeyWindow {
+        guard isKeyWindow else {
+            pendingKeyRelease = false
+            return
+        }
+        if immediate {
+            pendingKeyRelease = false
             NonActivatingKeyReleaseSink.shared.releaseKey(from: self)
+        } else {
+            guard !pendingKeyRelease else { return }
+            pendingKeyRelease = true
+            // Defer WindowServer key transfer (`makeKeyWindow` + `resignKeyAppearance`) off frame 0
+            // so the Island collapse spring commits within the 8.33 ms 120 Hz budget.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pendingKeyRelease = false
+                guard !self.holdsKey, self.isKeyWindow else { return }
+                NonActivatingKeyReleaseSink.shared.releaseKey(from: self, deferOrderOut: true)
+            }
         }
     }
 
@@ -185,6 +204,7 @@ final class IslandPanel: NSPanel {
                     || (!accessoryHitCanvasRect.isEmpty && accessoryHitCanvasRect.contains(canvasPoint))
                 let hasHorizontalScroll = insideExcluded || container.hasHorizontalScrollView(at: localPoint)
 
+                let edges = container.callbacks.swipeEdgeAvailability?() ?? (canStepPrevious: true, canStepNext: true)
                 let sample = IslandSwipeCompartmentRecognizer.EventSample(
                     isBeganOrMayBegin: event.phase == .began || event.phase == .mayBegin,
                     isEndedOrCancelled: event.phase == .ended || event.phase == .cancelled,
@@ -194,6 +214,8 @@ final class IslandPanel: NSPanel {
                     deltaY: event.scrollingDeltaY,
                     isDirectionInverted: event.isDirectionInvertedFromDevice,
                     isInsideHorizontalScrollable: hasHorizontalScroll,
+                    canStepPrevious: edges.canStepPrevious,
+                    canStepNext: edges.canStepNext,
                     timestamp: event.timestamp
                 )
                 switch swipeRecognizer.process(sample) {
@@ -205,7 +227,7 @@ final class IslandPanel: NSPanel {
                     container.callbacks.onSwipeScrub?(offsetX)
                     return
                 case .cancelScrub:
-                    container.callbacks.onSwipeScrubCancelled?()
+                    container.callbacks.onSwipeScrubCancelled?(swipeRecognizer.lastReleaseVelocity)
                     return
                 case .switchCompartment(let delta):
                     container.callbacks.onSwipeCompartment?(delta, swipeRecognizer.lastReleaseVelocity)
@@ -491,7 +513,7 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         JadeActiveCursorCoordinator.shared.clearDragOverride(token: cursorToken)
     }
 
-    override func isAccessibilityElement() -> Bool { true }
+    override func isAccessibilityElement() -> Bool { warmTabActivity.isActive }
 
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
 
@@ -500,6 +522,7 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
     }
 
     override func accessibilityPerformPress() -> Bool {
+        guard warmTabActivity.isActive else { return false }
         onTap?()
         return true
     }
@@ -516,7 +539,7 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
     override func mouseDragged(with event: NSEvent) {
         guard !didStartDrag, let start = mouseDownPoint else { return }
         let current = convert(event.locationInWindow, from: nil)
-        guard hypot(current.x - start.x, current.y - start.y) >= 4 else { return }
+        guard hypot(current.x - start.x, current.y - start.y) >= JadeDragPhysicsSpec.compactLiftThreshold else { return }
         guard let item = makeDraggingItem?(self) else { return }
         let mask: NSDragOperation = if let pasteboardItem = item.item as? NSPasteboardItem {
             PasteboardBroker.outboundDragOperationMask(for: [pasteboardItem])
@@ -526,8 +549,10 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         activeDragOperationMaskRaw.withLock { $0 = mask.rawValue }
         didStartDrag = true
         JadeActiveCursorCoordinator.shared.setDragOverride(token: cursorToken, style: .grabbing)
+        JadeDragFeedback.performLiftHaptic()
         onBeginDrag?()
-        beginDraggingSession(with: [item], event: event, source: self)
+        let session = beginDraggingSession(with: [item], event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -562,6 +587,9 @@ final class IslandShelfDragSourceNSView: NSView, NSDraggingSource {
         Task { @MainActor in
             self.didStartDrag = false
             JadeActiveCursorCoordinator.shared.clearDragOverride(token: self.cursorToken)
+            if !operation.isEmpty {
+                JadeDragFeedback.performDropSettleHaptic()
+            }
             self.onEndDrag?()
         }
     }

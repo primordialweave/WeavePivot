@@ -1106,12 +1106,62 @@ extension ApplicationController {
                     }
                 }
             },
+            revealFilesInFinder: { urls in
+                let existing = urls
+                    .map(\.standardizedFileURL)
+                    .filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
+                let log = Logger(subsystem: "com.willxue.pw.weavepivot", category: "ZhiweiBroker")
+                guard !isAutomated, !existing.isEmpty else {
+                    log.notice("revealFilesInFinder skipped automated=\(isAutomated, privacy: .public) count=\(existing.count, privacy: .public)")
+                    return
+                }
+                Task { @MainActor in
+                    if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+                        if finder.isHidden {
+                            finder.unhide()
+                        }
+                        if NSApp?.isActive == true {
+                            NSApp?.yieldActivation(to: finder)
+                        }
+                    }
+                    NSWorkspace.shared.activateFileViewerSelecting(existing)
+                    let finderURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.finder")
+                        ?? URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = true
+                    config.hidesOthers = false
+                    NSWorkspace.shared.openApplication(at: finderURL, configuration: config) { runningApp, error in
+                        let ok = (error == nil)
+                        log.notice("revealFilesInFinder openApplication ok=\(ok, privacy: .public) count=\(existing.count, privacy: .public) pid=\(runningApp?.processIdentifier ?? -1, privacy: .public)")
+                    }
+                }
+            },
             collectFileToDesk: { [weak self] url in
                 guard let self, url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
                     return false
                 }
                 return await Task { @MainActor in
                     let ingested = await self.deskStore.ingestDroppedURLs([url])
+                    await self.deskStore.reload()
+                    self.syncIslandShelf()
+                    self.syncWeftAssets()
+                    if !isAutomated && !ingested.isEmpty {
+                        JadeToastPresenter.shared.show(
+                            self.localizedPluginText("zhiwei.downloads.collectedToast", pluginID: WeaveZhiweiPlugin.pluginID),
+                            tone: .success
+                        )
+                    }
+                    return !ingested.isEmpty
+                }.value
+            },
+            collectFilesToDesk: { [weak self] urls in
+                guard let self else { return false }
+                let existing = urls
+                    .map(\.standardizedFileURL)
+                    .filter { $0.isFileURL && FileManager.default.fileExists(atPath: $0.path) }
+                guard !existing.isEmpty else { return false }
+                return await Task { @MainActor in
+                    let ingested = await self.deskStore.ingestDroppedURLs(existing)
                     await self.deskStore.reload()
                     self.syncIslandShelf()
                     self.syncWeftAssets()
@@ -1169,11 +1219,16 @@ extension ApplicationController {
                     }
                 }
             },
-            playCompletionFeedback: {
+            playCompletionFeedback: { [weak self] in
                 guard !isAutomated else { return }
-                Task { @MainActor in
-                    NSSound(named: NSSound.Name("Glass"))?.play()
-                    NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.playJadeAcousticIfEnabled(.flowChime)
+                    let style = self.currentUserSettings.general.hapticFeedbackStyle
+                    let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                    if style != .off, !reduceMotion {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+                    }
                 }
             },
             isPrimaryMouseButtonDown: {

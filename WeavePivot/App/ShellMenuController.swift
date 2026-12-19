@@ -68,6 +68,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     private var viewSubmenu: NSMenu?
     private var toolsSubmenu: NSMenu?
     private let statusMenuToken = UUID()
+    private let controlCenterPopoverToken = UUID()
     private let menuBarDeckPopoverToken = UUID()
     private var pinnedWidgetPopoverTokens: [String: UUID] = [:]
     private var pinnedStatusItems: [String: PinnedStatusItem] = [:]
@@ -118,6 +119,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         updateStatusIcon()
         statusItem?.button?.setAccessibilityLabel(name)
         JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
+        JadePopoverPresenter.shared.dismiss(token: controlCenterPopoverToken)
         applicationMenu = makeMenu()
         let built = makeMainMenuBar(controller: controller)
         mainMenuBar = built.mainMenu
@@ -289,8 +291,37 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             return
         }
 
-        // Left-clicking the pinned Lianxing (敛星) status icon opens its live Obsidian Gold icon deck popover;
-        // right-clicking opens the command dropdown menu.
+        // Main WeavePivot status icon: left-click toggles the Liquid Celadon Control Center (`ADR-039`);
+        // right-click opens the concise 5-item Celadon quick utility menu.
+        if pinned == nil {
+            if NSApp?.currentEvent?.type == .rightMouseUp {
+                JadePopoverPresenter.shared.dismiss(token: controlCenterPopoverToken)
+                let presenter = JadeMenuPresenter.shared
+                if presenter.isShowing(token: token) {
+                    presenter.dismiss(token: token)
+                } else {
+                    controller.islandHost.cancelPendingHoverWake()
+                    if controller.weftHost.isRevealed {
+                        controller.weftHost.dismiss()
+                    }
+                    presenter.presentDropdown(
+                        token: token,
+                        from: button,
+                        entries: controlCenterRightClickEntries(),
+                        accentMaterial: controller.accentMaterial,
+                        surfacePalette: .celadon,
+                        fromMenuBar: true
+                    )
+                }
+            } else {
+                JadeMenuPresenter.shared.dismiss(token: token, immediately: true)
+                toggleControlCenterPopover(from: button, controller: controller, startInEditMode: false)
+            }
+            return
+        }
+
+        // Left-clicking the pinned Lianxing (敛星) status icon opens its live Liquid Celadon icon deck popover;
+        // right-clicking opens the Celadon command dropdown menu.
         if let pinned, pinned.id == BuiltInPluginID.menuBar, NSApp?.currentEvent?.type != .rightMouseUp {
             menuBarGestureRevealController?.cancelPendingHoverReveal()
             JadeMenuPresenter.shared.dismiss(token: token, immediately: true)
@@ -298,8 +329,8 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             return
         }
 
-        // Left-clicking any pinned plugin that declares an Island widget opens its live Obsidian Gold widget popover;
-        // right-clicking opens the plugin's command dropdown menu.
+        // Left-clicking any pinned plugin that declares an Island widget opens its live Liquid Celadon widget popover;
+        // right-clicking opens the plugin's Celadon command dropdown menu.
         if let pinned,
            pinned.id != BuiltInPluginID.menuBar,
            NSApp?.currentEvent?.type != .rightMouseUp,
@@ -329,22 +360,99 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
                 controller.weftHost.dismiss()
             }
             let entries = pinned.map { pinnedEntries(for: $0.id, entry: $0.entry) } ?? jadeStatusEntries()
-            let palette: JadeSurfacePalette = (pinned == nil || pinned?.id == BuiltInPluginID.menuBar)
-                ? .obsidianGold
-                : .celadon
-            let accentMaterial: JadeMaterial = (pinned?.id == BuiltInPluginID.menuBar)
-                ? .obsidianGold
-                : controller.accentMaterial
             presenter.presentDropdown(
                 token: token, from: button, entries: entries,
-                accentMaterial: accentMaterial,
-                surfacePalette: palette,
+                accentMaterial: controller.accentMaterial,
+                surfacePalette: .celadon,
                 fromMenuBar: true
             )
         }
     }
 
-    /// Opens 敛星's pinned standalone Obsidian Gold popover if pinned to the menu bar.
+    /// Presents WeavePivot's Liquid Celadon Control Center popover anchored to the main status item (`ADR-039`).
+    @discardableResult
+    func presentControlCenterPopover(startInEditMode: Bool = false) -> Bool {
+        guard let controller, let button = statusItem?.button else { return false }
+        presentControlCenterPopover(from: button, controller: controller, startInEditMode: startInEditMode)
+        return true
+    }
+
+    var isControlCenterPopoverVisible: Bool {
+        JadePopoverPresenter.shared.isShowing(token: controlCenterPopoverToken)
+    }
+
+    private func toggleControlCenterPopover(
+        from button: NSStatusBarButton,
+        controller: ApplicationController,
+        startInEditMode: Bool
+    ) {
+        let presenter = JadePopoverPresenter.shared
+        if presenter.isShowing(token: controlCenterPopoverToken) && !startInEditMode {
+            presenter.dismiss(token: controlCenterPopoverToken)
+            return
+        }
+        presentControlCenterPopover(from: button, controller: controller, startInEditMode: startInEditMode)
+    }
+
+    private func presentControlCenterPopover(
+        from button: NSStatusBarButton,
+        controller: ApplicationController,
+        startInEditMode: Bool
+    ) {
+        let presenter = JadePopoverPresenter.shared
+        let token = controlCenterPopoverToken
+        controller.islandHost.cancelPendingHoverWake()
+        if controller.weftHost.isRevealed {
+            controller.weftHost.dismiss()
+        }
+        let content = ShellControlCenterView(
+            controller: controller,
+            initialEditMode: startInEditMode,
+            onDismiss: {
+                JadePopoverPresenter.shared.dismiss(token: token)
+            }
+        )
+        presenter.presentOrUpdate(
+            token: token,
+            from: button,
+            preferredEdge: .bottom,
+            accentMaterial: controller.accentMaterial,
+            colorSchemeOverride: nil,
+            surfacePalette: .celadon,
+            fromMenuBar: true,
+            showsArrow: true,
+            style: .controlCenter,
+            content: content,
+            onDismiss: {}
+        )
+    }
+
+    /// Concise 5-item Liquid Celadon right-click menu on WeavePivot's main status bar icon (`ADR-039`).
+    func controlCenterRightClickEntries() -> [JadeMenuEntry] {
+        guard let controller else { return [] }
+        let enabled = !controller.automated
+        return [
+            .item(controller.text("shell.open"), id: "cc.openHub", icon: .desk, shortcut: "⌘O", enabled: enabled) { [weak controller] in
+                controller?.openHubAtPreferredTab()
+            },
+            .item(controller.text("controlCenter.menu.edit"), id: "cc.edit", icon: .sliders, enabled: enabled) { [weak self] in
+                _ = self?.presentControlCenterPopover(startInEditMode: true)
+            },
+            .divider(id: "cc-settings"),
+            .item(controller.text("settings.permissionCenter.menuTitle"), id: "cc.permissions", icon: .permissionKey, enabled: enabled) { [weak controller] in
+                controller?.openPermissionCenter(nil)
+            },
+            .item(controller.text("settings.title"), id: "cc.settings", icon: .settings, shortcut: "⌘,", enabled: enabled) { [weak controller] in
+                controller?.openSettings(nil)
+            },
+            .divider(id: "cc-quit"),
+            .item(controller.text("app.quit"), id: "cc.quit", icon: .power, shortcut: "⌘Q", role: .destructive, enabled: enabled) { [weak controller] in
+                controller?.quit(nil)
+            },
+        ]
+    }
+
+    /// Opens 敛星's pinned standalone Liquid Celadon popover if pinned to the menu bar.
     /// Returns `true` when presented, or `false` if 敛星 is not currently pinned as a standalone status item.
     @discardableResult
     func presentPinnedMenuBarDeckPopover(autoFocusSearch: Bool = false) -> Bool {
@@ -395,10 +503,12 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             token: token,
             from: button,
             preferredEdge: .bottom,
-            accentMaterial: .obsidianGold,
-            colorSchemeOverride: .dark,
-            surfacePalette: .obsidianGold,
+            accentMaterial: controller.accentMaterial,
+            colorSchemeOverride: nil,
+            surfacePalette: .celadon,
             fromMenuBar: true,
+            showsArrow: true,
+            style: .controlCenter,
             content: content,
             onDismiss: {}
         )
@@ -426,10 +536,12 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
             token: token,
             from: button,
             preferredEdge: .bottom,
-            accentMaterial: .obsidianGold,
-            colorSchemeOverride: .dark,
-            surfacePalette: .obsidianGold,
+            accentMaterial: controller.accentMaterial,
+            colorSchemeOverride: nil,
+            surfacePalette: .celadon,
             fromMenuBar: true,
+            showsArrow: true,
+            style: .controlCenter,
             content: content,
             onDismiss: {}
         )
@@ -1351,6 +1463,7 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         menuBarGestureRevealController = nil
         for id in Array(pinnedStatusItems.keys) { removePinnedStatusItem(id) }
         JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
+        JadePopoverPresenter.shared.dismiss(token: controlCenterPopoverToken)
         JadePopoverPresenter.shared.dismiss(token: menuBarDeckPopoverToken)
         for popoverToken in pinnedWidgetPopoverTokens.values {
             JadePopoverPresenter.shared.dismiss(token: popoverToken)

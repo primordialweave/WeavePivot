@@ -316,7 +316,7 @@ extension IslandStageHost {
         }
 
         let screen = activeScreen()
-        let nextLayout = Self.resolveLayout(
+        let nextLayout = resolveLayout(
             state: nextContext.state,
             screen: screen,
             isDragMagnetActive: nextContext.isDragMagnetActive,
@@ -414,7 +414,7 @@ extension IslandStageHost {
         if shouldRestoreKey {
             rebuilt.makeKeyAndOrderFront(nil)
         } else {
-            existingPanel.releaseKeyboard()
+            existingPanel.releaseKeyboard(immediate: true)
         }
         existingPanel.orderOut(nil)
         existingPanel.contentView = nil
@@ -464,7 +464,7 @@ extension IslandStageHost {
             }
             if context.state == .dormant {
                 let screen = activeScreen()
-                let nextLayout = Self.resolveLayout(
+                let nextLayout = resolveLayout(
                     state: context.state,
                     screen: screen,
                     isDragMagnetActive: context.isDragMagnetActive,
@@ -508,7 +508,7 @@ extension IslandStageHost {
                 let nextLiveDormantWings = liveDormantWingsActive(for: context, weftVisible: false)
                 let nextPointerInside: Bool
                 if let pointer = liveMonitoringEnabled ? NSEvent.mouseLocation : latestPointerLocation {
-                    let winglessProbe = Self.resolveLayout(
+                    let winglessProbe = resolveLayout(
                         state: .dormant,
                         screen: screen,
                         isDragMagnetActive: false,
@@ -533,7 +533,7 @@ extension IslandStageHost {
 
                 var nextContext = context
                 nextContext.pointerInside = nextPointerInside
-                let nextLayout = Self.resolveLayout(
+                let nextLayout = resolveLayout(
                     state: nextContext.state,
                     screen: screen,
                     isDragMagnetActive: nextContext.isDragMagnetActive,
@@ -685,16 +685,29 @@ extension IslandStageHost {
     }
 
     func openHubFromIsland() {
-        dispatch(.outsideClicked)
+        // Launch Hub FIRST so `makeIslandLaunchSource()` captures the live Island anchor and
+        // commits the 120 Hz GPU portal spring on Frame 0 before Island collapses.
         onOpenHub()
+        scheduleIslandCollapseAfterWindowLaunch()
     }
 
     func openSettingsFromIsland() {
-        dispatch(.outsideClicked)
         if let onOpenIslandSettings {
             onOpenIslandSettings()
         } else {
             onOpenSettings()
+        }
+        scheduleIslandCollapseAfterWindowLaunch()
+    }
+
+    private func scheduleIslandCollapseAfterWindowLaunch() {
+        if reduceMotion {
+            dispatch(.outsideClicked)
+            return
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(48), tolerance: .milliseconds(12))
+            self?.dispatch(.outsideClicked)
         }
     }
 
@@ -940,6 +953,9 @@ extension IslandStageHost {
     /// Resolved V4.2 `4 × 2` Bento Smart Stack deck solution bounded to the active display's elastic ceiling.
     var bentoDeckSolution: IslandBentoDeckSolution {
         let screenMaxWidth: Double = {
+            if let screenTopOverride {
+                return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screenTopOverride.screenFrame.width * 0.56)))
+            }
             if let screen = activeScreen() {
                 return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screen.frame.width * 0.56)))
             }

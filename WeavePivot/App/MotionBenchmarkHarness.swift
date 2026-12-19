@@ -4,21 +4,29 @@ import CoreFoundation
 import Darwin
 import Foundation
 import os
+import QuartzCore
 import SwiftUI
 import WeavePluginKit
 import WeaveKernelCore
 import WeaveDesignSystem
 
 @MainActor
-private final class MainRunLoopTurnProbe {
+final class MainRunLoopTurnProbe: NSObject {
     private var entryObserver: CFRunLoopObserver?
     private var exitObserver: CFRunLoopObserver?
+    private var displayLink: CADisplayLink?
+    private var lastDisplayTimestamp: CFTimeInterval = 0
+    private var displayTargetIntervalMs: Double = 1000.0 / 120.0
     private var turnStartUptime: TimeInterval = 0
     private var activeScenario: String?
+    var currentPhase: String = ""
     private var samplesByScenario: [String: [Double]] = [:]
+    private var displayIntervalsByScenario: [String: [Double]] = [:]
+    private var spikesByScenario: [String: [[String: Any]]] = [:]
     private var windowBoundsByScenario: [String: (start: TimeInterval, end: TimeInterval)] = [:]
 
-    init() {
+    override init() {
+        super.init()
         let rl = CFRunLoopGetMain()
         let entry = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault,
@@ -49,6 +57,14 @@ private final class MainRunLoopTurnProbe {
                 self.turnStartUptime = 0
                 if let scenario = self.activeScenario {
                     self.samplesByScenario[scenario, default: []].append(elapsedMs)
+                    if elapsedMs > (1000.0 / 120.0) {
+                        let start = self.windowBoundsByScenario[scenario]?.start ?? now
+                        self.spikesByScenario[scenario, default: []].append([
+                            "phase": self.currentPhase,
+                            "tMs": (now - start) * 1000.0,
+                            "ms": elapsedMs,
+                        ])
+                    }
                 }
             }
         }
@@ -66,7 +82,36 @@ private final class MainRunLoopTurnProbe {
         stop()
     }
 
+    private func startDisplayLinkIfNeeded() {
+        stopDisplayLink()
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        lastDisplayTimestamp = 0
+        let link = screen.displayLink(target: self, selector: #selector(handleDisplayLinkTick(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopDisplayLink() {
+        displayLink?.invalidate()
+        displayLink = nil
+        lastDisplayTimestamp = 0
+    }
+
+    @objc
+    private func handleDisplayLinkTick(_ link: CADisplayLink) {
+        if link.duration > 0 {
+            displayTargetIntervalMs = link.duration * 1000.0
+        }
+        let ts = link.timestamp
+        defer { lastDisplayTimestamp = ts }
+        guard lastDisplayTimestamp > 0, let scenario = activeScenario else { return }
+        let dtMs = (ts - lastDisplayTimestamp) * 1000.0
+        guard dtMs > 0 && dtMs < 2000 else { return }
+        displayIntervalsByScenario[scenario, default: []].append(dtMs)
+    }
+
     func stop() {
+        stopDisplayLink()
         let rl = CFRunLoopGetMain()
         if let entryObserver {
             CFRunLoopRemoveObserver(rl, entryObserver, .commonModes)
@@ -80,9 +125,17 @@ private final class MainRunLoopTurnProbe {
 
     func beginScenario(_ name: String) {
         activeScenario = name
+        currentPhase = "init"
         samplesByScenario[name] = []
+        displayIntervalsByScenario[name] = []
+        spikesByScenario[name] = []
         let now = ProcessInfo.processInfo.systemUptime
         windowBoundsByScenario[name] = (start: now, end: now)
+        startDisplayLinkIfNeeded()
+    }
+
+    func spikes(for name: String) -> [[String: Any]] {
+        spikesByScenario[name] ?? []
     }
 
     func endScenario(_ name: String) {
@@ -92,6 +145,7 @@ private final class MainRunLoopTurnProbe {
         }
         if activeScenario == name {
             activeScenario = nil
+            stopDisplayLink()
         }
     }
 
@@ -101,15 +155,20 @@ private final class MainRunLoopTurnProbe {
         return samplesByScenario.keys.sorted().map { name in
             let raw = samplesByScenario[name] ?? []
             let sorted = raw.sorted()
-            func percentile(_ p: Double) -> Double {
-                guard !sorted.isEmpty else { return 0 }
-                let idx = min(sorted.count - 1, max(0, Int(Double(sorted.count - 1) * p)))
-                return sorted[idx]
+            func percentile(_ values: [Double], _ p: Double) -> Double {
+                guard !values.isEmpty else { return 0 }
+                let idx = min(values.count - 1, max(0, Int(Double(values.count - 1) * p)))
+                return values[idx]
             }
             let over1 = raw.filter { $0 > budget120Hz }
             let over2 = raw.filter { $0 > budget60Hz }
             let overBudgetTotal = over1.reduce(0.0) { $0 + ($1 - budget120Hz) }
             let bounds = windowBoundsByScenario[name] ?? (0, 0)
+            let displayRaw = displayIntervalsByScenario[name] ?? []
+            let displaySorted = displayRaw.sorted()
+            let targetMs = max(1000.0 / 120.0, displayTargetIntervalMs)
+            let hitches1_5x = displayRaw.filter { $0 > targetMs * 1.5 }.count
+            let hitches2x = displayRaw.filter { $0 > targetMs * 2.0 }.count
             return [
                 "scenario": name,
                 "durationSeconds": max(0, bounds.end - bounds.start),
@@ -118,11 +177,17 @@ private final class MainRunLoopTurnProbe {
                 "turns": raw.count,
                 "over1Frame120Hz": over1.count,
                 "over2Frames120Hz": over2.count,
-                "p50Ms": percentile(0.50),
-                "p95Ms": percentile(0.95),
-                "p99Ms": percentile(0.99),
+                "p50Ms": percentile(sorted, 0.50),
+                "p95Ms": percentile(sorted, 0.95),
+                "p99Ms": percentile(sorted, 0.99),
                 "maxMs": sorted.last ?? 0,
                 "overBudgetTotalMs": overBudgetTotal,
+                "displayFrameCount": displayRaw.count,
+                "displayTargetMs": targetMs,
+                "displayFrameP95Ms": percentile(displaySorted, 0.95),
+                "displayFrameMaxMs": displaySorted.last ?? 0,
+                "displayHitchesOver1_5x": hitches1_5x,
+                "displayHitchesOver2x": hitches2x,
             ]
         }
     }
@@ -130,7 +195,7 @@ private final class MainRunLoopTurnProbe {
 
 @MainActor
 enum MotionBenchmarkHarness {
-    private static let signposter = OSSignposter(subsystem: "com.willxue.pw.weavepivot.motionbench", category: "MotionBench")
+    static let signposter = OSSignposter(subsystem: "com.willxue.pw.weavepivot.motionbench", category: "MotionBench")
 
     static func run(_ controller: ApplicationController, outputPath: String?) async -> Bool {
         let probe = MainRunLoopTurnProbe()
@@ -145,6 +210,24 @@ enum MotionBenchmarkHarness {
 
         if CommandLine.arguments.contains("--motion-bench-scroll-only") {
             return await runScrollBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-grid-list-only") {
+            return await runGridListMorphBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-island-only") {
+            return await runIslandBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-portal-only") {
+            return await runPortalBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-theme-only") {
+            return await runThemeBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-drag-only") {
+            return await runDragLifecycleBench(controller, probe: probe, outputPath: outputPath)
+        }
+        if CommandLine.arguments.contains("--motion-bench-tabs-only") {
+            return await runTabSwitchBench(controller, probe: probe, outputPath: outputPath)
         }
 
         // 0. Calibration Control: 3 x 60ms deliberate main-thread stalls.
@@ -224,11 +307,16 @@ enum MotionBenchmarkHarness {
         }
 
         // 4. Main Window ShellHubView Tab Switching (1 cold round + 2 warm rounds = 18 switches).
+        var hubFirstOpenCallMs: Double = 0
         await measure(probe: probe, name: "04a-shell-tab-cold") {
+            probe.currentPhase = "hub-first-open"
+            let tFirstHub = ProcessInfo.processInfo.systemUptime
             controller.apply(.openHub)
+            hubFirstOpenCallMs = (ProcessInfo.processInfo.systemUptime - tFirstHub) * 1000.0
             try? await Task.sleep(for: .milliseconds(350))
             let tabs: [ShellHubSidebarTab] = [.desk, .flow, .clipboard, .captures, .toolbox, .settings]
             for tab in tabs {
+                probe.currentPhase = "tab-\(tab.rawValue)"
                 controller.appearanceState.selectedDynamicPluginTabID = nil
                 controller.appearanceState.selectedHubTab = tab
                 try? await Task.sleep(for: .milliseconds(260))
@@ -242,6 +330,25 @@ enum MotionBenchmarkHarness {
                     controller.appearanceState.selectedHubTab = tab
                     try? await Task.sleep(for: .milliseconds(260))
                 }
+            }
+        }
+        await measure(probe: probe, name: "04c-shell-tab-interrupt") {
+            // Rapid A -> B -> C (50 ms cadence) + 30% (50 ms) & 60% (100 ms) A -> B -> A mid-flight reversals.
+            let rapidSequence: [ShellHubSidebarTab] = [.desk, .flow, .clipboard, .captures, .toolbox]
+            for tab in rapidSequence {
+                probe.currentPhase = "rapid-\(tab.rawValue)"
+                controller.appearanceState.selectedDynamicPluginTabID = nil
+                controller.appearanceState.selectedHubTab = tab
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(220))
+            for delayMs in [50, 100] {
+                probe.currentPhase = "reverse-\(delayMs)ms-to-clipboard"
+                controller.appearanceState.selectedHubTab = .clipboard
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                probe.currentPhase = "reverse-\(delayMs)ms-back-desk"
+                controller.appearanceState.selectedHubTab = .desk
+                try? await Task.sleep(for: .milliseconds(220))
             }
         }
 
@@ -320,14 +427,17 @@ enum MotionBenchmarkHarness {
         var portalOpenCallMs: [Double] = []
         var portalCloseCallMs: [Double] = []
         await measure(probe: probe, name: "07-window-portal") {
+            probe.currentPhase = "hub-already-open-noop"
             controller.apply(.openHub)
             try? await Task.sleep(for: .milliseconds(420))
-            for _ in 0..<5 {
+            for idx in 0..<5 {
+                probe.currentPhase = "settings-open-\(idx)"
                 let tOpen = ProcessInfo.processInfo.systemUptime
                 controller.apply(.openSettings)
                 portalOpenCallMs.append((ProcessInfo.processInfo.systemUptime - tOpen) * 1000.0)
                 try? await Task.sleep(for: .milliseconds(440))
 
+                probe.currentPhase = "settings-close-\(idx)"
                 let tClose = ProcessInfo.processInfo.systemUptime
                 if let settingsWindow = controller.windows.settings {
                     settingsWindow.performClose(nil)
@@ -337,7 +447,8 @@ enum MotionBenchmarkHarness {
                 portalCloseCallMs.append((ProcessInfo.processInfo.systemUptime - tClose) * 1000.0)
                 try? await Task.sleep(for: .milliseconds(360))
             }
-            for _ in 0..<4 {
+            for idx in 0..<4 {
+                probe.currentPhase = "hub-close-\(idx)"
                 let tCloseHub = ProcessInfo.processInfo.systemUptime
                 if let hubWindow = controller.windows.hub {
                     hubWindow.performClose(nil)
@@ -347,6 +458,7 @@ enum MotionBenchmarkHarness {
                 portalCloseCallMs.append((ProcessInfo.processInfo.systemUptime - tCloseHub) * 1000.0)
                 try? await Task.sleep(for: .milliseconds(360))
 
+                probe.currentPhase = "hub-open-\(idx)"
                 let tOpenHub = ProcessInfo.processInfo.systemUptime
                 controller.apply(.openHub)
                 portalOpenCallMs.append((ProcessInfo.processInfo.systemUptime - tOpenHub) * 1000.0)
@@ -448,6 +560,30 @@ enum MotionBenchmarkHarness {
                 }
             }
         }
+        await measure(probe: probe, name: "09c-settings-tab-interrupt") {
+            // Rapid A -> B -> C (50 ms cadence) + 30% (50 ms) & 60% (100 ms) A -> B -> A mid-flight reversals.
+            let rapidDestinations: [SettingsDestination] = [.general, .appearance, .island, .plugins, .shortcuts]
+            for destination in rapidDestinations {
+                probe.currentPhase = "settings-rapid-\(destination.accessibilityID)"
+                controller.appearanceState.requestedSettingsDestination = destination
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            try? await Task.sleep(for: .milliseconds(220))
+            for delayMs in [50, 100] {
+                probe.currentPhase = "settings-reverse-\(delayMs)ms-to-appearance"
+                controller.appearanceState.requestedSettingsDestination = .appearance
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                probe.currentPhase = "settings-reverse-\(delayMs)ms-back-general"
+                controller.appearanceState.requestedSettingsDestination = .general
+                try? await Task.sleep(for: .milliseconds(220))
+            }
+        }
+
+        // 13. Grid <-> List Arc Morph (Clipboard + Desk: full flights + mid-flight reversal interruption).
+        let gridListMorphMetrics = await measureGridListMorphScenarios(controller, probe: probe)
+
+        // 14. Dual-Mode Drag Lifecycle (Mode A plaque render + outbound shelf + Mode B Island magnet/drop).
+        let dragPlaqueRenderCallMs = await measureDragLifecycleScenario(controller, probe: probe)
 
         // Clean up and sample post-animation idle CPU.
         JadePopoverPresenter.shared.dismiss(animated: false)
@@ -483,17 +619,574 @@ enum MotionBenchmarkHarness {
             "startedUptime": startedUptime,
             "finishedUptime": ProcessInfo.processInfo.systemUptime,
             "scenarios": probe.summaryRecords(),
+            "hubFirstOpenCallMs": hubFirstOpenCallMs,
+            "shellTabColdSpikes": probe.spikes(for: "04a-shell-tab-cold"),
             "themeSwitchCallMs": themeSwitchCallMs,
             "portalOpenCallMs": portalOpenCallMs,
             "portalCloseCallMs": portalCloseCallMs,
+            "portalSpikes": probe.spikes(for: "07-window-portal"),
             "popoverPresentCallMs": popoverPresentCallMs,
             "popoverBreakdowns": popoverBreakdowns,
             "mistToggleCallMs": mistToggleCallMs,
             "settingsTabSwitchCallMs": settingsTabSwitchCallMs,
+            "gridListMorphCallMs": gridListMorphMetrics,
+            "dragPlaqueRenderCallMs": dragPlaqueRenderCallMs,
             "idleAfterBench": idleSamples,
         ]
         _ = writeReport(payload, to: outputPath)
         return true
+    }
+
+    private static func runIslandBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        await measure(probe: probe, name: "00-calibration-60ms") {
+            usleep(60_000)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // 1. Weave Island Lifecycle: dormant -> awake -> compact -> expanded -> dormant (6 cycles,
+        //    including one mid-flight interruption on cycle 3).
+        var lifecycleCallMs: [Double] = []
+        await measure(probe: probe, name: "01-island-lifecycle") {
+            let host = controller.islandHost
+            for cycle in 0..<6 {
+                probe.currentPhase = "c\(cycle)-enter"
+                let t0 = ProcessInfo.processInfo.systemUptime
+                host.debugDispatchForProof(.pointerEntered)
+                lifecycleCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(180))
+
+                probe.currentPhase = "c\(cycle)-toggle"
+                let t1 = ProcessInfo.processInfo.systemUptime
+                host.debugDispatchForProof(.toggleInvoked)
+                lifecycleCallMs.append((ProcessInfo.processInfo.systemUptime - t1) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(260))
+
+                probe.currentPhase = "c\(cycle)-expand"
+                let t2 = ProcessInfo.processInfo.systemUptime
+                host.debugDispatchForProof(.expandRequested)
+                lifecycleCallMs.append((ProcessInfo.processInfo.systemUptime - t2) * 1000.0)
+                if cycle == 3 {
+                    // Mid-expand reversal at ~110 ms while expand spring is still in flight.
+                    try? await Task.sleep(for: .milliseconds(110))
+                    probe.currentPhase = "c\(cycle)-escape-mid"
+                    let t3 = ProcessInfo.processInfo.systemUptime
+                    host.debugDispatchForProof(.escapePressed)
+                    lifecycleCallMs.append((ProcessInfo.processInfo.systemUptime - t3) * 1000.0)
+                    try? await Task.sleep(for: .milliseconds(240))
+                } else {
+                    try? await Task.sleep(for: .milliseconds(320))
+                    probe.currentPhase = "c\(cycle)-escape"
+                    let t3 = ProcessInfo.processInfo.systemUptime
+                    host.debugDispatchForProof(.escapePressed)
+                    lifecycleCallMs.append((ProcessInfo.processInfo.systemUptime - t3) * 1000.0)
+                    try? await Task.sleep(for: .milliseconds(240))
+                }
+            }
+        }
+
+        // 2. Weave Island Compartment Switching: hub -> shelf -> activity -> hub (12 steps).
+        var compartmentCallMs: [Double] = []
+        await measure(probe: probe, name: "02-island-compartment-swipe") {
+            let host = controller.islandHost
+            probe.currentPhase = "open-expanded"
+            host.debugDispatchForProof(.toggleInvoked)
+            try? await Task.sleep(for: .milliseconds(240))
+            host.debugDispatchForProof(.expandRequested)
+            try? await Task.sleep(for: .milliseconds(260))
+            let sequence: [IslandCompartment] = [.shelf, .activity, .hub]
+            for round in 0..<4 {
+                for comp in sequence {
+                    probe.currentPhase = "r\(round)-\(comp.rawValue)"
+                    let t0 = ProcessInfo.processInfo.systemUptime
+                    host.debugDispatchForProof(.compartmentSelected(comp))
+                    compartmentCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            probe.currentPhase = "close"
+            host.debugDispatchForProof(.escapePressed)
+            try? await Task.sleep(for: .milliseconds(260))
+        }
+
+        let records = probe.summaryRecords()
+        let calibration = records.first { $0["scenario"] as? String == "00-calibration-60ms" }
+        let passed = (calibration?["maxMs"] as? Double ?? 0) >= 50
+            && lifecycleCallMs.count >= 24
+            && compartmentCallMs.count == 12
+        return writeReport([
+            "passed": passed,
+            "reduceMotion": controller.islandHost.reduceMotion,
+            "lifecycleCallMs": lifecycleCallMs,
+            "compartmentCallMs": compartmentCallMs,
+            "lifecycleSpikes": probe.spikes(for: "01-island-lifecycle"),
+            "compartmentSpikes": probe.spikes(for: "02-island-compartment-swipe"),
+            "scenarios": records,
+        ], to: outputPath) && passed
+    }
+
+    private static func runPortalBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        await measure(probe: probe, name: "00-calibration-60ms") {
+            usleep(60_000)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // Pre-open Hub outside `07-window-portal` timer? NO — keep exact parity with line 328 of full `run()`
+        // where `controller.apply(.openHub)` runs at the start of `07-window-portal`!
+        // Note: in full `run()`, Hub was ALREADY open from `04a/05/06` before `07-window-portal`!
+        // So we open Hub and let it settle for 450 ms first (matching state entering `07-window-portal` in `run()`).
+        controller.apply(.openHub)
+        try? await Task.sleep(for: .milliseconds(450))
+
+        var portalOpenCallMs: [Double] = []
+        var portalCloseCallMs: [Double] = []
+        await measure(probe: probe, name: "07-window-portal") {
+            probe.currentPhase = "hub-already-open-noop"
+            controller.apply(.openHub)
+            try? await Task.sleep(for: .milliseconds(420))
+            for idx in 0..<5 {
+                probe.currentPhase = "settings-open-\(idx)"
+                let tOpen = ProcessInfo.processInfo.systemUptime
+                controller.apply(.openSettings)
+                portalOpenCallMs.append((ProcessInfo.processInfo.systemUptime - tOpen) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(440))
+
+                probe.currentPhase = "settings-close-\(idx)"
+                let tClose = ProcessInfo.processInfo.systemUptime
+                if let settingsWindow = controller.windows.settings {
+                    settingsWindow.performClose(nil)
+                } else {
+                    controller.apply(.closeSettings)
+                }
+                portalCloseCallMs.append((ProcessInfo.processInfo.systemUptime - tClose) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(360))
+            }
+            for idx in 0..<4 {
+                probe.currentPhase = "hub-close-\(idx)"
+                let tCloseHub = ProcessInfo.processInfo.systemUptime
+                if let hubWindow = controller.windows.hub {
+                    hubWindow.performClose(nil)
+                } else {
+                    controller.apply(.closeHub)
+                }
+                portalCloseCallMs.append((ProcessInfo.processInfo.systemUptime - tCloseHub) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(360))
+
+                probe.currentPhase = "hub-open-\(idx)"
+                let tOpenHub = ProcessInfo.processInfo.systemUptime
+                controller.apply(.openHub)
+                portalOpenCallMs.append((ProcessInfo.processInfo.systemUptime - tOpenHub) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(440))
+            }
+        }
+
+        // Mid-flight Spring Retargeting scenario (`MOTION_STANDARD §9.5` 30% / 60% reversal):
+        await measure(probe: probe, name: "07b-window-portal-retarget") {
+            probe.currentPhase = "retarget-settings-open"
+            controller.apply(.openSettings)
+            try? await Task.sleep(for: .milliseconds(120))
+            probe.currentPhase = "retarget-settings-mid-open-close"
+            controller.windows.settings?.performClose(nil)
+            try? await Task.sleep(for: .milliseconds(90))
+            probe.currentPhase = "retarget-settings-mid-close-reopen"
+            controller.apply(.openSettings)
+            try? await Task.sleep(for: .milliseconds(440))
+            probe.currentPhase = "retarget-settings-final-close"
+            controller.windows.settings?.performClose(nil)
+            try? await Task.sleep(for: .milliseconds(360))
+        }
+
+        controller.apply(.closeHub)
+        try? await Task.sleep(for: .milliseconds(200))
+
+        let records = probe.summaryRecords()
+        let calibration = records.first { $0["scenario"] as? String == "00-calibration-60ms" }
+        let passed = (calibration?["maxMs"] as? Double ?? 0) >= 50
+            && portalOpenCallMs.count == 9
+            && portalCloseCallMs.count == 9
+        return writeReport([
+            "passed": passed,
+            "reduceMotion": controller.islandHost.reduceMotion,
+            "portalOpenCallMs": portalOpenCallMs,
+            "portalCloseCallMs": portalCloseCallMs,
+            "portalSpikes": probe.spikes(for: "07-window-portal"),
+            "retargetSpikes": probe.spikes(for: "07b-window-portal-retarget"),
+            "scenarios": records,
+        ], to: outputPath) && passed
+    }
+
+    private static func runThemeBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        await measure(probe: probe, name: "00-calibration-60ms") {
+            usleep(60_000)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        _ = await seedMorphAssets(controller)
+        controller.apply(.openHub)
+        try? await Task.sleep(for: .milliseconds(450))
+        // Warm realistic Hub tabs (matching full benchmark state entering `06-theme-switch`, plus populated Clipboard/Desk).
+        for tab in [ShellHubSidebarTab.desk, .clipboard, .captures, .settings, .clipboard] {
+            controller.appearanceState.selectedDynamicPluginTabID = nil
+            controller.appearanceState.selectedHubTab = tab
+            try? await Task.sleep(for: .milliseconds(180))
+        }
+        // Let post-tab-switch idle prewarming (including the 1.4 s quiet twin prewarm) finish before measuring.
+        try? await Task.sleep(for: .milliseconds(2800))
+
+        var themeSwitchCallMs: [Double] = []
+        await measure(probe: probe, name: "06-theme-switch") {
+            let originalMode = controller.currentUserSettings.appearance.themeMode
+            let hubFrame = controller.windows.hub?.frame ?? CGRect(x: 200, y: 200, width: 1200, height: 800)
+            let origin = CGPoint(x: hubFrame.maxX - 96, y: hubFrame.maxY - 36)
+            for idx in 0..<6 {
+                let targetDark = (idx % 2 == 0)
+                probe.currentPhase = "flip-\(idx)-\(targetDark ? "dark" : "light")"
+                let t0 = ProcessInfo.processInfo.systemUptime
+                controller.updateAppearance(transitionOriginInScreen: origin) { appearance in
+                    appearance.themeMode = targetDark ? .obsidianDark : .celadonLight
+                }
+                themeSwitchCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(520))
+            }
+            probe.currentPhase = "restore-mode"
+            controller.updateAppearance { appearance in
+                appearance.themeMode = originalMode
+            }
+            try? await Task.sleep(for: .milliseconds(480))
+        }
+
+        // Mid-sweep interruption (~140 ms into eclipse wavefront -> immediate reverse click).
+        await measure(probe: probe, name: "06b-theme-switch-interrupt") {
+            let originalMode = controller.currentUserSettings.appearance.themeMode
+            let hubFrame = controller.windows.hub?.frame ?? CGRect(x: 200, y: 200, width: 1200, height: 800)
+            let origin = CGPoint(x: hubFrame.maxX - 96, y: hubFrame.maxY - 36)
+            probe.currentPhase = "interrupt-to-dark"
+            controller.updateAppearance(transitionOriginInScreen: origin) { $0.themeMode = .obsidianDark }
+            try? await Task.sleep(for: .milliseconds(140))
+            probe.currentPhase = "interrupt-reverse-light"
+            controller.updateAppearance(transitionOriginInScreen: origin) { $0.themeMode = .celadonLight }
+            try? await Task.sleep(for: .milliseconds(520))
+            probe.currentPhase = "interrupt-restore"
+            controller.updateAppearance { $0.themeMode = originalMode }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+
+        controller.apply(.closeHub)
+        try? await Task.sleep(for: .milliseconds(200))
+
+        let records = probe.summaryRecords()
+        let calibration = records.first { $0["scenario"] as? String == "00-calibration-60ms" }
+        let passed = (calibration?["maxMs"] as? Double ?? 0) >= 50 && themeSwitchCallMs.count == 6
+        return writeReport([
+            "passed": passed,
+            "reduceMotion": controller.islandHost.reduceMotion,
+            "themeSwitchCallMs": themeSwitchCallMs,
+            "themeSpikes": probe.spikes(for: "06-theme-switch"),
+            "interruptSpikes": probe.spikes(for: "06b-theme-switch-interrupt"),
+            "scenarios": records,
+        ], to: outputPath) && passed
+    }
+
+    private static func runGridListMorphBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        await measure(probe: probe, name: "00-calibration-60ms") {
+            usleep(60_000)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        let callMetrics = await measureGridListMorphScenarios(controller, probe: probe)
+        controller.apply(.closeHub)
+        try? await Task.sleep(for: .milliseconds(250))
+
+        let records = probe.summaryRecords()
+        let calibration = records.first { $0["scenario"] as? String == "00-calibration-60ms" }
+        let passed = (calibration?["maxMs"] as? Double ?? 0) >= 50
+            && (callMetrics["clipboard"]?.count ?? 0) >= 4
+            && (callMetrics["desk"]?.count ?? 0) >= 4
+        return writeReport([
+            "passed": passed,
+            "reduceMotion": controller.islandHost.reduceMotion,
+            "gridListMorphCallMs": callMetrics,
+            "clipboardSpikes": probe.spikes(for: "13a-grid-list-morph-clipboard"),
+            "deskSpikes": probe.spikes(for: "13b-grid-list-morph-desk"),
+            "scenarios": records,
+        ], to: outputPath) && passed
+    }
+
+    private static func measureGridListMorphScenarios(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe
+    ) async -> [String: [Double]] {
+        let seeded = await seedMorphAssets(controller)
+        guard seeded else { return [:] }
+
+        controller.apply(.openHub)
+        try? await Task.sleep(for: .milliseconds(450))
+
+        var clipboardCallMs: [Double] = []
+        let originalClipboardMode = controller.clipboardStore.viewMode
+        controller.appearanceState.selectedDynamicPluginTabID = nil
+        controller.appearanceState.selectedHubTab = .clipboard
+        controller.clipboardStore.viewMode = .list
+        try? await Task.sleep(for: .milliseconds(450))
+
+        await measure(probe: probe, name: "13a-grid-list-morph-clipboard") {
+            let sequence: [(CollectionViewMode, Int)] = [
+                (.grid, 560),
+                (.list, 560),
+                (.grid, 560),
+                (.list, 140), // Mid-flight reversal at ~35%
+                (.grid, 560),
+                (.list, 560),
+            ]
+            for (targetMode, settleMs) in sequence {
+                let t0 = ProcessInfo.processInfo.systemUptime
+                controller.clipboardStore.viewMode = targetMode
+                clipboardCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(settleMs))
+            }
+        }
+        controller.clipboardStore.viewMode = originalClipboardMode
+
+        var deskCallMs: [Double] = []
+        let originalDeskMode = controller.deskStore.viewMode
+        controller.appearanceState.selectedDynamicPluginTabID = nil
+        controller.appearanceState.selectedHubTab = .desk
+        controller.deskStore.viewMode = .list
+        try? await Task.sleep(for: .milliseconds(450))
+
+        await measure(probe: probe, name: "13b-grid-list-morph-desk") {
+            let sequence: [(CollectionViewMode, Int)] = [
+                (.grid, 560),
+                (.list, 560),
+                (.grid, 560),
+                (.list, 140), // Mid-flight reversal at ~35%
+                (.grid, 560),
+                (.list, 560),
+            ]
+            for (targetMode, settleMs) in sequence {
+                let t0 = ProcessInfo.processInfo.systemUptime
+                controller.deskStore.viewMode = targetMode
+                deskCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(settleMs))
+            }
+        }
+        controller.deskStore.viewMode = originalDeskMode
+
+        return [
+            "clipboard": clipboardCallMs,
+            "desk": deskCallMs,
+        ]
+    }
+
+    private static func runDragLifecycleBench(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe,
+        outputPath: String?
+    ) async -> Bool {
+        await measure(probe: probe, name: "00-calibration-60ms") {
+            usleep(60_000)
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        let plaqueCallMs = await measureDragLifecycleScenario(controller, probe: probe)
+
+        controller.islandHost.collapseForExternalStage()
+        controller.apply(.closeHub)
+        try? await Task.sleep(for: .milliseconds(250))
+
+        let records = probe.summaryRecords()
+        let calibration = records.first { $0["scenario"] as? String == "00-calibration-60ms" }
+        let dragScenario = records.first { $0["scenario"] as? String == "14-drag-lifecycle" }
+        let dragP99 = dragScenario?["p99Ms"] as? Double ?? 999
+        let dragMax = dragScenario?["maxMs"] as? Double ?? 999
+        let passed = (calibration?["maxMs"] as? Double ?? 0) >= 50
+            && plaqueCallMs.count == 24
+            && dragP99 <= 16.0
+            && dragMax <= 30.0
+        return writeReport([
+            "passed": passed,
+            "reduceMotion": controller.islandHost.reduceMotion,
+            "dragPlaqueRenderCallMs": plaqueCallMs,
+            "spikes": probe.spikes(for: "14-drag-lifecycle"),
+            "scenarios": records,
+        ], to: outputPath) && passed
+    }
+
+    private static func measureDragLifecycleScenario(
+        _ controller: ApplicationController,
+        probe: MainRunLoopTurnProbe
+    ) async -> [Double] {
+        // Pre-warm Hub, Island Shelf compartment, and IconServices UTType icons once before timing
+        // so `14-drag-lifecycle` isolates warm drag-interaction cost (matching `04b` / `07` / `13`).
+        controller.apply(.openHub)
+        controller.appearanceState.selectedDynamicPluginTabID = nil
+        controller.appearanceState.selectedHubTab = .desk
+        let host = controller.islandHost
+        host.debugDispatchForProof(.toggleInvoked)
+        try? await Task.sleep(for: .milliseconds(220))
+        host.debugDispatchForProof(.expandRequested)
+        try? await Task.sleep(for: .milliseconds(240))
+        host.debugDispatchForProof(.compartmentSelected(.shelf))
+        try? await Task.sleep(for: .milliseconds(180))
+        _ = JadeFileIconCache.icon(for: .image)
+        _ = JadeFileIconCache.icon(for: .plainText)
+        _ = JadeFileIconCache.icon(for: .item)
+        host.debugDispatchForProof(.escapePressed)
+        try? await Task.sleep(for: .milliseconds(260))
+
+        let sampleThumb: NSImage = {
+            let size = NSSize(width: 160, height: 100)
+            let image = NSImage(size: size)
+            image.lockFocus()
+            NSColor(srgbRed: 0.14, green: 0.56, blue: 0.42, alpha: 1.0).setFill()
+            NSBezierPath(roundedRect: NSRect(origin: .zero, size: size), xRadius: 10, yRadius: 10).fill()
+            image.unlockFocus()
+            return image
+        }()
+
+        var plaqueCallMs: [Double] = []
+        await measure(probe: probe, name: "14-drag-lifecycle") {
+            // Phase 1: Mode A offscreen plaque renderer stress (24 mixed celadon / obsidian / stack plaques).
+            probe.currentPhase = "plaque-render"
+            let palettes: [(JadeSurfacePalette, Bool)] = [
+                (.celadon, false),
+                (.celadon, true),
+                (.obsidianGold, true),
+            ]
+            let counts = [1, 3, 12]
+            for idx in 0..<24 {
+                let (palette, isDark) = palettes[idx % palettes.count]
+                let itemCount = counts[idx % counts.count]
+                let t0 = ProcessInfo.processInfo.systemUptime
+                _ = JadeDragPlaqueRenderer.render(
+                    JadeDragPlaqueSpec(
+                        title: "WeavePivot Drag Sample #\(idx).png",
+                        thumbnail: idx.isMultiple(of: 2) ? sampleThumb : nil,
+                        icon: nil,
+                        itemCount: itemCount,
+                        palette: palette,
+                        isDark: isDark
+                    ),
+                    scale: 2.0
+                )
+                plaqueCallMs.append((ProcessInfo.processInfo.systemUptime - t0) * 1000.0)
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+
+            // Phase 2: Mode A Island Shelf outbound lift -> settle (4 cycles).
+            probe.currentPhase = "island-shelf-outbound"
+            let syntheticShelfItem = IslandShelfItem(
+                id: "bench-shelf-0",
+                kind: .image,
+                title: "Celadon Bench Capture.png",
+                subtitle: "240 KB",
+                assetUUID: UUID(),
+                assetScope: .deskResident,
+                previewText: nil,
+                filePath: nil,
+                isPinned: false,
+                sourceBundleID: nil,
+                sourceAppName: "WeavePivot"
+            )
+            let sourceView = NSView(frame: NSRect(x: 0, y: 0, width: 126, height: 136))
+            host.debugDispatchForProof(.toggleInvoked)
+            try? await Task.sleep(for: .milliseconds(200))
+            host.debugDispatchForProof(.expandRequested)
+            try? await Task.sleep(for: .milliseconds(220))
+            host.debugDispatchForProof(.compartmentSelected(.shelf))
+            try? await Task.sleep(for: .milliseconds(160))
+            for _ in 0..<4 {
+                _ = host.makeDraggingItem(for: syntheticShelfItem, in: sourceView)
+                host.beginOutboundShelfDrag()
+                try? await Task.sleep(for: .milliseconds(120))
+                host.endOutboundShelfDrag()
+                try? await Task.sleep(for: .milliseconds(120))
+            }
+            host.debugDispatchForProof(.escapePressed)
+            try? await Task.sleep(for: .milliseconds(220))
+
+            // Phase 3: Mode B Island inbound drag magnet -> zone switch -> liquid swallow drop (4 cycles).
+            probe.currentPhase = "island-drag-in-drop"
+            for cycle in 0..<4 {
+                host.debugDispatchForProof(.dragApproached)
+                try? await Task.sleep(for: .milliseconds(160))
+                host.debugDispatchForProof(.dragHoverChanged(true))
+                host.debugDispatchForProof(.dropZoneChanged(.desk))
+                try? await Task.sleep(for: .milliseconds(100))
+                host.debugDispatchForProof(.dropZoneChanged(.weft))
+                try? await Task.sleep(for: .milliseconds(100))
+                host.debugDispatchForProof(.dragDropped(fileCount: 2, summary: "Bench Drop #\(cycle)"))
+                try? await Task.sleep(for: .milliseconds(220))
+                host.debugDispatchForProof(.dragRetreated)
+                try? await Task.sleep(for: .milliseconds(180))
+            }
+        }
+        return plaqueCallMs
+    }
+
+    private static func seedMorphAssets(_ controller: ApplicationController) async -> Bool {
+        let clipRepo = controller.clipboardStore.repository
+        let deskRepo = controller.deskStore.repository
+        guard let context = CGContext(
+            data: nil, width: 800, height: 600, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return false }
+        context.setFillColor(red: 0.16, green: 0.56, blue: 0.44, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 800, height: 600))
+        guard let image = context.makeImage(),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            return false
+        }
+        let now = Date()
+        do {
+            for index in 0..<24 {
+                let id = UUID()
+                let timestamp = now.addingTimeInterval(-Double(index * 5))
+                let text = "Jade Grid-List Morph sample #\(index): verifying 120Hz arc flight, stagger pacing, and mid-flight reversal."
+                let isImage = index.isMultiple(of: 3)
+                let location: PayloadStorageLocation
+                if isImage {
+                    _ = try await clipRepo.storeManagedBlob(id: id, data: png, fileExtension: "png")
+                    location = .managedBlob(blobID: id, fileExtension: "png")
+                } else {
+                    location = .inlineText(text)
+                }
+                let asset = WeaveAsset(
+                    id: id,
+                    kind: isImage ? .image : .text,
+                    scopes: [.clipboardHistory, .deskResident],
+                    payloadLocation: location,
+                    plainText: isImage ? nil : text,
+                    contentFingerprint: "motion-morph-\(index)",
+                    byteCount: Int64(isImage ? png.count : text.utf8.count),
+                    createdAt: timestamp,
+                    updatedAt: timestamp
+                )
+                _ = try await clipRepo.upsert(asset)
+                if deskRepo !== clipRepo {
+                    _ = try await deskRepo.upsert(asset)
+                }
+            }
+        } catch {
+            return false
+        }
+        await controller.clipboardStore.reload()
+        await controller.deskStore.reload()
+        return controller.clipboardStore.items.count >= 12 && controller.deskStore.items.count >= 12
     }
 
     /// Runs in visible AppKit windows with the automated controller's named pasteboard and memory stores.
@@ -665,7 +1358,7 @@ enum MotionBenchmarkHarness {
         return store.items.count >= 30
     }
 
-    private static func writeReport(_ payload: [String: Any], to path: String?) -> Bool {
+    static func writeReport(_ payload: [String: Any], to path: String?) -> Bool {
         guard let path else { return true }
         do {
             let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys])
@@ -673,51 +1366,6 @@ enum MotionBenchmarkHarness {
             return true
         } catch {
             return false
-        }
-    }
-
-    private static func measure(
-        probe: MainRunLoopTurnProbe,
-        name: String,
-        body: () async -> Void
-    ) async {
-        let id = signposter.makeSignpostID()
-        let state = signposter.beginInterval("Scenario", id: id, "\(name, privacy: .public)")
-        probe.beginScenario(name)
-        await body()
-        probe.endScenario(name)
-        signposter.endInterval("Scenario", state)
-        try? await Task.sleep(for: .milliseconds(180))
-    }
-
-    private static func makeSyntheticWeftAssets(count: Int) -> [WeaveAsset] {
-        let now = Date()
-        return (0..<count).map { i in
-            let kind: AssetKind = switch i % 4 {
-            case 0: .text
-            case 1: .link
-            case 2: .text
-            default: .file
-            }
-            let text: String = switch i % 4 {
-            case 0: "Celadon jade fluid motion note #\(i): verifying 120Hz frame pacing and hover shadow cost."
-            case 1: "https://example.com/weavepivot/motion-bench/\(i)"
-            case 2: "func springStep(x: Double, v: Double, dt: Double) -> (Double, Double) { return (x + v * dt, v * 0.92) }"
-            default: "report-\(i).pdf"
-            }
-            return WeaveAsset(
-                kind: kind,
-                scopes: [.clipboardHistory],
-                payloadLocation: kind == .file
-                    ? .externalReference(bookmarkData: Data(), lastKnownPath: "/tmp/synthetic-bench-\(i).pdf")
-                    : .inlineText(text),
-                plainText: text,
-                contentFingerprint: "bench-fp-\(i)",
-                isPinned: i < 2,
-                byteCount: Int64(text.utf8.count),
-                createdAt: now.addingTimeInterval(Double(-i * 30)),
-                updatedAt: now.addingTimeInterval(Double(-i * 30))
-            )
         }
     }
 }

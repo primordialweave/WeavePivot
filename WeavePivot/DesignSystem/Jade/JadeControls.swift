@@ -38,6 +38,7 @@ public struct JadePill: View {
     private let horizontalPadding: CGFloat
     private let fullWidth: Bool
     private let fontSize: CGFloat?
+    private let rendersSelectionBackground: Bool
     private let action: () -> Void
 
     public init(
@@ -50,6 +51,7 @@ public struct JadePill: View {
         horizontalPadding: CGFloat = 16,
         fullWidth: Bool = false,
         fontSize: CGFloat? = nil,
+        rendersSelectionBackground: Bool = true,
         action: @escaping () -> Void = {}
     ) {
         self.title = title
@@ -61,6 +63,7 @@ public struct JadePill: View {
         self.horizontalPadding = horizontalPadding
         self.fullWidth = fullWidth
         self.fontSize = fontSize
+        self.rendersSelectionBackground = rendersSelectionBackground
         self.action = action
     }
 
@@ -87,6 +90,10 @@ public struct JadePill: View {
         return height <= 32 ? max(13.5, min(18, height * 0.56)) : 21
     }
 
+    private var usesMonochromeEngravedIcon: Bool {
+        isSolidCabochon || (surfacePalette == .obsidianGold && emphasis == .regular)
+    }
+
     public var body: some View {
         Button(action: action) {
             HStack(spacing: height <= 24 ? 4 : (height <= 30 ? 5 : 7)) {
@@ -94,9 +101,9 @@ public struct JadePill: View {
                     JadeIcon(
                         name: icon,
                         size: iconSize,
-                        style: isSolidCabochon ? .engraved : .duoJade,
+                        style: usesMonochromeEngravedIcon ? .engraved : .duoJade,
                         material: activeMaterial,
-                        monochromeColor: isSolidCabochon ? foregroundColor : nil
+                        monochromeColor: usesMonochromeEngravedIcon ? foregroundColor : nil
                     )
                 }
                 Text(title)
@@ -147,7 +154,9 @@ public struct JadePill: View {
 
     @ViewBuilder
     private var backgroundSurface: some View {
-        if surfacePalette == .obsidianGold {
+        if isToggleSelected && !rendersSelectionBackground {
+            Color.clear
+        } else if surfacePalette == .obsidianGold {
             let tone: JadeObsidianSculptedSurface<Capsule>.Tone = switch emphasis {
             case .prominent, .destructive: .prominent
             case .soft, .destructiveSoft: .soft
@@ -366,6 +375,7 @@ public struct JadeCircleButton: View {
     @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
     public let icon: JadeIconName
     public let label: String
@@ -397,13 +407,16 @@ public struct JadeCircleButton: View {
         let selectedGlyphColor: Color = isObsidianGold
             ? JadeObsidianSculptedSurface<Circle>.foregroundColor(for: .prominent, tint: tint)
             : activeMaterial.resolvedSpec(for: colorScheme).foreground
+        let obsidianGlyphColor: Color = selected
+            ? selectedGlyphColor
+            : (isHovered ? JadeObsidianPalette.primaryInk : JadeObsidianPalette.secondaryInk)
         Button(action: action) {
             JadeIcon(
                 name: icon,
                 size: size * (isObsidianGold && size <= 28 ? 0.52 : 0.62),
-                style: selected ? .engraved : (isObsidianGold ? .duoJade : .relief),
+                style: (selected || isObsidianGold) ? .engraved : .relief,
                 material: activeMaterial,
-                monochromeColor: selected ? selectedGlyphColor : nil
+                monochromeColor: isObsidianGold ? obsidianGlyphColor : (selected ? selectedGlyphColor : nil)
             )
             .frame(width: size, height: size)
             .background {
@@ -421,8 +434,11 @@ public struct JadeCircleButton: View {
             .modifier(ConditionalCircleGlass(active: !selected && !isObsidianGold, hovered: isHovered))
             .contentShape(Circle())
             .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Circle(), outset: 1.5)
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
         .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: selected)
@@ -462,6 +478,7 @@ public struct JadeIconButton: View {
     @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
+    @FocusState private var isFocused: Bool
 
     public let icon: JadeIconName
     public let title: String
@@ -525,13 +542,16 @@ public struct JadeIconButton: View {
         let selectedGlyphColor: Color = isObsidianGold
             ? JadeObsidianSculptedSurface<Capsule>.foregroundColor(for: .prominent, tint: tint)
             : activeMaterial.resolvedSpec(for: colorScheme).foreground
+        let obsidianGlyphColor: Color = selected
+            ? selectedGlyphColor
+            : (isHovered ? JadeObsidianPalette.primaryInk : JadeObsidianPalette.secondaryInk)
         Button(action: action) {
             JadeIcon(
                 name: icon,
                 size: min(24, size * (isObsidianGold && size <= 24 ? 0.56 : 0.68)),
-                style: selected ? .engraved : (isHovered && !isObsidianGold ? .relief : .duoJade),
+                style: (selected || isObsidianGold) ? .engraved : (isHovered ? .relief : .duoJade),
                 material: activeMaterial,
-                monochromeColor: selected ? selectedGlyphColor : nil
+                monochromeColor: isObsidianGold ? obsidianGlyphColor : (selected ? selectedGlyphColor : nil)
             )
             .frame(width: size, height: size)
             .background {
@@ -567,8 +587,11 @@ public struct JadeIconButton: View {
             }
             .contentShape(Capsule())
             .environment(\.jadeIconHovered, isHovered)
+            .environment(\.jadeIconSuppressLocalHover, true)
         }
         .buttonStyle(JadePressableStyle(scale: 0.94))
+        .focused($isFocused)
+        .jadeFocusRing(isFocused, in: Capsule(), outset: 1.5)
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .jadeTooltip(title, icon: icon, shortcut: shortcut, placement: tooltipPlacement)
         .accessibilityLabel(title)

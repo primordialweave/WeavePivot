@@ -148,8 +148,8 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
         self.defaultSize = validSizes.contains(defaultSize) ? defaultSize : validSizes[0]
         self.placement = placement
         self.supportsDormantLiveWing = supportsDormantLiveWing
-        self.preferredCompartmentWidth = min(580, max(380, preferredCompartmentWidth))
-        self.preferredCompartmentHeight = min(252, max(124, preferredCompartmentHeight))
+        self.preferredCompartmentWidth = min(696, max(380, preferredCompartmentWidth))
+        self.preferredCompartmentHeight = min(380, max(124, preferredCompartmentHeight))
         self.order = order
         var filteredSpecs: [IslandWidgetSize: IslandWidgetFamilySpec] = [:]
         for size in validSizes {

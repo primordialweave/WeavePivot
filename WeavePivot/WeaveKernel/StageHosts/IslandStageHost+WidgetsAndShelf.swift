@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 import WeavePluginKit
 import WeaveKernelCore
 import WeaveServices
@@ -593,6 +594,7 @@ extension IslandStageHost {
             if let snapshot = await renderer(desc.pluginID, desc.id, size, .live, true) {
                 guard widgetSnapshotGeneration == generation, mistEnabled == masked else { return }
                 islandWidgetSnapshots[key] = snapshot
+                recomputeLayoutIfActivePluginCompartmentResized(for: desc.id)
             }
             return
         }
@@ -662,7 +664,7 @@ extension IslandStageHost {
                     || effectivePulse != nil
                     || (!mistEnabled && nextActiveWing != nil))
             let previousExternalCompanion = layout.externalCompanionRect
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: context.state,
                 screen: screen,
                 isDragMagnetActive: context.isDragMagnetActive,
@@ -815,6 +817,9 @@ extension IslandStageHost {
                         existingKey == key || !existingKey.hasPrefix(siblingPrefix) || !existingKey.hasSuffix("::live")
                     }
                     self.islandWidgetSnapshots[key] = updated
+                    if isCompartment {
+                        self.recomputeLayoutIfActivePluginCompartmentResized(for: widgetID)
+                    }
                 } else if self.mistEnabled == masked {
                     await self.refreshActiveIslandWidgetSnapshotsNow()
                 }
@@ -864,6 +869,27 @@ extension IslandStageHost {
         refreshActiveIslandWidgetSnapshots()
     }
 
+    func currentSwipeEdgeAvailability() -> (canStepPrevious: Bool, canStepNext: Bool) {
+        enum TabSlot: Equatable {
+            case builtIn(IslandCompartment)
+            case plugin(String)
+        }
+        let allTabs: [TabSlot] = availableCompartments.map { .builtIn($0) }
+            + activePluginCompartmentDescriptors.map { .plugin($0.id) }
+        guard allTabs.count > 1 else {
+            return (canStepPrevious: false, canStepNext: false)
+        }
+        let current: TabSlot = if let activePluginID = context.activePluginCompartmentID {
+            .plugin(activePluginID)
+        } else {
+            .builtIn(context.activeCompartment)
+        }
+        guard let idx = allTabs.firstIndex(of: current) else {
+            return (canStepPrevious: true, canStepNext: true)
+        }
+        return (canStepPrevious: idx > 0, canStepNext: idx + 1 < allTabs.count)
+    }
+
     func stepCompartment(delta: Int, releaseVelocity: CGFloat = 0) {
         guard context.state == .expanded else { return }
         enum TabSlot: Equatable {
@@ -880,10 +906,10 @@ extension IslandStageHost {
         guard let currentIndex = allTabs.firstIndex(of: current) else { return }
         let nextIndex = min(max(currentIndex + delta, 0), allTabs.count - 1)
         guard nextIndex != currentIndex else {
-            cancelSwipeScrub()
+            cancelSwipeScrub(releaseVelocityPtPerSec: releaseVelocity)
             return
         }
-        pendingReleaseVelocityPtPerSec = abs(releaseVelocity)
+        pendingCompartmentReleaseVelocityPtPerSec = abs(releaseVelocity)
         performHaptic(.alignment)
         switch allTabs[nextIndex] {
         case .builtIn(let compartment):
@@ -900,6 +926,7 @@ extension IslandStageHost {
 
     func beginOutboundShelfDrag() {
         isOutboundDragActive = true
+        JadeTransitionActivity.shared.markTransition(duration: 1.50)
         shakeDetector.reset()
         dismissFloatingPouch()
         // Release keyboard focus without ordering out the panel so the drag session stays alive.
@@ -908,6 +935,7 @@ extension IslandStageHost {
 
     func endOutboundShelfDrag() {
         isOutboundDragActive = false
+        JadeTransitionActivity.shared.markTransition(duration: 0.45)
         _ = dragDetector.sessionEnded()
         let pointer = NSEvent.mouseLocation
         latestPointerLocation = pointer
@@ -920,6 +948,7 @@ extension IslandStageHost {
 
     func makeDraggingItem(for item: IslandShelfItem, in sourceView: NSView) -> NSDraggingItem? {
         guard !mistEnabled else { return nil }
+        JadeTransitionActivity.shared.markTransition(duration: 0.80)
         let pasteboardItem = NSPasteboardItem()
         if let filePath = item.filePath, !filePath.isEmpty, FileManager.default.fileExists(atPath: filePath) {
             let fileURL = URL(fileURLWithPath: filePath)
@@ -942,24 +971,37 @@ extension IslandStageHost {
         }
 
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        let image: NSImage
-        if let thumb = shelfThumbnails[item.id] {
-            image = thumb
+        let primaryType: UTType = if let filePath = item.filePath, !filePath.isEmpty {
+            UTType(filenameExtension: URL(fileURLWithPath: filePath).pathExtension) ?? .item
         } else {
-            let titleText = item.title
-            image = NSImage(size: NSSize(width: 96, height: 48), flipped: false) { bounds in
-                NSColor(calibratedRed: 0.05, green: 0.14, blue: 0.11, alpha: 0.92).setFill()
-                NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                    .foregroundColor: NSColor.white
-                ]
-                (titleText as NSString).draw(in: NSRect(x: 8, y: 15, width: 80, height: 18), withAttributes: attrs)
-                return true
+            switch item.kind {
+            case .image: .image
+            case .link: .url
+            case .text: .plainText
+            case .file: .item
             }
         }
-        let frame = NSRect(x: 0, y: 0, width: min(sourceView.bounds.width, 120), height: min(sourceView.bounds.height, 64))
-        draggingItem.setDraggingFrame(frame, contents: image)
+        let scale = sourceView.window?.backingScaleFactor ?? 2.0
+        let thumbnail = shelfThumbnails[item.id]
+        let fallbackIcon: NSImage? = thumbnail == nil ? JadeFileIconCache.icon(for: primaryType) : nil
+        let plaque = JadeDragPlaqueRenderer.render(
+            JadeDragPlaqueSpec(
+                title: item.title,
+                thumbnail: thumbnail,
+                icon: fallbackIcon,
+                itemCount: 1,
+                palette: .obsidianGold,
+                isDark: true
+            ),
+            scale: scale
+        )
+        let anchorPoint: NSPoint = if let window = sourceView.window {
+            sourceView.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        } else {
+            NSPoint(x: sourceView.bounds.midX, y: sourceView.bounds.midY)
+        }
+        let frame = JadeDragPhysicsSpec.draggingFrame(around: anchorPoint, plaqueSize: plaque.size)
+        draggingItem.setDraggingFrame(frame, contents: plaque.image)
         return draggingItem
     }
 
@@ -1085,7 +1127,7 @@ extension IslandStageHost {
                     || hasPendingPasteQueueItems
                     || activeTransientPulse != nil
                     || (!enabled && nextActiveWing != nil))
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: context.state,
                 screen: screen,
                 isDragMagnetActive: context.isDragMagnetActive,
@@ -1153,7 +1195,7 @@ extension IslandStageHost {
         let layoutStale = !dormantLayoutMatchesExpected(for: nextTaskContext)
         if context.state == .dormant && (previousLive != nextLive || previousMode != nextMode || layoutStale) {
             let screen = activeScreen()
-            let nextLayout = Self.resolveLayout(
+            let nextLayout = resolveLayout(
                 state: context.state,
                 screen: screen,
                 isDragMagnetActive: context.isDragMagnetActive,
@@ -1194,6 +1236,79 @@ extension IslandStageHost {
         executeSearchHit(hit)
     }
 
+    /// Fast zero-I/O Tier-A quadratic Bézier arc flight (`260–340 ms`) + `Liquid Swallow` for routine
+    /// screenshot & recording completions (`MOTION_STANDARD.md §8.2`), keeping Desk `latestResultPreview` untouched.
+    func triggerQuickCaptureArrival(
+        sourcePoint: CGPoint,
+        sourceScreenID: UInt32?,
+        thumbnail: NSImage?,
+        aspectRatio: CGFloat?,
+        kind: AssetKind = .image
+    ) {
+        guard islandPreferences.returnFlightEnabled else {
+            triggerGoldRimPulse()
+            performHaptic(.alignment)
+            return
+        }
+        let canFlySameDisplay = ReturnFlightSpec.shouldAnimate(
+            sourceScreenID: sourceScreenID,
+            islandScreenID: currentDisplayID,
+            reduceMotion: reduceMotion
+        )
+        guard liveMonitoringEnabled && canFlySameDisplay else {
+            triggerGoldRimPulse()
+            if islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: reduceMotion) {
+                motion.rippleToken &+= 1
+            }
+            performHaptic(.alignment)
+            return
+        }
+        let optics = effectiveIslandOptics
+        let screenFrame = layout.screenFrame
+        let targetPoint = CGPoint(x: layout.islandScreenRect.midX, y: layout.islandScreenRect.minY + 4)
+        if isWukongVisorEnabled && !reduceMotion {
+            let targetInPanel = screenPointToPanelCanvas(sourcePoint)
+            let headOrigin = IslandWukongStageOverlay.wukongHeadCenter(
+                liveIslandRect: layout.islandRect,
+                layout: layout,
+                state: context.state
+            )
+            motion.setWukongGazeTarget(
+                WukongSphericalGaze.project(from: headOrigin, to: targetInPanel),
+                reduceMotion: reduceMotion
+            )
+        }
+        flightController.present(
+            from: sourcePoint,
+            to: targetPoint,
+            screenFrame: screenFrame,
+            sourceScreenID: sourceScreenID,
+            islandScreenID: currentDisplayID,
+            reduceMotion: reduceMotion,
+            useWukongRake: false,
+            useCaptureArrivalCurve: true,
+            thumbnail: mistEnabled ? nil : thumbnail,
+            aspectRatio: aspectRatio,
+            kind: kind,
+            accentColor: optics.body,
+            accentHighlight: optics.crown,
+            onNearArrival: { [weak self] in
+                self?.triggerSwallowReceptiveDip()
+            },
+            onArrived: { [weak self] in
+                guard let self else { return }
+                self.triggerSwallowSettle()
+                self.triggerGoldRimPulse()
+                if self.islandPreferences.jadeRippleEnabled && JadeRippleSpec.isEnabled(reduceMotion: self.reduceMotion) {
+                    self.motion.rippleToken &+= 1
+                }
+                self.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.2)
+                self.performHaptic(.alignment)
+                self.playAcousticCue(.liquidSwallow)
+            }
+        )
+    }
+
     /// Deliberate user collect / screenshot arrival (`SIG-02`). Never called for passive clipboard writes.
     func triggerDeliberateCollect(
         summary: String,
@@ -1202,6 +1317,7 @@ extension IslandStageHost {
         assetUUID: UUID? = nil,
         kind: AssetKind = .file,
         thumbnail: NSImage? = nil,
+        aspectRatio: CGFloat? = nil,
         isPinned: Bool = false,
         destination: IslandDropZone = .desk
     ) {
@@ -1240,7 +1356,9 @@ extension IslandStageHost {
                 islandScreenID: currentDisplayID,
                 reduceMotion: reduceMotion,
                 useWukongRake: useWukongRake,
+                useCaptureArrivalCurve: !useWukongRake,
                 thumbnail: mistEnabled ? nil : thumbnail,
+                aspectRatio: aspectRatio,
                 kind: kind,
                 accentColor: optics.body,
                 accentHighlight: optics.crown,
@@ -1248,9 +1366,12 @@ extension IslandStageHost {
                     self?.triggerSwallowReceptiveDip()
                 },
                 onArrived: { [weak self] in
-                    self?.motion.wukongRakeLockTargetInPanel = nil
-                    self?.triggerSwallowSettle()
-                    self?.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.45)
+                    guard let self else { return }
+                    self.motion.wukongRakeLockTargetInPanel = nil
+                    self.triggerSwallowSettle()
+                    self.triggerTemporaryWukongTemperament(.savorSmile, duration: 1.45)
+                    self.performHaptic(.confirmation)
+                    self.playAcousticCue(.liquidSwallow)
                 }
             )
         } else {
@@ -1272,6 +1393,27 @@ extension IslandStageHost {
                 rhythm: appearance.motionRhythm,
                 style: islandPreferences.motionStyle
             ))
+        }
+    }
+
+    /// Backfills persisted `assetUUID` / thumbnail onto the active sneak-peek result after a Frame-0 deliberate collect flight.
+    func updateLatestCollectResultMetadata(
+        assetUUID: UUID,
+        summary: String,
+        kind: AssetKind,
+        thumbnail: NSImage?,
+        isPinned: Bool
+    ) {
+        let destination = latestResultPreview?.destination ?? .desk
+        latestResultPreview = IslandResultPreview(
+            assetUUID: assetUUID,
+            kind: kind,
+            summary: summary,
+            isPinned: isPinned,
+            destination: destination
+        )
+        if let thumbnail {
+            latestResultThumbnail = thumbnail
         }
     }
 

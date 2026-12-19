@@ -832,8 +832,15 @@ public final class JadePinOverlayManager {
                 }
             )
             self.annotationWindow = editor
-            editor.makeKeyAndOrderFront(nil)
-            NSApp?.activate()
+            let launchSource = WindowLaunchSource(
+                id: "pin.window.\(assetID.uuidString)",
+                cornerRadius: 12,
+                thumbnail: image
+            ) { [weak self] in
+                guard let self, let pinned = self.windowsByAssetID[assetID], pinned.isVisible else { return nil }
+                return pinned.frame
+            }
+            editor.presentWithPortal(source: launchSource)
         }
     }
 

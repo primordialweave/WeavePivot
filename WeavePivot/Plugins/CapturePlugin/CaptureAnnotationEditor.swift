@@ -8,6 +8,8 @@ import WeaveMediaUI
 final class CaptureAnnotationWindow: JadeUtilityPanel, NSWindowDelegate {
     private var onCancelHandler: (@MainActor () -> Void)?
     private var completedExplicitly = false
+    private let portalCoordinator = JadeWindowPortalCoordinator()
+    private var usesPortalTransition = false
 
     convenience init(
         output: CaptureOutput,
@@ -38,6 +40,7 @@ final class CaptureAnnotationWindow: JadeUtilityPanel, NSWindowDelegate {
             size: CGSize(width: 880, height: 600),
             minimumSize: CGSize(width: 680, height: 460)
         )
+        animationBehavior = .none
         delegate = self
 
         let studio = CaptureAnnotationStudioView(
@@ -49,7 +52,8 @@ final class CaptureAnnotationWindow: JadeUtilityPanel, NSWindowDelegate {
                 onCommitProject(updated, document)
             }
         )
-        let hosting = JadeFirstMouseHostingView(
+        let targetSize = frame.size
+        contentViewController = JadePortalHostingContainerController(
             rootView: JadeUtilityWindowContent(
                 title: title,
                 closeTitle: localize("component.action.cancel"),
@@ -58,15 +62,41 @@ final class CaptureAnnotationWindow: JadeUtilityPanel, NSWindowDelegate {
                 studio
             }
         )
-        hosting.sizingOptions = []
-        contentView = hosting
+        setContentSize(targetSize)
+    }
+
+    func presentWithPortal(source: WindowLaunchSource) {
+        usesPortalTransition = true
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        portalCoordinator.present(
+            window: self,
+            source: source,
+            activate: true,
+            rhythm: JadeMotion.currentRhythm,
+            reduceMotion: reduceMotion
+        )
     }
 
     func suppressCancelOnClose() {
         completedExplicitly = true
+        usesPortalTransition = false
+        portalCoordinator.cancelImmediate(for: self, approveFinalClose: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard usesPortalTransition, isVisible else { return true }
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        return portalCoordinator.interceptClose(
+            window: sender,
+            rhythm: JadeMotion.currentRhythm,
+            reduceMotion: reduceMotion
+        ) { [weak sender] in
+            sender?.close()
+        }
     }
 
     func windowWillClose(_ notification: Notification) {
+        portalCoordinator.forget(window: self)
         guard !completedExplicitly, let onCancelHandler else { return }
         completedExplicitly = true
         self.onCancelHandler = nil

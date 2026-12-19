@@ -228,7 +228,7 @@ extension IslandStageTests {
         } else {
             XCTFail("Expected unified .mediaDeck model in live idle mode")
         }
-        XCTAssertEqual(plugin.islandWidgets.first?.preferredCompartmentWidth, 580)
+        XCTAssertEqual(plugin.islandWidgets.first?.preferredCompartmentWidth, 548)
 
         // ego lite browser is recognized as a known audio-capable browser, and local audio matching locates files under a music folder.
         XCTAssertTrue(SystemMediaControlProvider.isKnownBrowserBundleID("com.citrolabs.ego.lite"))

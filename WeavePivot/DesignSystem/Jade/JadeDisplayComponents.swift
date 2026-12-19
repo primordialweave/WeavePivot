@@ -249,6 +249,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
     public var titleLineLimit: Int = 1
     public var subtitle: String? = nil
     public var raised = false
+    public var rendersSelectionBackground = true
     public var selectionNamespace: Namespace.ID? = nil
     public var selectionMatchID: String = "jade-row-selection"
     public let action: () -> Void
@@ -266,6 +267,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         titleLineLimit: Int = 1,
         subtitle: String? = nil,
         raised: Bool = false,
+        rendersSelectionBackground: Bool = true,
         selectionNamespace: Namespace.ID? = nil,
         selectionMatchID: String = "jade-row-selection",
         action: @escaping () -> Void,
@@ -282,6 +284,7 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         self.titleLineLimit = titleLineLimit
         self.subtitle = subtitle
         self.raised = raised
+        self.rendersSelectionBackground = rendersSelectionBackground
         self.selectionNamespace = selectionNamespace
         self.selectionMatchID = selectionMatchID
         self.action = action
@@ -320,7 +323,9 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
             .frame(height: max(24, height + CGFloat(appearance.density.rowHeightDelta)))
             .background {
                 if selected {
-                    JadeSelectionLozenge(radius: radius, hovered: isHovered)
+                    if rendersSelectionBackground {
+                        JadeSelectionLozenge(radius: radius, hovered: isHovered)
+                    }
                 } else if raised {
                     if surfacePalette == .obsidianGold {
                         JadeObsidianSculptedSurface(
@@ -348,10 +353,11 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         .buttonStyle(JadePressableStyle(scale: 0.985))
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        .animation(
-            JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion),
-            value: selected
-        )
+        // Intentionally omit `.animation(..., value: selected)` on the whole row (mirrors
+        // `ShellSidebarNavItem`): animating `Text` font weight + `foregroundStyle` forces SwiftUI
+        // into 120 Hz CPU `RBInterpolatedDisplayListContents` CJK glyph path tessellation and
+        // `CABackingStoreSynchronize` WindowServer stalls; selection motion is driven on GPU by
+        // `JadeGlidingSelectionRail`.
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -614,6 +620,8 @@ public struct JadeTagPill: View {
     public var icon: JadeIconName? = nil
     public var material: JadeMaterial? = nil
     public var emphasis: Emphasis = .soft
+    public var compact: Bool = false
+    public var maxWidth: CGFloat? = nil
     public var onRemove: (() -> Void)? = nil
 
     public init(
@@ -621,12 +629,16 @@ public struct JadeTagPill: View {
         icon: JadeIconName? = nil,
         material: JadeMaterial? = nil,
         emphasis: Emphasis = .soft,
+        compact: Bool = false,
+        maxWidth: CGFloat? = nil,
         onRemove: (() -> Void)? = nil
     ) {
         self.title = title
         self.icon = icon
         self.material = material
         self.emphasis = emphasis
+        self.compact = compact
+        self.maxWidth = maxWidth
         self.onRemove = onRemove
     }
 
@@ -636,11 +648,11 @@ public struct JadeTagPill: View {
 
     public var body: some View {
         let fg = foregroundColor
-        HStack(spacing: 4.5) {
+        HStack(spacing: compact ? 3.5 : 4.5) {
             if let icon {
                 JadeIcon(
                     name: icon,
-                    size: 13.5,
+                    size: compact ? 11.5 : 13.5,
                     style: emphasis == .prominent ? .engraved : .duoJade,
                     material: activeMaterial,
                     monochromeColor: emphasis == .prominent ? fg : nil
@@ -648,19 +660,21 @@ public struct JadeTagPill: View {
             }
 
             Text(title)
-                .font(JadeTypography.micro)
+                .font(compact ? .system(size: 10.5, weight: .medium) : JadeTypography.micro)
                 .foregroundStyle(fg)
                 .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: maxWidth, alignment: .leading)
 
             if let onRemove {
                 Button(action: onRemove) {
                     JadeIcon(
                         name: .xmark,
-                        size: 10.5,
+                        size: compact ? 9.5 : 10.5,
                         style: .engraved,
                         monochromeColor: fg.opacity(0.82)
                     )
-                    .frame(width: 16, height: 16)
+                    .frame(width: compact ? 14 : 16, height: compact ? 14 : 16)
                     .background(fg.opacity(0.10), in: Circle())
                     .contentShape(Circle())
                 }
@@ -669,9 +683,9 @@ public struct JadeTagPill: View {
                 .accessibilityLabel(title)
             }
         }
-        .padding(.leading, icon == nil ? 9.5 : 7.5)
-        .padding(.trailing, onRemove == nil ? 9.5 : 6)
-        .padding(.vertical, 4)
+        .padding(.leading, icon == nil ? (compact ? 7 : 9.5) : (compact ? 5.5 : 7.5))
+        .padding(.trailing, onRemove == nil ? (compact ? 7 : 9.5) : (compact ? 4.5 : 6))
+        .padding(.vertical, compact ? 2.5 : 4)
         .background { backgroundSurface }
     }
 

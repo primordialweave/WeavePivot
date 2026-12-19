@@ -172,6 +172,9 @@ public final class JadeFloatingSurfaceMotion {
         self.hiddenScale = hiddenScale
         self.isPresented = true
         panel.alphaValue = 1
+        JadeTransitionActivity.shared.markTransition(
+            duration: animatedEntry ? max(0.24, enterSpring.duration) : 0.24
+        )
 
         guard animatedEntry,
               let layer = resolveAnimationLayer(for: panel),
@@ -243,6 +246,7 @@ public final class JadeFloatingSurfaceMotion {
         generation &+= 1
         let exitGen = generation
         isPresented = false
+        JadeTransitionActivity.shared.markTransition(duration: 0.20)
 
         guard let panel, panel.isVisible,
               let layer = resolveAnimationLayer(for: panel),

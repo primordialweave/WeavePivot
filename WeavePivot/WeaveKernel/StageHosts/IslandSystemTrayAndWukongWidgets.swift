@@ -495,6 +495,7 @@ struct IslandSystemWukongStageTile: View {
 
     @State private var isVisorHovered = false
     @State private var hoveredChip: String?
+    @FocusState private var isVisorFocused: Bool
 
     private var effectiveReduceMotion: Bool {
         reduceMotion || reduceMotionOverride
@@ -507,7 +508,7 @@ struct IslandSystemWukongStageTile: View {
         case .joy, .savor, .backflip, .charging, .downloadFlow:
             SystemBentoOptics.celadonGlow
         default:
-            ObsidianGoldPalette.champagne
+            JadeObsidianPalette.champagne.opacity(0.88)
         }
     }
 
@@ -532,8 +533,7 @@ struct IslandSystemWukongStageTile: View {
                         HStack(spacing: 6) {
                             Circle()
                                 .fill(beacon)
-                                .frame(width: 6, height: 6)
-                                .shadow(color: beacon.opacity(0.65), radius: 3)
+                                .frame(width: 5.5, height: 5.5)
                             Text(moodTitle)
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(ObsidianGoldPalette.primaryText)
@@ -543,9 +543,8 @@ struct IslandSystemWukongStageTile: View {
                                 JadeIcon(
                                     name: .mistVeil,
                                     size: 12,
-                                    style: .duoJade,
-                                    material: .obsidianGold,
-                                    active: true
+                                    style: .engraved,
+                                    monochromeColor: JadeObsidianPalette.champagne
                                 )
                             }
                         }
@@ -575,14 +574,13 @@ struct IslandSystemWukongStageTile: View {
                 Button {
                     host.handleWukongPoke()
                 } label: {
-                    VStack(spacing: 4) {
+                    VStack(spacing: 6) {
                         Spacer(minLength: 0)
-                        visorHalo(expression: expression, beacon: beacon, scale: 1.46, haloWidth: 66, haloHeight: 44)
+                        visorHalo(expression: expression, beacon: beacon, scale: 1.48, haloWidth: 66, haloHeight: 44)
                         HStack(spacing: 4.5) {
                             Circle()
                                 .fill(beacon)
                                 .frame(width: 4.5, height: 4.5)
-                                .shadow(color: beacon.opacity(0.60), radius: 2.5)
                             Text(moodTitle)
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(ObsidianGoldPalette.secondaryText)
@@ -594,7 +592,8 @@ struct IslandSystemWukongStageTile: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.94))
-                .focusEffectDisabled()
+                .focused($isVisorFocused)
+                .jadeFocusRing(isVisorFocused, in: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 0)
                 .onHover { hovering in
                     withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: effectiveReduceMotion)) {
                         isVisorHovered = hovering
@@ -622,7 +621,8 @@ struct IslandSystemWukongStageTile: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.93))
-        .focusEffectDisabled()
+        .focused($isVisorFocused)
+        .jadeFocusRing(isVisorFocused, in: RoundedRectangle(cornerRadius: 10, style: .continuous), outset: 0)
         .onHover { hovering in
             withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: effectiveReduceMotion)) {
                 isVisorHovered = hovering
@@ -640,35 +640,14 @@ struct IslandSystemWukongStageTile: View {
         haloWidth: CGFloat,
         haloHeight: CGFloat
     ) -> some View {
-        ZStack {
-            if !reduceTransparency {
-                Ellipse()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                beacon.opacity(isVisorHovered ? 0.25 : 0.14),
-                                .clear
-                            ],
-                            center: .center,
-                            startRadius: 4,
-                            endRadius: haloWidth * 0.48
-                        )
-                    )
-                    .frame(width: haloWidth, height: haloHeight)
-            }
-            if isVisorHovered {
-                Ellipse()
-                    .strokeBorder(beacon.opacity(0.24), lineWidth: 0.7)
-                    .frame(width: haloWidth - 6, height: haloHeight - 4)
-            }
-            WukongGoldenVisorView(
-                motion: host.motion,
-                expression: expression,
-                unitScale: scale,
-                reduceMotion: effectiveReduceMotion
-            )
-            .scaleEffect(isVisorHovered && !effectiveReduceMotion ? 1.05 : 1.0)
-        }
+        WukongGoldenVisorView(
+            motion: host.motion,
+            expression: expression,
+            unitScale: scale,
+            reduceMotion: effectiveReduceMotion
+        )
+        .scaleEffect(isVisorHovered && !effectiveReduceMotion ? 1.05 : 1.0)
+        .frame(width: haloWidth, height: haloHeight)
     }
 
     private func wukongStatChip(

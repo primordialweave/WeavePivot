@@ -60,6 +60,47 @@ extension ApplicationController {
         clipboardStore.quickLookController.memoryPreviewRenderer = memoryPreview
         deskStore.quickLookController.memoryPreviewRenderer = memoryPreview
 
+        let quickLookAnchorProvider: @MainActor (UUID, ClipboardPreviewOrigin) -> ClipboardQuickLookController.SourcePreviewAnchor = { [weak self] assetID, origin in
+            guard let self else { return .init(screenRect: nil, transitionImage: nil) }
+            return self.resolveQuickLookPreviewAnchor(assetID: assetID, origin: origin)
+        }
+        let memoryPresenter: @MainActor (NSPanel, NSView, UUID, ClipboardPreviewOrigin) -> Void = { [weak self] panel, view, assetID, origin in
+            guard let self else {
+                panel.contentViewController = nil
+                panel.contentView = view
+                panel.makeKeyAndOrderFront(nil)
+                return
+            }
+            let size = panel.frame.size
+            panel.animationBehavior = .none
+            panel.contentViewController = JadePortalViewStageController(hostedView: view)
+            panel.setContentSize(size)
+            let source = self.makePreviewLaunchSource(assetID: assetID, origin: origin)
+            let reduceMotion = self.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            self.windowPortalCoordinator.present(
+                window: panel,
+                source: source,
+                activate: !self.automated,
+                rhythm: self.currentUserSettings.appearance.motionRhythm,
+                reduceMotion: reduceMotion
+            )
+        }
+        let memoryCloser: @MainActor (NSPanel, @escaping @MainActor () -> Void) -> Bool = { [weak self] panel, finishClose in
+            guard let self else { return true }
+            let reduceMotion = self.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            return self.windowPortalCoordinator.interceptClose(
+                window: panel,
+                rhythm: self.currentUserSettings.appearance.motionRhythm,
+                reduceMotion: reduceMotion,
+                onFinalClose: finishClose
+            )
+        }
+        for ql in [clipboardStore.quickLookController, deskStore.quickLookController] {
+            ql.sourceAnchorProvider = quickLookAnchorProvider
+            ql.memoryPanelPresenter = memoryPresenter
+            ql.memoryPanelCloser = memoryCloser
+        }
+
         clipboardStore.onStorageDegraded = { [weak self] reason in
             guard let self else { return }
             self.isStorageDegraded = true
@@ -68,25 +109,30 @@ extension ApplicationController {
         }
         clipboardStore.onViewPreferencesChanged = { [weak self] mode, reversed in
             guard let self, !self.automated else { return }
-            _ = try? self.settingsStore.update { prefs in
-                prefs.clipboardViewModeRawValue = mode.rawValue
-                prefs.clipboardSortReversed = reversed
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.automated else { return }
+                _ = try? self.settingsStore.update { prefs in
+                    prefs.clipboardViewModeRawValue = mode.rawValue
+                    prefs.clipboardSortReversed = reversed
+                }
             }
         }
         deskStore.onViewPreferencesChanged = { [weak self] mode, reversed in
-            guard let self else { return }
-            self.pluginSettingsRevision &+= 1
-            guard !self.automated else { return }
-            WeaveBoundaryDiagnostics.run(domain: .settings, operation: "desk.saveViewPreferences") {
-                try self.settingsStore.update { prefs in
-                    prefs.deskViewModeRawValue = mode.rawValue
-                    prefs.deskSortReversed = reversed
+            guard let self, !self.automated else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.automated else { return }
+                self.pluginSettingsRevision &+= 1
+                WeaveBoundaryDiagnostics.run(domain: .settings, operation: "desk.saveViewPreferences") {
+                    try self.settingsStore.update { prefs in
+                        prefs.deskViewModeRawValue = mode.rawValue
+                        prefs.deskSortReversed = reversed
+                    }
+                    try self.pluginSettingsStore.setValue(
+                        .string(mode.rawValue),
+                        forKey: "deskDefaultViewMode",
+                        pluginID: BuiltInPluginID.desk
+                    )
                 }
-                try self.pluginSettingsStore.setValue(
-                    .string(mode.rawValue),
-                    forKey: "deskDefaultViewMode",
-                    pluginID: BuiltInPluginID.desk
-                )
             }
         }
         clipboardStore.onPassiveCaptureChanged = { [weak self] in
@@ -192,10 +238,13 @@ extension ApplicationController {
             _ = await self.clipboardStore.previewWithQuickLook(asset, origin: .floatingStage)
         }
         islandHost.onOpenIslandSettings = { [weak self] in
-            self?.openIslandSettings()
+            guard let self else { return }
+            self.pendingSettingsLaunchSource = self.makeIslandLaunchSource()
+            self.openIslandSettings()
         }
         islandHost.onOpenToolboxRequested = { [weak self] in
             guard let self else { return }
+            self.pendingHubLaunchSource = self.makeIslandLaunchSource()
             self.selectedDynamicPluginTabID = nil
             if self.isPluginEnabled(ArchiveConvertPlugin.pluginID) {
                 self.selectedHubTab = .toolbox
@@ -204,6 +253,7 @@ extension ApplicationController {
         }
         islandHost.onRunPrimaryFlowRequested = { [weak self] in
             guard let self else { return }
+            self.pendingHubLaunchSource = self.makeIslandLaunchSource()
             self.selectedDynamicPluginTabID = nil
             if self.isPluginEnabled(FlowPlugin.pluginID) {
                 self.selectedHubTab = .flow
@@ -389,6 +439,7 @@ extension ApplicationController {
         }
         weftHost.onOpenInHub = { [weak self] asset in
             guard let self else { return }
+            self.pendingHubLaunchSource = self.makeWeftCardLaunchSource(assetID: asset.id)
             if asset.scopes.contains(.captureHistory),
                self.isPluginEnabled(CapturePlugin.pluginID) {
                 self.openCaptureForLiveEditing(asset.id)
@@ -783,8 +834,38 @@ extension ApplicationController {
                 }
             }
         }
+        captureCoordinator.onCaptureFlightRequested = { [weak self] payload in
+            guard let self else { return }
+            switch payload.intent {
+            case .quickArc:
+                self.islandHost.triggerQuickCaptureArrival(
+                    sourcePoint: payload.sourcePoint,
+                    sourceScreenID: payload.sourceScreenID,
+                    thumbnail: payload.thumbnail,
+                    aspectRatio: payload.aspectRatio,
+                    kind: payload.kind
+                )
+            case .deliberateCollect:
+                self.lastFrameZeroDeliberateCollectUptime = ProcessInfo.processInfo.systemUptime
+                self.islandHost.triggerDeliberateCollect(
+                    summary: payload.summary,
+                    sourcePoint: payload.sourcePoint,
+                    sourceScreenID: payload.sourceScreenID,
+                    assetUUID: nil,
+                    kind: payload.kind,
+                    thumbnail: payload.thumbnail,
+                    aspectRatio: payload.aspectRatio,
+                    isPinned: false
+                )
+            }
+        }
         captureCoordinator.onAssetCollected = { [weak self] asset, region in
             guard let self else { return }
+            let nowUptime = ProcessInfo.processInfo.systemUptime
+            let flightAlreadyDispatched = (nowUptime - self.lastFrameZeroDeliberateCollectUptime) < 2.5
+            if flightAlreadyDispatched {
+                self.lastFrameZeroDeliberateCollectUptime = 0
+            }
             let centerPoint = CGPoint(x: region.globalPointsRect.midX, y: region.globalPointsRect.midY)
             Task { @MainActor in
                 var activeRepo = self.deskStore.repository
@@ -829,16 +910,26 @@ extension ApplicationController {
                         self.clipboardStore.seedThumbnail(for: resolvedAsset.id, image: previewThumb)
                     }
                 }
-                self.islandHost.triggerDeliberateCollect(
-                    summary: resolvedAsset.defaultDisplayTitle,
-                    sourcePoint: centerPoint,
-                    sourceScreenID: region.displayID,
-                    assetUUID: resolvedAsset.id,
-                    kind: resolvedAsset.kind,
-                    thumbnail: previewThumb,
-                    isPinned: resolvedAsset.isPinnedInDesk
-                )
-                self.islandHost.triggerGoldRimPulse()
+                if flightAlreadyDispatched {
+                    self.islandHost.updateLatestCollectResultMetadata(
+                        assetUUID: resolvedAsset.id,
+                        summary: resolvedAsset.defaultDisplayTitle,
+                        kind: resolvedAsset.kind,
+                        thumbnail: previewThumb,
+                        isPinned: resolvedAsset.isPinnedInDesk
+                    )
+                } else {
+                    self.islandHost.triggerDeliberateCollect(
+                        summary: resolvedAsset.defaultDisplayTitle,
+                        sourcePoint: centerPoint,
+                        sourceScreenID: region.displayID,
+                        assetUUID: resolvedAsset.id,
+                        kind: resolvedAsset.kind,
+                        thumbnail: previewThumb,
+                        isPinned: resolvedAsset.isPinnedInDesk
+                    )
+                    self.islandHost.triggerGoldRimPulse()
+                }
                 self.weftHost.triggerBreeze()
                 await self.deskStore.reload()
                 if let previewThumb, self.deskStore.thumbnails[resolvedAsset.id] == nil {

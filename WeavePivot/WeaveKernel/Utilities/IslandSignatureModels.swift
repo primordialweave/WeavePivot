@@ -25,12 +25,17 @@ public enum InkBloomSpec {
 public struct ReturnFlightSpec: Sendable, Equatable {
     public static let duration: TimeInterval = 0.32
     public static let maxAllowedDuration: TimeInterval = 0.40
+    public static let minCaptureArrivalDuration: TimeInterval = 0.26
+    public static let maxCaptureArrivalDuration: TimeInterval = 0.34
     public static let strokeWidth: CGFloat = 1.5
     public static let maxThumbnailSide: CGFloat = 32
+    public static let maxCapturePlaqueSide: CGFloat = 64
+    public static let minCapturePlaqueSide: CGFloat = 18
 
     public let start: CGPoint
     public let control: CGPoint
     public let end: CGPoint
+    public let flightDuration: TimeInterval
 
     public init(start: CGPoint, end: CGPoint) {
         self.start = start
@@ -39,6 +44,62 @@ public struct ReturnFlightSpec: Sendable, Equatable {
             x: start.x + (end.x - start.x) * 0.25,
             y: end.y + (start.y - end.y) * 0.10
         )
+        self.flightDuration = Self.duration
+    }
+
+    public init(start: CGPoint, control: CGPoint, end: CGPoint, flightDuration: TimeInterval = ReturnFlightSpec.duration) {
+        self.start = start
+        self.control = control
+        self.end = end
+        self.flightDuration = min(Self.maxAllowedDuration, max(0.12, flightDuration))
+    }
+
+    /// Distance-adaptive quadratic Bézier flight curve for screenshot & recording arrival (`MOTION_STANDARD.md §8.2`).
+    /// Coordinates are in top-down overlay canvas points (`y = 0` at top edge of display).
+    /// - Duration scales smoothly in `260–340 ms` (`<= 400 ms` ADR-019 cap).
+    /// - Control point sits at the upper `1/3` span with a subtle lateral bow, flattening near the top edge so it never clips above `y = 4`.
+    public static func captureArrival(start: CGPoint, end: CGPoint) -> ReturnFlightSpec {
+        let dx = end.x - start.x
+        let dy = end.y - start.y
+        let distance = hypot(dx, dy)
+        let normalizedSpan = min(1.0, max(0.0, (distance - 80.0) / 860.0))
+        let resolvedDuration = minCaptureArrivalDuration
+            + Double(normalizedSpan) * (maxCaptureArrivalDuration - minCaptureArrivalDuration)
+
+        // Upper 1/3 anchor along the segment (`t = 0.67` from start toward top-edge Island).
+        let anchorX = start.x + dx * 0.66
+        let anchorY = start.y + dy * 0.67
+        // Dampen upward/lateral arch when the selection is already close to the physical notch (< 70 pt).
+        let proximityDamping = min(1.0, max(0.0, distance / 70.0))
+        let upwardLift = min(38.0, distance * 0.08) * proximityDamping
+        let lateralSign: CGFloat = abs(dx) < 6.0 ? 0.0 : (dx > 0 ? -1.0 : 1.0)
+        let lateralBow = lateralSign * min(42.0, abs(dx) * 0.14) * proximityDamping
+
+        let control = CGPoint(
+            x: anchorX + lateralBow,
+            y: max(4.0, anchorY - upwardLift)
+        )
+        return ReturnFlightSpec(
+            start: start,
+            control: control,
+            end: end,
+            flightDuration: resolvedDuration
+        )
+    }
+
+    /// Aspect-preserving plaque dimensions (`width × height`) collapsing smoothly from `64 pt` max side down to `18 pt` into the notch.
+    public func capturePlaqueSize(aspectRatio: CGFloat?, at progress: CGFloat) -> CGSize {
+        let t = min(max(progress, 0), 1)
+        let maxSide = Self.maxCapturePlaqueSide - (Self.maxCapturePlaqueSide - Self.minCapturePlaqueSide) * t
+        let rawRatio = (aspectRatio ?? 1.0)
+        let clampedRatio = rawRatio.isFinite && rawRatio > 0
+            ? min(2.2, max(0.45, rawRatio))
+            : 1.0
+        if clampedRatio >= 1.0 {
+            return CGSize(width: maxSide, height: max(8, maxSide / clampedRatio))
+        } else {
+            return CGSize(width: max(8, maxSide * clampedRatio), height: maxSide)
+        }
     }
 
     public static func shouldAnimate(

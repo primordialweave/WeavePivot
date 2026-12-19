@@ -228,6 +228,14 @@ private struct JadeContextMenuAnchorProbe: NSViewRepresentable {
         bind(nsView)
     }
 
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: JadeContextMenuAnchorNSView,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     static func dismantleNSView(_ nsView: JadeContextMenuAnchorNSView, coordinator: ()) {
         nsView.onAttachmentChanged = nil
         if let token = nsView.registeredToken {
@@ -389,5 +397,13 @@ struct JadeMenuAnchorProbe: NSViewRepresentable {
     func updateNSView(_ nsView: JadeAnchorProbeView, context: Context) {
         nsView.onReady = onView
         nsView.scheduleReport(force: true)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: JadeAnchorProbeView,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
     }
 }

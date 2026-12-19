@@ -251,6 +251,8 @@ final class ApplicationController: NSObject {
     @ObservationIgnored var pluginAutoRefreshTasks: [String: (intervalMinutes: Int, task: Task<Void, Never>)] = [:]
     @ObservationIgnored var workspacePluginSearchQuery = ""
     @ObservationIgnored var workspacePluginSearchGeneration: UInt64 = 0
+    @ObservationIgnored var deferredAppearanceRuntimeGeneration: UInt64 = 0
+    @ObservationIgnored var deferredAppearanceRuntimeTask: Task<Void, Never>?
     @ObservationIgnored private var bypassQuitConfirmationOnce = false
     @ObservationIgnored var terminationRequestPending = false
 
@@ -337,6 +339,7 @@ final class ApplicationController: NSObject {
         catalogStore: pluginCatalogStore
     )
     @ObservationIgnored var completedFeedbackTaskIDs: Set<UUID> = []
+    @ObservationIgnored var lastFrameZeroDeliberateCollectUptime: TimeInterval = 0
     @ObservationIgnored var pluginIntentGeneration: UInt64 = 0
     @ObservationIgnored var pendingPluginNetworkAuthSyncTask: Task<Void, Never>?
     @ObservationIgnored var hasCleanedUpSync = false
@@ -922,6 +925,7 @@ final class ApplicationController: NSObject {
         windowPortalCoordinator.cancelAllImmediately()
         storageBootstrapTask?.cancel()
         settingsApplyTask?.cancel()
+        deferredAppearanceRuntimeTask?.cancel()
         startupTask?.cancel()
         taskStreamObserver?.cancel()
         mistDragCleanupTask?.cancel()
@@ -1007,6 +1011,7 @@ final class ApplicationController: NSObject {
         }
         let savedPrefs = settingsStore.current
         pinnedMenuBarPluginIDs = savedPrefs.pinnedMenuBarPluginIDs
+        pluginState.controlCenterPreferences = savedPrefs.controlCenter.sanitized()
         var savedSettings = savedPrefs.userSettings
         if let persistenceOverride = storageConfiguration?.initialClipboardPersistenceOverride {
             savedSettings.clipboardPersistenceEnabled = persistenceOverride
@@ -1084,6 +1089,7 @@ final class ApplicationController: NSObject {
         startObservingExternalFrontmostApp()
         startObservingSystemTheme()
         startObservingTaskEngine()
+        islandHost.suppressesMotion = suppressesMotion
         islandHost.install(liveMonitoring: !automated)
         weftHost.install(liveMonitoring: !automated)
         quickMenuHost.install(liveMonitoring: !automated)
@@ -1107,10 +1113,14 @@ final class ApplicationController: NSObject {
             }
             await self.activateCorePlugins()
             await self.refreshManagedStorageUsageAsync()
-            guard !self.automated else { return }
-            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !self.suppressesMotion else { return }
+            try? await Task.sleep(nanoseconds: 220_000_000)
             guard !Task.isCancelled else { return }
             self.windows.prewarmHubIfNeeded()
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            self.windows.prewarmSettingsIfNeeded()
+            guard !self.automated else { return }
             try? await Task.sleep(nanoseconds: 450_000_000)
             guard !Task.isCancelled else { return }
             AppleVisionOCRService().warmUpIfNeeded()

@@ -23,6 +23,15 @@ struct AboutSettingsView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @State private var storageRefreshTask: Task<Void, Never>?
+    @State private var lastStorageRefreshUptime: TimeInterval = 0
+
+    static let storageRefreshDeferralNanoseconds: UInt64 = 220_000_000
+    static let storageRefreshTTLSeconds: TimeInterval = 3.0
+
+    static func shouldRefreshStorage(lastUptime: TimeInterval, now: TimeInterval, force: Bool) -> Bool {
+        if force || lastUptime <= 0 { return true }
+        return (now - lastUptime) >= storageRefreshTTLSeconds
+    }
     #if DEBUG || WEAVE_DEV_UI
     @State private var versionTapCount = 0
     @State private var lastVersionTapAt: Date?
@@ -118,16 +127,17 @@ struct AboutSettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .onJadeWarmTabActiveChange(initial: true) { active in
             if active {
-                storageRefreshTask?.cancel()
-                storageRefreshTask = Task { @MainActor in
-                    guard warmTabActivity.isActive else { return }
-                    await controller.refreshManagedStorageUsageAsync()
-                }
+                scheduleManagedStorageRefresh(deferForTransition: true, force: false)
             } else {
                 storageRefreshTask?.cancel()
                 storageRefreshTask = nil
                 resetDeveloperModeTapState()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            lastStorageRefreshUptime = 0
+            guard warmTabActivity.isActive else { return }
+            scheduleManagedStorageRefresh(deferForTransition: true, force: true)
         }
         .onDisappear {
             storageRefreshTask?.cancel()
@@ -605,6 +615,30 @@ struct AboutSettingsView: View {
             return controller.text("settings.about.spec.safeMode")
         }
         return controller.text("settings.about.spec.zeroTelemetry")
+    }
+
+    private func scheduleManagedStorageRefresh(deferForTransition: Bool, force: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard Self.shouldRefreshStorage(lastUptime: lastStorageRefreshUptime, now: now, force: force) else {
+            return
+        }
+        storageRefreshTask?.cancel()
+        storageRefreshTask = Task { @MainActor in
+            if deferForTransition {
+                // Defer disk usage scan until the 200 ms pageEnter GPU spring settles so warm
+                // Settings tab switches (`09b`) stay off the main-thread frame budget.
+                try? await Task.sleep(nanoseconds: Self.storageRefreshDeferralNanoseconds)
+                guard !Task.isCancelled, warmTabActivity.isActive else { return }
+            }
+            let currentNow = ProcessInfo.processInfo.systemUptime
+            guard Self.shouldRefreshStorage(lastUptime: lastStorageRefreshUptime, now: currentNow, force: force) else {
+                return
+            }
+            lastStorageRefreshUptime = currentNow
+            await controller.refreshManagedStorageUsageAsync()
+            guard !Task.isCancelled else { return }
+            lastStorageRefreshUptime = ProcessInfo.processInfo.systemUptime
+        }
     }
 
     private func resetDeveloperModeTapState() {

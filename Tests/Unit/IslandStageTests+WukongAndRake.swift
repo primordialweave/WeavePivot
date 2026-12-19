@@ -1102,4 +1102,583 @@ extension IslandStageTests {
         host.selectCompartment(.activity)
         XCTAssertTrue(host.showsSearchField)
     }
+
+    private nonisolated static func verifyNonisolatedAnimatable(_ value: Any) -> Bool {
+        value is any Animatable
+    }
+
+    func testIslandGoldRimWukongAndRuyiStaffAreNonisolatedAnimatableAndPanelHeightIsInvariant() throws {
+        // 1. SE-0470 guard: every Island shell/rim/Wukong/Ruyi animatable bridge must satisfy `as? any Animatable`
+        //    in a nonisolated context; `@MainActor Animatable` would silently disable 120 Hz interpolation and detach layers!
+        let sampleShape = NotchIslandShape(midX: 350, width: 540, height: 180, earRadius: 10, bottomRadius: 22, isNotchFused: true)
+        XCTAssertTrue(Self.verifyNonisolatedAnimatable(IslandMidXPinEffect(midX: 350)))
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandAnimatedRoundedClipShape(midX: 350, minY: 0, width: 540, height: 180, cornerRadius: 22, topExtend: 22)
+            )
+        )
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                DormantGoldRimAnimatableView(
+                    shape: sampleShape,
+                    ambientActive: false,
+                    ambientCycleDuration: 5.4,
+                    pulseToken: 0,
+                    reduceMotion: false,
+                    flat: false,
+                    increasedContrast: false,
+                    rimPalette: .goldenWeft,
+                    accentColor: .green,
+                    accentHighlightColor: .mint
+                )
+            )
+        )
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandGPUElevationShadowAnimatableView(
+                    midX: 350,
+                    minY: 0,
+                    width: 540,
+                    height: 180,
+                    cornerRadius: 22,
+                    isVisible: true
+                )
+            )
+        )
+        XCTAssertTrue(Self.verifyNonisolatedAnimatable(IslandNotchCollarAnimatableView(shape: sampleShape)))
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandGPUBodyGlazeAnimatableView(
+                    midX: 350,
+                    minY: 0,
+                    width: 540,
+                    height: 180,
+                    cornerRadius: 22,
+                    sheenOpacity: 1,
+                    collarHoldHeight: 32,
+                    minimumBlackHoldFraction: 0,
+                    glazeTopColor: .black,
+                    glazeMidColor: .black,
+                    glazeBottomColor: .black,
+                    sheenBottomColor: .clear,
+                    sheenMidColor: .clear,
+                    celadonBorderColor: nil,
+                    fallbackRimColor: nil,
+                    fallbackRimWidth: 1
+                )
+            )
+        )
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandJadeBorderBeamLayerView(
+                    shape: sampleShape,
+                    isActive: true,
+                    reduceMotion: false,
+                    flat: false
+                )
+            )
+        )
+        XCTAssertTrue(Self.verifyNonisolatedAnimatable(IslandAnimatableVerticalPinEffect(fixedMidX: 350, y: 180)))
+        XCTAssertTrue(Self.verifyNonisolatedAnimatable(IslandAnimatableRelativeCenterPinEffect(fixedMidX: 350, offsetXFromMid: -230, y: 16)))
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandAnimatableSomersaultCloudView(
+                    midX: 350,
+                    anchorY: 178,
+                    span: 96,
+                    brightColor: .yellow,
+                    warmColor: .orange
+                )
+            )
+        )
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                RuyiUnifiedHorizontalStaffView(
+                    midX: 350,
+                    anchorY: 180,
+                    span: 220,
+                    shaftThickness: 3.8,
+                    ferruleLength: 25,
+                    ferruleRadius: 4.4,
+                    opacity: 0.99,
+                    morphProgress: 0,
+                    fillProgress: 0,
+                    maxCanvasWidth: 720,
+                    tone: .amber
+                )
+            )
+        )
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandAnimatableAudioWaveStringView(
+                    midX: 350,
+                    anchorY: 180,
+                    span: 220,
+                    ferruleLength: 20,
+                    ferruleRadius: 3.8,
+                    maxAmp: 3.8,
+                    canvasHeight: 22,
+                    maxCanvasWidth: 720,
+                    isDormant: false,
+                    reduceMotion: false,
+                    phase: 0
+                )
+            )
+        )
+        XCTAssertTrue(
+            Self.verifyNonisolatedAnimatable(
+                IslandAnimatableRuyiVerticalSpineView(
+                    midX: 350,
+                    minY: 0,
+                    width: 540,
+                    height: 146,
+                    form: .fulcrumRake,
+                    mode: .notchFused,
+                    safeAreaTop: 32,
+                    hoveredDropZone: .desk,
+                    canvasSize: CGSize(width: 720, height: 504),
+                    warmGold: .yellow,
+                    brightGold: .white,
+                    cinnabarWarn: .red
+                )
+            )
+        )
+
+        // 2. Panel canvas height & width invariance across dormant <-> compact <-> expanded Hub <-> tall plugin compartment (敛星):
+        //    prevents synchronous AppKit bottom-left `NSPanel.setFrame` origin jumps on Frame 0.
+        let screen = notchedScreen()
+        let dormantLayout = try XCTUnwrap(IslandLayoutEngine.layout(state: .dormant, on: screen))
+        let compactLayout = try XCTUnwrap(IslandLayoutEngine.layout(state: .compact, on: screen))
+        let hubLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(
+                state: .expanded,
+                on: screen,
+                expandedContent: .modularBento(solution: .empty, hasWidgetDrawer: false)
+            )
+        )
+        let tallPluginLayout = try XCTUnwrap(
+            IslandLayoutEngine.layout(
+                state: .expanded,
+                on: screen,
+                expandedContent: .plugin(preferredWidth: 620, preferredHeight: 332)
+            )
+        )
+        XCTAssertEqual(dormantLayout.panelFrame, compactLayout.panelFrame)
+        XCTAssertEqual(dormantLayout.panelFrame, hubLayout.panelFrame)
+        XCTAssertEqual(dormantLayout.panelFrame, tallPluginLayout.panelFrame)
+        XCTAssertEqual(tallPluginLayout.islandRect.width, 620, accuracy: 0.5)
+        XCTAssertEqual(
+            tallPluginLayout.islandRect.height,
+            screen.safeAreaTop + IslandExpandedContentMetrics.chromeHeight(for: .notchFused, includesSearchField: false) + 332,
+            accuracy: 0.5
+        )
+    }
+
+    @MainActor
+    func testIslandCollapseZeroGhostingZeroOffscreenGoldRimBlurAndAllPluginCompartmentsAdaptive() throws {
+        // 1. State machine: collapsing from expanded clears stale `pointerInside` in one step
+        //    so Island retracts straight to resting dormant instead of a two-stage hover-wing hitch.
+        var ctx = IslandContext()
+        _ = IslandStateMachine.reduce(&ctx, event: .pointerEntered)
+        _ = IslandStateMachine.reduce(&ctx, event: .compartmentSelected(.hub))
+        XCTAssertEqual(ctx.state, .expanded)
+        XCTAssertTrue(ctx.pointerInside)
+        _ = IslandStateMachine.reduce(&ctx, event: .outsideClicked)
+        XCTAssertEqual(ctx.state, .dormant)
+        XCTAssertFalse(ctx.pointerInside, "collapseToDormant must clear pointerInside for single-phase collapse")
+
+        // 2. Host: collapsing open -> dormant with resident Wukong must NOT trigger a competing wing-vault arc.
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        defer {
+            host.shutDown()
+            isolatedDragBoard.releaseGlobally()
+        }
+        host.reduceMotion = false
+        var prefs = IslandPreferences.defaults
+        prefs.companionMode = .wukong
+        prefs.hoverAction = .rimShimmerOnly
+        host.applyIslandPreferences(prefs)
+        host.debugDispatchForProof(.pointerEntered)
+        host.selectCompartment(.hub)
+        XCTAssertEqual(host.context.state, .expanded)
+        let vaultTokenBeforeCollapse = host.motion.wukongWingVaultToken
+        host.debugDispatchForProof(.outsideClicked)
+        XCTAssertEqual(host.context.state, .dormant)
+        XCTAssertFalse(host.context.pointerInside)
+        XCTAssertEqual(host.motion.wukongWingVaultToken, vaultTokenBeforeCollapse, "Open -> dormant collapse must not fire wing-vault arc")
+        XCTAssertEqual(host.motion.wukongWingVaultDirection, 0)
+
+        // 3. DormantGoldRimNSView: pure-vector soft halo strokes with zero unpathed offscreen Gaussian blur.
+        let rimView = DormantGoldRimNSView(frame: CGRect(x: 0, y: 0, width: 720, height: 420))
+        XCTAssertFalse(rimView.hasUnpathedOffscreenShadow, "DormantGoldRimNSView must avoid unpathed CAShapeLayer shadowRadius blur at 120 Hz")
+
+        // 4. All built-in + sample plugin compartments resolve comfortable adaptive width/height and resist `.compact` width squeeze.
+        let screen = notchedScreen()
+        let expectedPluginSizes: [(String, CGFloat, CGFloat)] = [
+            ("MenuBar", 620, 332),
+            ("QuickNote", 584, 268),
+            ("MediaControl", 548, 196),
+            ("Zhiwei", 648, 304),
+            ("Calendar", 620, 264),
+            ("Flow", 584, 268),
+            ("Weather", 616, 368),
+        ]
+        for (name, expectedWidth, expectedHeight) in expectedPluginSizes {
+            let compactPresetLayout = try XCTUnwrap(
+                IslandLayoutEngine.layout(
+                    state: .expanded,
+                    on: screen,
+                    expandedContent: .plugin(preferredWidth: expectedWidth, preferredHeight: expectedHeight),
+                    sizePreset: .compact
+                ),
+                "Missing layout for \(name)"
+            )
+            XCTAssertGreaterThanOrEqual(
+                compactPresetLayout.islandRect.width,
+                expectedWidth - 0.5,
+                "\(name) compartment width must not be squeezed below declared width under .compact preset"
+            )
+            let expectedBelowNeck = min(
+                IslandLayoutEngine.maxElasticBelowNeckHeight(for: screen),
+                IslandExpandedContentMetrics.chromeHeight(for: .notchFused, includesSearchField: false) + expectedHeight
+            )
+            XCTAssertEqual(
+                compactPresetLayout.islandRect.height,
+                screen.safeAreaTop + expectedBelowNeck,
+                accuracy: 0.5,
+                "\(name) compartment height must match declared adaptive height (screen-clamped)"
+            )
+        }
+    }
+
+    @MainActor
+    func testPluginCompartmentBidirectionalAutoWidthAndIntrinsicHeightForCalendarAndMedia() throws {
+        // 1. Content-driven ideal width adapts dynamically up AND down across live deck states.
+        let idleMediaSnap = JadeDeclarativeViewSnapshot(
+            title: "media.widget.title",
+            nodes: [.mediaDeck(id: "m", model: JadeMediaDeckModel(
+                layout: .compartment,
+                status: .idle,
+                title: "media.empty.idle",
+                sourceName: "Apple Music"
+            ))]
+        )
+        let playingMediaSnap = JadeDeclarativeViewSnapshot(
+            title: "media.widget.title",
+            nodes: [.mediaDeck(id: "m", model: JadeMediaDeckModel(
+                layout: .compartment,
+                status: .playing,
+                title: "Celadon Rain",
+                subtitle: "Studio Jade",
+                sourceName: "Apple Music",
+                artworkBase64: "AAAA",
+                lyrics: [
+                    JadeMediaDeckLyricEntry(time: 10, text: "檐外青烟落玉盘"),
+                    JadeMediaDeckLyricEntry(time: 20, text: "清音入耳万籁安"),
+                    JadeMediaDeckLyricEntry(time: 30, text: "琉璃光转金箍影")
+                ],
+                currentLyric: "清音入耳万籁安",
+                showsLyricsMode: false
+            ))]
+        )
+        let lyricsMediaSnap = JadeDeclarativeViewSnapshot(
+            title: "media.widget.title",
+            nodes: [.mediaDeck(id: "m", model: JadeMediaDeckModel(
+                layout: .compartment,
+                status: .playing,
+                title: "Celadon Rain",
+                subtitle: "Studio Jade",
+                sourceName: "Apple Music",
+                artworkBase64: "AAAA",
+                lyrics: [
+                    JadeMediaDeckLyricEntry(time: 10, text: "檐外青烟落玉盘"),
+                    JadeMediaDeckLyricEntry(time: 20, text: "清音入耳万籁安"),
+                    JadeMediaDeckLyricEntry(time: 30, text: "琉璃光转金箍影")
+                ],
+                previousLyric: "檐外青烟落玉盘",
+                currentLyric: "清音入耳万籁安",
+                nextLyric: "琉璃光转金箍影",
+                showsLyricsMode: true
+            ))]
+        )
+
+        let idleW = try XCTUnwrap(IslandStageHost.idealPluginCompartmentWidth(for: idleMediaSnap))
+        let playingW = try XCTUnwrap(IslandStageHost.idealPluginCompartmentWidth(for: playingMediaSnap))
+        let lyricsW = try XCTUnwrap(IslandStageHost.idealPluginCompartmentWidth(for: lyricsMediaSnap))
+        XCTAssertLessThan(idleW, playingW, "Qingyin idle width should shrink below playing width")
+        XCTAssertLessThan(playingW, lyricsW, "Qingyin lyrics mode should widen slightly for lyric legibility")
+
+        // Detached screen accepts compact 468 pt directly; notched screen applies collar-safe floor (510 pt) instead of hardcoded 584 pt.
+        let notched = notchedScreen()
+        let detached = IslandScreenTop(
+            displayID: 2,
+            screenFrame: CGRect(x: 0, y: 0, width: 1920, height: 1080),
+            visibleFrame: CGRect(x: 0, y: 40, width: 1920, height: 1015),
+            safeAreaTop: 0,
+            auxLeft: nil,
+            auxRight: nil,
+            backingScale: 2.0
+        )
+        let idleNotched = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .expanded, on: notched, expandedContent: .plugin(preferredWidth: idleW, preferredHeight: 150))
+        )
+        let idleDetached = try XCTUnwrap(
+            IslandLayoutEngine.layout(state: .expanded, on: detached, expandedContent: .plugin(preferredWidth: idleW, preferredHeight: 150))
+        )
+        XCTAssertEqual(idleDetached.islandRect.width, idleW, accuracy: 0.5)
+        XCTAssertEqual(idleNotched.islandRect.width, 510, accuracy: 0.5)
+        XCTAssertLessThan(idleNotched.islandRect.width, 584, "Notched compact plugin should no longer lock to 584 pt")
+
+        // 2. Real NSHostingView intrinsic height measurement for 月令 (Calendar) & 清音 (Media):
+        //    proves zero hardcoded 226 pt clip in Calendar and 3-tier automatic height adaptation in Media.
+        func measureDeckHeight<V: View>(_ view: V, width: CGFloat) -> CGFloat {
+            let hosting = NSHostingView(
+                rootView: view
+                    .frame(width: width)
+                    .fixedSize(horizontal: false, vertical: true)
+            )
+            hosting.layoutSubtreeIfNeeded()
+            return hosting.fittingSize.height
+        }
+
+        let weekdays = ["一", "二", "三", "四", "五", "六", "日"]
+        let fiveRowCells = (1...35).map { idx in
+            JadeCalendarDeckDayCell(
+                id: "2026-12-\(idx)",
+                dayNumber: ((idx - 1) % 31) + 1,
+                lunarShort: "初一",
+                isCurrentMonth: idx <= 31,
+                isToday: idx == 18,
+                isSelected: idx == 18
+            )
+        }
+        let sixRowCells = (1...42).map { idx in
+            JadeCalendarDeckDayCell(
+                id: "2026-11-\(idx)",
+                dayNumber: ((idx - 1) % 30) + 1,
+                lunarShort: "冬至",
+                isCurrentMonth: idx <= 30,
+                isToday: idx == 18,
+                isSelected: idx == 18
+            )
+        }
+        let spotlight = JadeCalendarDeckEvent(
+            id: "ev-spot",
+            title: "WeavePivot 架构同步与动效验收",
+            calendarTitle: "Work",
+            accentHex: "#D4AF37",
+            timeLabel: "14:00",
+            endTimeLabel: "15:00",
+            countdownLabel: "12m 后",
+            location: "会议室 A",
+            meetingURL: "https://meet.example.com/weave",
+            isOngoing: false
+        )
+        let extraEvents = [
+            JadeCalendarDeckEvent(id: "ev-all", title: "版本冻结日", timeLabel: "全天", isAllDay: true),
+            spotlight,
+            JadeCalendarDeckEvent(id: "ev-1", title: "织岛插件自适应回归", timeLabel: "15:30", endTimeLabel: "16:15"),
+            JadeCalendarDeckEvent(id: "ev-2", title: "清音歌词排版检查", timeLabel: "16:30", endTimeLabel: "17:00"),
+            JadeCalendarDeckEvent(id: "ev-3", title: "晚间发布核对", timeLabel: "19:00", endTimeLabel: "19:30")
+        ]
+
+        let emptyCalendarModel = JadeCalendarDeckModel(
+            layout: .compartment,
+            status: .authorized,
+            monthTitle: "2026年12月",
+            lunarSubtitle: "丙午年冬月初九",
+            selectedDayTitle: "12月18日 周五",
+            selectedDayLunar: "冬月初九",
+            weekOfYearLabel: "第51周",
+            weekdaySymbols: weekdays,
+            dayCells: fiveRowCells,
+            events: [],
+            spotlightEvent: nil,
+            isViewingToday: true
+        )
+        let busyCalendarModel = JadeCalendarDeckModel(
+            layout: .compartment,
+            status: .authorized,
+            monthTitle: "2026年11月",
+            lunarSubtitle: "丙午年冬月初九",
+            selectedDayTitle: "11月18日 周三",
+            selectedDayLunar: "冬月初九",
+            weekOfYearLabel: "第47周",
+            weekdaySymbols: weekdays,
+            dayCells: sixRowCells,
+            events: extraEvents,
+            spotlightEvent: spotlight,
+            isViewingToday: true
+        )
+
+        let emptyCalHeight = measureDeckHeight(
+            JadeObsidianCalendarDeckView(
+                pluginID: "builtin.calendar",
+                surfaceID: "builtin.calendar.agenda",
+                model: emptyCalendarModel,
+                crownColor: .orange,
+                resolveText: { $0 },
+                onAction: { _ in }
+            ),
+            width: 568 - 52
+        )
+        let busyCalHeight = measureDeckHeight(
+            JadeObsidianCalendarDeckView(
+                pluginID: "builtin.calendar",
+                surfaceID: "builtin.calendar.agenda",
+                model: busyCalendarModel,
+                crownColor: .orange,
+                resolveText: { $0 },
+                onAction: { _ in }
+            ),
+            width: 620 - 52
+        )
+        XCTAssertGreaterThan(
+            busyCalHeight,
+            230,
+            "Busy Calendar compartment must grow past legacy hardcoded 226 pt cap instead of clipping spotlight + timeline (got \(busyCalHeight))"
+        )
+        XCTAssertGreaterThan(
+            busyCalHeight,
+            emptyCalHeight + 12,
+            "Busy Calendar compartment (\(busyCalHeight)) must auto-expand taller than empty 5-row Calendar (\(emptyCalHeight))"
+        )
+
+        let idleMediaModel = JadeMediaDeckModel(
+            layout: .compartment,
+            status: .idle,
+            title: "静待清音",
+            sourceName: "Apple Music"
+        )
+        let playingMediaModel = JadeMediaDeckModel(
+            layout: .compartment,
+            status: .playing,
+            title: "青玉案·元夕",
+            subtitle: "原初织界",
+            sourceName: "Apple Music",
+            duration: 214,
+            position: 78,
+            lyrics: [JadeMediaDeckLyricEntry(time: 76, text: "清音入耳万籁安")],
+            currentLyric: "清音入耳万籁安",
+            showsLyricsMode: false
+        )
+        let lyricsMediaModel = JadeMediaDeckModel(
+            layout: .compartment,
+            status: .playing,
+            title: "青玉案·元夕",
+            subtitle: "原初织界",
+            sourceName: "Apple Music",
+            duration: 214,
+            position: 78,
+            lyrics: [
+                JadeMediaDeckLyricEntry(time: 64, text: "檐外青烟落玉盘"),
+                JadeMediaDeckLyricEntry(time: 76, text: "清音入耳万籁安"),
+                JadeMediaDeckLyricEntry(time: 88, text: "琉璃光转金箍影")
+            ],
+            previousLyric: "檐外青烟落玉盘",
+            currentLyric: "清音入耳万籁安",
+            nextLyric: "琉璃光转金箍影",
+            showsLyricsMode: true
+        )
+
+        let idleMediaHeight = measureDeckHeight(
+            JadeObsidianMediaDeckView(
+                pluginID: "builtin.media",
+                surfaceID: "builtin.media.nowPlaying",
+                model: idleMediaModel,
+                crownColor: .orange,
+                resolveText: { $0 },
+                onAction: { _ in }
+            ),
+            width: 510 - 52
+        )
+        let playingMediaHeight = measureDeckHeight(
+            JadeObsidianMediaDeckView(
+                pluginID: "builtin.media",
+                surfaceID: "builtin.media.nowPlaying",
+                model: playingMediaModel,
+                crownColor: .orange,
+                resolveText: { $0 },
+                onAction: { _ in }
+            ),
+            width: 548 - 52
+        )
+        let lyricsMediaHeight = measureDeckHeight(
+            JadeObsidianMediaDeckView(
+                pluginID: "builtin.media",
+                surfaceID: "builtin.media.nowPlaying",
+                model: lyricsMediaModel,
+                crownColor: .orange,
+                resolveText: { $0 },
+                onAction: { _ in }
+            ),
+            width: 568 - 52
+        )
+        XCTAssertLessThan(
+            idleMediaHeight,
+            playingMediaHeight,
+            "Qingyin idle (\(idleMediaHeight)) must be more compact than playing (\(playingMediaHeight))"
+        )
+        XCTAssertLessThan(
+            playingMediaHeight,
+            lyricsMediaHeight,
+            "Qingyin playing (\(playingMediaHeight)) must auto-expand when lyrics open (\(lyricsMediaHeight))"
+        )
+
+        // 3. Generic/external declarative plugin width probe supports bidirectional grow AND shrink.
+        let isolatedDragBoard = NSPasteboard.withUniqueName()
+        let host = IslandStageHost(
+            localize: { $0 },
+            onOpenHub: {},
+            onOpenSettings: {},
+            dragPasteboard: isolatedDragBoard
+        )
+        defer {
+            host.shutDown()
+            isolatedDragBoard.releaseGlobally()
+        }
+        let externalWidgetID = "ext.adaptive.test"
+        host.updateRegisteredIslandWidgets([
+            IslandWidgetDescriptor(
+                id: externalWidgetID,
+                pluginID: "ext.adaptive",
+                displayNameKey: "External",
+                iconName: "plugins",
+                placement: .dedicatedCompartment,
+                preferredCompartmentWidth: 500,
+                preferredCompartmentHeight: 200
+            )
+        ])
+        var prefs = IslandPreferences.defaults
+        prefs.widgetPlacements = [
+            IslandWidgetPlacementConfig(
+                widgetID: externalWidgetID,
+                pluginID: "ext.adaptive",
+                enabled: true,
+                size: .wide2x1,
+                showInHub: false,
+                showAsCompartment: true
+            )
+        ]
+        host.applyIslandPreferences(prefs)
+        host.selectPluginCompartment(externalWidgetID)
+
+        host.updatePluginCompartmentIdealWidth(640, widgetID: externalWidgetID)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(host.measuredPluginCompartmentWidths[externalWidgetID], 640)
+
+        host.updatePluginCompartmentIdealWidth(472, widgetID: externalWidgetID)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(
+            host.measuredPluginCompartmentWidths[externalWidgetID],
+            472,
+            "External plugin width probe must support shrinking back down when content narrows"
+        )
+    }
 }

@@ -494,6 +494,7 @@ extension IslandStageHost {
             isVerticalGestureActive = false
             pendingReleaseVelocityPtPerSec = verticalPullRecognizer.lastReleaseVelocity
             performHaptic(.alignment)
+            playAcousticCue(.islandBloom)
             dispatch(.verticalPullCommitted(expanded: expanded))
             return true
         case .commitDismiss:
@@ -579,15 +580,29 @@ extension IslandStageHost {
 
     func handleSwipeScrub(offsetX: CGFloat) {
         guard !reduceMotion else { return }
-        // JadeWarmTabDeck drives live GPU horizontal scrubbing directly on the active CALayer
-        // with zero SwiftUI animation transaction churn.
         motion.swipeScrubOffset = offsetX
     }
 
-    func cancelSwipeScrub() {
+    func cancelSwipeScrub(releaseVelocityPtPerSec: CGFloat = 0) {
         guard motion.swipeScrubOffset != 0 else { return }
-        // Clearing to 0 triggers JadeWarmTabDeck's GPU CASpringAnimation snap-back.
-        motion.swipeScrubOffset = 0
+        if reduceMotion {
+            motion.swipeScrubOffset = 0
+            return
+        }
+        let normalized = MotionVelocityTracker.normalizedSpringVelocity(
+            velocityPtPerSec: releaseVelocityPtPerSec,
+            remainingDistancePt: -motion.swipeScrubOffset
+        )
+        withAnimation(
+            IslandMotion.compartmentSwitch(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle,
+                initialVelocityNormalized: normalized
+            )
+        ) {
+            motion.swipeScrubOffset = 0
+        }
     }
 
     // MARK: - Panel Callbacks & System Observers
@@ -641,11 +656,14 @@ extension IslandStageHost {
             guard let self else { return false }
             return self.context.state == .expanded && self.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
+        panelCallbacks.swipeEdgeAvailability = { [weak self] in
+            self?.currentSwipeEdgeAvailability() ?? (canStepPrevious: true, canStepNext: true)
+        }
         panelCallbacks.onSwipeScrub = { [weak self] offsetX in
             self?.handleSwipeScrub(offsetX: offsetX)
         }
-        panelCallbacks.onSwipeScrubCancelled = { [weak self] in
-            self?.cancelSwipeScrub()
+        panelCallbacks.onSwipeScrubCancelled = { [weak self] releaseVelocity in
+            self?.cancelSwipeScrub(releaseVelocityPtPerSec: releaseVelocity)
         }
         panelCallbacks.onSwipeCompartment = { [weak self] delta, releaseVelocity in
             self?.stepCompartment(delta: delta, releaseVelocity: releaseVelocity)
@@ -752,6 +770,8 @@ extension IslandStageHost {
                 }
             }
             self.dispatch(.dragDropped(fileCount: urls.count, summary: fileLabel))
+            self.playAcousticCue(.liquidSwallow)
+            JadeDragFeedback.performDropSettleHaptic(reduceMotion: self.reduceMotion)
             if self.pendingDropEnd {
                 self.finalizeDragEnd(at: ProcessInfo.processInfo.systemUptime)
             }

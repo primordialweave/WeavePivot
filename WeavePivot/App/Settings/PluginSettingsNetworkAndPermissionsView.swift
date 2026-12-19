@@ -455,7 +455,11 @@ struct SettingsSystemPermissionRow: View {
         .jadeSurface(.inset, radius: 11)
         .onAppear(perform: refreshPassiveStatus)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            refreshPassiveStatus()
+            Task { @MainActor in
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled else { return }
+                refreshPassiveStatus()
+            }
         }
     }
 

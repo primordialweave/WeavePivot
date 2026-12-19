@@ -70,6 +70,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         public static let downloadOpenPrefix = "zhiwei.download.open:"
         public static let downloadRevealPrefix = "zhiwei.download.reveal:"
         public static let downloadCollectPrefix = "zhiwei.download.collect:"
+        public static let downloadBatchRevealPrefix = "zhiwei.download.batchReveal:"
+        public static let downloadBatchCollectPrefix = "zhiwei.download.batchCollect:"
         public static let downloadClear = "zhiwei.download.clear"
         public static let volumeOpenPrefix = "zhiwei.disk.open:"
         public static let volumeEjectPrefix = "zhiwei.disk.eject:"
@@ -95,8 +97,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: true,
-            preferredCompartmentWidth: 564,
-            preferredCompartmentHeight: 248,
+            preferredCompartmentWidth: 648,
+            preferredCompartmentHeight: 304,
             order: 15
         )
     ]
@@ -416,6 +418,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
     var recentDownloadURLsByID: [String: URL] = [:]
     var recentDownloadIDOrder: [String] = []
     var recentVolumeURLsByID: [String: URL] = [:]
+    var pulseCoalescer = ZhiweiPulseCoalescer()
+    var uptimeNow: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var revision: UInt64 = 1
     var lowBatteryAlertedForDrainCycle = false
     var isScrubbingVolumeInDeck = false
@@ -437,7 +441,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         brightnessProvider: any ZhiweiBrightnessProviding = LiveDisplayBrightnessProvider(),
         volumeKeyInterceptor: any ZhiweiHardwareVolumeKeyIntercepting = LiveHardwareVolumeKeyInterceptor(),
         timerController: ZhiweiTimerController = ZhiweiTimerController(),
-        hostActions: ZhiweiPluginHostActions = ZhiweiPluginHostActions()
+        hostActions: ZhiweiPluginHostActions = ZhiweiPluginHostActions(),
+        uptimeNow: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.powerProvider = powerProvider
         self.audioProvider = audioProvider
@@ -456,6 +461,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         self.volumeKeyInterceptor = volumeKeyInterceptor
         self.timerController = timerController
         self.hostActions = hostActions
+        self.uptimeNow = uptimeNow
         self.manifest = PluginManifest(
             id: Self.pluginID,
             displayNameKey: "zhiwei.plugin.title",
@@ -900,6 +906,30 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                     if let updated = headsetProvider.currentHeadsets().first(where: { $0.address == parts[0] }) {
                         emitHeadsetCardPulse(for: updated, duration: 4.5)
                     }
+                }
+            } else if actionID.hasPrefix(ActionID.downloadBatchRevealPrefix) {
+                let token = String(actionID.dropFirst(ActionID.downloadBatchRevealPrefix.count))
+                let urls = lock.withLock { () -> [URL] in
+                    let resolved = pulseCoalescer.batchURLs(forToken: token)
+                    pulseCoalescer.resetCategory(.download)
+                    pulseCoalescer.resetCategory(.finderCopy)
+                    return resolved
+                }
+                Self.logger.notice("Zhiwei download action=batchReveal count=\(urls.count, privacy: .public)")
+                if !urls.isEmpty {
+                    hostActions.revealFilesInFinder(urls)
+                }
+            } else if actionID.hasPrefix(ActionID.downloadBatchCollectPrefix) {
+                let token = String(actionID.dropFirst(ActionID.downloadBatchCollectPrefix.count))
+                let urls = lock.withLock { () -> [URL] in
+                    let resolved = pulseCoalescer.batchURLs(forToken: token)
+                    pulseCoalescer.resetCategory(.download)
+                    pulseCoalescer.resetCategory(.finderCopy)
+                    return resolved
+                }
+                Self.logger.notice("Zhiwei download action=batchCollect count=\(urls.count, privacy: .public)")
+                if !urls.isEmpty {
+                    _ = await hostActions.collectFilesToDesk(urls)
                 }
             } else if actionID.hasPrefix(ActionID.downloadOpenPrefix) {
                 let entryID = String(actionID.dropFirst(ActionID.downloadOpenPrefix.count))

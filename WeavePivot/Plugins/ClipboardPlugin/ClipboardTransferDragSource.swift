@@ -1,0 +1,144 @@
+import AppKit
+import os
+import SwiftUI
+import UniformTypeIdentifiers
+import WeaveDesignSystem
+import WeavePluginKit
+import WeaveServices
+
+/// Native AppKit outbound drag source for Clipboard cards (`MOTION_STANDARD V3.1` Mode A).
+/// Reuses `ClipboardStore.makeNativeDragItems(for:)` so Mist Shield, memory-only mode, and
+/// Electron/Chromium rich-text safety invariants are preserved verbatim.
+struct ClipboardTransferDragSource: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let asset: WeaveAsset
+    let store: ClipboardStore
+    @State private var source = ClipboardTransferDragSession()
+    @State private var isDragging = false
+
+    func body(content: Content) -> some View {
+        content
+            .jadeDragSourceLift(isDragging: !store.mistEnabled && isDragging)
+            .jadeCursor(.grabbing, isActive: !store.mistEnabled && isDragging)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: JadeDragPhysicsSpec.outboundLiftThreshold)
+                    .onChanged { _ in
+                        guard !store.mistEnabled, let event = NSApp?.currentEvent,
+                              event.type == .leftMouseDragged, !event.modifierFlags.contains(.control) else { return }
+                        isDragging = true
+                        source.start(
+                            event: event,
+                            asset: asset,
+                            store: store,
+                            isDark: colorScheme == .dark,
+                            reduceMotion: reduceMotion
+                        ) {
+                            isDragging = false
+                        }
+                    }
+                    .onEnded { _ in
+                        isDragging = false
+                        source.releaseGesture()
+                    }
+            )
+            .onDisappear {
+                isDragging = false
+                source.releaseGesture()
+            }
+    }
+}
+
+@MainActor
+private final class ClipboardTransferDragSession: NSObject, NSDraggingSource {
+    private var preparation: Task<Void, Never>?
+    private var started = false
+    private var onEnded: (@MainActor () -> Void)?
+    private var reduceMotion = false
+    private let activeDragOperationMaskRaw = OSAllocatedUnfairLock(initialState: NSDragOperation.copy.rawValue)
+
+    func start(
+        event: NSEvent,
+        asset: WeaveAsset,
+        store: ClipboardStore,
+        isDark: Bool,
+        reduceMotion: Bool,
+        onEnded: @escaping @MainActor () -> Void
+    ) {
+        guard !started, preparation == nil, let view = event.window?.contentView else { return }
+        started = true
+        self.reduceMotion = reduceMotion
+        self.onEnded = onEnded
+        preparation = Task { @MainActor [weak self, weak view] in
+            guard let self, let view else { return }
+            let prepared = await store.makeNativeDragItems(for: asset)
+            self.preparation = nil
+            guard !Task.isCancelled, !store.mistEnabled, !prepared.isEmpty,
+                  let window = view.window, window.isVisible, NSEvent.pressedMouseButtons & 1 != 0 else {
+                self.releaseGesture()
+                return
+            }
+            let point = view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+            let primaryType = prepared.first.flatMap { item -> UTType? in
+                item.string(forType: .fileURL).flatMap(URL.init(string:)).flatMap { UTType(filenameExtension: $0.pathExtension) }
+                    ?? item.types.lazy.compactMap { UTType($0.rawValue) }.first
+            } ?? (asset.kind == .image ? .image : (asset.kind == .link ? .url : .plainText))
+            let thumbnail = store.thumbnails[asset.id]
+            let fallbackIcon: NSImage? = thumbnail == nil ? JadeFileIconCache.icon(for: primaryType) : nil
+            let plaque = JadeDragPlaqueRenderer.render(
+                JadeDragPlaqueSpec(
+                    title: asset.preferredDisplayTitle,
+                    thumbnail: thumbnail,
+                    icon: fallbackIcon,
+                    itemCount: prepared.count,
+                    palette: .celadon,
+                    isDark: isDark
+                ),
+                scale: window.backingScaleFactor
+            )
+            let plaqueFrame = JadeDragPhysicsSpec.draggingFrame(around: point, plaqueSize: plaque.size)
+            let emptyStub = NSImage(size: NSSize(width: 1, height: 1))
+            let items = prepared.enumerated().map { index, item in
+                let draggingItem = NSDraggingItem(pasteboardWriter: item)
+                if index == 0 {
+                    draggingItem.setDraggingFrame(plaqueFrame, contents: plaque.image)
+                } else {
+                    draggingItem.setDraggingFrame(
+                        NSRect(x: plaqueFrame.midX, y: plaqueFrame.midY, width: 1, height: 1),
+                        contents: emptyStub
+                    )
+                }
+                return draggingItem
+            }
+            let dragMaskRaw = PasteboardBroker.outboundDragOperationMask(for: prepared).rawValue
+            activeDragOperationMaskRaw.withLock { $0 = dragMaskRaw }
+            JadeDragFeedback.performLiftHaptic(reduceMotion: reduceMotion)
+            let session = view.beginDraggingSession(with: items, event: event, source: self)
+            session.draggingFormation = .none
+            session.animatesToStartingPositionsOnCancelOrFail = true
+        }
+    }
+
+    func releaseGesture() {
+        preparation?.cancel()
+        preparation = nil
+        started = false
+        let callback = onEnded
+        onEnded = nil
+        callback?()
+    }
+
+    nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        NSDragOperation(rawValue: activeDragOperationMaskRaw.withLock { $0 })
+    }
+
+    nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        Task { @MainActor in
+            let reduce = self.reduceMotion
+            self.releaseGesture()
+            if !operation.isEmpty {
+                JadeDragFeedback.performDropSettleHaptic(reduceMotion: reduce)
+            }
+        }
+    }
+}

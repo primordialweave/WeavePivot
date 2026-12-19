@@ -27,6 +27,14 @@ public struct JadeMorphItemIsListKey: LayoutValueKey {
     public static let defaultValue: Bool? = nil
 }
 
+/// When `true`, `JadeGridListMorphLayout` places the subview at `(bounds.minX, bounds.minY)`
+/// with its target slot size so the subview can drive its `(x, y)` position strictly via
+/// CoreAnimation-offloaded `.offset(x:)` / `.offset(y:)` springs (zero 120 Hz CPU
+/// `GeometryEffect` and zero per-card nested `NSHostingView` / `RBLayer` allocations).
+public struct JadeMorphItemOffsetPlacedKey: LayoutValueKey {
+    public static let defaultValue: Bool = false
+}
+
 // MARK: - Deterministic Wave & Direction Math
 
 /// Pure deterministic wave choreography helpers for Grid ↔ List staggered flights.
@@ -199,6 +207,10 @@ public enum JadeGridListMorphWave {
 @Observable
 public final class JadeGridListMorphCoordinator {
     public private(set) var targetIsList: Bool
+    /// Mirrors `targetIsList` at rest and updates once the visible morph wave settles (or
+    /// synchronously under Reduce Motion / `snap(to:)`), keeping off-screen `LazyVGrid`/`LazyVStack`
+    /// tails from tearing down and rebuilding on Frame 0 of a toggle.
+    public private(set) var settledIsList: Bool
     public private(set) var isMorphing = false
     private var itemIsListByID: [UUID: Bool] = [:]
     private var inFlightIDs: Set<UUID> = []
@@ -209,6 +221,7 @@ public final class JadeGridListMorphCoordinator {
 
     public init(initialIsList: Bool) {
         self.targetIsList = initialIsList
+        self.settledIsList = initialIsList
     }
 
     isolated deinit {
@@ -226,6 +239,55 @@ public final class JadeGridListMorphCoordinator {
         inFlightIDs.contains(id)
     }
 
+    /// Per-item reactive slot for isolated observation so staggering item `k` only invalidates
+    /// item `k`'s card body while `JadeGridListMorphLayout` smoothly morphs card `k`'s bounds
+    /// `(x, y, width, height)` with zero sibling rebuilds.
+    /// Flight metadata (`inFlight`, `flightAnimation`, `flightToken`, `flightDuration`,
+    /// `flightBounce`) is `@ObservationIgnored` and always updated before `isList` flips, so
+    /// clearing flight state on settle invalidates zero cards.
+    @MainActor
+    @Observable
+    public final class ItemState {
+        public var isList: Bool
+        @ObservationIgnored public var inFlight: Bool
+        @ObservationIgnored public var flightAnimation: Animation?
+        @ObservationIgnored public var flightToken: UInt64
+        @ObservationIgnored public var flightDuration: Double
+        @ObservationIgnored public var flightBounce: Double
+
+        public init(
+            isList: Bool,
+            inFlight: Bool = false,
+            flightAnimation: Animation? = nil,
+            flightToken: UInt64 = 0,
+            flightDuration: Double = JadeMotion.Hero.layoutMorphFlightSpring.duration,
+            flightBounce: Double = JadeMotion.Hero.layoutMorphFlightSpring.bounce
+        ) {
+            self.isList = isList
+            self.inFlight = inFlight
+            self.flightAnimation = flightAnimation
+            self.flightToken = flightToken
+            self.flightDuration = flightDuration
+            self.flightBounce = flightBounce
+        }
+    }
+
+    public private(set) var activeControlAnimation: Animation?
+    @ObservationIgnored private var itemStatesByID: [UUID: ItemState] = [:]
+
+    /// Returns a stable per-item observable slot so cards observe only their own flight state.
+    public func itemState(for id: UUID) -> ItemState {
+        if let existing = itemStatesByID[id] {
+            return existing
+        }
+        let created = ItemState(
+            isList: itemIsListByID[id] ?? targetIsList,
+            inFlight: inFlightIDs.contains(id)
+        )
+        itemStatesByID[id] = created
+        return created
+    }
+
     /// Syncs external mode changes immediately without triggering a wave (e.g., persisted restore).
     public func snap(to isList: Bool) {
         generation &+= 1
@@ -233,15 +295,25 @@ public final class JadeGridListMorphCoordinator {
         settleTask?.cancel()
         morphTask = nil
         settleTask = nil
+        activeControlAnimation = nil
         targetIsList = isList
+        settledIsList = isList
         itemIsListByID.removeAll(keepingCapacity: false)
         inFlightIDs.removeAll(keepingCapacity: false)
+        for state in itemStatesByID.values {
+            state.flightAnimation = nil
+            state.flightToken = 0
+            if state.isList != isList { state.isList = isList }
+            if state.inFlight { state.inFlight = false }
+        }
         isMorphing = false
     }
 
     /// Launches a staggered Grid ↔ List morph wave across `orderedItemIDs`.
-    /// Calling again mid-flight cancels the active wave and reverses smoothly from each item's
-    /// live state. Under `reduceMotion` or `.reduced` rhythm, snaps synchronously in 0 ms.
+    /// Staggers per-card slot switches at `55 ms` so Frame 0 never rebuilds all 24 card trees at
+    /// once, animating each leading card's isolated `ItemState.isList` with `flightAnim` while
+    /// trailing off-viewport cards micro-batch without animation.
+    /// Under `reduceMotion` or `.reduced` rhythm, snaps synchronously in 0 ms.
     public func transition(
         to isList: Bool,
         orderedItemIDs: [UUID],
@@ -271,17 +343,25 @@ public final class JadeGridListMorphCoordinator {
         morphTask?.cancel()
         settleTask?.cancel()
 
-        // Snapshot each item's current logical pose so items not yet launched hold their origin
+        // Snapshot each item's current logical pose so cards not yet launched hold their origin
         // slot until their stagger turn arrives (and mid-flight retargets reverse cleanly).
         let previousTarget = targetIsList
-        for id in orderedItemIDs where itemIsListByID[id] == nil {
-            itemIsListByID[id] = previousTarget
+        for id in orderedItemIDs {
+            if itemIsListByID[id] == nil {
+                itemIsListByID[id] = previousTarget
+            }
+            if let slot = itemStatesByID[id] {
+                let held = itemIsListByID[id] ?? previousTarget
+                if slot.isList != held {
+                    slot.flightAnimation = nil
+                    slot.isList = held
+                }
+            }
         }
 
         isMorphing = true
-        withAnimation(controlAnim) {
-            targetIsList = isList
-        }
+        activeControlAnimation = controlAnim
+        targetIsList = isList
 
         let wave = JadeGridListMorphWave.plan(
             orderedIDs: orderedItemIDs,
@@ -292,17 +372,28 @@ public final class JadeGridListMorphCoordinator {
         let activeRhythm = rhythm ?? JadeMotion.currentRhythm
         let effectiveFlightSeconds = JadeMotion.Hero.layoutMorphFlightSpring.duration
             * (activeRhythm == .snappy ? MotionRhythm.snappy.durationScale : 1.0)
+        let flightBounce = JadeMotion.Hero.layoutMorphFlightSpring.bounce
         let staggerSpanSeconds = Double(max(0, wave.staggeredIDs.count - 1)) * (Double(staggerNs) / 1_000_000_000.0)
-        let totalTransitionSeconds = staggerSpanSeconds + effectiveFlightSeconds + 0.16
+        let trailingBatches = (wave.trailingBatchIDs.count + 1) / 2
+        let trailingSpanSeconds = Double(trailingBatches) * 0.024
+        let totalTransitionSeconds = max(staggerSpanSeconds + effectiveFlightSeconds, staggerSpanSeconds + trailingSpanSeconds) + 0.16
 
         JadeTransitionActivity.shared.markTransition(duration: totalTransitionSeconds)
 
         morphTask = Task { @MainActor [weak self] in
             for (step, id) in wave.staggeredIDs.enumerated() {
                 guard let self, !Task.isCancelled, self.generation == activeGeneration else { return }
-                withAnimation(flightAnim) {
-                    self.itemIsListByID[id] = isList
-                    self.inFlightIDs.insert(id)
+                self.itemIsListByID[id] = isList
+                self.inFlightIDs.insert(id)
+                if let slot = self.itemStatesByID[id] {
+                    slot.flightAnimation = flightAnim
+                    slot.flightDuration = effectiveFlightSeconds
+                    slot.flightBounce = flightBounce
+                    slot.flightToken &+= 1
+                    slot.inFlight = true
+                    withAnimation(flightAnim) {
+                        slot.isList = isList
+                    }
                 }
                 if step + 1 < wave.staggeredIDs.count, staggerNs > 0 {
                     try? await Task.sleep(nanoseconds: staggerNs)
@@ -310,9 +401,23 @@ public final class JadeGridListMorphCoordinator {
             }
             guard let self, !Task.isCancelled, self.generation == activeGeneration else { return }
             if !wave.trailingBatchIDs.isEmpty {
-                withAnimation(flightAnim) {
-                    for id in wave.trailingBatchIDs {
+                // Micro-batch off-viewport trailing cards (2 per 24 ms) so they never create a
+                // single-frame 12-card rebuild burst while the leading wave finishes gliding.
+                var idx = 0
+                while idx < wave.trailingBatchIDs.count {
+                    guard !Task.isCancelled, self.generation == activeGeneration else { return }
+                    let end = min(idx + 2, wave.trailingBatchIDs.count)
+                    for id in wave.trailingBatchIDs[idx..<end] {
                         self.itemIsListByID[id] = isList
+                        if let slot = self.itemStatesByID[id] {
+                            slot.flightAnimation = nil
+                            slot.inFlight = false
+                            slot.isList = isList
+                        }
+                    }
+                    idx = end
+                    if idx < wave.trailingBatchIDs.count {
+                        try? await Task.sleep(nanoseconds: 24_000_000)
                     }
                 }
             }
@@ -322,10 +427,17 @@ public final class JadeGridListMorphCoordinator {
         settleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: settleNs)
             guard let self, !Task.isCancelled, self.generation == activeGeneration else { return }
-            // Every item already equals `targetIsList`, so clearing the sparse override map
-            // causes zero visual change while restoring O(0) resting overhead for 120 Hz scroll.
             self.itemIsListByID.removeAll(keepingCapacity: false)
             self.inFlightIDs.removeAll(keepingCapacity: false)
+            let activeSet = Set(orderedItemIDs)
+            self.itemStatesByID = self.itemStatesByID.filter { activeSet.contains($0.key) }
+            for slot in self.itemStatesByID.values {
+                slot.flightAnimation = nil
+                if slot.isList != isList { slot.isList = isList }
+                if slot.inFlight { slot.inFlight = false }
+            }
+            self.activeControlAnimation = nil
+            self.settledIsList = isList
             self.isMorphing = false
         }
     }
@@ -336,7 +448,9 @@ public final class JadeGridListMorphCoordinator {
 /// Bends a straight Grid ↔ List layout interpolation into the reference sine arc:
 /// lateral swing, upward lift, gentle tilt, and mid-flight swell peaking at `progress = 0.5`
 /// and vanishing identically to zero at both endpoints (`0` and `1`).
-public struct JadeGridListMorphArcModifier: ViewModifier, Animatable {
+/// Uses `GeometryEffect` so SwiftUI applies the pure affine matrix in the render layer
+/// without triggering layout re-measurement on every 120 Hz spring tick.
+public struct JadeGridListMorphArcModifier: GeometryEffect {
     public nonisolated var progress: CGFloat
     public let side: CGFloat
     public let lift: CGFloat
@@ -362,31 +476,199 @@ public struct JadeGridListMorphArcModifier: ViewModifier, Animatable {
         self.swell = swell
     }
 
-    public func body(content: Content) -> some View {
+    public func effectValue(size: CGSize) -> ProjectionTransform {
         let s = sin(.pi * progress)
-        return content
-            .scaleEffect(1 + swell * s)
-            .rotationEffect(.degrees(tilt * Double(s)))
-            .offset(x: side * s, y: lift * s)
+        if abs(s) < 0.0005 {
+            return ProjectionTransform(.identity)
+        }
+        let scale = 1 + swell * s
+        let angle = CGFloat(tilt * Double(s) * .pi / 180.0)
+        let cx = size.width * 0.5
+        let cy = size.height * 0.5
+        var transform = CGAffineTransform(translationX: side * s + cx, y: lift * s + cy)
+        if abs(angle) > 0.0001 {
+            transform = transform.rotated(by: angle)
+        }
+        if abs(scale - 1) > 0.0001 {
+            transform = transform.scaledBy(x: scale, y: scale)
+        }
+        transform = transform.translatedBy(x: -cx, y: -cy)
+        return ProjectionTransform(transform)
     }
 }
 
-/// Morphs typography across Grid ↔ List with a GPU-only mid-flight opacity breath
-/// (`opacity: 1 - 0.42 * breath`) and a single discrete font/tracking switch at `progress == 0.5`.
-/// Avoids per-frame CoreText re-shaping and offscreen Gaussian `.blur()` passes so large lists
-/// stay locked at 120 fps while keeping crisp native glyph metrics at both settled endpoints.
-public struct JadeGridListMorphTypeModifier: ViewModifier, Animatable {
+/// Paired Grid and List slot rectangles for a single card in `JadeGridListMorphLayout`.
+/// Computed deterministically from container width so `JadeGridListMorphFlipArcModifier` can
+/// drive zero-reflow 120 Hz GPU FLIP + sine-arc flights without triggering `Layout` per frame.
+public struct JadeGridListMorphRectPair: Sendable, Equatable {
+    public let gridRect: CGRect
+    public let listRect: CGRect
+    public let containerWidth: CGFloat
+
+    public static let zero = JadeGridListMorphRectPair(gridRect: .zero, listRect: .zero, containerWidth: 0)
+
+    public init(gridRect: CGRect, listRect: CGRect, containerWidth: CGFloat) {
+        self.gridRect = gridRect
+        self.listRect = listRect
+        self.containerWidth = containerWidth
+    }
+}
+
+/// Zero-reflow 120 Hz GPU FLIP + sine-arc flight `GeometryEffect`.
+/// The card's layout frame snaps once to its target slot (`listRect` or `gridRect`) outside
+/// `withAnimation`, while this `GeometryEffect` animates `progress` (`0 = Grid`, `1 = List`)
+/// purely via a `ProjectionTransform` affine matrix:
+/// - Smooth spring interpolation from `gridRect.center` ↔ `listRect.center`
+/// - Preserves exact sine-arc lateral swing, upward lift, tilt, and mid-flight swell
+/// - Uses uniform scale (zero aspect distortion) clamped inside `[0, containerWidth]`
+/// - Continuous `C¹` position + velocity on mid-flight reversal.
+public struct JadeGridListMorphFlipArcModifier: GeometryEffect {
     public nonisolated var progress: CGFloat
-    public let fromSize: CGFloat
-    public let toSize: CGFloat
-    public let weight: Font.Weight
-    public let trackFrom: CGFloat
-    public let trackTo: CGFloat
+    public let layoutIsList: Bool
+    public let gridRect: CGRect
+    public let listRect: CGRect
+    public let containerWidth: CGFloat
+    public let side: CGFloat
+    public let lift: CGFloat
+    public let tilt: Double
+    public let swell: CGFloat
 
     public nonisolated var animatableData: CGFloat {
         get { progress }
         set { progress = newValue }
     }
+
+    public init(
+        progress: CGFloat,
+        layoutIsList: Bool,
+        gridRect: CGRect,
+        listRect: CGRect,
+        containerWidth: CGFloat,
+        side: CGFloat,
+        lift: CGFloat,
+        tilt: Double = 0,
+        swell: CGFloat = 0
+    ) {
+        self.progress = progress
+        self.layoutIsList = layoutIsList
+        self.gridRect = gridRect
+        self.listRect = listRect
+        self.containerWidth = containerWidth
+        self.side = side
+        self.lift = lift
+        self.tilt = tilt
+        self.swell = swell
+    }
+
+    /// Pure deterministic affine matrix matching `effectValue(size:)` for deterministic unit tests.
+    public static func affineTransform(
+        progress: CGFloat,
+        size: CGSize,
+        layoutIsList: Bool,
+        gridRect: CGRect,
+        listRect: CGRect,
+        containerWidth: CGFloat,
+        side: CGFloat,
+        lift: CGFloat,
+        tilt: Double = 0,
+        swell: CGFloat = 0
+    ) -> CGAffineTransform {
+        let restProgress: CGFloat = layoutIsList ? 1 : 0
+        if abs(progress - restProgress) < 0.0005 {
+            return .identity
+        }
+
+        let s = sin(.pi * progress)
+        let angle = CGFloat(tilt * Double(s) * .pi / 180.0)
+        let cx = size.width * 0.5
+        let cy = size.height * 0.5
+
+        guard gridRect.width > 1, listRect.width > 1 else {
+            if abs(s) < 0.0005 {
+                return .identity
+            }
+            let scale = 1 + swell * s
+            var transform = CGAffineTransform(translationX: side * s + cx, y: lift * s + cy)
+            if abs(angle) > 0.0001 {
+                transform = transform.rotated(by: angle)
+            }
+            if abs(scale - 1) > 0.0001 {
+                transform = transform.scaledBy(x: scale, y: scale)
+            }
+            transform = transform.translatedBy(x: -cx, y: -cy)
+            return transform
+        }
+
+        let baseScale: CGFloat
+        if layoutIsList {
+            // Card layout box is the full-width List row; start scaled uniformly near the Grid
+            // column width at `progress == 0` so there is zero aspect distortion or edge clipping.
+            let startScale = min(1.0, max(0.56, gridRect.width / listRect.width))
+            baseScale = startScale + (1.0 - startScale) * progress
+        } else {
+            // Card layout box is the compact Grid cell; detach cleanly from the List row center
+            // and open to full 1.0 scale on arrival at `progress == 0`.
+            baseScale = 1.0 - 0.08 * progress
+        }
+        let scale = max(0.45, baseScale * (1.0 + swell * s))
+
+        let startMidX: CGFloat
+        if layoutIsList, containerWidth > 1 {
+            let halfScaledW = size.width * 0.5 * scale
+            if containerWidth > halfScaledW * 2 {
+                startMidX = min(max(gridRect.midX, halfScaledW), containerWidth - halfScaledW)
+            } else {
+                startMidX = containerWidth * 0.5
+            }
+        } else {
+            startMidX = gridRect.midX
+        }
+
+        let visualMidX = startMidX + (listRect.midX - startMidX) * progress + side * s
+        let visualMidY = gridRect.midY + (listRect.midY - gridRect.midY) * progress + lift * s
+        let currentRect = layoutIsList ? listRect : gridRect
+        let tx = visualMidX - currentRect.midX
+        let ty = visualMidY - currentRect.midY
+
+        var transform = CGAffineTransform(translationX: tx + cx, y: ty + cy)
+        if abs(angle) > 0.0001 {
+            transform = transform.rotated(by: angle)
+        }
+        if abs(scale - 1) > 0.0001 {
+            transform = transform.scaledBy(x: scale, y: scale)
+        }
+        transform = transform.translatedBy(x: -cx, y: -cy)
+        return transform
+    }
+
+    public func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(
+            Self.affineTransform(
+                progress: progress,
+                size: size,
+                layoutIsList: layoutIsList,
+                gridRect: gridRect,
+                listRect: listRect,
+                containerWidth: containerWidth,
+                side: side,
+                lift: lift,
+                tilt: tilt,
+                swell: swell
+            )
+        )
+    }
+}
+
+/// Morphs typography across Grid ↔ List with zero per-frame CoreText layout invalidation:
+/// commits the target font & tracking once on toggle (no per-frame `Animatable` font churn)
+/// while preserving crisp native glyph metrics at both settled endpoints.
+public struct JadeGridListMorphTypeModifier: ViewModifier {
+    public let progress: CGFloat
+    public let fromSize: CGFloat
+    public let toSize: CGFloat
+    public let weight: Font.Weight
+    public let trackFrom: CGFloat
+    public let trackTo: CGFloat
 
     public init(
         progress: CGFloat,
@@ -405,15 +687,12 @@ public struct JadeGridListMorphTypeModifier: ViewModifier, Animatable {
     }
 
     public func body(content: Content) -> some View {
-        let clamped = min(max(progress, 0), 1)
-        let breath = abs(sin(.pi * clamped))
-        let useTarget = clamped >= 0.5
+        let useTarget = progress >= 0.5
         let size = useTarget ? toSize : fromSize
         let track = useTarget ? trackTo : trackFrom
         return content
             .font(.system(size: max(size, 6), weight: weight))
             .tracking(track)
-            .opacity(Double(1 - 0.42 * breath))
     }
 }
 
@@ -428,6 +707,32 @@ public extension View {
         modifier(
             JadeGridListMorphArcModifier(
                 progress: progress,
+                side: side,
+                lift: lift,
+                tilt: tilt,
+                swell: swell
+            )
+        )
+    }
+
+    func jadeMorphFlipArcFlight(
+        progress: CGFloat,
+        layoutIsList: Bool,
+        gridRect: CGRect,
+        listRect: CGRect,
+        containerWidth: CGFloat,
+        side: CGFloat,
+        lift: CGFloat,
+        tilt: Double = 0,
+        swell: CGFloat = 0
+    ) -> some View {
+        modifier(
+            JadeGridListMorphFlipArcModifier(
+                progress: progress,
+                layoutIsList: layoutIsList,
+                gridRect: gridRect,
+                listRect: listRect,
+                containerWidth: containerWidth,
                 side: side,
                 lift: lift,
                 tilt: tilt,
@@ -555,6 +860,69 @@ public struct JadeGridListMorphLayout: Layout {
         }
     }
 
+    /// Pure deterministic geometry helper computing paired `(gridRect, listRect)` for each item
+    /// outside `Layout.placeSubviews` so `JadeGridListMorphFlipArcModifier` can run zero-reflow
+    /// GPU FLIP flights without triggering SwiftUI layout re-measurement on every 120 Hz tick.
+    public static func computeItemRectPairs(
+        availableWidth: CGFloat,
+        sectionItemCounts: [Int],
+        firstSectionHeaderHeight: CGFloat = 0,
+        subsequentSectionHeaderHeight: CGFloat = 0,
+        columns: JadeUniformGridLayout.Columns,
+        gridColumnSpacing: CGFloat = 10,
+        gridRowSpacing: CGFloat = 10,
+        listRowSpacing: CGFloat = 6,
+        gridItemHeight: CGFloat,
+        listItemHeight: CGFloat
+    ) -> [JadeGridListMorphRectPair] {
+        guard availableWidth.isFinite, availableWidth > 1 else { return [] }
+        let totalItems = sectionItemCounts.reduce(0, +)
+        guard totalItems > 0 else { return [] }
+
+        let (columnCount, gridItemWidth) = columnMetrics(
+            for: availableWidth,
+            columns: columns,
+            columnSpacing: gridColumnSpacing
+        )
+
+        var pairs: [JadeGridListMorphRectPair] = []
+        pairs.reserveCapacity(totalItems)
+        var itemIndex = 0
+        var listY: CGFloat = 0
+        var hasListContent = false
+
+        for (sectionOffset, count) in sectionItemCounts.enumerated() where count > 0 {
+            let headerHeight = sectionOffset == 0 ? firstSectionHeaderHeight : subsequentSectionHeaderHeight
+            if headerHeight > 0 {
+                if hasListContent { listY += listRowSpacing }
+                listY += headerHeight
+                hasListContent = true
+            }
+            for _ in 0..<count {
+                let col = itemIndex % columnCount
+                let row = itemIndex / columnCount
+                let gx = CGFloat(col) * (gridItemWidth + gridColumnSpacing)
+                let gy = CGFloat(row) * (gridItemHeight + gridRowSpacing)
+                let gridRect = CGRect(x: gx, y: gy, width: gridItemWidth, height: gridItemHeight)
+
+                if hasListContent { listY += listRowSpacing }
+                let listRect = CGRect(x: 0, y: listY, width: availableWidth, height: listItemHeight)
+                listY += listItemHeight
+                hasListContent = true
+
+                pairs.append(
+                    JadeGridListMorphRectPair(
+                        gridRect: gridRect,
+                        listRect: listRect,
+                        containerWidth: availableWidth
+                    )
+                )
+                itemIndex += 1
+            }
+        }
+        return pairs
+    }
+
     private func populateCacheIfNeeded(availableWidth: CGFloat, subviews: Subviews, cache: inout Cache) {
         if cache.isValid,
            cache.subviewCount == subviews.count,
@@ -658,6 +1026,28 @@ public struct JadeGridListMorphLayout: Layout {
         )
     }
 
+    /// Returns `nil` for explicit alignment queries so parent `VStack`/`ZStack` measurement never
+    /// triggers an extra `placeSubviews` pass across all 24 cards just to inspect alignment guides.
+    public func explicitAlignment(
+        of guide: HorizontalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Cache
+    ) -> CGFloat? {
+        nil
+    }
+
+    public func explicitAlignment(
+        of guide: VerticalAlignment,
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout Cache
+    ) -> CGFloat? {
+        nil
+    }
+
     public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard !subviews.isEmpty else { return }
         populateCacheIfNeeded(availableWidth: bounds.width, subviews: subviews, cache: &cache)
@@ -673,8 +1063,12 @@ public struct JadeGridListMorphLayout: Layout {
                 let itemIdx = cache.itemIndexForSubview[idx]
                 let itemIsList = subviews[idx][JadeMorphItemIsListKey.self] ?? isList
                 let rect = itemIsList ? cache.listRects[idx] : cache.gridRects[itemIdx]
+                let usesExternalOffset = subviews[idx][JadeMorphItemOffsetPlacedKey.self]
+                let origin = usesExternalOffset
+                    ? CGPoint(x: bounds.minX, y: bounds.minY)
+                    : CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY)
                 subviews[idx].place(
-                    at: CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY),
+                    at: origin,
                     anchor: .topLeading,
                     proposal: ProposedViewSize(width: rect.width, height: rect.height)
                 )

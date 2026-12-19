@@ -407,8 +407,8 @@ public final class CalendarPlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: true,
-            preferredCompartmentWidth: 596,
-            preferredCompartmentHeight: 256,
+            preferredCompartmentWidth: 620,
+            preferredCompartmentHeight: 264,
             order: 20
         )
     ]

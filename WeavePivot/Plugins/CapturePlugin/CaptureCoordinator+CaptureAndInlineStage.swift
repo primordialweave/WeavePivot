@@ -332,14 +332,32 @@ extension CaptureCoordinator {
             lastAnnotationDocument = CaptureAnnotationDocument()
 
             let copied = copyCompletedCapture(output)
-            let scopes = effectivePostSelectionMode == .autoHangWeft
+            let isAutoCollect = effectivePostSelectionMode == .autoHangWeft
+            let scopes = isAutoCollect
                 ? copyCaptureScopes().union([.deskResident]) : copyCaptureScopes()
+            if isAutoCollect {
+                let summary = captureFilename(
+                    sourceBundleID: output.sourceBundleID,
+                    pixelWidth: output.region.pixelWidth,
+                    pixelHeight: output.region.pixelHeight,
+                    fileExtension: output.format.fileExtension
+                )
+                emitCaptureFlight(
+                    intent: .deliberateCollect,
+                    sourceRect: output.region.globalPointsRect,
+                    displayID: output.region.displayID,
+                    pixelWidth: output.region.pixelWidth,
+                    pixelHeight: output.region.pixelHeight,
+                    summary: summary,
+                    cgImage: output.cgImage
+                )
+            }
             let completed = queueCompletedCapture(
                 output, originalOutput: output, document: CaptureAnnotationDocument(), scopes: scopes
             )
             let stored = await completed.value
             guard captureGeneration == generation, isAvailable else { return }
-            if effectivePostSelectionMode == .autoHangWeft, stored != nil, copied {
+            if isAutoCollect, stored != nil, copied {
                 session.cancelOrDismiss()
                 return
             }
@@ -564,6 +582,39 @@ extension CaptureCoordinator {
             let copied = copyCompletedCapture(finalOutput)
             let scopes = action == .collectToDesk
                 ? copyCaptureScopes().union([.deskResident]) : copyCaptureScopes()
+            if action == .copy && copied {
+                let summary = captureFilename(
+                    sourceBundleID: finalOutput.sourceBundleID,
+                    pixelWidth: finalOutput.region.pixelWidth,
+                    pixelHeight: finalOutput.region.pixelHeight,
+                    fileExtension: finalOutput.format.fileExtension
+                )
+                emitCaptureFlight(
+                    intent: .quickArc,
+                    sourceRect: finalOutput.region.globalPointsRect,
+                    displayID: finalOutput.region.displayID,
+                    pixelWidth: finalOutput.region.pixelWidth,
+                    pixelHeight: finalOutput.region.pixelHeight,
+                    summary: summary,
+                    cgImage: finalOutput.cgImage
+                )
+            } else if action == .collectToDesk {
+                let summary = captureFilename(
+                    sourceBundleID: finalOutput.sourceBundleID,
+                    pixelWidth: finalOutput.region.pixelWidth,
+                    pixelHeight: finalOutput.region.pixelHeight,
+                    fileExtension: finalOutput.format.fileExtension
+                )
+                emitCaptureFlight(
+                    intent: .deliberateCollect,
+                    sourceRect: finalOutput.region.globalPointsRect,
+                    displayID: finalOutput.region.displayID,
+                    pixelWidth: finalOutput.region.pixelWidth,
+                    pixelHeight: finalOutput.region.pixelHeight,
+                    summary: summary,
+                    cgImage: finalOutput.cgImage
+                )
+            }
             let completed = queueCompletedCapture(
                 finalOutput, originalOutput: baseOutput, document: document, scopes: scopes
             )
@@ -576,7 +627,7 @@ extension CaptureCoordinator {
                     presentQuickAccessCard(output: finalOutput, originalOutput: baseOutput, document: document)
                     return
                 }
-                if presentsOverlays, NSApp != nil {
+                if presentsOverlays, NSApp != nil, onCaptureFlightRequested == nil {
                     JadeToastPresenter.shared.show(localize("clipboard.copied"), tone: .success)
                 }
                 session.cancelOrDismiss()

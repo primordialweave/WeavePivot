@@ -36,6 +36,8 @@ struct FlowBranchInsertTarget: Equatable {
 /// - Trailing (`26.4%`): Parameters Inspector (with rich controls & token chips) / Live Outputs (copy/pin/drag-out) & Step Trace
 public struct FlowHubView: View {
     @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.jadeWarmTabActivity) var warmTabActivity
     @Namespace var workflowListNamespace
 
     @Bindable var orchestrator: WorkflowOrchestrator
@@ -50,6 +52,7 @@ public struct FlowHubView: View {
     let shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)?
     let onShowToast: (@MainActor (String, Bool) -> Void)?
     let onOpenDeskRun: (@MainActor (UUID) -> Void)?
+    let onPlayAcousticCue: (@MainActor (JadeAcousticCue) -> Void)?
     let workspaceProfileOptions: [FlowWorkspaceProfileOption]
     let disabledPluginIDs: Set<String>
     let pluginCapabilitiesByID: [String: [PluginCapability]]
@@ -76,7 +79,20 @@ public struct FlowHubView: View {
     @State var draftExternalToolName: String = ""
     @State var draftExternalModeIndex: Int = 0
     @State var isDropHoveringInput: Bool = false
+    @State var dropTargetedStepID: UUID? = nil
     @State var copiedOutputID: UUID? = nil
+    @State var stepFailureShakeTokens: [UUID: CGFloat] = [:]
+    @State var lastObservedStepStates: [UUID: TaskState] = [:]
+    @State var cascadeWave = JadeSimpleCascadeWave()
+    @State var operatorPickerWave = JadeSimpleCascadeWave()
+    @State var secondaryContentMounted: Bool = false
+
+    /// Defers heavy secondary panes (recipes list + inspector body + automation dock) by a single
+    /// RunLoop turn when hosted inside `JadeWarmTabDeck`, splitting cold mount across Frame 0 and
+    /// Frame 1 with zero layout shift while keeping standalone/test hosts 100% synchronous.
+    var isSecondaryContentReady: Bool {
+        secondaryContentMounted || warmTabActivity == nil
+    }
 
     public init(
         orchestrator: WorkflowOrchestrator,
@@ -94,6 +110,7 @@ public struct FlowHubView: View {
         shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)? = nil,
         onShowToast: (@MainActor (String, Bool) -> Void)? = nil,
         onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil,
+        onPlayAcousticCue: (@MainActor (JadeAcousticCue) -> Void)? = nil,
         workspaceProfileOptions: [FlowWorkspaceProfileOption] = []
     ) {
         self.orchestrator = orchestrator
@@ -111,6 +128,7 @@ public struct FlowHubView: View {
         self.shortcutDisplayForWorkflow = shortcutDisplayForWorkflow
         self.onShowToast = onShowToast
         self.onOpenDeskRun = onOpenDeskRun
+        self.onPlayAcousticCue = onPlayAcousticCue
         self.workspaceProfileOptions = workspaceProfileOptions
     }
 
@@ -133,6 +151,7 @@ public struct FlowHubView: View {
         shortcutDisplayForWorkflow: (@MainActor (UUID) -> String?)? = nil,
         onShowToast: (@MainActor (String, Bool) -> Void)? = nil,
         onOpenDeskRun: (@MainActor (UUID) -> Void)? = nil,
+        onPlayAcousticCue: (@MainActor (JadeAcousticCue) -> Void)? = nil,
         workspaceProfileOptions: [FlowWorkspaceProfileOption] = []
     ) {
         self.init(
@@ -151,6 +170,7 @@ public struct FlowHubView: View {
             shortcutDisplayForWorkflow: shortcutDisplayForWorkflow,
             onShowToast: onShowToast,
             onOpenDeskRun: onOpenDeskRun,
+            onPlayAcousticCue: onPlayAcousticCue,
             workspaceProfileOptions: workspaceProfileOptions
         )
     }
@@ -210,10 +230,12 @@ public struct FlowHubView: View {
 
                 canvasColumn
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .jadeStageReveal(wave: cascadeWave, layer: .primary)
 
                 inspectorColumn(availableHeight: geometry.size.height)
                     .frame(width: trailingWidth)
                     .frame(maxHeight: .infinity)
+                    .jadeStageReveal(wave: cascadeWave, layer: .inspector)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -235,6 +257,22 @@ public struct FlowHubView: View {
                     inspectorTab = 1
                 }
             }
+            if let latest = orchestrator.runHistory.first,
+               latest.workflowID == orchestrator.selectedWorkflow?.id {
+                if latest.state == .succeeded {
+                    onPlayAcousticCue?(.flowChime)
+                } else if latest.state == .failed {
+                    triggerFailureFeedbackIfNeeded(records: latest.stepRecords)
+                }
+            }
+        }
+        .onChange(of: orchestrator.activeRun?.stepRecords) { _, records in
+            guard let records else { return }
+            triggerFailureFeedbackIfNeeded(records: records)
+        }
+        .onChange(of: orchestrator.selectedWorkflow?.id) { _, _ in
+            lastObservedStepStates = [:]
+            stepFailureShakeTokens = [:]
         }
         .onChange(of: orchestrator.isMistShieldEnabled) { _, enabled in
             if enabled {
@@ -247,7 +285,23 @@ public struct FlowHubView: View {
                 orchestrator.pendingImportReview = nil
             }
         }
+        .onJadeWarmTabActivation { active, kind in
+            if active {
+                if kind != .initialMount && !orchestrator.isMistShieldEnabled && !orchestrator.isMistShieldActive() && isEnabled {
+                    cascadeWave.trigger(isTabEntry: true, reduceMotion: reduceMotion)
+                }
+            } else {
+                cascadeWave.snapSettled()
+            }
+        }
         .task {
+            if !secondaryContentMounted {
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                secondaryContentMounted = true
+            }
+            await JadeTransitionActivity.shared.waitUntilTransitionsSettle(pollIntervalMs: 60, maxWaitMs: 600)
+            guard !Task.isCancelled else { return }
             await orchestrator.refreshStagedInputPreviewsNow()
             Task.detached(priority: .utility) {
                 Self.purgeStaleDragTempDirectories()
@@ -285,21 +339,40 @@ public struct FlowHubView: View {
             }
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                LazyVStack(alignment: .leading, spacing: 10) {
                     VStack(spacing: 3) {
                         if filteredWorkflows.isEmpty {
                             Text(localize("component.results.none"))
                                 .font(JadeTypography.caption)
                                 .foregroundStyle(JadePalette.muted)
                                 .frame(maxWidth: .infinity, minHeight: 42)
+                                .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                         } else {
-                            ForEach(filteredWorkflows) { workflow in
+                            ForEach(Array(filteredWorkflows.enumerated()), id: \.element.id) { index, workflow in
                                 workflowListRow(workflow)
+                                    .jadeGlidingSelectionItem(workflow.id, in: "flow-workflow-rail")
+                                    .jadeCardCascade(
+                                        wave: cascadeWave,
+                                        index: index,
+                                        columns: 1,
+                                        maxItems: 8
+                                    )
+                                    .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                             }
                         }
                     }
+                    .jadeGlidingSelectionRail(
+                        selection: orchestrator.selectedWorkflow?.id,
+                        in: "flow-workflow-rail"
+                    ) { _ in
+                        JadeSelectionLozenge(radius: 11)
+                    }
                     .padding(5)
                     .jadeSurface(.inset, radius: 15)
+                    .animation(
+                        JadeMotion.resolve(JadeCardChoreography.filterReflowAnimation, reduceMotion: reduceMotion),
+                        value: filteredWorkflows.map(\.id)
+                    )
 
                     JadeCompactDisclosure(
                         title: localize("flow.recipes.title"),
@@ -307,10 +380,23 @@ public struct FlowHubView: View {
                         expandedLabel: localize("a11y.disclosure.expanded"),
                         collapsedLabel: localize("a11y.disclosure.collapsed")
                     ) {
-                        VStack(spacing: 5) {
-                            ForEach(filteredRecipes) { recipe in
-                                recipeCard(recipe)
+                        if isSecondaryContentReady {
+                            LazyVStack(spacing: 5) {
+                                ForEach(Array(filteredRecipes.enumerated()), id: \.element.id) { index, recipe in
+                                    recipeCard(recipe)
+                                        .jadeCardCascade(
+                                            wave: cascadeWave,
+                                            index: filteredWorkflows.count + index,
+                                            columns: 1,
+                                            maxItems: 10
+                                        )
+                                        .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
+                                }
                             }
+                            .animation(
+                                JadeMotion.resolve(JadeCardChoreography.filterReflowAnimation, reduceMotion: reduceMotion),
+                                value: filteredRecipes.map(\.rawValue)
+                            )
                         }
                     }
                     .padding(.top, 2)
@@ -344,6 +430,7 @@ public struct FlowHubView: View {
             fontSize: 13.5,
             horizontalPadding: 8,
             spacing: 7,
+            rendersSelectionBackground: false,
             selectionNamespace: workflowListNamespace,
             selectionMatchID: "flow-workflow-selection"
         ) {

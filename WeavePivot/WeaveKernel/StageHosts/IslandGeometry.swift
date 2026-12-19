@@ -73,9 +73,14 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
     static let notchDividerHeight: CGFloat = 10
     static let detachedHeaderHeight: CGFloat = 36
     static let searchSpacingBefore: CGFloat = 8
-    static let searchSpacingAfter: CGFloat = 9
-    static let bodyPaddingBefore: CGFloat = 6
-    static let bodyPaddingAfter: CGFloat = 10
+    static let searchSpacingAfter: CGFloat = 6
+    static let bodyPaddingBefore: CGFloat = 4
+    static let bodyPaddingAfter: CGFloat = 14
+    /// Unclipped internal top/bottom breathing gutters inside Hub's `ScrollView` so edit-mode
+    /// corner badges (`-` / `2×2` at `y = -4` + jiggle) and Smart Stack under-lips (`y = +4`)
+    /// are never sliced by the scroll viewport or crowded against the Island's bottom rim.
+    static let bentoTopGutter: CGFloat = 8
+    static let bentoBottomGutter: CGFloat = 6
     static let shelfCardStripHeight: CGFloat = 142
     static let shelfFilterHeight: CGFloat = 23
     static let activityRowHeight: CGFloat = 50
@@ -139,9 +144,14 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
         case .activity:
             return 584
         case .plugin(let preferredWidth, _):
-            return min(IslandLayoutEngine.maxElasticBodyWidth, max(584, preferredWidth))
+            return min(IslandLayoutEngine.maxElasticBodyWidth, max(Self.minPluginCompartmentWidth, preferredWidth))
         }
     }
+
+    /// Content-adaptive lower bound for standalone plugin compartments (`ADR-025`).
+    /// Detached screens can shrink all the way down to `448 pt`; notched displays additionally apply
+    /// the exact physical collar floor (`gap.width + 324`) in `IslandLayoutEngine.layout`.
+    public static let minPluginCompartmentWidth: CGFloat = 448
 
     public var belowNeckHeight: CGFloat {
         switch self {
@@ -158,7 +168,9 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
             let raw = baseChrome + gridGap + CGFloat(solution.gridHeight)
             return min(IslandLayoutEngine.maxElasticBodyHeight, max(baseChrome, raw))
         case .modularBento(let solution, _):
-            let deckHeight = solution.isEmpty ? 62 : CGFloat(solution.gridHeight)
+            let deckHeight = (solution.isEmpty ? 62 : CGFloat(solution.gridHeight))
+                + Self.bentoTopGutter
+                + Self.bentoBottomGutter
             return Self.chromeHeight(for: .notchFused) + deckHeight
         case .shelf(let itemCount, let hasFilterBar):
             let filterHeight = hasFilterBar ? Self.shelfFilterHeight + 8 : 0
@@ -271,14 +283,19 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
     public static let openCompactProjectedThreshold: CGFloat = 56
     public static let openExpandedThreshold: CGFloat = 86
     public static let openExpandedProjectedThreshold: CGFloat = 118
+    /// Mid-gesture direct breach threshold (`pt`): pulling beyond this without lifting immediately commits `.expanded` with C¹ velocity.
+    public static let directOpenExpandedThreshold: CGFloat = 116
     public static let dismissThreshold: CGFloat = 36
     public static let dismissProjectedThreshold: CGFloat = 58
+    /// Mid-gesture direct breach threshold (`pt`): pushing upward beyond this without lifting immediately dismisses with C¹ velocity.
+    public static let directDismissThreshold: CGFloat = 64
 
     public private(set) var axisLock: AxisLock = .undecided
     public private(set) var accumX: CGFloat = 0
     public private(set) var accumFingerY: CGFloat = 0
     public private(set) var crossedPrimaryThreshold = false
     public private(set) var crossedDeepThreshold = false
+    public private(set) var consumed = false
     public private(set) var trackingCollapsedPull = true
     /// Filtered vertical release velocity in `pt/s` (`+` downward pull, `-` upward push) for C¹ spring handoff.
     public private(set) var lastReleaseVelocity: CGFloat = 0
@@ -292,6 +309,7 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
         accumFingerY = 0
         crossedPrimaryThreshold = false
         crossedDeepThreshold = false
+        consumed = false
         velocityTracker.reset()
     }
 
@@ -306,6 +324,10 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
     ) -> Action {
         if sample.isMomentum {
             if axisLock == .verticalGesture {
+                if consumed {
+                    reset()
+                    return .passThrough
+                }
                 let releaseAction = resolveReleaseAction(
                     at: sample.timestamp,
                     allowsExpandFurther: allowsExpandFurther
@@ -327,12 +349,16 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
         }
 
         if sample.isEndedOrCancelled {
+            let wasConsumed = consumed
             defer { reset() }
-            guard axisLock == .verticalGesture else { return .passThrough }
+            guard axisLock == .verticalGesture, !wasConsumed else { return .passThrough }
             return resolveReleaseAction(at: sample.timestamp, allowsExpandFurther: allowsExpandFurther)
         }
 
         guard sample.hasPreciseDeltas, axisLock != .passThrough else {
+            return .passThrough
+        }
+        if consumed {
             return .passThrough
         }
 
@@ -365,6 +391,11 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
 
         if trackingCollapsedPull || (allowsExpandFurther && accumFingerY > 0) {
             let pullDist = max(0, accumFingerY)
+            if sample.timestamp > 0 && pullDist >= Self.directOpenExpandedThreshold {
+                consumed = true
+                lastReleaseVelocity = velocityTracker.velocity(at: sample.timestamp)
+                return .commitOpen(expanded: true)
+            }
             let progress = pullDist / Self.openCompactThreshold
             let newlyCrossedPrimary = !crossedPrimaryThreshold && pullDist >= Self.openCompactThreshold
             let newlyCrossedDeep = trackingCollapsedPull && !crossedDeepThreshold && pullDist >= Self.openExpandedThreshold
@@ -377,6 +408,11 @@ public struct IslandVerticalPullRecognizer: Sendable, Equatable {
             )
         } else {
             let pushDist = max(0, -accumFingerY)
+            if sample.timestamp > 0 && pushDist >= Self.directDismissThreshold {
+                consumed = true
+                lastReleaseVelocity = velocityTracker.velocity(at: sample.timestamp)
+                return .commitDismiss
+            }
             let progress = pushDist / Self.dismissThreshold
             let newlyCrossed = !crossedPrimaryThreshold && pushDist >= Self.dismissThreshold
             if pushDist >= Self.dismissThreshold { crossedPrimaryThreshold = true }
@@ -663,8 +699,20 @@ public struct IslandSizeSpec: Sendable, Equatable {
                 )
             }
         case .expanded:
+            let expandedWidth: CGFloat
+            if case .plugin = expandedContent {
+                // Dedicated plugin compartments declare and measure their required content width;
+                // never squeeze them below `targetWidth` under the `.compact` preset while still
+                // permitting `.generous` to grant extra breathing room (clamped by display limits).
+                expandedWidth = max(
+                    expandedContent.targetWidth,
+                    scaledWidth(expandedContent.targetWidth, minWidth: 380)
+                )
+            } else {
+                expandedWidth = scaledWidth(expandedContent.targetWidth, minWidth: 380)
+            }
             return IslandSizeSpec(
-                width: scaledWidth(expandedContent.targetWidth, minWidth: 380),
+                width: expandedWidth,
                 belowNeckHeight: expandedContent.belowNeckHeight,
                 earRadius: notchEar,
                 bottomRadius: scaledRadius(28)
@@ -1240,7 +1288,11 @@ public enum IslandLayoutEngine {
         let effectiveMaxBodyWidth: CGFloat = (state == .expanded && expandedContent.requestsElasticExpansion)
             ? min(screenElasticMaxWidth, max(baselineMaxBodyWidth, spec.width))
             : baselineMaxBodyWidth
-        let rawCanvasWidth = effectiveMaxBodyWidth + 2 * earRadius + 2 * canvasBleed
+        // Keep the transparent host canvas wide enough for elastic expanded compartments across all states
+        // so `dormant ↔ compact ↔ expanded` and `hub ↔ shelf ↔ activity` never trigger synchronous
+        // AppKit `NSWindow.setFrame` + `NSHostingView.layout()` stalls inside `dispatch()`.
+        let panelCanvasBodyWidth = max(baselineMaxBodyWidth, min(screenElasticMaxWidth, maxElasticBodyWidth))
+        let rawCanvasWidth = panelCanvasBodyWidth + 2 * earRadius + 2 * canvasBleed
         let canvasWidth = ceil(min(rawCanvasWidth, screen.screenFrame.width))
 
         let usesAdaptiveChrome = state == .expanded && expandedContent.usesAdaptiveExpandedChrome
@@ -1252,14 +1304,27 @@ public enum IslandLayoutEngine {
             screenElasticMaxBelowNeck
         )
         let accessoryHeight = state == .expanded ? expandedContent.belowIslandAccessoryHeight : 0
-        let baselineCanvasHeight = min(maxCanvasHeight, neck + 276 + canvasBleed)
+        // Keep the transparent host canvas tall enough for all elastic expanded compartments (`<= screenElasticMaxBelowNeck`)
+        // across all states (mirroring `panelCanvasBodyWidth`), so `dormant ↔ compact ↔ expanded` and tall plugin
+        // compartments (e.g. 敛星 / 晴岚 / 月令) NEVER resize `IslandPanel` synchronously in AppKit's bottom-left
+        // coordinate space on Frame 0 (which would jump `DormantGoldRimNSView`, `GlassEffectContainer`, Wukong, and Jingu Bang).
+        // `IslandPanel` only grows further when an extra below-Island accessory drawer (`accessoryHeight > 0`) opens.
+        let baselineCanvasHeight = neck + screenElasticMaxBelowNeck + canvasBleed
         let minDetachedBarHeight: CGFloat = isPointerHoveringDormant ? 32 : 28
         let detachedHeight = max(minDetachedBarHeight, clampedBelowNeckHeight + (usesAdaptiveChrome ? 0 : detachedExtra))
         let requiredExpandedHeight = (mode == .notchFused ? neck + clampedBelowNeckHeight : detachedHeight) + accessoryHeight + canvasBleed
         let maxPanelHeight = max(baselineCanvasHeight, min(screen.visibleFrame.height - 20, neck + screenElasticMaxBelowNeck + accessoryHeight + canvasBleed))
         let canvasHeight = max(baselineCanvasHeight, min(maxPanelHeight, ceil(requiredExpandedHeight)))
 
-        let islandWidth = min(spec.width, effectiveMaxBodyWidth, canvasWidth - 2 * earRadius)
+        let notchPluginCollarFloor: CGFloat
+        if mode == .notchFused, state == .expanded, case .plugin = expandedContent, let gap = usableGap {
+            // Keep right-wing collar wide enough for 3 built-in + 1 plugin compact tabs + utility button
+            // (`rightWingRect.width = (islandWidth - gap.width) / 2 - 16`, available = `rightWingRect.width - 4 >= 141`).
+            notchPluginCollarFloor = ceil(gap.width + 324)
+        } else {
+            notchPluginCollarFloor = 0
+        }
+        let islandWidth = min(max(spec.width, notchPluginCollarFloor), effectiveMaxBodyWidth, canvasWidth - 2 * earRadius)
 
         let centerX: CGFloat
         if let gap = usableGap {

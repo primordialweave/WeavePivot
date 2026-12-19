@@ -438,4 +438,129 @@ final class WeftScrollPerformanceTests: XCTestCase {
             )
         )
     }
+
+    func testGapBetweenCardsAcceptsHorizontalScrollWhilePreservingRestClickThroughAndIslandRim() throws {
+        func makeScrollEvent(
+            deltaX: Int32,
+            deltaY: Int32 = 0,
+            phase: CGScrollPhase? = nil,
+            momentumPhase: CGMomentumScrollPhase = .none
+        ) throws -> NSEvent {
+            let cgEvent = try XCTUnwrap(CGEvent(
+                scrollWheelEvent2Source: nil,
+                units: .pixel,
+                wheelCount: 2,
+                wheel1: deltaY,
+                wheel2: deltaX,
+                wheel3: 0
+            ))
+            cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+            cgEvent.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentumPhase.rawValue))
+            return try XCTUnwrap(NSEvent(cgEvent: cgEvent))
+        }
+
+        let host = WeaveWeftHost()
+        let items = (0..<14).map { idx in
+            WeaveAsset(
+                kind: .text,
+                scopes: [.clipboardHistory],
+                payloadLocation: .inlineText("Weft Gap Scroll Item \(idx)"),
+                plainText: "Weft Gap Scroll Item \(idx)",
+                contentFingerprint: "weft-gap-scroll-\(idx)",
+                byteCount: 24
+            )
+        }
+        host.updateAssets(items)
+        host.install(liveMonitoring: true)
+        defer { host.shutDown() }
+        host.reveal(openSearch: false, ignoreFullScreenCheck: true)
+
+        let panel = try XCTUnwrap(host.panel)
+        panel.setFrame(CGRect(x: -9000, y: -9000, width: 1440, height: 208), display: false)
+        host.panelWidth = 1440
+        XCTAssertGreaterThan(host.maximumScrollOffset, 0)
+        XCTAssertNotNil(host.scrollMonitor)
+        XCTAssertNotNil(host.localScrollMonitor)
+
+        // Pick the exact transparent midpoint between two adjacent visible hanging cards.
+        let sortedRects = host.effectiveCardHitRects().values.sorted { $0.minX < $1.minX }
+        XCTAssertGreaterThanOrEqual(sortedRects.count, 3)
+        let leftCard = sortedRects[1]
+        let rightCard = sortedRects[2]
+        let gapWindowPoint = CGPoint(
+            x: (leftCard.maxX + rightCard.minX) / 2,
+            y: (leftCard.midY + rightCard.midY) / 2
+        )
+        let gapScreenPoint = CGPoint(
+            x: panel.frame.minX + gapWindowPoint.x,
+            y: panel.frame.maxY - gapWindowPoint.y
+        )
+        XCTAssertNil(host.resolvedCardHit(atWindowPoint: gapWindowPoint), "Midpoint between cards must not hit a card")
+        XCTAssertTrue(host.isPointInCardScrollTrack(inWindow: gapWindowPoint))
+
+        // 1. At rest in the gap, MT-15 transparent click-through must remain 100% active.
+        host.handlePointerSample(location: gapScreenPoint, insideIslandZone: false)
+        XCTAssertTrue(panel.ignoresMouseEvents, "Resting in a gap between cards must remain click-through")
+        XCTAssertFalse(host.isGapScrollCaptureActive)
+
+        // 2. Trackpad `.mayBegin` in the gap pre-captures mouse ownership with zero scroll delta so
+        //    subsequent `.began`/`.changed` route directly to WeaveWeftPanel without scrolling apps behind.
+        let mayBegin = try makeScrollEvent(deltaX: 0, phase: .mayBegin)
+        XCTAssertEqual(mayBegin.phase, .mayBegin)
+        XCTAssertTrue(host.handleFallbackScrollWheel(mayBegin, location: gapScreenPoint))
+        XCTAssertTrue(host.isGapScrollCaptureActive)
+        XCTAssertFalse(panel.ignoresMouseEvents)
+        XCTAssertEqual(host.scrollOffset, 0, accuracy: 0.001)
+
+        // 3. Horizontal scroll in the gap moves scrollOffset immediately and survives 60 Hz pointer polls.
+        let swipeChanged = try makeScrollEvent(deltaX: 64, phase: .changed)
+        XCTAssertEqual(swipeChanged.phase, .changed)
+        XCTAssertTrue(host.handleFallbackScrollWheel(swipeChanged, location: gapScreenPoint))
+        XCTAssertEqual(host.scrollOffset, 64, accuracy: 0.5)
+        host.handlePointerSample(location: gapScreenPoint, insideIslandZone: false)
+        XCTAssertFalse(panel.ignoresMouseEvents, "Active gap scroll capture must hold mouse ownership across pointer polls")
+
+        // 4. Terminal momentum phase immediately restores click-through in the gap.
+        let momentumEnded = try makeScrollEvent(deltaX: 0, momentumPhase: .end)
+        XCTAssertEqual(momentumEnded.momentumPhase, .ended)
+        host.handlePanelScrollWheel(momentumEnded)
+        XCTAssertFalse(host.isGapScrollCaptureActive)
+        XCTAssertTrue(panel.ignoresMouseEvents, "Click-through must resume immediately once scroll momentum ends")
+
+        // 5. Top 0...8 pt Island vertical pull rim and desktop area below cards must stay excluded.
+        let notchRimPoint = CGPoint(x: panel.frame.midX, y: panel.frame.maxY - 4)
+        XCTAssertFalse(host.handleFallbackScrollWheel(swipeChanged, location: notchRimPoint))
+        let belowCardsPoint = CGPoint(x: gapScreenPoint.x, y: panel.frame.minY - 40)
+        XCTAssertFalse(host.handleFallbackScrollWheel(swipeChanged, location: belowCardsPoint))
+        XCTAssertEqual(host.scrollOffset, 64, accuracy: 0.5)
+
+        // 6. While pointer is inside Island hover zone (e.g. notchless detached capsule), vertical pull
+        //    yields to Island while horizontal swipe still scrolls Weft.
+        host.handlePointerSample(location: gapScreenPoint, insideIslandZone: true)
+        let verticalPull = try makeScrollEvent(deltaX: 0, deltaY: -40, phase: .changed)
+        XCTAssertFalse(host.handleFallbackScrollWheel(verticalPull, location: gapScreenPoint))
+        XCTAssertEqual(host.scrollOffset, 64, accuracy: 0.5)
+        let horizontalSwipe = try makeScrollEvent(deltaX: 28, deltaY: -4, phase: .changed)
+        XCTAssertTrue(host.handleFallbackScrollWheel(horizontalSwipe, location: gapScreenPoint))
+        host.pendulumPhysics.step(dt: 1.0 / 120.0)
+        XCTAssertEqual(host.scrollOffset, 92, accuracy: 0.5)
+
+        // 7. Moving pointer outside the card track immediately drops gap scroll capture.
+        host.handlePointerSample(location: belowCardsPoint, insideIslandZone: false)
+        XCTAssertFalse(host.isGapScrollCaptureActive)
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        // 8. When all cards fit on screen (maximumScrollOffset == 0), gap scroll stays passive.
+        host.updateAssets(Array(items.prefix(2)))
+        XCTAssertEqual(host.maximumScrollOffset, 0, accuracy: 0.001)
+        XCTAssertFalse(host.handleFallbackScrollWheel(horizontalSwipe, location: gapScreenPoint))
+        XCTAssertTrue(panel.ignoresMouseEvents)
+
+        // 9. Dismissing Weft removes both fallback scroll monitors cleanly (BKD-12).
+        host.dismiss()
+        XCTAssertNil(host.scrollMonitor)
+        XCTAssertNil(host.localScrollMonitor)
+        XCTAssertNil(host.gapScrollReleaseTimer)
+        XCTAssertFalse(host.isGapScrollCaptureActive)
+    }
 }

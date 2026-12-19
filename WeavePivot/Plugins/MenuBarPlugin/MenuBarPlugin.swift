@@ -80,8 +80,8 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             defaultSize: .canvas2x2,
             placement: .dedicatedCompartment,
             supportsDormantLiveWing: false,
-            preferredCompartmentWidth: 540,
-            preferredCompartmentHeight: 252,
+            preferredCompartmentWidth: 620,
+            preferredCompartmentHeight: 332,
             order: 16
         )
     ]

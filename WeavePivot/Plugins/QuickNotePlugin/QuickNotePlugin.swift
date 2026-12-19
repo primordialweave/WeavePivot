@@ -295,8 +295,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: false,
-            preferredCompartmentWidth: 468,
-            preferredCompartmentHeight: 224,
+            preferredCompartmentWidth: 584,
+            preferredCompartmentHeight: 268,
             order: 10
         )
     ]

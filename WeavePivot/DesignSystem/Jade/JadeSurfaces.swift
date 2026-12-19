@@ -147,19 +147,25 @@ private struct JadeSurfaceModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: resolvedRadius, style: .continuous)
         let isObsidianGold = surfacePalette == .obsidianGold
         let isDark = isObsidianGold || colorScheme == .dark
+        let hc = contrast == .increased
+        let milkyColor = JadePalette.resolvedColor(.milky, isDark: isDark, highContrast: hc)
+        let pearlColor = JadePalette.resolvedColor(.pearl, isDark: isDark, highContrast: hc)
+        let celadonMistColor = JadePalette.resolvedColor(.celadonMist, isDark: isDark, highContrast: hc)
+        let recessedWellColor = JadePalette.resolvedColor(.recessedWell, isDark: isDark, highContrast: hc)
+        let deepColor = JadePalette.resolvedColor(.deep, isDark: isDark, highContrast: hc)
         let effectiveScheme: ColorScheme = isDark ? .dark : .light
         let accentSpec = accentMaterial.resolvedSpec(for: effectiveScheme)
         let softSpec = accentMaterial.resolvedSoftSelectionSpec(for: effectiveScheme)
         let stoneCardSpec: JadeMaterial.OpticalSpec = isObsidianGold
             ? JadeMaterial.OpticalSpec(
-                crown: Color(red: 0.138, green: 0.136, blue: 0.133),
-                body: Color(red: 0.082, green: 0.081, blue: 0.079),
-                deepEdge: Color(red: 0.032, green: 0.032, blue: 0.031),
+                crown: Color(red: 0.137, green: 0.141, blue: 0.161),
+                body: Color(red: 0.114, green: 0.118, blue: 0.133),
+                deepEdge: Color(red: 0.071, green: 0.075, blue: 0.086),
                 caustic: JadeObsidianPalette.champagne,
                 rimLight: JadeObsidianPalette.champagneBright,
                 castShadow: .black,
                 foreground: JadeObsidianPalette.primaryInk,
-                luster: 0.46,
+                luster: 0.36,
                 isLight: false
             )
             : JadeMaterial.muttonFatWhite.resolvedSpec(for: effectiveScheme)
@@ -171,7 +177,7 @@ private struct JadeSurfaceModifier: ViewModifier {
         case .floatingGlass:
             let glassTint: Color = isObsidianGold
                 ? Color(red: 0.125, green: 0.108, blue: 0.088).opacity(0.48)
-                : (isDark ? JadePalette.milky.opacity(0.45) : JadePalette.milky.opacity(0.24))
+                : (isDark ? milkyColor.opacity(0.45) : milkyColor.opacity(0.24))
             let glassSurface = content
                 .nativeJadeGlass(
                     in: shape,
@@ -197,7 +203,7 @@ private struct JadeSurfaceModifier: ViewModifier {
                 }
             if flat {
                 glassSurface
-                    .shadow(color: (isDark ? Color.black : JadePalette.deep).opacity(isDark ? 0.34 : 0.10), radius: 8, y: 3)
+                    .shadow(color: (isDark ? Color.black : deepColor).opacity(isDark ? 0.34 : 0.10), radius: 8, y: 3)
             } else {
                 glassSurface
             }
@@ -209,14 +215,14 @@ private struct JadeSurfaceModifier: ViewModifier {
             let shellGradient = LinearGradient(
                 stops: isObsidianGold
                     ? [
-                        .init(color: Color(red: 0.094, green: 0.093, blue: 0.090).opacity(topOpacity), location: 0.0),
-                        .init(color: Color(red: 0.060, green: 0.059, blue: 0.057).opacity(midOpacity), location: 0.62),
-                        .init(color: Color(red: 0.034, green: 0.034, blue: 0.033).opacity(botOpacity), location: 1.0)
+                        .init(color: Color(red: 0.086, green: 0.090, blue: 0.106).opacity(topOpacity), location: 0.0),
+                        .init(color: Color(red: 0.063, green: 0.067, blue: 0.078).opacity(midOpacity), location: 0.62),
+                        .init(color: Color(red: 0.043, green: 0.047, blue: 0.059).opacity(botOpacity), location: 1.0)
                     ]
                     : [
-                        .init(color: JadePalette.milky.opacity(topOpacity), location: 0.0),
-                        .init(color: JadePalette.pearl.opacity(midOpacity), location: 0.62),
-                        .init(color: JadePalette.celadonMist.opacity(botOpacity), location: 1.0)
+                        .init(color: milkyColor.opacity(topOpacity), location: 0.0),
+                        .init(color: pearlColor.opacity(midOpacity), location: 0.62),
+                        .init(color: celadonMistColor.opacity(botOpacity), location: 1.0)
                     ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -226,7 +232,7 @@ private struct JadeSurfaceModifier: ViewModifier {
                 .background {
                     shape.fill(shellGradient)
                         .shadow(
-                            color: (isDark ? Color.black : JadePalette.deep)
+                            color: (isDark ? Color.black : deepColor)
                                 .opacity(flat ? (isDark ? 0.30 : 0.08) : (isDark ? 0.44 : 0.14)),
                             radius: 9.5,
                             y: 4.0
@@ -234,7 +240,7 @@ private struct JadeSurfaceModifier: ViewModifier {
                 }
                 .overlay {
                     ZStack {
-                        bevelStroke(shape: shape, highlighted: false, activeHover: hovered, isDark: isDark, isObsidianGold: isObsidianGold, accentSpec: accentSpec)
+                        bevelStroke(shape: shape, highlighted: false, activeHover: hovered, isDark: isDark, highContrast: hc, isObsidianGold: isObsidianGold, accentSpec: accentSpec)
                         if showFiligree {
                             JadeFiligreeCanvas(
                                 tier: .shell,
@@ -258,10 +264,10 @@ private struct JadeSurfaceModifier: ViewModifier {
             let cardTopOp = flat ? 1.0 : min(0.99, (isDark ? (activeHover ? 0.97 : 0.92) : (activeHover ? 0.99 : 0.95)) * cardFactor)
             let cardBotOp = flat ? 1.0 : min(0.98, (isDark ? (activeHover ? 0.94 : 0.88) : (activeHover ? 0.94 : 0.88)) * cardFactor)
             let hoverCrown = isObsidianGold && activeHover
-                ? Color(red: 0.172, green: 0.166, blue: 0.156)
+                ? Color(red: 0.165, green: 0.173, blue: 0.196)
                 : stoneCardSpec.crown
             let hoverBody = isObsidianGold && activeHover
-                ? Color(red: 0.104, green: 0.101, blue: 0.096)
+                ? Color(red: 0.133, green: 0.141, blue: 0.161)
                 : stoneCardSpec.body
             let cardGradient = LinearGradient(
                 colors: selected
@@ -283,7 +289,7 @@ private struct JadeSurfaceModifier: ViewModifier {
                     ZStack {
                         shape.fill(cardGradient)
                             .shadow(
-                                color: (selected ? accentSpec.castShadow : (isDark ? Color.black : JadePalette.deep))
+                                color: (selected ? accentSpec.castShadow : (isDark ? Color.black : deepColor))
                                     .opacity(flat ? (isDark ? 0.28 : 0.08) : (selected ? (isDark ? 0.42 : 0.26) : (activeHover ? (isDark ? 0.38 : 0.18) : (isDark ? 0.28 : 0.12)))),
                                 radius: 6.5,
                                 y: 3.0
@@ -306,7 +312,7 @@ private struct JadeSurfaceModifier: ViewModifier {
                 }
                 .overlay {
                     ZStack {
-                        bevelStroke(shape: shape, highlighted: selected, activeHover: activeHover, isDark: isDark, isObsidianGold: isObsidianGold, accentSpec: accentSpec)
+                        bevelStroke(shape: shape, highlighted: selected, activeHover: activeHover, isDark: isDark, highContrast: hc, isObsidianGold: isObsidianGold, accentSpec: accentSpec)
                         if showFiligree {
                             JadeFiligreeCanvas(
                                 tier: .card,
@@ -328,102 +334,100 @@ private struct JadeSurfaceModifier: ViewModifier {
                 .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: selected)
 
         case .inset:
-            let usesGoldWidgetRim = isObsidianGold && allowsCompactFiligree
-            let gold = JadeMaterial.obsidianGold.resolvedSoftSelectionSpec(for: .dark)
-            let isEmphasized = selected || hovered || envHovered
+            let isHovered = hovered || envHovered
             let insetGradient = LinearGradient(
                 stops: isObsidianGold
-                    ? (flat
-                        ? [
-                            .init(color: Color(red: 0.046, green: 0.046, blue: 0.045), location: 0.0),
-                            .init(color: Color(red: 0.068, green: 0.067, blue: 0.065), location: 1.0)
-                        ]
-                        : [
-                            .init(color: Color(red: 0.034, green: 0.034, blue: 0.033).opacity(0.96), location: 0.0),
-                            .init(color: Color(red: 0.048, green: 0.048, blue: 0.046).opacity(0.94), location: 0.22),
-                            .init(color: Color(red: 0.072, green: 0.071, blue: 0.069).opacity(0.90), location: 1.0)
-                        ])
+                    ? [
+                        .init(color: JadeObsidianPalette.tile, location: 0.0),
+                        .init(color: JadeObsidianPalette.wellTop, location: 1.0)
+                    ]
                     : (flat
                         ? (isDark
                             ? [
-                                .init(color: JadePalette.recessedWell, location: 0.0),
-                                .init(color: JadePalette.celadonMist, location: 1.0)
+                                .init(color: recessedWellColor, location: 0.0),
+                                .init(color: celadonMistColor, location: 1.0)
                             ]
                             : [
-                                .init(color: JadePalette.pearl, location: 0.0),
-                                .init(color: JadePalette.milky, location: 1.0)
+                                .init(color: pearlColor, location: 0.0),
+                                .init(color: milkyColor, location: 1.0)
                             ])
                         : (isDark
                             ? [
                                 .init(color: Color.black.opacity(0.36), location: 0.0),
-                                .init(color: JadePalette.recessedWell.opacity(0.88), location: 0.18),
-                                .init(color: JadePalette.celadonMist.opacity(0.78), location: 1.0)
+                                .init(color: recessedWellColor.opacity(0.88), location: 0.18),
+                                .init(color: celadonMistColor.opacity(0.78), location: 1.0)
                             ]
                             : [
-                                .init(color: JadePalette.recessedWell.opacity(0.68), location: 0.0),
-                                .init(color: JadePalette.recessedWell.opacity(0.56), location: 0.22),
-                                .init(color: JadePalette.milky.opacity(0.66), location: 1.0)
+                                .init(color: recessedWellColor.opacity(0.68), location: 0.0),
+                                .init(color: recessedWellColor.opacity(0.56), location: 0.22),
+                                .init(color: milkyColor.opacity(0.66), location: 1.0)
                             ])),
                 startPoint: .top,
                 endPoint: .bottom
             )
             content
                 .background {
-                    shape.fill(insetGradient)
+                    if isObsidianGold {
+                        // Pure-GPU neutral dark-crystal fill (`CALayer.backgroundColor`):
+                        // zero green cast; subtly translucent when Reduce Transparency is off so cards
+                        // naturally inherit each Island persona's top-black seamless vertical gradient.
+                        let fill: Color = flat
+                            ? (isHovered ? JadeObsidianPalette.tileHover : JadeObsidianPalette.tile)
+                            : (isHovered ? JadeObsidianPalette.tileTranslucentHover : JadeObsidianPalette.tileTranslucent)
+                        shape.fill(fill)
+                    } else {
+                        shape.fill(insetGradient)
+                    }
                 }
                 .overlay {
                     ZStack {
-                        if usesGoldWidgetRim {
-                            // Refined champagne-gold silk bevel aligned with Celadon `.card` lightness
-                            // while remaining crisp and readable independently of the ornament preference.
-                            if flat {
-                                shape.strokeBorder(JadeObsidianPalette.champagne.opacity(0.62), lineWidth: 1.05)
+                        if isObsidianGold {
+                            // Quiet macOS 26 specular hairline (zero decorative gold border on resting cards;
+                            // gold/accent highlights only on explicit selection or focus).
+                            let accentRim = accentMaterial == .obsidianGold
+                                ? JadeObsidianPalette.champagne
+                                : JadeObsidianPalette.accentColor(for: accentMaterial)
+                            let strokeColor: Color = if selected {
+                                accentRim.opacity(flat ? 0.92 : 0.72)
+                            } else if flat {
+                                JadeObsidianPalette.flatOpaqueBorder.opacity(hc ? 0.95 : 0.78)
+                            } else if isHovered {
+                                JadeObsidianPalette.specularRimHover
                             } else {
-                                shape.strokeBorder(
-                                    LinearGradient(
-                                        colors: [
-                                            JadeObsidianPalette.champagneBright.opacity(isEmphasized ? 0.68 : 0.50),
-                                            JadeObsidianPalette.champagne.opacity(isEmphasized ? 0.52 : 0.38),
-                                            JadeObsidianPalette.burnishedGold.opacity(isEmphasized ? 0.58 : 0.42)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    lineWidth: 1.05
-                                )
+                                JadeObsidianPalette.specularRim
                             }
+                            shape.strokeBorder(
+                                strokeColor,
+                                lineWidth: selected ? 1.05 : (flat ? 0.95 : 0.65)
+                            )
                         } else {
                             shape.strokeBorder(
                                 LinearGradient(
                                     colors: flat
-                                        ? (isObsidianGold
-                                            ? [JadeObsidianPalette.champagne.opacity(0.36), JadeObsidianPalette.champagne.opacity(0.36)]
-                                            : [JadePalette.deep.opacity(0.35), JadePalette.deep.opacity(0.35)])
-                                        : (isObsidianGold
-                                            ? [Color.black.opacity(0.56), JadeObsidianPalette.champagne.opacity(0.20)]
-                                            : (isDark
-                                                ? [Color.black.opacity(0.42), .white.opacity(0.14)]
-                                                : [JadePalette.deep.opacity(0.14), .white.opacity(0.88)])),
+                                        ? [deepColor.opacity(0.35), deepColor.opacity(0.35)]
+                                        : (isDark
+                                            ? [Color.black.opacity(0.42), .white.opacity(0.14)]
+                                            : [deepColor.opacity(0.14), .white.opacity(0.88)]),
                                     startPoint: .top,
                                     endPoint: .bottom
                                 ),
                                 lineWidth: 0.9
                             )
-                        }
-                        if showFiligree {
-                            JadeFiligreeCanvas(
-                                tier: .inset,
-                                radius: resolvedRadius,
-                                selected: selected,
-                                hovered: hovered,
-                                skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
-                                isTitlePlaque: false,
-                                allowsCompactInset: allowsCompactFiligree,
-                                usesPolishedGold: isObsidianGold,
-                                isDark: isDark,
-                                flat: flat,
-                                spec: usesGoldWidgetRim ? gold : accentSpec
-                            )
+                            if showFiligree {
+                                JadeFiligreeCanvas(
+                                    tier: .inset,
+                                    radius: resolvedRadius,
+                                    selected: selected,
+                                    hovered: hovered,
+                                    skipTopLeftCornerFlourish: skipTopLeftCornerFiligree,
+                                    isTitlePlaque: false,
+                                    allowsCompactInset: allowsCompactFiligree,
+                                    usesPolishedGold: false,
+                                    isDark: isDark,
+                                    flat: flat,
+                                    spec: accentSpec
+                                )
+                            }
                         }
                     }
                     .allowsHitTesting(false)
@@ -438,9 +442,12 @@ private struct JadeSurfaceModifier: ViewModifier {
         highlighted: Bool,
         activeHover: Bool,
         isDark: Bool,
+        highContrast: Bool,
         isObsidianGold: Bool,
         accentSpec: JadeMaterial.OpticalSpec
     ) -> some View {
+        let deepColor = JadePalette.resolvedColor(.deep, isDark: isDark, highContrast: highContrast)
+        let highlightColor = JadePalette.resolvedColor(.highlight, isDark: isDark, highContrast: highContrast)
         if highlighted {
             shape.strokeBorder(
                 LinearGradient(
@@ -463,26 +470,23 @@ private struct JadeSurfaceModifier: ViewModifier {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         } else {
-            let goldChampagne = Color(red: 0.965, green: 0.875, blue: 0.665)
-            let goldAntique = Color(red: 0.875, green: 0.720, blue: 0.420)
             shape.strokeBorder(
                 LinearGradient(
                     stops: flat
                         ? (isObsidianGold
-                            ? [.init(color: goldAntique.opacity(0.40), location: 0), .init(color: goldAntique.opacity(0.40), location: 1)]
-                            : [.init(color: JadePalette.deep.opacity(0.45), location: 0), .init(color: JadePalette.deep.opacity(0.45), location: 1)])
+                            ? [.init(color: JadeObsidianPalette.flatOpaqueBorder.opacity(0.85), location: 0), .init(color: JadeObsidianPalette.flatOpaqueBorder.opacity(0.85), location: 1)]
+                            : [.init(color: deepColor.opacity(0.45), location: 0), .init(color: deepColor.opacity(0.45), location: 1)])
                         : (isObsidianGold
                             ? [
-                                .init(color: goldChampagne.opacity(activeHover ? 0.36 : 0.22), location: 0.0),
-                                .init(color: Color.white.opacity(activeHover ? 0.11 : 0.065), location: 0.48),
-                                .init(color: goldAntique.opacity(activeHover ? 0.25 : 0.15), location: 0.84),
-                                .init(color: goldChampagne.opacity(activeHover ? 0.22 : 0.13), location: 1.0)
+                                .init(color: Color(red: 0.925, green: 0.961, blue: 0.945).opacity(activeHover ? 0.16 : 0.10), location: 0.0),
+                                .init(color: Color.white.opacity(activeHover ? 0.08 : 0.045), location: 0.50),
+                                .init(color: JadeObsidianPalette.champagne.opacity(activeHover ? 0.16 : 0.07), location: 1.0)
                             ]
                             : (isDark
                                 ? [
                                     .init(color: .white.opacity(0.20), location: 0.0),
                                     .init(color: .white.opacity(0.08), location: 0.48),
-                                    .init(color: JadePalette.highlight.opacity(0.22), location: 0.84),
+                                    .init(color: highlightColor.opacity(0.22), location: 0.84),
                                     .init(color: .white.opacity(0.14), location: 1.0)
                                 ]
                                 : [
@@ -494,7 +498,7 @@ private struct JadeSurfaceModifier: ViewModifier {
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                lineWidth: 1.0
+                lineWidth: isObsidianGold ? (flat ? 0.95 : 0.75) : 1.0
             )
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -643,7 +647,10 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
                 return Color(nsColor: .keyboardFocusIndicatorColor)
             }
             if surfacePalette == .obsidianGold {
-                return JadeObsidianPalette.champagne.opacity(0.95)
+                let focusTint = accentMaterial == .obsidianGold
+                    ? JadeObsidianPalette.champagne
+                    : JadeObsidianPalette.accentColor(for: accentMaterial)
+                return focusTint.opacity(0.94)
             }
             if colorScheme == .dark {
                 return accentMaterial.resolvedSpec(for: .dark).caustic.opacity(0.95)
@@ -655,7 +662,10 @@ public struct JadeFocusRingModifier<Surface: InsettableShape>: ViewModifier {
                 return .clear
             }
             if surfacePalette == .obsidianGold {
-                return JadeObsidianPalette.champagne.opacity(0.32)
+                let focusTint = accentMaterial == .obsidianGold
+                    ? JadeObsidianPalette.champagne
+                    : JadeObsidianPalette.accentColor(for: accentMaterial)
+                return focusTint.opacity(0.22)
             }
             return ringColor.opacity(colorScheme == .dark ? 0.34 : 0.28)
         }()

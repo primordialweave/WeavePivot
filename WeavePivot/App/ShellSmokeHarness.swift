@@ -118,12 +118,14 @@ enum ShellSmokeHarness {
               "bundleIdentifier": Bundle.main.bundleIdentifier ?? ""])
         check("status-entry-created",
               controller.menus.statusItem != nil && controller.menus.statusItem?.menu == nil
-                  && !controller.menus.jadeStatusEntries().isEmpty)
+                  && !controller.menus.jadeStatusEntries().isEmpty
+                  && controller.menus.controlCenterRightClickEntries().count >= 5)
         // Wait briefly for WindowServer to position the NSStatusBarWindow onto a live screen before programmatic click.
         _ = await waitUntil(timeoutSeconds: 3.0) { controller.menus.statusItemButtonScreenRect() != nil }
         controller.menus.statusItem?.button?.performClick(nil)
-        check("status-entry-click-presents-jade-menu", JadeMenuPresenter.shared.isVisible)
-        JadeMenuPresenter.shared.dismiss()
+        check("status-entry-click-presents-jade-menu",
+              controller.menus.isControlCenterPopoverVisible && JadePopoverPresenter.shared.isVisible)
+        JadePopoverPresenter.shared.dismiss()
         check("status-symbol-exists", controller.menus.statusItem?.button?.image != nil)
         check(
             "status-brand-template-metrics",
@@ -649,13 +651,16 @@ enum ShellSmokeHarness {
                 prefs.bentoSlots = []
                 prefs.widgetPlacements = []
             }
-            let maxEmptyHubBodyHeight: CGFloat = liveHost.layout.mode == .notchFused ? 148 : 174
+            let maxEmptyHubBodyHeight: CGFloat = liveHost.layout.mode == .notchFused ? 162 : 188
             let emptyHubCollapsed = await waitUntil {
                 !JadeTransitionActivity.shared.isTransitioning
+                    && liveHost.context.state == .expanded
                     && liveHost.bentoDeckSolution.isEmpty
+                    && liveHost.layout.bodyRect.height > 80
                     && liveHost.layout.bodyRect.height <= maxEmptyHubBodyHeight
             }
             let defaultHubCompact = defaultBlackGoldDeckReady && emptyHubCollapsed
+                && liveHost.context.state == .expanded
                 && liveHost.bentoDeckSolution.isEmpty
                 && liveHost.layout.bodyRect.height <= maxEmptyHubBodyHeight
             let compactHubHeight = liveHost.layout.islandRect.height

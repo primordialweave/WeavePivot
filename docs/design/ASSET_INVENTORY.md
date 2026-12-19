@@ -29,7 +29,7 @@
 | **AST-PAT-01** | `design/assets/patterns/eastern/` | 8 款东方几何与自然纹样（平织、斜织、如意云、卷云边、平水纹、回水环、玉线角、织结分隔），浅/深独立 SVG + `@2x` PNG（共 32 件） | **精选已接入，其余设计库留存** | `Assets.xcassets/pattern-ruyi-cloud`、`pattern-thread-divider` |
 | **AST-TEX-01** | `design/assets/textures/seamless/` | 3 款可复现无缝透明材质 PNG（玉石细纹 `jade-vein`、宣纸纤维 `paper-fibre`、微噪声 `micro-grain`，浅/深 `512×512`，脚本见 `design/sources/textures/generate-textures.py`） | **已交付设计库** | 按需选用（当前运行时青玉肌理由 `DesignSystem/Jade/` 程序化渲染） |
 | **AST-BG-01** | `design/assets/backgrounds/interface/` | 3 主题界面留白背景 PNG（山水留白 `ink-wash`、竹影 `bamboo`、青瓷釉面 `celadon`，浅/深 × `wide`/`window`/`card` 共 18 件） | **精选已接入，其余设计库留存** | `Assets.xcassets/bg-{bamboo,celadon,ink-wash}-empty`、`bg-celadon-landscape-window-light` |
-| **AST-BG-02** | `design/assets/backgrounds/installer/background-weavepivot-installer.tiff` | Finder 安装窗口背景，悟空、筋斗云与向右流光的金箍棒，`660×448 pt`，内含 `660×448`、`1320×896` 两档栅格 | **已接入发行镜像** | DMG 的 `.background/installer.tiff` |
+| **AST-BG-02** | `design/assets/backgrounds/installer/background-weavepivot-installer.tiff` | Finder 安装窗口背景，Brand V3 `织枢` 朱砂印与 `WeavePivot` 字标、素瓷青纱与羽化龙泉青釉天际（浅/深双外观可读）、无框悬浮图标区与液态玻璃香槟金菱枢青玉流向箭头，`660×432 pt`，内含 `660×432 @72dpi`、`1320×864 @144dpi` 两档栅格 | **已接入发行镜像** | DMG 的 `.background/installer.tiff` |
 | **AST-MOTION-01** | `WeavePivot/DesignSystem/` | 织岛六态与「金纬」悬带弹簧形变、Liquid Glass 过渡、流光金线（ADR-021）及 Reduce Motion 降级 | **已接入运行时** | `DesignSystem/Tokens/`、`StageHosts/` |
 | **AST-CTRL-01** | `WeavePivot/DesignSystem/` | 12 大原生 Liquid Glass 组件 + 青玉组件图鉴全量基础/提示/反馈/弹窗/12 组场景组件 | **已接入运行时** | `DesignSystem/Components/`、`DesignSystem/Jade/` |
 

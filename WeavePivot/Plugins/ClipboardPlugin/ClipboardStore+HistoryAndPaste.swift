@@ -29,7 +29,7 @@ extension ClipboardStore {
         selectedSourceBundleID = nil
         followFrontmostApp = false
         selectedSmartGroup = nil
-        selectedTag = nil
+        selectedTags = []
         selectedBoardID = nil
         pinnedOnly = false
         searchQuery = ""
@@ -65,7 +65,8 @@ extension ClipboardStore {
         do {
             let summary = try await repository.summaryCounts(scope: .clipboardHistory)
             let sources = try await repository.distinctSourceBundleIDs(scope: .clipboardHistory, limit: .max)
-            let tags = try await repository.distinctTags(scope: .clipboardHistory, limit: .max)
+            let tagCounts = try await repository.distinctTagCounts(scope: .clipboardHistory, limit: .max)
+            let tags = tagCounts.map(\.tag)
             let recentClipboard = try await repository.overlayInventory(in: .clipboardHistory, limit: 60)
             let desk = try await deskRepository.overlayInventory(in: .deskResident, limit: 60)
             let countedAt = Date()
@@ -95,14 +96,18 @@ extension ClipboardStore {
             boardCounts = fetchedBoardCounts
             smartGroupCountsDay = countedAt
             availableSourceApps = sources
+            availableTagCounts = tagCounts
             availableTags = tags
             suppressFilterReload = true
             if let activeSource = selectedSourceBundleID, !sources.contains(where: { $0.bundleID == activeSource }) {
                 selectedSourceBundleID = nil
             }
-            if let activeTag = selectedTag,
-               !tags.contains(where: { $0.caseInsensitiveCompare(activeTag) == .orderedSame }) {
-                selectedTag = nil
+            if !selectedTags.isEmpty {
+                let availableLower = Set(tags.map { $0.lowercased() })
+                let pruned = selectedTags.filter { availableLower.contains($0.lowercased()) }
+                if pruned != selectedTags {
+                    selectedTags = pruned
+                }
             }
             if let activeBoard = selectedBoardID,
                !settings.clipboardPinboards.contains(where: { $0.id == activeBoard }) {
@@ -129,7 +134,7 @@ extension ClipboardStore {
         let repository = self.repository
         let masked = mistEnabled
         let group = masked ? nil : selectedSmartGroup
-        let tag = masked ? nil : selectedTag
+        let activeTags = masked ? [] : selectedTags
         let boardID = masked ? nil : selectedBoardID
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         let mode = searchMode
@@ -192,7 +197,7 @@ extension ClipboardStore {
                 limit: sqlLimit,
                 smartGroupBit: sqlSmartBit,
                 updatedSince: sqlUpdatedSince,
-                tag: tag,
+                tags: activeTags,
                 boardID: boardID
             ))
             guard generation == historyGeneration, repository === self.repository, !Task.isCancelled else { return }

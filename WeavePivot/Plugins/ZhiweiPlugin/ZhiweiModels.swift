@@ -14,7 +14,9 @@ public struct ZhiweiPluginHostActions: Sendable {
     public var onOpenCompartment: @Sendable () -> Void
     public var openFile: @Sendable (URL) -> Bool
     public var revealInFinder: @Sendable (URL) -> Void
+    public var revealFilesInFinder: @Sendable ([URL]) -> Void
     public var collectFileToDesk: @Sendable (URL) async -> Bool
+    public var collectFilesToDesk: @Sendable ([URL]) async -> Bool
     public var ejectVolume: @Sendable (URL) async -> Bool
     public var setAutoMistEnabled: @Sendable (Bool) -> Void
     public var copyTextToClipboard: @Sendable (String) -> Void
@@ -35,7 +37,9 @@ public struct ZhiweiPluginHostActions: Sendable {
         onOpenCompartment: @escaping @Sendable () -> Void = {},
         openFile: @escaping @Sendable (URL) -> Bool = { _ in false },
         revealInFinder: @escaping @Sendable (URL) -> Void = { _ in },
+        revealFilesInFinder: (@Sendable ([URL]) -> Void)? = nil,
         collectFileToDesk: @escaping @Sendable (URL) async -> Bool = { _ in false },
+        collectFilesToDesk: (@Sendable ([URL]) async -> Bool)? = nil,
         ejectVolume: @escaping @Sendable (URL) async -> Bool = { _ in false },
         setAutoMistEnabled: @escaping @Sendable (Bool) -> Void = { _ in },
         copyTextToClipboard: @escaping @Sendable (String) -> Void = { _ in },
@@ -55,7 +59,21 @@ public struct ZhiweiPluginHostActions: Sendable {
         self.onOpenCompartment = onOpenCompartment
         self.openFile = openFile
         self.revealInFinder = revealInFinder
+        self.revealFilesInFinder = revealFilesInFinder ?? { urls in
+            if let first = urls.first {
+                revealInFinder(first)
+            }
+        }
         self.collectFileToDesk = collectFileToDesk
+        self.collectFilesToDesk = collectFilesToDesk ?? { urls in
+            var anyCollected = false
+            for url in urls {
+                if await collectFileToDesk(url) {
+                    anyCollected = true
+                }
+            }
+            return anyCollected
+        }
         self.ejectVolume = ejectVolume
         self.setAutoMistEnabled = setAutoMistEnabled
         self.copyTextToClipboard = copyTextToClipboard

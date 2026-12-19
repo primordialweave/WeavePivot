@@ -517,9 +517,14 @@ extension ApplicationController {
     /// Presents the standalone floating Permission Center window (drag-to-grant + auto-detection).
     func presentPermissionCenter(
         focusing permission: OSPermissionKind? = nil,
-        openSystemSettings: Bool = false
+        openSystemSettings: Bool = false,
+        source: WindowLaunchSource? = nil
     ) {
-        permissionCenter.present(focusing: permission, openSystemSettings: openSystemSettings)
+        permissionCenter.present(
+            focusing: permission,
+            openSystemSettings: openSystemSettings,
+            source: source ?? makePermissionCenterLaunchSource()
+        )
     }
 
     /// Triggers the OS grant / System Settings deep-link flow for a permission.
@@ -721,14 +726,17 @@ extension ApplicationController {
     /// Off-MainActor passive TCC permission snapshot for Settings UI so visiting or activating
     /// the Privacy tab never stalls the main thread on `tccd` / AppleEvents IPC.
     func probePassivePermissionsAsync() async -> (
+        accessibility: Bool,
         screenRecording: Bool,
         calendar: PermissionState,
         automation: PermissionState
     ) {
-        guard !automated else {
-            return (false, .notDetermined, .notDetermined)
+        if automated {
+            let axTrusted = smokeMockMenuBarScanner?.isAccessibilityTrusted() ?? false
+            return (axTrusted, false, .notDetermined, .notDetermined)
         }
         return await Task.detached(priority: .utility) {
+            let accessibility = AXIsProcessTrusted()
             let screenRecording = CGPreflightScreenCaptureAccess()
             let calendar: PermissionState = switch EKEventStore.authorizationStatus(for: .event) {
             case .fullAccess: .granted
@@ -737,7 +745,7 @@ extension ApplicationController {
             @unknown default: .notDetermined
             }
             let automation = LiveAppleEventsMediaProvider.passiveOverallPermissionState()
-            return (screenRecording, calendar, automation)
+            return (accessibility, screenRecording, calendar, automation)
         }.value
     }
 
@@ -863,10 +871,15 @@ extension ApplicationController {
         let islandChanged = (old.island != effective.island)
         let generalChanged = (old.general != effective.general)
 
-        if appearanceChanged {
-            syncAppearanceRuntime(deferDockIcon: themeTransitionToken != nil)
-        }
+        // Commit the WindowServer GPU corona wavefront immediately so Frame 0 expands the eclipse ring
+        // at locked 120 Hz before any deferred non-foreground surface work runs.
         themeTransitionCoordinator.commitTransition(themeTransitionToken)
+        if appearanceChanged {
+            syncAppearanceRuntime(
+                deferDockIcon: themeTransitionToken != nil,
+                deferSecondarySurfaces: themeTransitionToken != nil
+            )
+        }
 
         if islandChanged || nonShellSettingsChanged {
             islandHost.applyGoldRimSettings(effective)

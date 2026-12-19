@@ -36,7 +36,7 @@ design/
 - **原生菜单栏模板**：`assets/icons/menu-bar/icon-weavepivot-menu-bar-template.svg`（`20 × 18 pt`，纯闭合 `fill-rule="evenodd"` C4 矢量、零 `<mask>`、零位图），同步至 `Assets.xcassets/icon-weavepivot-menu-bar-template`，在 AppKit 中以 `isTemplate = true` 自适应浅/深/透明菜单栏；同目录保留 CoreSVG 渲染的 `1x/2x/3x` PNG 伴生参考。
 - **字标与朱砂印**：中文 Noto Serif CJK SC 与英文 EB Garamond 转曲矢量 SVG 位于 `sources/branding/brand-weavepivot-wordmark-{zh,en}.svg`，与朱砂印 `assets/branding/brand-weavepivot-seal-vermilion.png` 均已同步至 `Assets.xcassets`（零字体二进制）；详见 [sources/branding/provenance-and-typography.md](sources/branding/provenance-and-typography.md)。
 - **东方纹样与生产图标**：`assets/patterns/eastern/` 保留现役 `pattern-ruyi-cloud-{light,dark}.svg` 与 `pattern-thread-divider-{light,dark}.svg`；界面背景已以 `.heic` 直接维护在 `WeavePivot/Resources/Assets.xcassets/bg-*/`；生产界面图标已统一由 242 枚代码驱动液态青玉动态图标体系（`JadeIconName`）提供。
-- **Finder 安装卷背景**：`assets/backgrounds/installer/background-weavepivot-installer.tiff`（`660×448 pt`，内含 `1x/2x`）由 `scripts/wp_lib/dmg_layout.py` 在 DMG 打包时直接写入；可编辑源稿见 [background-weavepivot-installer.svg](sources/branding/background-weavepivot-installer.svg)。
+- **Finder 安装卷背景**：`assets/backgrounds/installer/background-weavepivot-installer.tiff`（`660×432 pt`，内含 `72/144 dpi` 的 `1x/2x` 多页 Retina TIFF，采用温润青玉 × 液态玻璃 + 羽化龙泉青釉天际双外观可读方案）由 `scripts/wp_lib/dmg_layout.py` 在 DMG 打包时直接写入；可编辑矢量源稿见 [background-weavepivot-installer.svg](sources/branding/background-weavepivot-installer.svg)。
 
 ---
 

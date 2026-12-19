@@ -170,15 +170,10 @@
 ---
 
 ### ADR-012 — 织岛标准动效令牌与「展示态 / 后台任务」正交解耦
-- **日期**：2026-11-17（初立） / 2026-11-18（消除旧文档与原型图冲突后定稿）
-- **状态**：已批准（Accepted）
+- **日期**：2026-11-17（初立） / 2026-11-18（消除旧文档与原型图冲突后定稿） / 2026-12-19（V3.3 单一数值真源修订）
+- **状态**：已批准（Accepted · 数值由 V3.3 `MOTION_STANDARD.md` 单一真源接管）
 - **决策**：
-  1. 统一冻结五项织岛核心动效令牌（解决 `原型 1.png` 与 `原型 2.png` 中 `120ms`/`150ms`、`200ms`/`220ms` 不一致问题）：
-     - `motion.hoverWake` = **150 ms**
-     - `motion.compactExpand` = **220 ms**
-     - `motion.fullExpand` = **280 ms**
-     - `motion.collapse` = **180 ms**
-     - `motion.completionHold` = **600 ms**（可配置）
+  1. 确立全仓动效令牌**单一数值真源**原则：禁止在多份文档中复制粘贴同一组毫秒值。2026-11-18 初版冻结的五项历史基线（`150 / 220 / 280 / 180 / 600 ms`）现已由 **`docs/design/MOTION_STANDARD.md`（§2）** 与代码真源 **`WeaveMetricTokens.swift` / `JadeTokens.swift`** 接管为唯一生效数值（当前 V3 生效值：`hoverWake = 110 ms`、`compactExpand = 240 ms`、`fullExpand = 300 ms`、`collapse = 190 ms`、`completionHold = 600 ms`）。其他文档引用织岛及全站切页参数时一律回指 `MOTION_STANDARD.md`，不再重复抄录数值表。
   2. **展示态与后台任务彻底解耦**（解决旧版 `WEAVE_ISLAND_SPEC.md` 第 3 节与第 11 节的自相矛盾）：织岛可视展示态固定为 6 种（`dormant` / `awake` / `compact` / `expanded` / `result` / `error`），后台任务集合 `activeTasks` 正交独立运行。按 `Esc` 收起面板**绝不取消后台任务**；后台任务完成时**绝不抢占前台应用输入焦点**。
 
 ---
@@ -778,3 +773,32 @@
   - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（48 项全检 0 违规）；
   - `swift build && swift test` + `xcodebuild test ... ZhiweiPluginTests`（覆盖自动亮度/ALS 抑制、四重防乱弹状态机、真实 `AF_UNIX` 双向批准/拒绝与 EOF 自动撤回、Claude/Codex 一键安装卸载无损保留、Agent 浮卡雾隐脱敏与几何契约）；
   - `python3 scripts/wp.py build-local --arch host` 并部署 `/Applications/WeavePivot.app` 实机验证。
+
+---
+
+### ADR-039 — 菜单栏温润青玉控制中心（Liquid Celadon Control Center）、`ControlCenterContributing` 插件扩展契约与双材质 Deck 统一
+- **日期**：2026-12-17（维护者批准 4 项架构裁决并全量落地）
+- **状态**：已批准（Accepted · 演进 ADR-015 / ADR-025 / ADR-030；100% 原生 Swift 6 + SwiftUI + AppKit，零私有 API、零空闲轮询、零玻璃叠玻璃）
+- **背景**：
+  1. 织枢原菜单栏左键下拉采用 24 行玄曜黑金（`.obsidianGold`）纯文字纵向列表，信息密度失衡且无法承载插件的实时开关、滑块与功能卡片；
+  2. 织枢主状态栏菜单及所有固定到菜单栏的插件下拉浮窗长期硬编码黑金材质，且 7 个插件 Deck 视图内部强行锁死 `.environment(\.jadeSurfacePalette, .obsidianGold)`（其中 `JadeObsidianMenuBarDeckView` 甚至写死 `.preferredColorScheme(.dark)`），导致菜单栏下拉与主窗动态插件页无法呈现浅/深双色「温润青玉 × 液态玻璃」风格。
+- **决策**：
+  1. **带 45° 圆弧青玉三角指引的控制中心与极简右键菜单**：
+     - 织枢主状态栏图标**左键**弹出带 45° 圆润切弧顶部青玉三角指引的液态青玉浮板（`JadeCalloutMetrics.controlCenterBeaked`，`showsArrow: true`，`cornerRadius: 21 pt`，`arrowHeight: 9.0 pt`，`surfacePalette: .celadon`），默认 4 列整数网格（面板宽 `356 pt`，单元 `73 × 64 pt`，间距 `12 pt`）：顶部极简品牌 + 工作区场景微胶囊 + 无框设置钮，中部区域截图 `2×1`（`158 × 64 pt`）+ 剪贴板 `2×1` 与专版 `2×2` 青玉清音卡（`158 × 140 pt`）并排，第 3 行雾隐护盾 `2×1` + 织岛 `1×1`（`64 pt` 纯图标圆钮）+ 主题切换 `1×1`，第 4 行金纬 / 织台 / 敛星暂展 / 快捷织流 4 枚 `64 pt` 纯图标雕塑圆钮，底栏居中「编辑控制」；下钻子面板在原控制中心界面内以**背景置灰浮层卡**原地弹出（点击灰底/关闭/`Esc` 收回，外窗零缩放抖动）；编辑态支持**整卡拖拽实时重排**（纯算法能量递减无抖动换位）与**右下角弯弧手柄实时拉伸改尺寸**（`1×1`/`2×1`/`2×2`/`4×1`/`4×2`，点击亦支持轮换），并保留完整无障碍操作。
+     - **右键**保留极简 5 项青玉快捷菜单（打开织枢 `⌘O` / 编辑控制中心… / 权限管理… / 设置… `⌘,` / 退出织枢 `⌘Q`）。
+     - **单层 `L1 .floatingGlass` 外壳 × 3D 蛋面雕塑玉钮内卡（`ADR-015` 零玻璃叠玻璃）**：外层浮板采用原生 `L1 .floatingGlass`（`JadeCalloutMetrics.controlCenterBeaked` + `NativeJadeGlass`，零额外雾面叠层与冗余阴影）；内部所有磁贴（`1×1` / `2×1` / `2×2` / `4×1`）、顶栏工作区微胶囊与背景置灰原位下拉浮卡统一采用 5 层圆润立体蛋面玉石按钮材质（`JadeStoneSurface(.muttonFatWhite)` / 激活态 `JadeGemSurface` 与软选玉面，零嵌套 `.glassEffect`），兼顾浅/深双色高对比清晰度、温润立体按键手感与单通道 Metal 渲染性能；`2×1` 胶囊常态保持统一克制玉面，重点点亮左侧 `38 pt` 3D 玉珠球（仅强模式如雾隐开启时轻染外壳），且支持「左球主操作 + 胶囊主体下钻」。
+     - `JadeDeclarativeViewRenderer` 新增 `embedDeckFrame: Bool`（卡片容器内传 `false`），根除 `2×2` 媒体卡双层套框、`minHeight: 168` 裁切及闲置播放钮 `.obsidianGold` 串色；全部固定插件菜单栏浮窗同步恢复顶部青玉三角指引（`showsArrow: true, style: .controlCenter`）。
+  2. **`ControlCenterContributing` 插件扩展契约（零 UI 依赖 + 外置安全收口）**：
+     - `WeavePluginKit` 新增 `PluginContributionPoint.controlCenter` 与 `ControlCenterContributing` 协议（零 SwiftUI/AppKit 导入），定义 `ControlCenterTileSize`（`1×1`/`2×1`/`2×2`/`4×1`）、`ControlCenterControlKind`（`toggle` / `action` / `slider` / `drilldown` / `card`）、纯算法 4 列装箱器 `ControlCenterGridSolver` 及 `ControlCenterPreferences`（向后兼容写入 `PersistedPreferences` 与 `PortablePreferencesBundle`）；
+     - 9 个内置插件实现 `ControlCenterContributing`，`PluginRegistry+ControlCenter` 统一负责按需激活、雾隐脱敏、`linkedIslandWidgetID` 自动拉取声明式卡片、以及未实现新协议的旧 `MenuBarContributing` 插件自动桥接；
+     - 外置 JSC / ExtensionKit 插件可通过 `contributions.json` 的 `controlCenterControls` 声明控件，并经 `sanitizedForExternalPlugin()` 强制收口（单插件最多 6 枚、允许白名单图标、限制标题/徽标长度、压低优先级不得覆盖核心内置控件）；
+     - 仅在浮窗打开期间按事件/交互按需刷新状态，关闭后零空闲定时器、零后台轮询（严守 `MOT-01..12`）。
+  3. **菜单栏全青玉化与 7 个 Deck 视图双材质解耦**：
+     - 织枢主下拉与全部固定到菜单栏的插件左键浮窗/右键菜单统一切换至 `surfacePalette: .celadon`（彻底清零 `ShellMenuController` 中的 `.obsidianGold`）；
+     - 新增 `JadeDeckPalette` 按 `@Environment(\.jadeSurfacePalette)` 与 `colorScheme` 动态解析色板：7 个 Deck 视图（`MenuBarDeck` / `MediaDeck` / `WeatherDeck` / `CalendarDeck` / `NoteDeck` / `FlowDeck` / `LivePulseDeck`）及 `JadeDeclarativeViewRenderer` 移除硬编码黑金与 `.preferredColorScheme(.dark)` 锁——织岛与金纬通过宿主环境保持 `.obsidianGold`（不违背 `ADR-030`），而控制中心、菜单栏插件浮窗与主窗动态插件页原生呈现浅/深双色温润青玉；
+     - `JadePopoverPresenter` 补充 `showsArrow`、`onEscapeIntercept`（Esc 先退子面板/编辑态再关浮窗）及 `JadeMenuPresenter.ownsWindow(_:)` 透传，避免在青玉浮窗内唤起右键菜单时误关闭外层浮窗。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（49 项全检 0 违规）；
+  - `python3 scripts/wp.py size-audit`（所有生产 Swift 文件 `<= 1500` 行、`.xcstrings <= 12000` 行）；
+  - `swift build && swift test`（16 模块 DAG 0 警告 + `ControlCenterContractsTests` 与全部 `WeaveCoreTests` 通过）；
+  - `xcodebuild test`（`ControlCenterIntegrationTests` 与相关核心单测全绿）。

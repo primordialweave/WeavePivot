@@ -12,6 +12,8 @@ struct WeatherAtmosphericSkyView: View {
     let reduceTransparency: Bool
     let compact: Bool
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
     @State private var driftPhase = false
     @State private var swayPhase = false
     @State private var fallPhase = false
@@ -20,6 +22,52 @@ struct WeatherAtmosphericSkyView: View {
     @State private var shimmerPhase = false
 
     private var skyGradientColors: [Color] {
+        if surfacePalette != .obsidianGold && colorScheme == .light {
+            switch condition {
+            case .clearDay:
+                return [
+                    Color(red: 0.825, green: 0.935, blue: 0.948),
+                    Color(red: 0.885, green: 0.958, blue: 0.935),
+                    Color(red: 0.938, green: 0.976, blue: 0.952)
+                ]
+            case .clearNight:
+                return [
+                    Color(red: 0.810, green: 0.875, blue: 0.938),
+                    Color(red: 0.862, green: 0.916, blue: 0.942),
+                    Color(red: 0.910, green: 0.952, blue: 0.948)
+                ]
+            case .partlyCloudy:
+                return [
+                    Color(red: 0.848, green: 0.928, blue: 0.934),
+                    Color(red: 0.902, green: 0.955, blue: 0.942),
+                    Color(red: 0.935, green: 0.968, blue: 0.956)
+                ]
+            case .cloudy, .fog:
+                return [
+                    Color(red: 0.862, green: 0.916, blue: 0.914),
+                    Color(red: 0.905, green: 0.948, blue: 0.938),
+                    Color(red: 0.936, green: 0.964, blue: 0.954)
+                ]
+            case .rain:
+                return [
+                    Color(red: 0.818, green: 0.896, blue: 0.928),
+                    Color(red: 0.874, green: 0.934, blue: 0.944),
+                    Color(red: 0.918, green: 0.956, blue: 0.952)
+                ]
+            case .snow:
+                return [
+                    Color(red: 0.865, green: 0.928, blue: 0.956),
+                    Color(red: 0.918, green: 0.960, blue: 0.972),
+                    Color(red: 0.950, green: 0.978, blue: 0.978)
+                ]
+            case .thunderstorm:
+                return [
+                    Color(red: 0.822, green: 0.868, blue: 0.920),
+                    Color(red: 0.876, green: 0.912, blue: 0.936),
+                    Color(red: 0.915, green: 0.946, blue: 0.946)
+                ]
+            }
+        }
         switch condition {
         case .clearDay:
             return [
@@ -94,9 +142,11 @@ struct WeatherAtmosphericSkyView: View {
                     .allowsHitTesting(false)
             }
 
-            // Subtle obsidian lower vignette to guarantee crisp WCAG ink contrast on telemetry rows.
+            // Subtle lower vignette to guarantee crisp WCAG ink contrast on telemetry rows.
             LinearGradient(
-                colors: [Color.clear, Color.black.opacity(0.28)],
+                colors: surfacePalette != .obsidianGold && colorScheme == .light
+                    ? [Color.clear, JadePalette.celadonMist.opacity(0.32)]
+                    : [Color.clear, Color.black.opacity(0.28)],
                 startPoint: .center,
                 endPoint: .bottom
             )

@@ -101,9 +101,32 @@ struct ScreenPlacementCandidate: Equatable, Sendable {
 }
 
 @MainActor
+@Observable
+final class ShellWindowVisibilityState {
+    var isVisible: Bool = false
+}
+
+/// Per-window latched theme snapshot read by `ShellHubView` and `ShellSettingsView`.
+/// Keeps hidden windows frozen during an active theme wavefront in another window, then syncs
+/// quietly during idle so subsequent window opens incur zero Frame-0 SwiftUI `body` invalidation.
+@MainActor
+@Observable
+final class ShellWindowThemeLatch {
+    private(set) var snapshot: ShellWindowThemeSnapshot?
+
+    func syncIfChanged(_ next: ShellWindowThemeSnapshot) {
+        if snapshot != next {
+            snapshot = next
+        }
+    }
+}
+
+@MainActor
 final class ShellWindow: NSWindow {
     enum Kind: Equatable { case hub, settings }
     let kind: Kind
+    let visibilityState = ShellWindowVisibilityState()
+    let themeLatch = ShellWindowThemeLatch()
     init(kind: Kind, frame: CGRect) {
         self.kind = kind
         super.init(
@@ -113,6 +136,27 @@ final class ShellWindow: NSWindow {
             defer: false
         )
         isReleasedWhenClosed = false
+        backgroundColor = .clear
+    }
+    override func orderFront(_ sender: Any?) {
+        if !visibilityState.isVisible { visibilityState.isVisible = true }
+        super.orderFront(sender)
+    }
+    override func orderFrontRegardless() {
+        if !visibilityState.isVisible { visibilityState.isVisible = true }
+        super.orderFrontRegardless()
+    }
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        if !visibilityState.isVisible { visibilityState.isVisible = true }
+        super.makeKeyAndOrderFront(sender)
+    }
+    override func orderOut(_ sender: Any?) {
+        super.orderOut(sender)
+        if visibilityState.isVisible { visibilityState.isVisible = false }
+    }
+    override func close() {
+        super.close()
+        if visibilityState.isVisible { visibilityState.isVisible = false }
     }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53 {
@@ -120,7 +164,11 @@ final class ShellWindow: NSWindow {
                QLPreviewPanel.sharedPreviewPanelExists(),
                let previewPanel = QLPreviewPanel.shared(),
                previewPanel.isVisible {
-                previewPanel.orderOut(nil)
+                if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                    previewPanel.orderOut(nil)
+                } else {
+                    previewPanel.close()
+                }
                 return
             }
             performClose(nil)
@@ -287,6 +335,29 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
     init(controller: ApplicationController) {
         self.controller = controller
         super.init()
+        controller.appearanceState.onThemeChanged = { [weak self] in
+            self?.syncVisibleWindowThemes()
+        }
+    }
+
+    /// Syncs latched theme snapshots for currently visible Shell windows immediately (so visible
+    /// theme wavefronts apply on Frame 0), while keeping hidden windows frozen until idle.
+    func syncVisibleWindowThemes() {
+        guard let controller else { return }
+        let snapshot = controller.appearanceState.themeSnapshot
+        for window in [hub, settings].compactMap({ $0 }) where window.visibilityState.isVisible {
+            window.themeLatch.syncIfChanged(snapshot)
+        }
+    }
+
+    /// Quietly catches up all Shell windows (including hidden ones) after active transitions settle
+    /// so the next Hub/Settings open incurs zero Frame-0 SwiftUI root `body` invalidation.
+    func syncAllWindowThemes() {
+        guard let controller else { return }
+        let snapshot = controller.appearanceState.themeSnapshot
+        for window in [hub, settings].compactMap({ $0 }) {
+            window.themeLatch.syncIfChanged(snapshot)
+        }
     }
 
     isolated deinit {
@@ -347,6 +418,7 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
 
     private func makeHubWindow(targetFrame: CGRect, controller: ApplicationController) -> ShellWindow {
         let window = ShellWindow(kind: .hub, frame: targetFrame)
+        window.themeLatch.syncIfChanged(controller.appearanceState.themeSnapshot)
         window.animationBehavior = .none
         window.minSize = NSSize(
             width: min(JadeLayout.windowMinWidth, targetFrame.width),
@@ -359,19 +431,65 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
                 rootView: ShellHubView(controller: controller, chromeWindow: window)
             )
         }
+        window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotHubTitlebar")
         window.setFrame(targetFrame, display: false)
-        window.applyJadeTitlebar()
+        if !controller.automated {
+            window.appearance = controller.currentUserSettings.appearance.themeMode.nsAppearance
+        }
         window.initialFirstResponder = nil
         window.delegate = self
         window.ignoresMouseEvents = controller.automated
         return window
     }
 
-    /// Lazily builds and lays out the hidden Hub window once after launch so the very first user
-    /// open incurs 0 ms SwiftUI hierarchy construction and starts its 120 Hz GPU spring on Frame 0.
+    private func makeSettingsWindow(targetFrame: CGRect, controller: ApplicationController) -> ShellWindow {
+        let window = ShellWindow(kind: .settings, frame: targetFrame)
+        window.themeLatch.syncIfChanged(controller.appearanceState.themeSnapshot)
+        window.animationBehavior = .none
+        window.contentMinSize = NSSize(width: min(820, targetFrame.width), height: min(540, targetFrame.height))
+        if let contentViewControllerFactory {
+            window.contentViewController = contentViewControllerFactory(.settings)
+        } else {
+            window.contentViewController = JadePortalHostingContainerController(
+                rootView: ShellSettingsView(controller: controller, standaloneWindow: true, chromeWindow: window)
+            )
+        }
+        window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotSettingsTitlebar")
+        window.setFrame(targetFrame, display: false)
+        if !controller.automated {
+            window.appearance = controller.currentUserSettings.appearance.themeMode.nsAppearance
+        }
+        window.initialFirstResponder = nil
+        window.delegate = self
+        window.ignoresMouseEvents = controller.automated
+        return window
+    }
+
+    /// Performs a single zero-alpha, non-activating off-screen display commit during post-launch idle
+    /// so WindowServer allocates the backing store and compiles Metal / Liquid Glass pipelines before
+    /// the user's first Hub or Settings open instead of stalling Frame 0.
+    private func primeHiddenWindowBackingStore(_ window: ShellWindow) {
+        window.layoutIfNeeded()
+        guard !NSScreen.screens.isEmpty else { return }
+        let previousAlpha = window.alphaValue
+        let previousIgnoresMouse = window.ignoresMouseEvents
+        let previousShadow = window.hasShadow
+        window.alphaValue = 0.0
+        window.ignoresMouseEvents = true
+        window.hasShadow = false
+        window.orderBack(nil)
+        window.displayIfNeeded()
+        window.orderOut(nil)
+        window.alphaValue = previousAlpha
+        window.ignoresMouseEvents = previousIgnoresMouse
+        window.hasShadow = previousShadow
+    }
+
+    /// Lazily builds, lays out, and primes the hidden Hub window once after launch so the very first
+    /// user open incurs 0 ms SwiftUI construction + GPU backing-store stall and starts at 120 Hz on Frame 0.
     func prewarmHubIfNeeded() {
         guard let controller,
-              !controller.automated,
+              !controller.suppressesMotion,
               hub == nil,
               contentViewControllerFactory == nil else { return }
         let general = controller.currentUserSettings.general
@@ -380,7 +498,24 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         hub = window
         applyGeneralWindowPreferences(general, syncMonitors: false)
         relabel()
-        window.layoutIfNeeded()
+        primeHiddenWindowBackingStore(window)
+        controller.windowPortalCoordinator.preparkHiddenWindow(window)
+    }
+
+    /// Lazily builds, lays out, and primes the hidden Settings window during post-launch idle settle so
+    /// the very first `⌘,` / Settings open animates at 120 Hz on Frame 0 without a cold-build stall.
+    func prewarmSettingsIfNeeded() {
+        guard let controller,
+              !controller.suppressesMotion,
+              settings == nil,
+              contentViewControllerFactory == nil else { return }
+        let targetPolicy = controller.currentUserSettings.general.hubTargetScreen
+        let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: targetPolicy))
+        let window = makeSettingsWindow(targetFrame: settingsFrame, controller: controller)
+        settings = window
+        relabel()
+        primeHiddenWindowBackingStore(window)
+        controller.windowPortalCoordinator.preparkHiddenWindow(window)
     }
 
     func showHub(activate: Bool, source: WindowLaunchSource? = nil) {
@@ -401,6 +536,13 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         restoreHubFromDragYieldIfNeeded()
         relabel()
         if let hubWindow = hub {
+            hubWindow.themeLatch.syncIfChanged(controller.appearanceState.themeSnapshot)
+            if !controller.automated {
+                let desiredNSAppearance = controller.currentUserSettings.appearance.themeMode.nsAppearance
+                if hubWindow.appearance?.name != desiredNSAppearance?.name {
+                    hubWindow.appearance = desiredNSAppearance
+                }
+            }
             if wasIdleVisible {
                 show(hubWindow, activate: activate)
                 syncWindowMonitors(general: general)
@@ -435,27 +577,20 @@ final class ShellWindowController: NSObject, NSWindowDelegate {
         let targetPolicy = controller.currentUserSettings.general.hubTargetScreen
         if settings == nil {
             let settingsFrame = frame(width: 1120, height: 700, on: targetVisibleArea(for: targetPolicy))
-            let window = ShellWindow(kind: .settings, frame: settingsFrame)
-            window.animationBehavior = .none
-            window.contentMinSize = NSSize(width: min(820, settingsFrame.width), height: min(540, settingsFrame.height))
-            if let contentViewControllerFactory {
-                window.contentViewController = contentViewControllerFactory(.settings)
-            } else {
-                window.contentViewController = JadePortalHostingContainerController(
-                    rootView: ShellSettingsView(controller: controller, standaloneWindow: true, chromeWindow: window)
-                )
-            }
-            window.setFrame(settingsFrame, display: false)
-            window.applyJadeTitlebar()
-            window.delegate = self
-            window.ignoresMouseEvents = controller.automated
-            settings = window
+            settings = makeSettingsWindow(targetFrame: settingsFrame, controller: controller)
         } else if let existing = settings, !existing.isVisible,
                   !controller.windowPortalCoordinator.isFlightActive(for: existing) {
             repositionHiddenWindow(existing, policy: targetPolicy)
         }
         relabel()
         if let settingsWindow = settings {
+            settingsWindow.themeLatch.syncIfChanged(controller.appearanceState.themeSnapshot)
+            if !controller.automated {
+                let desiredNSAppearance = controller.currentUserSettings.appearance.themeMode.nsAppearance
+                if settingsWindow.appearance?.name != desiredNSAppearance?.name {
+                    settingsWindow.appearance = desiredNSAppearance
+                }
+            }
             if wasIdleVisible {
                 show(settingsWindow, activate: activate)
             } else {

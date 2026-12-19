@@ -851,8 +851,11 @@ extension MenuBarPluginTests {
             }
         }
 
+        let screenFrame = (NSScreen.main ?? NSScreen.screens.first)?.frame
+            ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let statusX = min(max(screenFrame.minX + 120, screenFrame.maxX - 180), screenFrame.maxX - 40)
         let statusBarHost = NSWindow(
-            contentRect: NSRect(x: 800, y: 820, width: 28, height: 24),
+            contentRect: NSRect(x: statusX, y: screenFrame.maxY - 24, width: 28, height: 24),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
@@ -862,6 +865,7 @@ extension MenuBarPluginTests {
         statusBarHost.contentView = anchorView
         statusBarHost.orderFrontRegardless()
         let token = UUID()
+        JadePopoverPresenter.shared.dismiss(animated: false)
 
         defer {
             JadePopoverPresenter.shared.releaseCache(token: token)
@@ -880,6 +884,7 @@ extension MenuBarPluginTests {
             onDismiss: {}
         )
 
+        XCTAssertTrue(JadePopoverPresenter.shared.isVisible, "Menu-bar popover must present on the active display")
         let initialFrame = try XCTUnwrap(JadePopoverPresenter.shared.currentPanelFrame)
         XCTAssertLessThan(initialFrame.height, 300, "Initial frame starts at cold placeholder height before async load")
 
@@ -980,8 +985,69 @@ extension MenuBarPluginTests {
         XCTAssertEqual(measured.widgetID, WeaveMenuBarPlugin.widgetID)
         XCTAssertGreaterThanOrEqual(
             measured.height,
-            265,
-            "First-click 敛星 compartment must expand to full active deck height (~283 pt), not stay clipped at loading/252 pt"
+            320,
+            "First-click 敛星 compartment must expand to full active deck height (~332 pt) with unclamped multi-row viewport, not stay clipped at loading/252 pt"
+        )
+        let activeScreenTop: IslandScreenTop? = host.activeScreen().map { screen in
+            IslandScreenTop(
+                displayID: 0,
+                screenFrame: screen.frame,
+                visibleFrame: screen.visibleFrame,
+                safeAreaTop: screen.safeAreaInsets.top,
+                auxLeft: screen.auxiliaryTopLeftArea,
+                auxRight: screen.auxiliaryTopRightArea,
+                backingScale: screen.backingScaleFactor
+            )
+        }
+        let expectedMinWidth = activeScreenTop.map {
+            min(600, IslandLayoutEngine.maxElasticWidth(for: $0))
+        } ?? 600
+        XCTAssertGreaterThanOrEqual(
+            host.layout.islandRect.width,
+            expectedMinWidth,
+            "敛星 standalone compartment must expand horizontally (up to display elastic cap) so header pills, status filters, and 2-column app tiles are never clipped"
+        )
+        let wideScreen = IslandScreenTop(
+            displayID: 0,
+            screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944),
+            safeAreaTop: 38,
+            auxLeft: CGRect(x: 0, y: 944, width: 656, height: 38),
+            auxRight: CGRect(x: 856, y: 944, width: 656, height: 38),
+            backingScale: 2.0
+        )
+        let wideLayout = IslandLayoutEngine.layout(
+            state: .expanded,
+            on: wideScreen,
+            expandedContent: host.expandedContentMetrics(for: host.context)
+        )
+        XCTAssertGreaterThanOrEqual(
+            wideLayout?.islandRect.width ?? 0,
+            600,
+            "敛星 standalone compartment must expand >= 600 pt on standard wide displays"
+        )
+        let bodyHeight = host.layout.islandRect.height
+            - (host.layout.mode == .notchFused
+                ? max(32, host.layout.safeAreaTop) + IslandExpandedContentMetrics.notchDividerHeight
+                : host.layout.detachedCollarHeight)
+            - IslandExpandedContentMetrics.bodyPaddingBefore
+            - IslandExpandedContentMetrics.bodyPaddingAfter
+        let expectedFittedBodyHeight: CGFloat
+        if let screenTop = activeScreenTop {
+            let maxDisplayBodyHeight = IslandLayoutEngine.maxElasticBelowNeckHeight(for: screenTop)
+                - (host.layout.mode == .notchFused
+                    ? IslandExpandedContentMetrics.notchDividerHeight
+                    : host.layout.detachedCollarHeight)
+                - IslandExpandedContentMetrics.bodyPaddingBefore
+                - IslandExpandedContentMetrics.bodyPaddingAfter
+            expectedFittedBodyHeight = min(measured.height, maxDisplayBodyHeight)
+        } else {
+            expectedFittedBodyHeight = measured.height
+        }
+        XCTAssertGreaterThanOrEqual(
+            bodyHeight,
+            expectedFittedBodyHeight - 1,
+            "Island shell body height must fit the measured 敛星 deck (up to the display elastic cap) without vertical occlusion"
         )
     }
 

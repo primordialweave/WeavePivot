@@ -581,7 +581,7 @@ extension WeaveZhiweiPlugin {
                     value: muted ? hostActions.localize("zhiwei.wing.mutedShort") : "\(pct)%",
                     progress: muted ? 0 : next.outputVolume,
                     tone: muted ? .muted : .blue,
-                    duration: 2.0,
+                    duration: 1.6,
                     priority: 28,
                     isSensitive: false
                 )

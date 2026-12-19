@@ -27,9 +27,17 @@ extension CaptureHubView {
                     onQuickLook: { openRecordingPreview(asset) }
                 )
                 .id(asset.id)
+                .jadeWindowPortalAnchor(id: "captures.stage.\(asset.id.uuidString)", cornerRadius: 16)
                 .jadeContextMenu { captureContextMenuEntries(for: asset) }
             } else {
                 imageCanvas
+                    .background {
+                        if let asset = selectedCapture {
+                            Color.clear
+                                .jadeWindowPortalAnchor(id: "captures.stage.\(asset.id.uuidString)", cornerRadius: 16)
+                                .allowsHitTesting(false)
+                        }
+                    }
                 if !isSelectedCaptureRecording { bottomAnnotationDock }
             }
         }

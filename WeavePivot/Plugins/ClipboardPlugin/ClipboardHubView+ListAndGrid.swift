@@ -10,33 +10,46 @@ extension ClipboardHubView {
     // MARK: - Center Column (`.infinity`)
 
     var historyColumn: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let hasPasteQueueBanner = store.pasteQueue.isActive || !store.pasteQueue.isEmpty
+        let hasMultiSelectBar = selectedAssetIDs.count > 1
+        return VStack(alignment: .leading, spacing: 9) {
             historyToolbar
 
-            if !store.mistEnabled,
-               store.searchMode == .naturalLanguage,
-               let plan = store.activeNLSearchPlan,
-               plan.hasStructuredFilter {
-                naturalLanguagePlanStrip(plan)
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
-            }
+            VStack(alignment: .leading, spacing: 9) {
+                if hasActiveFilterChips {
+                    activeFilterChipsRow
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+                }
 
-            if store.isPaused || store.captureState.isAccessRestricted || store.isSkipNextCopyArmed {
-                captureStateBanner
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
-            }
+                if !store.mistEnabled,
+                   store.searchMode == .naturalLanguage,
+                   let plan = store.activeNLSearchPlan,
+                   plan.hasStructuredFilter {
+                    naturalLanguagePlanStrip(plan)
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
+                }
 
-            if store.pasteQueue.isActive || !store.pasteQueue.isEmpty {
-                pasteQueueBanner
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
-            }
+                if store.isPaused || store.captureState.isAccessRestricted || store.isSkipNextCopyArmed {
+                    captureStateBanner
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                }
 
-            if !store.mistEnabled,
-               store.missingExternalCount > 0,
-               dismissedMissingCount != store.missingExternalCount {
-                missingReferencesBanner
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                if hasPasteQueueBanner {
+                    pasteQueueBanner
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                }
+
+                if !store.mistEnabled,
+                   store.missingExternalCount > 0,
+                   dismissedMissingCount != store.missingExternalCount {
+                    missingReferencesBanner
+                        .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -8))
+                }
             }
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: hasActiveFilterChips)
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.captureState)
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: hasPasteQueueBanner)
+            .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
 
             ZStack {
                 if displayedItems.isEmpty {
@@ -62,13 +75,16 @@ extension ClipboardHubView {
                         .transition(reduceMotion ? .identity : .opacity)
                 }
             }
+            .animation(JadeMotion.resolve(JadeMotion.micro, reduceMotion: reduceMotion), value: displayedItems.isEmpty)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.isSortReversed)
 
-            if selectedAssetIDs.count > 1 {
-                multiSelectBatchBar
-                    .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: 10))
+            VStack(alignment: .leading, spacing: 0) {
+                if hasMultiSelectBar {
+                    multiSelectBatchBar
+                        .transition(JadeStageChoreography.floatingDockTransition(reduceMotion: reduceMotion))
+                }
             }
+            .animation(JadeMotion.resolve(JadeMotion.spatial, reduceMotion: reduceMotion), value: hasMultiSelectBar)
         }
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -78,10 +94,6 @@ extension ClipboardHubView {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.captureState)
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.pasteQueue.isActive || !store.pasteQueue.isEmpty)
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: store.missingExternalCount)
-        .animation(JadeMotion.resolve(JadeMotion.enter, reduceMotion: reduceMotion), value: selectedAssetIDs.count > 1)
     }
 
     var multiSelectBatchBar: some View {
@@ -177,7 +189,7 @@ extension ClipboardHubView {
         let pinnedOnly: Bool
         let selectedBoardID: UUID?
         let selectedSmartGroup: ClipboardSmartGroup?
-        let selectedTag: String?
+        let selectedTags: [String]
         let selectedSourceBundleID: String?
     }
 
@@ -189,7 +201,7 @@ extension ClipboardHubView {
             pinnedOnly: store.pinnedOnly,
             selectedBoardID: store.selectedBoardID,
             selectedSmartGroup: store.selectedSmartGroup,
-            selectedTag: store.selectedTag,
+            selectedTags: store.selectedTags,
             selectedSourceBundleID: store.effectiveSourceBundleID
         )
     }
@@ -211,7 +223,7 @@ extension ClipboardHubView {
         let portalWindowIDs = openAssetWindowIDs?() ?? []
         let totalCount = displayedItems.count
         let morphHeadCap = min(totalCount, JadeGridListMorphWave.defaultMorphWindowLimit)
-        let activePlan = store.viewMode == .grid ? Self.gridHydrationPlan : Self.listHydrationPlan
+        let activePlan = Self.gridHydrationPlan
         let effectiveHeadLimit = activePlan.clampedLimit(
             currentLimit: hydratedItemLimit,
             totalCount: morphHeadCap
@@ -227,16 +239,30 @@ extension ClipboardHubView {
 
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: store.viewMode == .grid ? 10 : 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     // Leading viewport window (`<= 24` items = 12 full 2-col grid rows) runs inside
-                    // an isolated subview so 55 ms stagger ticks never re-diff the sidebar,
-                    // inspector, or virtualized tail — keeping 500+ item switches locked at 120 fps.
+                    // an isolated subview observing `store.viewMode` and `morphCoordinator` on its
+                    // own so Grid ↔ List toggles and 55 ms stagger ticks never invalidate the parent
+                    // `ClipboardHubView`, sidebar, inspector, or virtualized tail.
                     ClipboardMorphHeadView(
+                        store: store,
                         coordinator: morphCoordinator,
+                        choreography: cardChoreography,
+                        tabCascadeWave: tabCascadeWave,
                         buckets: split.headSections,
                         localize: localize,
                         gridItemHeight: gridHeight,
-                        listItemHeight: listHeight
+                        listItemHeight: listHeight,
+                        currentSelectedID: currentSelectedID,
+                        selectedAssetIDs: selectedAssetIDs,
+                        copiedAssetID: copiedAssetID,
+                        hoveredRowID: hoveredRowID,
+                        queueOrdinals: queueOrdinals,
+                        portalWindowIDs: portalWindowIDs,
+                        colorScheme: colorScheme,
+                        uiScale: jadeTypography.uiScale,
+                        isTabActive: warmTabActivity.isActive,
+                        reduceMotion: reduceMotion
                     ) { asset, itemIsList in
                         historyEntry(
                             asset,
@@ -249,48 +275,22 @@ extension ClipboardHubView {
                     }
 
                     if isHeadHydrated && !split.tailItems.isEmpty {
-                        if store.viewMode == .grid {
-                            LazyVGrid(
-                                columns: [
-                                    GridItem(.flexible(), spacing: 10),
-                                    GridItem(.flexible(), spacing: 10)
-                                ],
-                                spacing: 10
-                            ) {
-                                ForEach(split.tailItems) { asset in
-                                    historyEntry(
-                                        asset,
-                                        index: indexByID[asset.id] ?? 0,
-                                        isList: false,
-                                        queueOrdinal: queueOrdinals[asset.id],
-                                        currentSelectedID: currentSelectedID,
-                                        portalWindowIDs: portalWindowIDs
-                                    )
-                                    .frame(height: gridHeight)
-                                }
-                            }
-                        } else {
-                            LazyVStack(alignment: .leading, spacing: 6) {
-                                ForEach(split.tailSections) { bucket in
-                                    if bucket.showsHeader {
-                                        JadeSectionHeader(localize(bucket.header.localizationKey), showsRule: true)
-                                            .padding(.top, 6)
-                                            .padding(.horizontal, 4)
-                                    }
-
-                                    ForEach(bucket.items) { asset in
-                                        historyEntry(
-                                            asset,
-                                            index: indexByID[asset.id] ?? 0,
-                                            isList: true,
-                                            queueOrdinal: queueOrdinals[asset.id],
-                                            currentSelectedID: currentSelectedID,
-                                            portalWindowIDs: portalWindowIDs
-                                        )
-                                        .frame(height: listHeight)
-                                    }
-                                }
-                            }
+                        ClipboardMorphTailView(
+                            coordinator: morphCoordinator,
+                            tailItems: split.tailItems,
+                            tailSections: split.tailSections,
+                            localize: localize,
+                            gridHeight: gridHeight,
+                            listHeight: listHeight
+                        ) { asset, isList in
+                            historyEntry(
+                                asset,
+                                index: indexByID[asset.id] ?? 0,
+                                isList: isList,
+                                queueOrdinal: queueOrdinals[asset.id],
+                                currentSelectedID: currentSelectedID,
+                                portalWindowIDs: portalWindowIDs
+                            )
                         }
                     }
 
@@ -318,23 +318,6 @@ extension ClipboardHubView {
             resetKey: clipboardHydrationResetKey,
             plan: activePlan
         )
-        .onAppear {
-            if !morphCoordinator.isMorphing && morphCoordinator.targetIsList != (store.viewMode == .list) {
-                morphCoordinator.snap(to: store.viewMode == .list)
-            }
-        }
-        .onChange(of: store.viewMode) { _, newMode in
-            let visibleHeadCount = activePlan.clampedLimit(
-                currentLimit: hydratedItemLimit,
-                totalCount: min(displayedItems.count, JadeGridListMorphWave.defaultMorphWindowLimit)
-            )
-            let orderedIDs = displayedItems.prefix(visibleHeadCount).map(\.id)
-            morphCoordinator.transition(
-                to: newMode == .list,
-                orderedItemIDs: orderedIDs,
-                reduceMotion: reduceMotion
-            )
-        }
         .focusable()
         .focused($isHistoryFocused)
         .focusEffectDisabled()
@@ -658,19 +641,18 @@ extension ClipboardHubView {
                             .monospacedDigit()
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .frame(minWidth: 0, alignment: .leading)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         if isList && !isRowMasked && !asset.tags.isEmpty {
-                            ForEach(asset.tags.prefix(2), id: \.self) { tag in
-                                Text("#\(tag)")
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(JadePalette.deep)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                    .frame(maxWidth: 88, alignment: .leading)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(JadePalette.jade.opacity(0.14), in: Capsule())
+                            HStack(spacing: 4) {
+                                ForEach(asset.tags.prefix(3), id: \.self) { tag in
+                                    JadeTagPill(title: "#\(tag)", emphasis: .soft, compact: true, maxWidth: 92)
+                                }
+                                if asset.tags.count > 3 {
+                                    JadeTagPill(title: "+\(asset.tags.count - 3)", emphasis: .neutral, compact: true)
+                                }
                             }
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -686,7 +668,7 @@ extension ClipboardHubView {
                     } label: {
                         JadeIcon(
                             name: isCopied ? .check : .copy,
-                            size: isList ? 18 : 16,
+                            size: 17,
                             style: isCopied ? .relief : .duoJade,
                             material: isCopied ? .imperialEmerald : nil
                         )
@@ -705,7 +687,7 @@ extension ClipboardHubView {
                     } label: {
                         JadeIcon(
                             name: asset.isPinnedInClipboard ? .pinFilled : .pin,
-                            size: isList ? 20 : 17,
+                            size: 18,
                             style: asset.isPinnedInClipboard ? .relief : .duoJade,
                             material: asset.isPinnedInClipboard ? .cinnabarRed : nil
                         )
@@ -724,7 +706,7 @@ extension ClipboardHubView {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .jadeSurface(.card, radius: 16, selected: isSelected)
-        .jadeHoverTrigger()
+        .jadeHoverTrigger(cardLift: true)
         .modifier(ClipboardMistRowHoverModifier(enabled: store.mistEnabled) { hovering in
             if hovering {
                 if hoveredRowID != asset.id { hoveredRowID = asset.id }
@@ -732,7 +714,7 @@ extension ClipboardHubView {
                 hoveredRowID = nil
             }
         })
-        .onDrag { store.makeDragItemProvider(for: asset) }
+        .modifier(ClipboardTransferDragSource(asset: asset, store: store))
         .jadeContextMenu {
             JadeMenuEntry.item(localize("capture.action.copy"), icon: .copy) {
                 copy(asset, allowDirectPaste: false)
@@ -927,20 +909,140 @@ extension ClipboardHubView {
 
 }
 
-/// Isolated morph-head subview observing `JadeGridListMorphCoordinator` on its own so staggered
-/// 55 ms ticks only re-evaluate the `<= 24` leading viewport cards without invalidating the
-/// parent `ClipboardHubView`, sidebar, inspector, or virtualized lazy tail.
-private struct ClipboardMorphHeadView<ItemContent: View>: View {
+/// Isolated toolbar toggle leaf observing `store.viewMode` so toggling Grid ↔ List never
+/// invalidates the parent `ClipboardHubView`, sidebar, or inspector column.
+struct ClipboardViewModeSwitch: View {
+    let store: ClipboardStore
+    let localize: (String) -> String
+
+    var body: some View {
+        JadeLayoutModeSwitch(
+            isList: store.viewMode == .list,
+            listTitle: localize("desk.view.list"),
+            gridTitle: localize("desk.view.grid")
+        ) { wantsList in
+            guard (store.viewMode == .list) != wantsList else { return }
+            store.viewMode = wantsList ? .list : .grid
+        }
+    }
+}
+
+/// Isolated lazy-tail subview observing `coordinator.settledIsList` only when collections exceed
+/// the `<= 24` morph-head window so Frame 0 of a toggle never rebuilds off-screen lazy grids/stacks.
+private struct ClipboardMorphTailView<ItemContent: View>: View {
     let coordinator: JadeGridListMorphCoordinator
+    let tailItems: [WeaveAsset]
+    let tailSections: [JadeGridListMorphWave.TailSection<ClipboardTimelineSection, WeaveAsset>]
+    let localize: (String) -> String
+    let gridHeight: CGFloat
+    let listHeight: CGFloat
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ isList: Bool) -> ItemContent
+
+    var body: some View {
+        if !coordinator.settledIsList {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 10),
+                    GridItem(.flexible(), spacing: 10)
+                ],
+                spacing: 10
+            ) {
+                ForEach(tailItems) { asset in
+                    itemContent(asset, false)
+                        .frame(height: gridHeight)
+                }
+            }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 6) {
+                ForEach(tailSections) { bucket in
+                    if bucket.showsHeader {
+                        JadeSectionHeader(localize(bucket.header.localizationKey), showsRule: true)
+                            .padding(.top, 6)
+                            .padding(.horizontal, 4)
+                    }
+
+                    ForEach(bucket.items) { asset in
+                        itemContent(asset, true)
+                            .frame(height: listHeight)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Isolated morph-head subview observing `store.viewMode` and `JadeGridListMorphCoordinator` on
+/// its own so Grid ↔ List toggles and 55 ms stagger ticks never invalidate the parent
+/// `ClipboardHubView`, sidebar, inspector, or virtualized lazy tail.
+private struct ClipboardMorphHeadView<ItemContent: View>: View {
+    private struct ReconcileToken: Equatable {
+        let orderedIDs: [UUID]
+        let widthBucket: Int
+        let isList: Bool
+        let groupSignature: String
+    }
+
+    let store: ClipboardStore
+    let coordinator: JadeGridListMorphCoordinator
+    let choreography: JadeCardChoreographyCoordinator<UUID>
+    let tabCascadeWave: JadeSimpleCascadeWave
     let buckets: [JadeGridListMorphWave.HeadSection<ClipboardTimelineSection, WeaveAsset>]
     let localize: (String) -> String
     let gridItemHeight: CGFloat
     let listItemHeight: CGFloat
+    let currentSelectedID: UUID?
+    let selectedAssetIDs: Set<UUID>
+    let copiedAssetID: UUID?
+    let hoveredRowID: UUID?
+    let queueOrdinals: [UUID: Int]
+    let portalWindowIDs: Set<UUID>
+    let colorScheme: ColorScheme
+    let uiScale: CGFloat
+    let isTabActive: Bool
+    let reduceMotion: Bool
     @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ isList: Bool) -> ItemContent
+
+    @State private var containerWidth: CGFloat = 0
+    @State private var hasFilterBaseline = false
 
     var body: some View {
         let firstHeader = buckets.first?.header
         let showsSectionHeaders = coordinator.targetIsList
+        let headerControlAnim = coordinator.activeControlAnimation
+        let rectPairs = JadeGridListMorphLayout.computeItemRectPairs(
+            availableWidth: containerWidth,
+            sectionItemCounts: buckets.map { $0.items.count },
+            firstSectionHeaderHeight: 22,
+            subsequentSectionHeaderHeight: 28,
+            columns: .fixed(2),
+            gridColumnSpacing: 10,
+            gridRowSpacing: 10,
+            listRowSpacing: 6,
+            gridItemHeight: gridItemHeight,
+            listItemHeight: listItemHeight
+        )
+        let flatAssets = buckets.flatMap(\.items)
+        let orderedIDs = flatAssets.map(\.id)
+        let groupSignature = "\(store.selectedBoardID?.uuidString ?? "all")|\(store.selectedSmartGroup?.rawValue ?? "none")|\(store.effectiveSourceBundleID ?? "any")"
+        let reconcileToken = ReconcileToken(
+            orderedIDs: orderedIDs,
+            widthBucket: Int(containerWidth.rounded()),
+            isList: coordinator.settledIsList,
+            groupSignature: groupSignature
+        )
+        let filterFlightAnim: Animation? = (hasFilterBaseline && isTabActive && !store.mistEnabled && !coordinator.isMorphing)
+            ? JadeMotion.resolve(JadeCardChoreography.filterFlightAnimation, reduceMotion: reduceMotion)
+            : nil
+        let bucketStarts: [Int] = {
+            var starts: [Int] = []
+            starts.reserveCapacity(buckets.count)
+            var running = 0
+            for bucket in buckets {
+                starts.append(running)
+                running += bucket.items.count
+            }
+            return starts
+        }()
 
         JadeGridListMorphLayout(
             isList: showsSectionHeaders,
@@ -951,25 +1053,195 @@ private struct ClipboardMorphHeadView<ItemContent: View>: View {
             gridItemHeight: gridItemHeight,
             listItemHeight: listItemHeight
         ) {
-            ForEach(buckets) { bucket in
+            ForEach(Array(buckets.enumerated()), id: \.element.id) { bucketOffset, bucket in
+                let startIndex = bucketStarts[bucketOffset]
                 JadeSectionHeader(localize(bucket.header.localizationKey), showsRule: true)
                     .padding(.top, bucket.header == firstHeader ? 0 : 6)
                     .padding(.horizontal, 4)
-                    .opacity(showsSectionHeaders ? 1 : 0)
-                    .offset(y: showsSectionHeaders ? 0 : -4)
+                    .frame(height: bucket.header == firstHeader ? 22 : 28, alignment: .bottom)
+                    .animation(headerControlAnim) { view in
+                        view
+                            .opacity(showsSectionHeaders ? 1 : 0)
+                            .offset(y: showsSectionHeaders ? 0 : -4)
+                    }
+                    .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
                     .allowsHitTesting(showsSectionHeaders)
                     .layoutValue(key: JadeMorphItemRoleKey.self, value: .listSectionHeader)
 
-                ForEach(bucket.items) { asset in
-                    let itemIsList = coordinator.isItemInListMode(asset.id)
-                    let inFlight = coordinator.isItemInFlight(asset.id)
-                    itemContent(asset, itemIsList)
-                        .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
-                        .layoutValue(key: JadeMorphItemIsListKey.self, value: itemIsList)
-                        .zIndex(inFlight ? 2 : 1)
+                ForEach(Array(bucket.items.enumerated()), id: \.element.id) { offset, asset in
+                    let flatIndex = startIndex + offset
+                    let slot = coordinator.itemState(for: asset.id)
+                    let choreoSlot = choreography.slot(for: asset.id)
+                    let isInspected = asset.id == currentSelectedID
+                    let isSelected = selectedAssetIDs.isEmpty ? isInspected : selectedAssetIDs.contains(asset.id)
+                    let renderKey = ClipboardMorphItemCell<ItemContent>.BaseRenderKey(
+                        slotID: ObjectIdentifier(slot),
+                        choreographySlotID: ObjectIdentifier(choreoSlot),
+                        tabCascadeWaveID: ObjectIdentifier(tabCascadeWave),
+                        asset: asset,
+                        flatIndex: flatIndex,
+                        queueOrdinal: queueOrdinals[asset.id],
+                        isInspected: isInspected,
+                        isSelected: isSelected,
+                        isCopied: copiedAssetID == asset.id,
+                        isRowMasked: store.mistEnabled && hoveredRowID != asset.id,
+                        mistEnabled: store.mistEnabled,
+                        searchQuery: store.searchQuery,
+                        searchMode: store.searchMode,
+                        hasPortalWindow: portalWindowIDs.contains(asset.id),
+                        hasThumbnail: store.thumbnails[asset.id] != nil,
+                        bundleThumbCount: asset.isMultiFileBundle ? store.filePathThumbnails.count : 0,
+                        colorScheme: colorScheme,
+                        uiScale: uiScale
+                    )
+                    ClipboardMorphItemSlot(
+                        baseRenderKey: renderKey,
+                        slot: slot,
+                        choreographySlot: choreoSlot,
+                        tabCascadeWave: tabCascadeWave,
+                        asset: asset,
+                        flatIndex: flatIndex,
+                        reduceMotion: reduceMotion,
+                        itemContent: itemContent
+                    )
                 }
             }
         }
+        .animation(filterFlightAnim, value: orderedIDs)
+        .onGeometryChange(for: CGFloat.self) { proxy in
+            proxy.size.width
+        } action: { newWidth in
+            if abs(newWidth - containerWidth) > 0.5 {
+                containerWidth = newWidth
+            }
+        }
+        .onChange(of: reconcileToken, initial: true) { _, token in
+            guard !store.mistEnabled else { return }
+            var rectsByID: [UUID: CGRect] = [:]
+            rectsByID.reserveCapacity(flatAssets.count)
+            for (idx, asset) in flatAssets.enumerated() where idx < rectPairs.count {
+                let pair = rectPairs[idx]
+                rectsByID[asset.id] = token.isList ? pair.listRect : pair.gridRect
+            }
+            if !hasFilterBaseline && !token.orderedIDs.isEmpty && containerWidth > 1 {
+                hasFilterBaseline = true
+            }
+            choreography.reconcileLayout(
+                orderedIDs: token.orderedIDs,
+                rectsByID: rectsByID,
+                isList: token.isList,
+                groupSignature: token.groupSignature,
+                isTabActive: isTabActive,
+                isMorphingGridList: coordinator.isMorphing,
+                usesLayoutPositionAnimation: true,
+                reduceMotion: reduceMotion
+            )
+        }
+        .onAppear {
+            if !coordinator.isMorphing && coordinator.targetIsList != (store.viewMode == .list) {
+                coordinator.snap(to: store.viewMode == .list)
+            }
+        }
+        .onChange(of: store.viewMode) { _, newMode in
+            choreography.resetImmediately()
+            coordinator.transition(
+                to: newMode == .list,
+                orderedItemIDs: orderedIDs,
+                reduceMotion: reduceMotion
+            )
+        }
+    }
+}
+
+/// Thin direct-child wrapper of `JadeGridListMorphLayout` that isolates per-card `@Observable`
+/// `slot.isList` tracking and emits `.layoutValue(...)` + `.transition(...)` + `.zIndex(...)`
+/// *outside* `.equatable()` (SwiftUI's `EquatableView` blocks `LayoutValueKey` propagation to an
+/// enclosing `Layout`), so Grid ↔ List flights morph continuously in lockstep with inner arc
+/// choreography and Search/Filter FLIP flights arc cleanly with zero 2× offset drift.
+private struct ClipboardMorphItemSlot<ItemContent: View>: View {
+    let baseRenderKey: ClipboardMorphItemCell<ItemContent>.BaseRenderKey
+    let slot: JadeGridListMorphCoordinator.ItemState
+    let choreographySlot: JadeCardChoreographyCoordinator<UUID>.ItemSlot
+    let tabCascadeWave: JadeSimpleCascadeWave
+    let asset: WeaveAsset
+    let flatIndex: Int
+    let reduceMotion: Bool
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ isList: Bool) -> ItemContent
+
+    var body: some View {
+        let itemIsList = slot.isList
+        ClipboardMorphItemCell(
+            renderKey: ClipboardMorphItemCell<ItemContent>.RenderKey(
+                base: baseRenderKey,
+                itemIsList: itemIsList
+            ),
+            choreographySlot: choreographySlot,
+            tabCascadeWave: tabCascadeWave,
+            asset: asset,
+            flatIndex: flatIndex,
+            itemIsList: itemIsList,
+            itemContent: itemContent
+        )
+        .equatable()
+        .transition(JadeCardChoreography.filterTransition(reduceMotion: reduceMotion))
+        .layoutValue(key: JadeMorphItemRoleKey.self, value: .item)
+        .layoutValue(key: JadeMorphItemIsListKey.self, value: itemIsList)
+        .zIndex(
+            slot.inFlight
+                ? Double(slot.flightToken % 256) + 2.0
+                : (choreographySlot.isInFlight ? 2.5 : 1.0)
+        )
+    }
+}
+
+private struct ClipboardMorphItemCell<ItemContent: View>: View, Equatable {
+    struct BaseRenderKey: Equatable {
+        let slotID: ObjectIdentifier
+        let choreographySlotID: ObjectIdentifier
+        let tabCascadeWaveID: ObjectIdentifier
+        let asset: WeaveAsset
+        let flatIndex: Int
+        let queueOrdinal: Int?
+        let isInspected: Bool
+        let isSelected: Bool
+        let isCopied: Bool
+        let isRowMasked: Bool
+        let mistEnabled: Bool
+        let searchQuery: String
+        let searchMode: ClipboardSearchMode
+        let hasPortalWindow: Bool
+        let hasThumbnail: Bool
+        let bundleThumbCount: Int
+        let colorScheme: ColorScheme
+        let uiScale: CGFloat
+    }
+
+    struct RenderKey: Equatable {
+        let base: BaseRenderKey
+        let itemIsList: Bool
+    }
+
+    let renderKey: RenderKey
+    let choreographySlot: JadeCardChoreographyCoordinator<UUID>.ItemSlot
+    let tabCascadeWave: JadeSimpleCascadeWave
+    let asset: WeaveAsset
+    let flatIndex: Int
+    let itemIsList: Bool
+    @ViewBuilder let itemContent: (_ asset: WeaveAsset, _ isList: Bool) -> ItemContent
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.renderKey == rhs.renderKey
+    }
+
+    var body: some View {
+        itemContent(asset, itemIsList)
+            .jadeCardChoreography(slot: choreographySlot)
+            .jadeCardCascade(
+                wave: tabCascadeWave,
+                index: flatIndex,
+                columns: itemIsList ? 1 : 2,
+                maxItems: 8
+            )
     }
 }
 
@@ -994,11 +1266,33 @@ private struct ClipboardMistRowHoverModifier: ViewModifier {
 private struct ClipboardMorphCardContentLayout: Layout {
     var isList: Bool
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    struct Cache {
+        var cachedIsList: Bool?
+        var cachedTextHeight: CGFloat = 0
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache()
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.cachedIsList = nil
+        cache.cachedTextHeight = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         CGSize(width: proposal.width ?? 260, height: proposal.height ?? (isList ? 76 : 186))
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGFloat? {
+        nil
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         guard subviews.count >= 3 else { return }
         let w = bounds.width
         let h = bounds.height
@@ -1023,8 +1317,15 @@ private struct ClipboardMorphCardContentLayout: Layout {
             let textX = bounds.minX + 12 + thumbW + 10
             let textW = max(1, bounds.maxX - 12 - actionsW - 8 - textX)
             let maxTextH = max(1, h - 14)
-            let textSize = subviews[1].sizeThatFits(ProposedViewSize(width: textW, height: maxTextH))
-            let clampedH = min(textSize.height, maxTextH)
+            let measuredH: CGFloat
+            if cache.cachedIsList == true, cache.cachedTextHeight > 0 {
+                measuredH = cache.cachedTextHeight
+            } else {
+                measuredH = subviews[1].sizeThatFits(ProposedViewSize(width: textW, height: maxTextH)).height
+                cache.cachedIsList = true
+                cache.cachedTextHeight = measuredH
+            }
+            let clampedH = min(measuredH, maxTextH)
             subviews[1].place(
                 at: CGPoint(x: textX, y: bounds.midY - clampedH / 2),
                 anchor: .topLeading,
@@ -1052,8 +1353,15 @@ private struct ClipboardMorphCardContentLayout: Layout {
 
             let textX = bounds.minX + 12
             let textW = max(1, bounds.maxX - 10 - actionsW - 6 - textX)
-            let textSize = subviews[1].sizeThatFits(ProposedViewSize(width: textW, height: footerH))
-            let clampedH = min(textSize.height, footerH)
+            let measuredH: CGFloat
+            if cache.cachedIsList == false, cache.cachedTextHeight > 0 {
+                measuredH = cache.cachedTextHeight
+            } else {
+                measuredH = subviews[1].sizeThatFits(ProposedViewSize(width: textW, height: footerH)).height
+                cache.cachedIsList = false
+                cache.cachedTextHeight = measuredH
+            }
+            let clampedH = min(measuredH, footerH)
             subviews[1].place(
                 at: CGPoint(x: textX, y: footerY + (footerH - clampedH) / 2),
                 anchor: .topLeading,
@@ -1141,7 +1449,7 @@ private struct ClipboardHistoryThumbnail: View {
                 if isMasked {
                     JadeIcon(name: .mistVeil, size: isList ? 24 : 32, style: .relief)
                 } else {
-                    JadeGlyph(JadeIconName.forAsset(asset), size: isList ? 48 : 46)
+                    JadeGlyph(JadeIconName.forAsset(asset), size: 46)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

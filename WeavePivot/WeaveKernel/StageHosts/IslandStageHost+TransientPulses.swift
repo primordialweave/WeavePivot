@@ -147,7 +147,7 @@ extension IslandStageHost {
         transientPulseGeneration &+= 1
         let generation = transientPulseGeneration
         transientPulseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(0.85))
+            try? await Task.sleep(for: .milliseconds(850), tolerance: .milliseconds(40))
             guard let self, !Task.isCancelled, self.transientPulseGeneration == generation else { return }
             if self.context.pointerInside {
                 self.transientPulseDeferredDismiss = true
@@ -260,6 +260,67 @@ extension IslandStageHost {
         }
     }
 
+    /// Computes true content-adaptive compartment width directly from the live declarative deck model
+    /// so built-in plugin compartments resize smoothly across states (e.g. 清音 Idle ↔ Playing ↔ Lyrics,
+    /// 月令 empty day ↔ agenda spotlight, 敛星 permission ↔ grid) with zero Frame-0 bounce or view duplication.
+    /// Returns `nil` for generic/external declarative plugins, which measure width via their live horizontal probe.
+    static func idealPluginCompartmentWidth(for snapshot: JadeDeclarativeViewSnapshot?) -> CGFloat? {
+        guard let snapshot, snapshot.nodes.count == 1 else { return nil }
+        switch snapshot.nodes[0] {
+        case .mediaDeck(_, let model):
+            switch model.status {
+            case .mistRedacted, .permissionNeeded:
+                return 456
+            case .idle:
+                return 468
+            case .playing, .paused:
+                let hasCover = model.artworkBase64.map { !$0.isEmpty } ?? false
+                let hasLyrics = !model.lyrics.isEmpty || !(model.currentLyric ?? "").isEmpty
+                let isShowingLyrics = model.showsLyricsMode && hasLyrics
+                if isShowingLyrics {
+                    return hasCover ? 568 : 548
+                }
+                return hasCover ? 548 : 524
+            }
+        case .calendarDeck(_, let model):
+            switch model.status {
+            case .notDetermined, .denied, .mistRedacted:
+                return 564
+            case .authorized:
+                let hasAgenda = (model.isViewingToday && model.spotlightEvent != nil) || !model.events.isEmpty
+                return hasAgenda ? 620 : 568
+            }
+        case .menuBarDeck(_, let model):
+            if model.status != .active {
+                return 520
+            }
+            return model.items.count <= 1 ? 540 : 620
+        case .weatherDeck(_, let model):
+            if model.status == .mistRedacted {
+                return 456
+            }
+            return model.cities.count >= 4 ? 632 : 616
+        case .livePulseDeck(_, let model):
+            if model.status == .mistRedacted {
+                return 468
+            }
+            let hasRichConsole = !model.agentSessions.isEmpty || !model.downloads.isEmpty || !model.bluetoothDevices.isEmpty
+            return hasRichConsole ? 648 : 596
+        case .noteDeck(_, let model):
+            if model.status == .mistRedacted {
+                return 468
+            }
+            return model.items.isEmpty ? 504 : 568
+        case .flowDeck(_, let model):
+            if model.status == .mistRedacted {
+                return 468
+            }
+            return model.items.count <= 1 ? 496 : 584
+        default:
+            return nil
+        }
+    }
+
     func expandedContentMetrics(for targetContext: IslandContext) -> IslandExpandedContentMetrics {
         if targetContext.activePluginCompartmentID == nil,
            !queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -267,11 +328,21 @@ extension IslandStageHost {
         }
         if let activePluginID = targetContext.activePluginCompartmentID,
            let desc = descriptor(forWidgetID: activePluginID) {
-            let measuredHeight = measuredPluginCompartment.flatMap { measurement in
-                measurement.widgetID == activePluginID ? measurement.height : nil
+            let liveSnapshot = widgetSnapshot(widgetID: activePluginID, isCompartment: true)
+            let measuredHeight = measuredPluginCompartmentHeights[activePluginID]
+                ?? measuredPluginCompartment.flatMap { measurement in
+                    measurement.widgetID == activePluginID ? measurement.height : nil
+                }
+            let effectiveWidth: CGFloat
+            if let deckIdealWidth = Self.idealPluginCompartmentWidth(for: liveSnapshot) {
+                effectiveWidth = deckIdealWidth
+            } else if let measuredWidth = measuredPluginCompartmentWidths[activePluginID] {
+                effectiveWidth = measuredWidth
+            } else {
+                effectiveWidth = CGFloat(desc.preferredCompartmentWidth)
             }
             return .plugin(
-                preferredWidth: CGFloat(desc.preferredCompartmentWidth),
+                preferredWidth: effectiveWidth,
                 preferredHeight: measuredHeight ?? CGFloat(desc.preferredCompartmentHeight)
             )
         }
@@ -291,14 +362,33 @@ extension IslandStageHost {
         }
     }
 
+    func recomputeLayoutIfActivePluginCompartmentResized(for widgetID: String) {
+        guard context.state == .expanded,
+              context.activePluginCompartmentID == widgetID,
+              queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        recomputeLayout(
+            for: activeScreen(),
+            animation: IslandMotion.compartmentSwitch(
+                reduceMotion: reduceMotion,
+                rhythm: appearance.motionRhythm,
+                style: islandPreferences.motionStyle
+            )
+        )
+    }
+
     func updatePluginCompartmentHeight(_ height: CGFloat, widgetID: String) {
+        updatePluginCompartmentSize(CGSize(width: 0, height: height), widgetID: widgetID)
+    }
+
+    func updatePluginCompartmentSize(_ size: CGSize, widgetID: String) {
         guard context.state == .expanded,
               context.activePluginCompartmentID == widgetID,
               queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              height.isFinite, height > 0 else { return }
-        let snappedHeight = ceil(height)
+              size.height.isFinite, size.height > 0 else { return }
+        let snappedHeight = ceil(size.height)
+        let currentHeight = measuredPluginCompartmentHeights[widgetID] ?? measuredPluginCompartment?.height ?? 0
         guard measuredPluginCompartment?.widgetID != widgetID
-            || measuredPluginCompartment?.height != snappedHeight else { return }
+            || abs(currentHeight - snappedHeight) > 0.5 else { return }
         // Defer out of SwiftUI's active `.onGeometryChange` layout pass so `panel.setFrame` and
         // `layout` mutation never trigger re-entrant `NSHostingView` layout or AttributeGraph cycles.
         DispatchQueue.main.async { [weak self] in
@@ -306,9 +396,43 @@ extension IslandStageHost {
                   self.context.state == .expanded,
                   self.context.activePluginCompartmentID == widgetID,
                   self.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let liveHeight = self.measuredPluginCompartmentHeights[widgetID] ?? self.measuredPluginCompartment?.height ?? 0
             guard self.measuredPluginCompartment?.widgetID != widgetID
-                || self.measuredPluginCompartment?.height != snappedHeight else { return }
+                || abs(liveHeight - snappedHeight) > 0.5 else { return }
             self.measuredPluginCompartment = (widgetID, snappedHeight)
+            self.measuredPluginCompartmentHeights[widgetID] = snappedHeight
+            self.recomputeLayout(
+                for: self.activeScreen(),
+                animation: IslandMotion.compartmentSwitch(
+                    reduceMotion: self.reduceMotion,
+                    rhythm: self.appearance.motionRhythm,
+                    style: self.islandPreferences.motionStyle
+                )
+            )
+        }
+    }
+
+    func updatePluginCompartmentIdealWidth(_ idealWidth: CGFloat, widgetID: String) {
+        guard context.state == .expanded,
+              context.activePluginCompartmentID == widgetID,
+              queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              idealWidth.isFinite, idealWidth > 0 else { return }
+        let snappedWidth = min(
+            IslandLayoutEngine.maxElasticBodyWidth,
+            max(IslandExpandedContentMetrics.minPluginCompartmentWidth, ceil(idealWidth))
+        )
+        let currentWidth = measuredPluginCompartmentWidths[widgetID]
+            ?? CGFloat(descriptor(forWidgetID: widgetID)?.preferredCompartmentWidth ?? 0)
+        guard abs(snappedWidth - currentWidth) > 1.5 else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  self.context.state == .expanded,
+                  self.context.activePluginCompartmentID == widgetID,
+                  self.queryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let liveCurrent = self.measuredPluginCompartmentWidths[widgetID]
+                ?? CGFloat(self.descriptor(forWidgetID: widgetID)?.preferredCompartmentWidth ?? 0)
+            guard abs(snappedWidth - liveCurrent) > 1.5 else { return }
+            self.measuredPluginCompartmentWidths[widgetID] = snappedWidth
             self.recomputeLayout(
                 for: self.activeScreen(),
                 animation: IslandMotion.compartmentSwitch(

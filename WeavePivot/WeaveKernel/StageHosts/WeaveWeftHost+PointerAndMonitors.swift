@@ -16,7 +16,9 @@ extension WeaveWeftHost {
 
     public func handlePointerSample(location: CGPoint, insideIslandZone: Bool) {
         guard isRevealed, liveMonitoring, let panel else { return }
+        isPointerInsideIslandZone = insideIslandZone
         if isDraggingCard {
+            releaseGapScrollCapture(syncMouseEvents: false)
             panel.ignoresMouseEvents = dropHostView?.hasActiveDragSession == true
             return
         }
@@ -25,12 +27,16 @@ extension WeaveWeftHost {
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
             let inWindow = CGPoint(x: location.x - panel.frame.minX, y: panel.frame.maxY - location.y)
+            if isGapScrollCaptureActive && !isPointInCardScrollTrack(inWindow: inWindow) {
+                releaseGapScrollCapture(syncMouseEvents: false)
+            }
             let overCard = resolvedCardHit(atWindowPoint: inWindow) != nil
             let overSearch = isSearchActive && !searchHitRectInWindow.isEmpty && searchHitRectInWindow.contains(inWindow)
-            panel.ignoresMouseEvents = !(overCard || overSearch)
+            panel.ignoresMouseEvents = !(overCard || overSearch || isGapScrollCaptureActive)
             return
         }
         if isInlineEditorVisible || isContextMenuOpen || JadeMenuPresenter.shared.isAnchored(to: panel) {
+            releaseGapScrollCapture(syncMouseEvents: false)
             panel.ignoresMouseEvents = false
             hoverLeaveTimer?.invalidate()
             hoverLeaveTimer = nil
@@ -38,12 +44,15 @@ extension WeaveWeftHost {
         }
 
         let inWindow = CGPoint(x: location.x - panel.frame.minX, y: panel.frame.maxY - location.y)
+        if isGapScrollCaptureActive && !isPointInCardScrollTrack(inWindow: inWindow) {
+            releaseGapScrollCapture(syncMouseEvents: false)
+        }
         let hitCardEntry = resolvedCardHit(atWindowPoint: inWindow)
         let overCard = hitCardEntry != nil
         let overSearch = isSearchActive && !searchHitRectInWindow.isEmpty && searchHitRectInWindow.contains(inWindow)
         let externalFileDrag = isExternalFileDragActive
         let nearDropZone = externalFileDrag && panel.frame.insetBy(dx: -16, dy: -28).contains(location)
-        let shouldAcceptMouse = overCard || overSearch || nearDropZone || isExternalDropHovered
+        let shouldAcceptMouse = overCard || overSearch || nearDropZone || isExternalDropHovered || isGapScrollCaptureActive
 
         if panel.ignoresMouseEvents == shouldAcceptMouse {
             panel.ignoresMouseEvents = !shouldAcceptMouse
@@ -254,6 +263,26 @@ extension WeaveWeftHost {
         cardHitRectsInWindow[id] = rect
     }
 
+    /// Resolves the live AppKit screen-space rectangle of a hanging Golden Weft card for Cross-Window Portal
+    /// and QuickLook zoom transitions (`nil` when Golden Weft is hidden or the card is scrolled off-track).
+    public func cardScreenRect(for assetID: UUID) -> CGRect? {
+        guard isRevealed,
+              let panel,
+              panel.isVisible,
+              panel.alphaValue > 0.05,
+              let rect = effectiveCardHitRects()[assetID],
+              rect.width >= 6,
+              rect.height >= 6 else {
+            return nil
+        }
+        return CGRect(
+            x: panel.frame.minX + rect.minX,
+            y: panel.frame.maxY - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+    }
+
     public func updateSearchHitRect(_ rect: CGRect) {
         searchHitRectInWindow = rect
     }
@@ -338,6 +367,159 @@ extension WeaveWeftHost {
             count: displayedItems.count, width: panelWidth, size: weftSize,
             pinnedCount: isSearchActive ? 0 : pinnedCount
         )
+    }
+
+    /// Window-space bounding corridor spanning all visible hanging cards (including inter-card gaps
+    /// and the Weave Knot gap), clamped strictly below the top `0...8 pt` Island vertical pull-down rim.
+    static func cardTrackScrollRect(
+        cardHitRectsInWindow: [UUID: CGRect],
+        panelWidth: CGFloat,
+        edgePadding: CGFloat = 0
+    ) -> CGRect? {
+        var minX = CGFloat.greatestFiniteMagnitude
+        var maxX = -CGFloat.greatestFiniteMagnitude
+        var minY = CGFloat.greatestFiniteMagnitude
+        var maxY = -CGFloat.greatestFiniteMagnitude
+        var found = false
+        for rect in cardHitRectsInWindow.values where rect.width > 2 && rect.height > 2 {
+            minX = min(minX, rect.minX)
+            maxX = max(maxX, rect.maxX)
+            minY = min(minY, rect.minY)
+            maxY = max(maxY, rect.maxY)
+            found = true
+        }
+        guard found else { return nil }
+        let clampedMinX = max(0, minX - edgePadding)
+        let clampedMaxX = min(max(clampedMinX, panelWidth), maxX + edgePadding)
+        let clampedMinY = max(10, minY - 4)
+        guard clampedMaxX > clampedMinX, maxY > clampedMinY else { return nil }
+        return CGRect(
+            x: clampedMinX,
+            y: clampedMinY,
+            width: clampedMaxX - clampedMinX,
+            height: maxY - clampedMinY
+        )
+    }
+
+    func isPointInCardScrollTrack(inWindow point: CGPoint) -> Bool {
+        guard let panel else { return false }
+        let gapPadding: CGFloat = maximumScrollOffset > 0
+            ? max(0, WeaveWeftLayout.spacing(size: weftSize) - WeaveWeftLayout.cardWidth(size: weftSize))
+            : 0
+        guard let trackRect = Self.cardTrackScrollRect(
+            cardHitRectsInWindow: effectiveCardHitRects(),
+            panelWidth: panel.frame.width,
+            edgePadding: gapPadding
+        ) else { return false }
+        return trackRect.contains(point)
+    }
+
+    func handlePanelScrollWheel(_ event: NSEvent) {
+        if maximumScrollOffset > 0 {
+            updateGapScrollCapture(for: event)
+        } else if isGapScrollCaptureActive {
+            releaseGapScrollCapture(syncMouseEvents: true)
+        }
+        handleScrollWheel(event)
+    }
+
+    /// Fallback `.scrollWheel` handler when `WeaveWeftPanel` is click-through in a gap between cards
+    /// (`CLP-13` / `MT-15`). Preserves 100% transparent click-through at rest while enabling smooth
+    /// horizontal scrolling anywhere across the visible card corridor and temporarily holding panel
+    /// mouse ownership during an active scroll gesture so underlying windows do not scroll alongside.
+    @discardableResult
+    func handleFallbackScrollWheel(_ event: NSEvent, location: CGPoint) -> Bool {
+        guard isRevealed,
+              liveMonitoring,
+              !isInlineEditorVisible,
+              !isDraggingCard,
+              sharingSession == nil,
+              !isContextMenuOpen,
+              !JadeMenuPresenter.shared.isVisible,
+              !JadePopoverPresenter.shared.isVisible,
+              let panel,
+              maximumScrollOffset > 0 else {
+            return false
+        }
+        if isQuickLookPanelVisible,
+           let qlFrame = QLPreviewPanel.shared()?.frame,
+           qlFrame.contains(location) {
+            return false
+        }
+        let inWindow = CGPoint(x: location.x - panel.frame.minX, y: panel.frame.maxY - location.y)
+        guard isPointInCardScrollTrack(inWindow: inWindow) else {
+            if isGapScrollCaptureActive {
+                releaseGapScrollCapture(syncMouseEvents: true)
+            }
+            return false
+        }
+        if isPointerInsideIslandZone {
+            guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) else {
+                return false
+            }
+        }
+        updateGapScrollCapture(for: event)
+        handleScrollWheel(event)
+        return true
+    }
+
+    func updateGapScrollCapture(for event: NSEvent) {
+        let phase = event.phase
+        let momentum = event.momentumPhase
+
+        if phase == .cancelled || momentum == .ended || momentum == .cancelled {
+            releaseGapScrollCapture(syncMouseEvents: true)
+            return
+        }
+
+        let timeout: TimeInterval
+        if phase == .mayBegin {
+            timeout = 0.25
+        } else if phase == .ended {
+            timeout = 0.06
+        } else {
+            timeout = 0.22
+        }
+
+        isGapScrollCaptureActive = true
+        if let panel, panel.ignoresMouseEvents {
+            panel.ignoresMouseEvents = false
+        }
+        scheduleGapScrollRelease(after: timeout)
+    }
+
+    private func scheduleGapScrollRelease(after delay: TimeInterval) {
+        gapScrollReleaseTimer?.invalidate()
+        gapScrollReleaseTimer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.releaseGapScrollCapture(syncMouseEvents: true)
+            }
+        }
+        if let gapScrollReleaseTimer {
+            RunLoop.main.add(gapScrollReleaseTimer, forMode: .common)
+        }
+    }
+
+    func releaseGapScrollCapture(syncMouseEvents: Bool) {
+        gapScrollReleaseTimer?.invalidate()
+        gapScrollReleaseTimer = nil
+        let wasActive = isGapScrollCaptureActive
+        isGapScrollCaptureActive = false
+        guard syncMouseEvents, wasActive, isRevealed, let panel else { return }
+        guard !isDraggingCard,
+              sharingSession == nil,
+              !isInlineEditorVisible,
+              !isContextMenuOpen,
+              !JadeMenuPresenter.shared.isAnchored(to: panel) else { return }
+        let location = NSEvent.mouseLocation
+        let inWindow = CGPoint(x: location.x - panel.frame.minX, y: panel.frame.maxY - location.y)
+        let overCard = resolvedCardHit(atWindowPoint: inWindow) != nil
+        let overSearch = isSearchActive && !searchHitRectInWindow.isEmpty && searchHitRectInWindow.contains(inWindow)
+        let nearDropZone = isExternalFileDragActive && panel.frame.insetBy(dx: -16, dy: -28).contains(location)
+        let shouldAcceptMouse = overCard || overSearch || nearDropZone || isExternalDropHovered
+        if panel.ignoresMouseEvents == shouldAcceptMouse {
+            panel.ignoresMouseEvents = !shouldAcceptMouse
+        }
     }
 
     func handleScrollWheel(_ event: NSEvent) {
@@ -703,6 +885,19 @@ extension WeaveWeftHost {
                 return event
             }
         }
+        if scrollMonitor == nil {
+            scrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    _ = self?.handleFallbackScrollWheel(event, location: NSEvent.mouseLocation)
+                }
+            }
+        }
+        if localScrollMonitor == nil {
+            localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+                guard let self, self.isRevealed, event.window !== self.panel else { return event }
+                return self.handleFallbackScrollWheel(event, location: NSEvent.mouseLocation) ? nil : event
+            }
+        }
         if keyMonitor == nil {
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, self.isRevealed else { return event }
@@ -720,6 +915,14 @@ extension WeaveWeftHost {
             NSEvent.removeMonitor(localClickOutsideMonitor)
             self.localClickOutsideMonitor = nil
         }
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
+            self.scrollMonitor = nil
+        }
+        if let localScrollMonitor {
+            NSEvent.removeMonitor(localScrollMonitor)
+            self.localScrollMonitor = nil
+        }
         if let keyMonitor {
             NSEvent.removeMonitor(keyMonitor)
             self.keyMonitor = nil
@@ -731,6 +934,8 @@ extension WeaveWeftHost {
         hoverLeaveTimer = nil
         hoverZoomTimer?.invalidate()
         hoverZoomTimer = nil
+        gapScrollReleaseTimer?.invalidate()
+        gapScrollReleaseTimer = nil
         for task in copiedFlashTasks.values {
             task.cancel()
         }

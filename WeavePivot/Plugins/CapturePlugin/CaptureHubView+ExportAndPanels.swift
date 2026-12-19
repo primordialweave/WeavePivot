@@ -70,6 +70,12 @@ extension CaptureHubView {
                                 jadeIcon: .clock
                             )
                         }
+                        .id(asset.id)
+                        .transition(JadeStageChoreography.inspectorSwapTransition(reduceMotion: reduceMotion))
+                        .animation(
+                            JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion),
+                            value: asset.id
+                        )
 
                         if !mist && !isRecording(asset) && !workingDocument.isEmpty {
                             HStack(spacing: 6) {

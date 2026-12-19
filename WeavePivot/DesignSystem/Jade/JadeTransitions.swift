@@ -167,161 +167,189 @@ public enum JadeThemeTransitionGeometry {
     }
 }
 
-// MARK: - Zero-Snapshot CoreAnimation GPU Theme Veil Assets
+// MARK: - Zero-Snapshot CoreAnimation GPU Eclipse Wavefront Palette & Paths
 
-/// Static pre-baked GPU textures for Origin-Anchored Circular Reveal theme transitions.
-/// Eliminates synchronous CPU `NSView.cacheDisplay` (1,800+ ms on macOS 26 Liquid Glass) and
-/// 120 Hz main-thread SwiftUI `Animatable` ticks; every frame composes strictly in WindowServer.
+/// Pure GPU vector geometry and direction-aware Solar Eclipse palette for Origin-Anchored
+/// Circular Reveal theme transitions.
+/// Eliminates synchronous CPU `NSView.cacheDisplay` (1,800+ ms on macOS 26 Liquid Glass),
+/// eliminates upscaled bitmap pixelation, and runs 100% on WindowServer GPU at 120 Hz.
 @MainActor
-private enum JadeThemeGPUAssets {
-    /// Initial cutout hole radius fraction inside the 256×256 inverted alpha mask (`4 px / 128 px = 1/32`).
-    static let maskHoleFraction: CGFloat = 1.0 / 32.0
-    /// Feather annulus outer radius fraction (`~24%` soft celadon glass edge).
-    static let maskFeatherOuterFraction: CGFloat = (1.0 / 32.0) * 1.24
+private enum JadeThemeEclipseWavefront {
+    /// Starting aperture radius (`18 pt`, `36 pt` diameter) matching `JadeEclipseThemeToggle`'s
+    /// circular orb so the wavefront visibly blooms directly out of the switch while leaving the
+    /// morphing Sun/Moon orb uncovered from Frame 0.
+    static let initialApertureRadius: CGFloat = 18
 
-    private static var cachedApertureMask: CGImage?
-    private static var cachedRimImages: [JadeMaterial: CGImage] = [:]
+    /// Constant optical stroke widths (`pt`) for the three concentric GPU vector corona layers
+    /// (zero offscreen Gaussian shadow blur; crisp at every radius on Retina 2×/3×).
+    static let outerHaloWidth: CGFloat = 34
+    static let midGlowWidth: CGFloat = 11
+    static let coreFilamentStartWidth: CGFloat = 3.0
+    static let coreFilamentEndWidth: CGFloat = 1.8
 
-    /// 256×256 8-bit alpha-only inverted radial aperture mask (`64 KB`, built once and cached).
-    /// Inside `maskHoleFraction`: alpha = 0 (transparent reveal aperture).
-    /// Outside `maskFeatherOuterFraction`: alpha = 255 (opaque old-theme veil).
-    static func apertureMaskImage() -> CGImage? {
-        if let cachedApertureMask { return cachedApertureMask }
-        let size = 256
-        let half = Float(size) * 0.5
-        let r0 = Float(maskHoleFraction) * half
-        let r1 = Float(maskFeatherOuterFraction) * half
-        let invSpan = 1.0 / max(0.001, r1 - r0)
-
-        var bytes = [UInt8](repeating: 255, count: size * size)
-        for y in 0..<size {
-            let dy = (Float(y) + 0.5) - half
-            let dy2 = dy * dy
-            let rowOffset = y * size
-            for x in 0..<size {
-                let dx = (Float(x) + 0.5) - half
-                let dist = sqrt(dx * dx + dy2)
-                if dist <= r0 {
-                    bytes[rowOffset + x] = 0
-                } else if dist < r1 {
-                    let t = (dist - r0) * invSpan
-                    let smooth = t * t * (3.0 - 2.0 * t)
-                    bytes[rowOffset + x] = UInt8(min(255, max(0, Int((smooth * 255.0).rounded()))))
-                }
-            }
-        }
-
-        let provider = CGDataProvider(data: Data(bytes) as CFData)
-        guard let provider else { return nil }
-        let image = CGImage(
-            width: size,
-            height: size,
-            bitsPerComponent: 8,
-            bitsPerPixel: 8,
-            bytesPerRow: size,
-            space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
-        cachedApertureMask = image
-        return image
-    }
-
-    /// 256×256 RGBA luminous jade wavefront ring (`256 KB` per accent material, built once and cached).
-    static func wavefrontRimImage(for material: JadeMaterial) -> CGImage? {
-        if let cached = cachedRimImages[material] { return cached }
-        let size = 256
-        let half = Float(size) * 0.5
-        let rgb = IslandAccentOptics.resolve(for: material).shaderRGB
-        let rCol = min(1.0, rgb.x * 0.62 + 0.94 * 0.38)
-        let gCol = min(1.0, rgb.y * 0.62 + 0.99 * 0.38)
-        let bCol = min(1.0, rgb.z * 0.62 + 0.97 * 0.38)
-
-        let ringCenter: Float = 0.84
-        let ringHalfWidth: Float = 0.14
-        var rgba = [UInt8](repeating: 0, count: size * size * 4)
-
-        for y in 0..<size {
-            let ny = ((Float(y) + 0.5) - half) / half
-            let ny2 = ny * ny
-            let row = y * size * 4
-            for x in 0..<size {
-                let nx = ((Float(x) + 0.5) - half) / half
-                let r = sqrt(nx * nx + ny2)
-                let delta = abs(r - ringCenter)
-                if delta < ringHalfWidth {
-                    let u = 1.0 - (delta / ringHalfWidth)
-                    let alpha = u * u * (3.0 - 2.0 * u) * 0.72
-                    let idx = row + x * 4
-                    // Premultiplied RGBA
-                    rgba[idx] = UInt8(min(255, max(0, Int((rCol * alpha * 255.0).rounded()))))
-                    rgba[idx + 1] = UInt8(min(255, max(0, Int((gCol * alpha * 255.0).rounded()))))
-                    rgba[idx + 2] = UInt8(min(255, max(0, Int((bCol * alpha * 255.0).rounded()))))
-                    rgba[idx + 3] = UInt8(min(255, max(0, Int((alpha * 255.0).rounded()))))
-                }
-            }
-        }
-
-        let provider = CGDataProvider(data: Data(rgba) as CFData)
-        guard let provider else { return nil }
-        let image = CGImage(
-            width: size,
-            height: size,
-            bitsPerComponent: 8,
-            bitsPerPixel: 32,
-            bytesPerRow: size * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
-        if let image {
-            cachedRimImages[material] = image
-        }
-        return image
+    struct CoronaPalette {
+        let outerHalo: CGColor
+        let midGlow: CGColor
+        let coreFilament: CGColor
     }
 
     static func atmosphericVeilColor(isDark: Bool) -> CGColor {
         if isDark {
-            return NSColor(srgbRed: 0.055, green: 0.105, blue: 0.095, alpha: 1.0).cgColor
+            return NSColor(srgbRed: 0.042, green: 0.082, blue: 0.074, alpha: 1.0).cgColor
         } else {
-            return NSColor(srgbRed: 0.925, green: 0.978, blue: 0.955, alpha: 1.0).cgColor
+            return NSColor(srgbRed: 0.928, green: 0.978, blue: 0.958, alpha: 1.0).cgColor
         }
+    }
+
+    /// Atmospheric gradient stops for the retreating previous-theme veil.
+    /// - When a pre-decoded `prevBackdropCGImage` is present, applies a subtle translucent
+    ///   celadon/obsidian glaze so the retreating mood stays unmistakable without obscuring texture.
+    /// - When no backdrop image is present (`.pureGradient`), supplies a rich full-opacity gradient
+    ///   matching `JadeWallpaper`'s pure celadon/obsidian canvas.
+    static func atmosphericVeilGradientColors(
+        previousIsDark: Bool,
+        hasBackdropImage: Bool
+    ) -> [CGColor] {
+        let alpha: CGFloat = hasBackdropImage ? 0.30 : 1.0
+        if previousIsDark {
+            return [
+                NSColor(srgbRed: 0.032, green: 0.068, blue: 0.062, alpha: alpha).cgColor,
+                NSColor(srgbRed: 0.048, green: 0.098, blue: 0.088, alpha: alpha).cgColor,
+                NSColor(srgbRed: 0.022, green: 0.046, blue: 0.042, alpha: alpha).cgColor,
+            ]
+        } else {
+            return [
+                NSColor(srgbRed: 0.956, green: 0.992, blue: 0.978, alpha: alpha).cgColor,
+                NSColor(srgbRed: 0.896, green: 0.964, blue: 0.936, alpha: alpha).cgColor,
+                NSColor(srgbRed: 0.842, green: 0.942, blue: 0.902, alpha: alpha).cgColor,
+            ]
+        }
+    }
+
+    /// Direction-aware Solar Eclipse corona colors harmonized with the active `JadeMaterial`:
+    /// - `goingDark == true` (Light -> Dark, 日食降临): warm solar-amber & ivory-gold eclipse corona
+    ///   rimmed by accent-tinted celadon penumbra.
+    /// - `goingDark == false` (Dark -> Light, 晨曦复圆): luminous imperial-jade & pearl-ivory dawn ring.
+    static func coronaPalette(for material: JadeMaterial, goingDark: Bool) -> CoronaPalette {
+        let accentRGB = IslandAccentOptics.resolve(for: material).shaderRGB
+        let ar = CGFloat(accentRGB.x)
+        let ag = CGFloat(accentRGB.y)
+        let ab = CGFloat(accentRGB.z)
+
+        if goingDark {
+            let isGold = (material == .obsidianGold)
+            let outer = NSColor(
+                srgbRed: isGold ? 0.922 : min(1.0, ar * 0.45 + 0.55 * 0.88),
+                green: isGold ? 0.784 : min(1.0, ag * 0.48 + 0.52 * 0.78),
+                blue: isGold ? 0.494 : min(1.0, ab * 0.48 + 0.52 * 0.56),
+                alpha: 1.0
+            ).cgColor
+            let mid = NSColor(
+                srgbRed: isGold ? 0.985 : 1.000,
+                green: isGold ? 0.855 : 0.835,
+                blue: isGold ? 0.565 : 0.465,
+                alpha: 1.0
+            ).cgColor
+            let core = NSColor(
+                srgbRed: 1.000,
+                green: 0.968,
+                blue: 0.855,
+                alpha: 1.0
+            ).cgColor
+            return CoronaPalette(outerHalo: outer, midGlow: mid, coreFilament: core)
+        } else {
+            let outer = NSColor(
+                srgbRed: min(1.0, ar * 0.58 + 0.42 * 0.62),
+                green: min(1.0, ag * 0.58 + 0.42 * 0.94),
+                blue: min(1.0, ab * 0.58 + 0.42 * 0.84),
+                alpha: 1.0
+            ).cgColor
+            let mid = NSColor(
+                srgbRed: min(1.0, ar * 0.35 + 0.65 * 0.72),
+                green: min(1.0, ag * 0.35 + 0.65 * 0.98),
+                blue: min(1.0, ab * 0.35 + 0.65 * 0.90),
+                alpha: 1.0
+            ).cgColor
+            let core = NSColor(
+                srgbRed: 0.975,
+                green: 1.000,
+                blue: 0.988,
+                alpha: 1.0
+            ).cgColor
+            return CoronaPalette(outerHalo: outer, midGlow: mid, coreFilament: core)
+        }
+    }
+
+    /// Exact vector circle path in non-flipped CoreAnimation coordinates (`y = 0` at bottom).
+    static func circlePath(center: CGPoint, radius: CGFloat) -> CGPath {
+        let r = max(0.5, radius)
+        return CGPath(
+            ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2),
+            transform: nil
+        )
+    }
+
+    /// Even-odd vector cutout path (outer bounds rect + inner circular reveal hole).
+    /// Because every invocation emits the exact same subpath & control-point topology, CoreAnimation
+    /// interpolates between `startRadius` and `endRadius` as a mathematically exact circle at 120 Hz.
+    static func evenOddMaskPath(bounds: CGRect, center: CGPoint, radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        // Oversize outer rect by 2 pt so Retina edge anti-aliasing never leaks a 1 px hairline.
+        path.addRect(bounds.insetBy(dx: -2, dy: -2))
+        let r = max(0.5, radius)
+        path.addEllipse(in: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+        return path
     }
 }
 
 /// Zero-overhead pure `CALayer` veil mounted directly on a window's `contentView.layer`.
+/// Uses native non-flipped macOS CoreAnimation coordinates across every sublayer (`veilLayer`,
+/// `maskLayer`, and concentric vector corona `CAShapeLayer`s) so `CGImage` backdrops remain
+/// right-side-up and the circular reveal cutout + luminous corona rings stay sub-pixel locked.
 /// Bypasses AppKit `NSHostingView.addSubview`/`removeFromSuperview` completely so theme toggles
 /// never trigger synchronous AppKit view-hierarchy invalidation or hit-test interference.
 private final class ThemeVeilLayerBundle {
     let containerLayer = CALayer()
     let veilLayer = CALayer()
-    var maskLayer: CALayer?
-    var rimLayer: CALayer?
+    let veilGradientLayer = CAGradientLayer()
+    var maskLayer: CAShapeLayer?
+    var outerHaloLayer: CAShapeLayer?
+    var midGlowLayer: CAShapeLayer?
+    var coreFilamentLayer: CAShapeLayer?
 
-    init(bounds: CGRect) {
+    init(bounds: CGRect, backingScale: CGFloat) {
+        let scale = max(1.0, backingScale)
         containerLayer.frame = bounds
         containerLayer.backgroundColor = NSColor.clear.cgColor
         containerLayer.masksToBounds = true
-        containerLayer.isGeometryFlipped = true
         containerLayer.zPosition = 10_000
+        containerLayer.contentsScale = scale
         containerLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
 
         veilLayer.frame = CGRect(origin: .zero, size: bounds.size)
         veilLayer.contentsGravity = .resizeAspectFill
         veilLayer.masksToBounds = true
+        veilLayer.contentsScale = scale
         veilLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+
+        // Native non-flipped CoreAnimation gradient: top (y = 1) -> bottom (y = 0).
+        veilGradientLayer.frame = CGRect(origin: .zero, size: bounds.size)
+        veilGradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+        veilGradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+        veilGradientLayer.locations = [0.0, 0.48, 1.0]
+        veilGradientLayer.contentsScale = scale
+        veilGradientLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        veilLayer.addSublayer(veilGradientLayer)
+
         containerLayer.addSublayer(veilLayer)
     }
 
     func tearDown() {
         maskLayer?.removeAllAnimations()
-        rimLayer?.removeAllAnimations()
+        outerHaloLayer?.removeAllAnimations()
+        midGlowLayer?.removeAllAnimations()
+        coreFilamentLayer?.removeAllAnimations()
+        veilGradientLayer.removeAllAnimations()
         veilLayer.removeAllAnimations()
         containerLayer.removeAllAnimations()
         containerLayer.removeFromSuperlayer()
@@ -330,10 +358,12 @@ private final class ThemeVeilLayerBundle {
 
 // MARK: - Window Theme Transition Coordinator
 
-/// Coordinates Zero-Snapshot GPU-only Origin-Anchored Theme Transitions (`Circular Reveal` with
-/// luminous celadon wavefront on the active window, lightweight `Crossfade` on secondary windows).
-/// Runs 100% on CoreAnimation's Render Server (`CASpringAnimation`) with 0.0 ms main-thread per-frame
-/// cost, monotonic `generation` tokens for redirectable interruption, and immediate Mist / `Reduce Motion` teardown.
+/// Coordinates Zero-Snapshot GPU-only Origin-Anchored Theme Transitions (vector Solar Eclipse
+/// `Circular Reveal` with concentric luminous celadon-gold wavefront rings on the active window,
+/// lightweight atmospheric `Crossfade` on secondary windows).
+/// Runs 100% on CoreAnimation's Render Server (`CABasicAnimation` / `CAKeyframeAnimation`) with
+/// 0.0 ms main-thread per-frame cost, monotonic `generation` tokens for redirectable interruption,
+/// and immediate Mist / `Reduce Motion` teardown.
 @MainActor
 public final class JadeWindowThemeTransitionCoordinator {
     public struct TransitionToken {
@@ -342,10 +372,11 @@ public final class JadeWindowThemeTransitionCoordinator {
 
     fileprivate enum Mode {
         case circularReveal(
-            origin: CGPoint,
-            maxRadius: CGFloat,
-            targetMaskScale: CGFloat,
-            targetRimScale: CGFloat
+            bounds: CGRect,
+            topLeftOrigin: CGPoint,
+            layerOrigin: CGPoint,
+            initialRadius: CGFloat,
+            endRadius: CGFloat
         )
         case crossfade
     }
@@ -359,6 +390,7 @@ public final class JadeWindowThemeTransitionCoordinator {
 
     private struct ActiveWindowTransition {
         let generation: UInt64
+        let topLeftOrigin: CGPoint?
         let layers: ThemeVeilLayerBundle
         var cleanupTask: Task<Void, Never>?
     }
@@ -382,6 +414,12 @@ public final class JadeWindowThemeTransitionCoordinator {
         activeTransitions[ObjectIdentifier(window)]?.generation
     }
 
+    /// Resolved top-left (`y = 0` at window top) reveal origin for `window`, if an origin-anchored
+    /// circular reveal is active (used by unit tests to verify coordinate-space parity).
+    public func activeOrigin(for window: NSWindow) -> CGPoint? {
+        activeTransitions[ObjectIdentifier(window)]?.topLeftOrigin
+    }
+
     /// Mounts a zero-snapshot GPU atmospheric veil carrying the **previous** theme's backdrop/palette
     /// immediately before `NSApp?.appearance` flips (sub-millisecond cost; zero `cacheDisplay`).
     public func prepareTransition(
@@ -403,11 +441,20 @@ public final class JadeWindowThemeTransitionCoordinator {
         guard !uniqueWindows.isEmpty else { return nil }
 
         let prevDark = previousIsDark ?? (JadeAppearanceRuntime.shared.resolvedColorScheme == .dark)
+        let goingDark = !prevDark
         let prevBackdrop = previousBackdrop ?? JadeAppearanceRuntime.shared.preferences.backdropStyle
         let prevBackdropCGImage: CGImage? = prevBackdrop.assetName(isDark: prevDark).flatMap {
             JadeWallpaper.cachedBackdropCGImage(named: $0)
         }
-        let veilBaseColor = JadeThemeGPUAssets.atmosphericVeilColor(isDark: prevDark)
+        let veilBaseColor = JadeThemeEclipseWavefront.atmosphericVeilColor(isDark: prevDark)
+        let veilGradientColors = JadeThemeEclipseWavefront.atmosphericVeilGradientColors(
+            previousIsDark: prevDark,
+            hasBackdropImage: prevBackdropCGImage != nil
+        )
+        let coronaPalette = JadeThemeEclipseWavefront.coronaPalette(
+            for: accentMaterial,
+            goingDark: goingDark
+        )
         let primaryID = primaryWindow.map(ObjectIdentifier.init)
         var prepared: [PreparedEntry] = []
 
@@ -437,59 +484,100 @@ public final class JadeWindowThemeTransitionCoordinator {
             let isPrimary = (primaryID != nil && windowID == primaryID)
                 || (primaryID == nil && window === uniqueWindows.first)
 
-            let layers = ThemeVeilLayerBundle(bounds: hostLayer.bounds)
+            let backingScale = window.backingScaleFactor > 0
+                ? window.backingScaleFactor
+                : (NSScreen.main?.backingScaleFactor ?? 2.0)
+            let layerBounds = CGRect(origin: .zero, size: hostLayer.bounds.size)
+            let layers = ThemeVeilLayerBundle(bounds: hostLayer.bounds, backingScale: backingScale)
             layers.veilLayer.backgroundColor = veilBaseColor
+            layers.veilGradientLayer.colors = veilGradientColors
             if let prevBackdropCGImage {
                 layers.veilLayer.contents = prevBackdropCGImage
             }
 
             let mode: Mode
-            if isPrimary, let maskImage = JadeThemeGPUAssets.apertureMaskImage() {
-                let origin = JadeThemeTransitionGeometry.resolveLocalOrigin(
+            let recordedTopLeftOrigin: CGPoint?
+            if isPrimary {
+                // AppKit `screenOrigin` & `window.frame` are bottom-left; pass `isFlipped: false`
+                // to obtain canonical top-left coordinates (`y = 0` at top), then convert explicitly
+                // into CoreAnimation's native non-flipped layer space (`y = height - topLeftY`).
+                let topLeftOrigin = JadeThemeTransitionGeometry.resolveLocalOrigin(
                     screenOrigin: screenOrigin,
                     windowFrame: window.frame,
                     contentBounds: contentView.bounds,
-                    isFlipped: true
+                    isFlipped: false
+                )
+                let layerOrigin = CGPoint(
+                    x: topLeftOrigin.x,
+                    y: max(0, min(layerBounds.height, layerBounds.height - topLeftOrigin.y))
                 )
                 let maxRadius = max(
                     32,
-                    JadeThemeTransitionGeometry.maxCornerRadius(from: origin, in: contentView.bounds.size)
+                    JadeThemeTransitionGeometry.maxCornerRadius(from: topLeftOrigin, in: layerBounds.size)
                 )
-                // Mask covers 100% of the window at scale = 1.0 (half-width = maxRadius * 1.12).
-                let maskSpan = maxRadius * 2.24
-                let initialHoleRadius = max(1, (maskSpan * 0.5) * JadeThemeGPUAssets.maskHoleFraction)
-                let targetMaskScale = max(2.0, (maxRadius * 1.18) / initialHoleRadius)
+                let initialRadius = min(
+                    JadeThemeEclipseWavefront.initialApertureRadius,
+                    maxRadius * 0.25
+                )
+                let endRadius = maxRadius * 1.12
 
-                let maskLayer = CALayer()
-                maskLayer.contents = maskImage
-                maskLayer.bounds = CGRect(x: 0, y: 0, width: maskSpan, height: maskSpan)
-                maskLayer.position = origin
-                maskLayer.transform = CATransform3DIdentity
-                layers.veilLayer.opacity = 0.88
+                let maskLayer = CAShapeLayer()
+                maskLayer.frame = layerBounds
+                maskLayer.contentsScale = backingScale
+                maskLayer.fillRule = .evenOdd
+                maskLayer.fillColor = NSColor.black.cgColor
+                maskLayer.path = JadeThemeEclipseWavefront.evenOddMaskPath(
+                    bounds: layerBounds,
+                    center: layerOrigin,
+                    radius: initialRadius
+                )
+                layers.veilLayer.opacity = 0.92
                 layers.veilLayer.mask = maskLayer
                 layers.maskLayer = maskLayer
 
-                let rimBaseDiameter: CGFloat = 44
-                let targetRimScale = max(2.0, (maxRadius * 2.28) / (rimBaseDiameter * 0.84))
-                if let rimImage = JadeThemeGPUAssets.wavefrontRimImage(for: accentMaterial) {
-                    let rimLayer = CALayer()
-                    rimLayer.contents = rimImage
-                    rimLayer.bounds = CGRect(x: 0, y: 0, width: rimBaseDiameter, height: rimBaseDiameter)
-                    rimLayer.position = origin
-                    rimLayer.opacity = 0.0
-                    rimLayer.transform = CATransform3DIdentity
-                    layers.containerLayer.addSublayer(rimLayer)
-                    layers.rimLayer = rimLayer
-                }
+                let startCircle = JadeThemeEclipseWavefront.circlePath(
+                    center: layerOrigin,
+                    radius: initialRadius
+                )
+                let outerHalo = makeCoronaRingLayer(
+                    frame: layerBounds,
+                    backingScale: backingScale,
+                    path: startCircle,
+                    strokeColor: coronaPalette.outerHalo,
+                    lineWidth: JadeThemeEclipseWavefront.outerHaloWidth
+                )
+                let midGlow = makeCoronaRingLayer(
+                    frame: layerBounds,
+                    backingScale: backingScale,
+                    path: startCircle,
+                    strokeColor: coronaPalette.midGlow,
+                    lineWidth: JadeThemeEclipseWavefront.midGlowWidth
+                )
+                let coreFilament = makeCoronaRingLayer(
+                    frame: layerBounds,
+                    backingScale: backingScale,
+                    path: startCircle,
+                    strokeColor: coronaPalette.coreFilament,
+                    lineWidth: JadeThemeEclipseWavefront.coreFilamentStartWidth
+                )
+                layers.containerLayer.addSublayer(outerHalo)
+                layers.containerLayer.addSublayer(midGlow)
+                layers.containerLayer.addSublayer(coreFilament)
+                layers.outerHaloLayer = outerHalo
+                layers.midGlowLayer = midGlow
+                layers.coreFilamentLayer = coreFilament
 
+                recordedTopLeftOrigin = topLeftOrigin
                 mode = .circularReveal(
-                    origin: origin,
-                    maxRadius: maxRadius,
-                    targetMaskScale: targetMaskScale,
-                    targetRimScale: targetRimScale
+                    bounds: layerBounds,
+                    topLeftOrigin: topLeftOrigin,
+                    layerOrigin: layerOrigin,
+                    initialRadius: initialRadius,
+                    endRadius: endRadius
                 )
             } else {
-                layers.veilLayer.opacity = 0.72
+                layers.veilLayer.opacity = 0.78
+                recordedTopLeftOrigin = nil
                 mode = .crossfade
             }
 
@@ -497,6 +585,7 @@ public final class JadeWindowThemeTransitionCoordinator {
 
             activeTransitions[windowID] = ActiveWindowTransition(
                 generation: generation,
+                topLeftOrigin: recordedTopLeftOrigin,
                 layers: layers,
                 cleanupTask: nil
             )
@@ -510,16 +599,29 @@ public final class JadeWindowThemeTransitionCoordinator {
             )
         }
 
+        if !prepared.isEmpty {
+            let maxPrepareDuration = prepared.reduce(0.24) { acc, entry in
+                let base: Double = switch entry.mode {
+                case .circularReveal:
+                    max(0.24, JadeMotion.Hero.themeRevealSpring.duration * entry.rhythm.durationScale)
+                case .crossfade:
+                    max(0.18, JadeMotion.Hero.themeCrossfadeSpring.duration * entry.rhythm.durationScale)
+                }
+                return max(acc, base)
+            }
+            JadeTransitionActivity.shared.markTransition(duration: maxPrepareDuration + 0.06)
+        }
         return prepared.isEmpty ? nil : TransitionToken(entries: prepared)
     }
 
-    /// Launches the pure WindowServer GPU `CASpringAnimation` sweep in the exact same frame as the
+    /// Launches the pure WindowServer GPU Solar Eclipse sweep in the exact same frame as the
     /// committed appearance flip (0.0 ms per-frame CPU overhead).
     public func commitTransition(_ token: TransitionToken?) {
         guard let token else { return }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        var maxCommittedDurationSeconds: TimeInterval = 0
 
         for entry in token.entries {
             guard var active = activeTransitions[entry.windowID],
@@ -530,86 +632,131 @@ public final class JadeWindowThemeTransitionCoordinator {
 
             let cleanupDelayMs: Int
             switch entry.mode {
-            case .circularReveal(_, _, let targetMaskScale, let targetRimScale):
-                guard let maskAnim = JadeMotion.makeCASpringAnimation(
-                    keyPath: "transform.scale",
-                    spring: JadeMotion.themeRevealSpring,
-                    reduceMotion: false,
-                    rhythm: entry.rhythm
-                ) else {
-                    cancelTransition(for: entry.windowID)
-                    continue
-                }
-                let logicalDuration = JadeMotion.themeRevealSpring.duration * entry.rhythm.durationScale
-                let animDuration = min(maskAnim.settlingDuration, logicalDuration * 1.45)
+            case .circularReveal(let bounds, _, let layerOrigin, let initialRadius, let endRadius):
+                let revealDuration = max(
+                    0.24,
+                    JadeMotion.Hero.themeRevealSpring.duration * entry.rhythm.durationScale
+                )
+                // Smooth S-curve synced with `eclipseToggleSpring`: nucleates clearly around the
+                // toggle orb (0–120 ms), sweeps silkily through center totality (120–480 ms),
+                // then glides effortlessly past the far corner as the orb docks (480–680 ms).
+                let sweepTiming = CAMediaTimingFunction(controlPoints: 0.36, 0.02, 0.16, 1.0)
 
                 if let maskLayer = layers.maskLayer {
-                    maskAnim.fromValue = 1.0
-                    maskAnim.toValue = targetMaskScale
-                    maskAnim.fillMode = .forwards
-                    maskAnim.isRemovedOnCompletion = false
-                    maskLayer.transform = CATransform3DMakeScale(targetMaskScale, targetMaskScale, 1.0)
-                    maskLayer.add(maskAnim, forKey: "weave.theme.maskScale")
+                    let startMaskPath = JadeThemeEclipseWavefront.evenOddMaskPath(
+                        bounds: bounds,
+                        center: layerOrigin,
+                        radius: initialRadius
+                    )
+                    let endMaskPath = JadeThemeEclipseWavefront.evenOddMaskPath(
+                        bounds: bounds,
+                        center: layerOrigin,
+                        radius: endRadius
+                    )
+                    let maskPathAnim = CABasicAnimation(keyPath: "path")
+                    maskPathAnim.fromValue = startMaskPath
+                    maskPathAnim.toValue = endMaskPath
+                    maskPathAnim.duration = revealDuration
+                    maskPathAnim.timingFunction = sweepTiming
+                    maskPathAnim.fillMode = .forwards
+                    maskPathAnim.isRemovedOnCompletion = false
+                    maskLayer.path = endMaskPath
+                    maskLayer.add(maskPathAnim, forKey: "weave.theme.maskPath")
                 }
 
-                // Gentle opacity dissolve near the end of the sweep guarantees clean handoff even on ultra-wide displays.
-                let veilFade = CABasicAnimation(keyPath: "opacity")
-                veilFade.fromValue = layers.veilLayer.opacity
-                veilFade.toValue = 0.0
-                veilFade.duration = max(0.16, logicalDuration * 0.92)
-                veilFade.timingFunction = CAMediaTimingFunction(controlPoints: 0.25, 0.05, 0.35, 1.0)
-                veilFade.fillMode = .forwards
-                veilFade.isRemovedOnCompletion = false
+                // Keep the retreating previous-theme veil crisp through the sweep (0% -> 76%),
+                // then feather smoothly to 0 as the wavefront clears the farthest corner.
+                let veilOpacity = CAKeyframeAnimation(keyPath: "opacity")
+                let startOpacity = layers.veilLayer.opacity
+                veilOpacity.values = [startOpacity, startOpacity, startOpacity * 0.92, 0.0]
+                veilOpacity.keyTimes = [0.0, 0.56, 0.78, 1.0]
+                veilOpacity.duration = revealDuration
+                veilOpacity.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                veilOpacity.fillMode = .forwards
+                veilOpacity.isRemovedOnCompletion = false
                 layers.veilLayer.opacity = 0.0
-                layers.veilLayer.add(veilFade, forKey: "weave.theme.veilOpacity")
+                layers.veilLayer.add(veilOpacity, forKey: "weave.theme.veilOpacity")
 
-                if let rimLayer = layers.rimLayer,
-                   let rimScale = JadeMotion.makeCASpringAnimation(
-                       keyPath: "transform.scale",
-                       spring: JadeMotion.themeRevealSpring,
-                       reduceMotion: false,
-                       rhythm: entry.rhythm
-                   ) {
-                    rimScale.fromValue = 1.0
-                    rimScale.toValue = targetRimScale
-                    rimScale.fillMode = .forwards
-                    rimScale.isRemovedOnCompletion = false
-                    rimLayer.transform = CATransform3DMakeScale(targetRimScale, targetRimScale, 1.0)
-                    rimLayer.add(rimScale, forKey: "weave.theme.rimScale")
+                let startCircle = JadeThemeEclipseWavefront.circlePath(
+                    center: layerOrigin,
+                    radius: initialRadius
+                )
+                let endCircle = JadeThemeEclipseWavefront.circlePath(
+                    center: layerOrigin,
+                    radius: endRadius
+                )
 
-                    let rimOpacity = CAKeyframeAnimation(keyPath: "opacity")
-                    rimOpacity.values = [0.0, 0.58, 0.32, 0.0]
-                    rimOpacity.keyTimes = [0.0, 0.16, 0.58, 1.0]
-                    rimOpacity.duration = max(0.18, logicalDuration * 0.95)
-                    rimOpacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    rimOpacity.fillMode = .forwards
-                    rimOpacity.isRemovedOnCompletion = false
-                    rimLayer.opacity = 0.0
-                    rimLayer.add(rimOpacity, forKey: "weave.theme.rimOpacity")
+                if let outerHalo = layers.outerHaloLayer {
+                    animateCoronaRing(
+                        layer: outerHalo,
+                        fromPath: startCircle,
+                        toPath: endCircle,
+                        duration: revealDuration,
+                        timingFunction: sweepTiming,
+                        opacityValues: [0.0, 0.36, 0.28, 0.0],
+                        opacityKeyTimes: [0.0, 0.10, 0.74, 1.0],
+                        keyPrefix: "weave.theme.outerHalo"
+                    )
                 }
 
-                cleanupDelayMs = Int((animDuration * 1000.0).rounded()) + 30
+                if let midGlow = layers.midGlowLayer {
+                    animateCoronaRing(
+                        layer: midGlow,
+                        fromPath: startCircle,
+                        toPath: endCircle,
+                        duration: revealDuration,
+                        timingFunction: sweepTiming,
+                        opacityValues: [0.0, 0.68, 0.50, 0.0],
+                        opacityKeyTimes: [0.0, 0.08, 0.76, 1.0],
+                        keyPrefix: "weave.theme.midGlow"
+                    )
+                }
+
+                if let coreFilament = layers.coreFilamentLayer {
+                    animateCoronaRing(
+                        layer: coreFilament,
+                        fromPath: startCircle,
+                        toPath: endCircle,
+                        duration: revealDuration,
+                        timingFunction: sweepTiming,
+                        opacityValues: [0.0, 0.98, 0.76, 0.0],
+                        opacityKeyTimes: [0.0, 0.06, 0.78, 1.0],
+                        keyPrefix: "weave.theme.coreFilament"
+                    )
+                    let widthAnim = CABasicAnimation(keyPath: "lineWidth")
+                    widthAnim.fromValue = JadeThemeEclipseWavefront.coreFilamentStartWidth
+                    widthAnim.toValue = JadeThemeEclipseWavefront.coreFilamentEndWidth
+                    widthAnim.duration = revealDuration
+                    widthAnim.timingFunction = sweepTiming
+                    widthAnim.fillMode = .forwards
+                    widthAnim.isRemovedOnCompletion = false
+                    coreFilament.lineWidth = JadeThemeEclipseWavefront.coreFilamentEndWidth
+                    coreFilament.add(widthAnim, forKey: "weave.theme.coreFilament.width")
+                }
+
+                cleanupDelayMs = Int((revealDuration * 1000.0).rounded()) + 40
 
             case .crossfade:
-                guard let fadeAnim = JadeMotion.makeCASpringAnimation(
-                    keyPath: "opacity",
-                    spring: JadeMotion.themeCrossfadeSpring,
-                    reduceMotion: false,
-                    rhythm: entry.rhythm
-                ) else {
-                    cancelTransition(for: entry.windowID)
-                    continue
-                }
-                let logicalDuration = JadeMotion.themeCrossfadeSpring.duration * entry.rhythm.durationScale
+                let fadeDuration = max(
+                    0.18,
+                    JadeMotion.Hero.themeCrossfadeSpring.duration * entry.rhythm.durationScale
+                )
+                let fadeAnim = CABasicAnimation(keyPath: "opacity")
                 fadeAnim.fromValue = layers.veilLayer.opacity
                 fadeAnim.toValue = 0.0
+                fadeAnim.duration = fadeDuration
+                fadeAnim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 fadeAnim.fillMode = .forwards
                 fadeAnim.isRemovedOnCompletion = false
                 layers.veilLayer.opacity = 0.0
                 layers.veilLayer.add(fadeAnim, forKey: "weave.theme.crossfade")
-                cleanupDelayMs = Int((min(fadeAnim.settlingDuration, logicalDuration * 1.4) * 1000.0).rounded()) + 30
+                cleanupDelayMs = Int((fadeDuration * 1000.0).rounded()) + 30
             }
 
+            maxCommittedDurationSeconds = max(
+                maxCommittedDurationSeconds,
+                TimeInterval(cleanupDelayMs) / 1000.0
+            )
             active.cleanupTask?.cancel()
             active.cleanupTask = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .milliseconds(max(80, cleanupDelayMs)), tolerance: .milliseconds(8))
@@ -620,6 +767,59 @@ public final class JadeWindowThemeTransitionCoordinator {
         }
 
         CATransaction.commit()
+        if maxCommittedDurationSeconds > 0 {
+            JadeTransitionActivity.shared.markTransition(duration: maxCommittedDurationSeconds)
+        }
+    }
+
+    private func makeCoronaRingLayer(
+        frame: CGRect,
+        backingScale: CGFloat,
+        path: CGPath,
+        strokeColor: CGColor,
+        lineWidth: CGFloat
+    ) -> CAShapeLayer {
+        let ring = CAShapeLayer()
+        ring.frame = frame
+        ring.contentsScale = backingScale
+        ring.fillColor = nil
+        ring.strokeColor = strokeColor
+        ring.lineWidth = lineWidth
+        ring.lineCap = .round
+        ring.opacity = 0.0
+        ring.path = path
+        return ring
+    }
+
+    private func animateCoronaRing(
+        layer: CAShapeLayer,
+        fromPath: CGPath,
+        toPath: CGPath,
+        duration: CFTimeInterval,
+        timingFunction: CAMediaTimingFunction,
+        opacityValues: [Float],
+        opacityKeyTimes: [NSNumber],
+        keyPrefix: String
+    ) {
+        let pathAnim = CABasicAnimation(keyPath: "path")
+        pathAnim.fromValue = fromPath
+        pathAnim.toValue = toPath
+        pathAnim.duration = duration
+        pathAnim.timingFunction = timingFunction
+        pathAnim.fillMode = .forwards
+        pathAnim.isRemovedOnCompletion = false
+        layer.path = toPath
+        layer.add(pathAnim, forKey: "\(keyPrefix).path")
+
+        let opacityAnim = CAKeyframeAnimation(keyPath: "opacity")
+        opacityAnim.values = opacityValues
+        opacityAnim.keyTimes = opacityKeyTimes
+        opacityAnim.duration = duration
+        opacityAnim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        opacityAnim.fillMode = .forwards
+        opacityAnim.isRemovedOnCompletion = false
+        layer.opacity = 0.0
+        layer.add(opacityAnim, forKey: "\(keyPrefix).opacity")
     }
 
     /// Immediately cancels every in-flight transition and tears down all veil overlays.
@@ -823,6 +1023,14 @@ public final class JadeTransitionActivity {
         CFAbsoluteTimeGetCurrent() < transitionDeadline
     }
 
+    /// `true` only after all transitions have settled for at least `cooldown` seconds of continuous quiet,
+    /// preventing heavy off-screen sibling tab prewarmers from firing in the 30–100 ms gap between
+    /// consecutive open/close or tab-switch gestures.
+    public func hasBeenQuiet(for cooldown: TimeInterval) -> Bool {
+        guard transitionDeadline > 0 else { return true }
+        return CFAbsoluteTimeGetCurrent() >= transitionDeadline + max(0, cooldown)
+    }
+
     /// Extends the active transition window by `duration` seconds (capped at 1.0 s).
     public func markTransition(duration: TimeInterval) {
         guard duration > 0, duration.isFinite else { return }
@@ -835,5 +1043,16 @@ public final class JadeTransitionActivity {
     /// Immediately clears any active transition window (used in deterministic tests).
     public func clear() {
         transitionDeadline = 0
+    }
+
+    /// Suspends until any active transition window has elapsed so activation-triggered scans,
+    /// permission probes, and background thumbnail decoding never contend with Frame 0 of an
+    /// opening Window Portal spring or tab transition. Returns immediately when idle.
+    public func waitUntilTransitionsSettle(pollIntervalMs: Int = 60, maxWaitMs: Int = 1_200) async {
+        guard isTransitioning else { return }
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(0, maxWaitMs)) / 1000.0
+        while !Task.isCancelled && isTransitioning && CFAbsoluteTimeGetCurrent() < deadline {
+            try? await Task.sleep(for: .milliseconds(max(16, pollIntervalMs)), tolerance: .milliseconds(16))
+        }
     }
 }

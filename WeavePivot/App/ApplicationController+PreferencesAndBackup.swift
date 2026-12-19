@@ -95,6 +95,7 @@ extension ApplicationController {
     func syncGeneralRuntime() {
         let general = currentUserSettings.general
         captureCoordinator.globalSoundEffectsEnabled = general.soundEffectsEnabled
+        islandHost.globalSoundEffectsEnabled = general.soundEffectsEnabled
         windows.applyGeneralWindowPreferences(general)
         appUpdater.setAutomaticChecksEnabled(general.automaticallyChecksForUpdates)
         guard !automated else { return }
@@ -205,9 +206,24 @@ extension ApplicationController {
         NSWorkspace.shared.activateFileViewerSelecting([directoryURL])
     }
 
+    func playJadeAcousticIfEnabled(_ cue: JadeAcousticCue) {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        JadeAcousticService.shared.play(
+            cue,
+            enabled: currentUserSettings.general.soundEffectsEnabled,
+            reduceMotion: reduceMotion,
+            automated: automated
+        )
+    }
+
     func playFeedbackSoundIfEnabled(_ soundName: String) {
-        guard !automated, currentUserSettings.general.soundEffectsEnabled, NSApp != nil else { return }
-        NSSound(named: NSSound.Name(soundName))?.play()
+        let mappedCue: JadeAcousticCue = switch soundName {
+        case "Glass": .flowChime
+        case "Basso": .softFault
+        case "Pop": .liquidSwallow
+        default: .jadeSettle
+        }
+        playJadeAcousticIfEnabled(mappedCue)
     }
 
     func refreshManagedStorageUsageAsync() async {
@@ -230,7 +246,10 @@ extension ApplicationController {
                 { try await deskRepo.blobStore.totalManagedBytes() }
             ) ?? 0
         }
-        managedStorageBytes = max(0, clipboardBytes + deskBytes)
+        let totalManagedBytes = max(0, clipboardBytes + deskBytes)
+        if managedStorageBytes != totalManagedBytes {
+            managedStorageBytes = totalManagedBytes
+        }
     }
 
     @discardableResult
@@ -294,6 +313,7 @@ extension ApplicationController {
         }
         disabledPluginIDs = updatedPrefs.disabledPluginIDs
         pinnedMenuBarPluginIDs = updatedPrefs.pinnedMenuBarPluginIDs
+        pluginState.controlCenterPreferences = updatedPrefs.controlCenter.sanitized()
         activeWorkspaceProfile = updatedPrefs.activeProfile
         customWorkspaceProfiles = updatedPrefs.customWorkspaceProfiles
         activeCustomProfileID = updatedPrefs.activeCustomProfileID
@@ -402,13 +422,100 @@ extension ApplicationController {
         playFeedbackSoundIfEnabled("Tink")
     }
 
-    func syncAppearanceRuntime(deferDockIcon: Bool = false) {
+    func syncAppearanceRuntime(deferDockIcon: Bool = false, deferSecondarySurfaces: Bool = false) {
         let prefs = currentUserSettings.appearance
         let scheme = prefs.themeMode.resolvedColorScheme(systemScheme: systemIsDark ? .dark : .light)
         let isDark = (scheme == .dark)
         JadeAppearanceRuntime.shared.sync(preferences: prefs, systemIsDark: systemIsDark)
+        if !automated || !suppressesMotion {
+            JadeWallpaper.prewarmBackdrop(style: prefs.backdropStyle, isDark: isDark, priority: .userInitiated)
+            JadeWallpaper.prewarmBackdrop(style: prefs.backdropStyle, isDark: !isDark, priority: .utility)
+        }
+
+        deferredAppearanceRuntimeGeneration &+= 1
+        let expectedGen = deferredAppearanceRuntimeGeneration
+        deferredAppearanceRuntimeTask?.cancel()
+        deferredAppearanceRuntimeTask = nil
+
+        if deferSecondarySurfaces {
+            if !automated {
+                JadeAppIconRenderer.scheduleApplicationIconUpdateIfChanged(
+                    style: prefs.appIconStyle,
+                    isDark: isDark
+                )
+            }
+            // Defer global `NSApp?.appearance`, per-window `NSAppearance`, and hidden auxiliary hosts
+            // (Island, Weft, QuickMenu, StatusBar) until after the 380 ms GPU eclipse corona wavefront
+            // settles! Each `JadeWarmTabDeck` slot already stamps its own explicit `stageView.appearance`
+            // (`.aqua` / `.darkAqua`) and `ShellViews` / `SettingsShellView` apply `resolvedScheme`
+            // directly, so visible content renders 100% accurate Light/Dark tokens during the sweep
+            // without triggering a 300-layer AppKit `effectiveAppearanceDidChange` pass mid-animation.
+            deferredAppearanceRuntimeTask = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard let self, !Task.isCancelled, self.deferredAppearanceRuntimeGeneration == expectedGen else {
+                    return
+                }
+                if self.weftHost.isRevealed {
+                    let livePrefs = self.currentUserSettings.appearance
+                    let liveScheme = livePrefs.themeMode.resolvedColorScheme(
+                        systemScheme: self.systemIsDark ? .dark : .light
+                    )
+                    self.weftHost.setAppearance(livePrefs, colorScheme: liveScheme)
+                }
+                while !Task.isCancelled
+                    && self.deferredAppearanceRuntimeGeneration == expectedGen
+                    && (JadeTransitionActivity.shared.isTransitioning
+                        || !JadeTransitionActivity.shared.hasBeenQuiet(for: 0.25)) {
+                    try? await Task.sleep(for: .milliseconds(80), tolerance: .milliseconds(20))
+                }
+                guard !Task.isCancelled, self.deferredAppearanceRuntimeGeneration == expectedGen else {
+                    return
+                }
+                let latestPrefs = self.currentUserSettings.appearance
+                let latestScheme = latestPrefs.themeMode.resolvedColorScheme(
+                    systemScheme: self.systemIsDark ? .dark : .light
+                )
+                let latestNSAppearance = latestPrefs.themeMode.nsAppearance
+                if !self.automated {
+                    if NSApp?.appearance?.name != latestNSAppearance?.name {
+                        NSApp?.appearance = latestNSAppearance
+                    }
+                    for win in [self.windows.hub, self.windows.settings].compactMap({ $0 }) {
+                        if win.appearance?.name != latestNSAppearance?.name {
+                            win.appearance = latestNSAppearance
+                        }
+                    }
+                }
+                await Task.yield()
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, self.deferredAppearanceRuntimeGeneration == expectedGen else {
+                    return
+                }
+                self.islandHost.applyAppearanceSettings(latestPrefs)
+                if !self.weftHost.isRevealed {
+                    self.weftHost.setAppearance(latestPrefs, colorScheme: latestScheme)
+                }
+                self.quickMenuHost.setAppearance(latestPrefs, colorScheme: latestScheme)
+                self.menus.updateStatusIcon()
+                await Task.yield()
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, self.deferredAppearanceRuntimeGeneration == expectedGen else {
+                    return
+                }
+                self.windows.syncAllWindowThemes()
+                self.deferredAppearanceRuntimeTask = nil
+            }
+            return
+        }
+
+        windows.syncAllWindowThemes()
         if !automated {
             let targetNSAppearance = prefs.themeMode.nsAppearance
+            for win in [windows.hub, windows.settings].compactMap({ $0 }) {
+                if win.appearance?.name != targetNSAppearance?.name {
+                    win.appearance = targetNSAppearance
+                }
+            }
             if NSApp?.appearance?.name != targetNSAppearance?.name {
                 NSApp?.appearance = targetNSAppearance
             }
@@ -420,11 +527,6 @@ extension ApplicationController {
             } else {
                 JadeAppIconRenderer.applyApplicationIconIfChanged(style: prefs.appIconStyle, isDark: isDark)
             }
-            // Pre-decode BOTH the active theme's backdrop (so the very first Hub open incurs zero
-            // synchronous HEIC -> BGRA8888 decode on Frame 0) and the opposite theme's backdrop
-            // (so the first Light <-> Dark switch is equally instant).
-            JadeWallpaper.prewarmBackdrop(style: prefs.backdropStyle, isDark: isDark, priority: .userInitiated)
-            JadeWallpaper.prewarmBackdrop(style: prefs.backdropStyle, isDark: !isDark, priority: .utility)
         }
         islandHost.applyAppearanceSettings(prefs)
         weftHost.setAppearance(prefs, colorScheme: scheme)
@@ -458,8 +560,11 @@ extension ApplicationController {
                             )
                             : nil
                     self.systemIsDark = nextDark
-                    self.syncAppearanceRuntime()
                     self.themeTransitionCoordinator.commitTransition(token)
+                    self.syncAppearanceRuntime(
+                        deferDockIcon: token != nil,
+                        deferSecondarySurfaces: token != nil
+                    )
                 }
             }
         }

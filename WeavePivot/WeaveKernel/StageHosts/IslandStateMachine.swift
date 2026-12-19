@@ -115,6 +115,9 @@ public enum IslandStateMachine {
             let hadKey = context.holdsKey
             bumpGeneration()
             context.state = .dormant
+            // Clear stale pointerInside from the wider expanded/compact silhouette so collapse
+            // always retracts directly to resting dormant in one unbroken spring (`ISL-MT-15`).
+            context.pointerInside = false
             context.activePluginCompartmentID = nil
             context.isDragMagnetActive = false
             context.isDropHovered = false

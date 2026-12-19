@@ -20,17 +20,32 @@ enum ZhiweiObsidianPalette {
     static var obsidianGlyph: Color { JadeObsidianPalette.obsidianGlyph }
 }
 
+private struct ZhiweiAdaptiveWellModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let accentGlow: Color?
+
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+
+    func body(content: Content) -> some View {
+        if surfacePalette == .obsidianGold {
+            content.jadeObsidianWell(radius: cornerRadius, tint: accentGlow, highlighted: accentGlow != nil)
+        } else {
+            content.jadeSurface(.inset, radius: cornerRadius, selected: accentGlow != nil)
+        }
+    }
+}
+
 extension View {
     func zhiweiWell(
         cornerRadius: CGFloat = 12,
         accentGlow: Color? = nil,
         reduceTransparency: Bool = false
     ) -> some View {
-        jadeObsidianWell(radius: cornerRadius, tint: accentGlow, highlighted: accentGlow != nil)
+        modifier(ZhiweiAdaptiveWellModifier(cornerRadius: cornerRadius, accentGlow: accentGlow))
     }
 }
 
-/// Precision Obsidian Gold horology chronometer ring (`Canvas(rendersAsynchronously: false)` per `MOT-01`).
+/// Precision dual-palette horology chronometer ring (`Canvas(rendersAsynchronously: false)` per `MOT-01`).
 /// Scales cleanly from `36 pt` Bento complication rings up to the `114 pt` dedicated compartment centerpiece.
 struct ZhiweiChronometerDialView: View {
     let progress: Double
@@ -41,16 +56,24 @@ struct ZhiweiChronometerDialView: View {
     let tickCount: Int
     let reduceMotion: Bool
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(surfacePalette: surfacePalette, colorScheme: colorScheme, accentMaterial: accentMaterial)
+    }
+
     private var activeTint: Color {
-        if isBreakPhase { return ZhiweiObsidianPalette.emeraldGlow }
-        if isFocusQuietActive { return ZhiweiObsidianPalette.lavenderGlow }
-        return ZhiweiObsidianPalette.champagneBright
+        if isBreakPhase { return deckPalette.emeraldGlow }
+        if isFocusQuietActive { return deckPalette.lavenderGlow }
+        return deckPalette.accentBright
     }
 
     private var secondaryTint: Color {
-        if isBreakPhase { return ZhiweiObsidianPalette.emeraldGlow.opacity(0.65) }
-        if isFocusQuietActive { return ZhiweiObsidianPalette.lavenderGlow.opacity(0.68) }
-        return ZhiweiObsidianPalette.burnishedGold
+        if isBreakPhase { return deckPalette.emeraldGlow.opacity(0.65) }
+        if isFocusQuietActive { return deckPalette.lavenderGlow.opacity(0.68) }
+        return deckPalette.burnishedAccent
     }
 
     var body: some View {
@@ -192,9 +215,22 @@ struct ZhiweiTactileVolumeFader: View {
     let onToggleMute: () -> Void
     let onSetVolume: (Double) -> Void
 
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+
     @State private var dragFraction: Double?
     @State private var isHovering = false
     @State private var lastSentStep: Int = -1
+
+    private var deckPalette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency
+        )
+    }
 
     private var effectiveFraction: Double {
         if let dragFraction { return dragFraction }
@@ -216,22 +252,24 @@ struct ZhiweiTactileVolumeFader: View {
                 : max(height * 0.9, width * CGFloat(effectiveFraction))
 
             ZStack(alignment: .leading) {
-                // Carved deep ink-obsidian track
+                // Carved track adapting to Obsidian Gold (Island) or Liquid Celadon (Menu Bar / Hub)
                 shape
                     .fill(
-                        reduceTransparency
-                            ? AnyShapeStyle(JadeObsidianPalette.wellBottom)
-                            : AnyShapeStyle(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: Color.black.opacity(0.68), location: 0.0),
-                                        .init(color: JadeObsidianPalette.wellBottom, location: 0.36),
-                                        .init(color: JadeObsidianPalette.wellTop, location: 1.0)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
-                            )
+                        deckPalette.isObsidianGold
+                            ? (reduceTransparency
+                                ? AnyShapeStyle(JadeObsidianPalette.wellBottom)
+                                : AnyShapeStyle(
+                                    LinearGradient(
+                                        stops: [
+                                            .init(color: Color.black.opacity(0.68), location: 0.0),
+                                            .init(color: JadeObsidianPalette.wellBottom, location: 0.36),
+                                            .init(color: JadeObsidianPalette.wellTop, location: 1.0)
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                ))
+                            : AnyShapeStyle(deckPalette.wellBottom)
                     )
 
                 // Delicate etched quarter-step guide ticks
@@ -240,7 +278,7 @@ struct ZhiweiTactileVolumeFader: View {
                         ForEach(1..<4, id: \.self) { _ in
                             Spacer(minLength: 0)
                             Rectangle()
-                                .fill(JadeObsidianPalette.champagne.opacity(0.16))
+                                .fill(deckPalette.accent.opacity(0.18))
                                 .frame(width: 0.75, height: height * 0.34)
                         }
                         Spacer(minLength: 0)
@@ -248,30 +286,40 @@ struct ZhiweiTactileVolumeFader: View {
                     .allowsHitTesting(false)
                 }
 
-                // Plump 3D cabochon imperial-gold fill bar (`JadeStoneSurface` 5-layer optics)
+                // Plump 3D cabochon fill bar (`JadeStoneSurface` 5-layer optics)
                 if fillWidth > 0 {
-                    JadeStoneSurface(
-                        shape: shape,
-                        spec: JadeObsidianPalette.prominentGoldSpec,
-                        hovered: isHovering || dragFraction != nil,
-                        pressed: dragFraction != nil,
-                        elevation: 0.72
-                    )
-                    .frame(width: min(width, fillWidth))
+                    if deckPalette.isObsidianGold {
+                        JadeStoneSurface(
+                            shape: shape,
+                            spec: JadeObsidianPalette.prominentGoldSpec,
+                            hovered: isHovering || dragFraction != nil,
+                            pressed: dragFraction != nil,
+                            elevation: 0.72
+                        )
+                        .frame(width: min(width, fillWidth))
+                    } else {
+                        JadeGemSurface(
+                            shape: shape,
+                            material: deckPalette.iconAccentMaterial,
+                            hovered: isHovering || dragFraction != nil,
+                            pressed: dragFraction != nil
+                        )
+                        .frame(width: min(width, fillWidth))
+                    }
                 }
 
                 // Embedded leading mute toggle + trailing tabular percentage
                 HStack(spacing: 4) {
-                    let iconOnGoldFill = !mutedVisual && fillWidth > 0
+                    let iconOnFill = !mutedVisual && fillWidth > 0
                     Button {
                         onToggleMute()
                     } label: {
                         JadeIcon(
                             name: mutedVisual ? .volumeMuted : .volume,
                             size: compact ? 11.5 : 13,
-                            style: iconOnGoldFill ? .engraved : .duoJade,
-                            material: mutedVisual ? .lavenderViolet : .obsidianGold,
-                            monochromeColor: iconOnGoldFill ? JadeObsidianPalette.obsidianGlyph : nil,
+                            style: iconOnFill ? .engraved : .duoJade,
+                            material: mutedVisual ? .lavenderViolet : deckPalette.iconAccentMaterial,
+                            monochromeColor: iconOnFill ? deckPalette.onAccentGlyph : nil,
                             active: !mutedVisual
                         )
                         .frame(width: height - 2, height: height - 2)
@@ -288,8 +336,8 @@ struct ZhiweiTactileVolumeFader: View {
                         .monospacedDigit()
                         .foregroundStyle(
                             effectiveFraction >= 0.80 && !mutedVisual
-                                ? ZhiweiObsidianPalette.obsidianGlyph
-                                : (mutedVisual ? ZhiweiObsidianPalette.tertiaryInk : ZhiweiObsidianPalette.primaryInk)
+                                ? deckPalette.onAccentGlyph
+                                : (mutedVisual ? deckPalette.tertiaryInk : deckPalette.primaryInk)
                         )
                         .contentTransition(.numericText())
                         .padding(.trailing, compact ? 7 : 9)
@@ -302,8 +350,10 @@ struct ZhiweiTactileVolumeFader: View {
                 shape.strokeBorder(
                     LinearGradient(
                         colors: (isHovering || dragFraction != nil)
-                            ? [JadeObsidianPalette.champagneBright.opacity(0.55), JadeObsidianPalette.burnishedGold.opacity(0.32)]
-                            : [Color.black.opacity(0.55), JadeObsidianPalette.champagne.opacity(0.22)],
+                            ? [deckPalette.accentBright.opacity(0.55), deckPalette.burnishedAccent.opacity(0.32)]
+                            : (deckPalette.isObsidianGold
+                                ? [Color.black.opacity(0.55), JadeObsidianPalette.champagne.opacity(0.22)]
+                                : [deckPalette.hairline, deckPalette.accent.opacity(0.22)]),
                         startPoint: .top,
                         endPoint: .bottom
                     ),

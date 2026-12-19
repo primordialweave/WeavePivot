@@ -1489,6 +1489,41 @@ final class M7ConfigurableFlowTests: XCTestCase {
         XCTAssertTrue(review.usesOnDeviceAI)
         XCTAssertEqual(controller.workflowOrchestrator.workflows.count, countBefore, "Double-clicking in Finder must NOT silently import before user approval")
     }
+
+    func testFlowWeftConnectorProgressAndSingleShotFailureShakePhysics() {
+        // 1. Connector status & fillProgress mapping across pending / running / succeeded / failed / skipped
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: true, stepRunState: nil), .pending)
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: true, stepRunState: .queued), .pending)
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: true, stepRunState: .running), .running)
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: true, stepRunState: .succeeded), .succeeded)
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: true, stepRunState: .failed), .failed)
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: true, stepRunState: .cancelled), .skipped)
+        XCTAssertEqual(FlowWeftMotion.connectorStatus(stepEnabled: false, stepRunState: .succeeded), .skipped)
+
+        XCTAssertEqual(FlowWeftMotion.targetFillProgress(for: .pending), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(FlowWeftMotion.targetFillProgress(for: .running), 0.38, accuracy: 0.0001)
+        XCTAssertEqual(FlowWeftMotion.targetFillProgress(for: .succeeded), 1.0, accuracy: 0.0001)
+        XCTAssertEqual(FlowWeftMotion.targetFillProgress(for: .failed), 0.0, accuracy: 0.0001)
+        XCTAssertEqual(FlowWeftMotion.targetFillProgress(for: .skipped), 0.0, accuracy: 0.0001)
+
+        // 2. Damped 2-cycle single-shot horizontal failure micro-shake (±2.5 pt, rests at 0 at integer boundaries)
+        for boundary: CGFloat in [0.0, 1.0, 2.0, 3.0] {
+            XCTAssertEqual(FlowWeftMotion.failureShakeOffsetX(token: boundary, reduceMotion: false), 0.0, accuracy: 0.0001)
+        }
+        let earlyPeak = FlowWeftMotion.failureShakeOffsetX(token: 0.125, reduceMotion: false)
+        let secondCycleOpposite = FlowWeftMotion.failureShakeOffsetX(token: 0.375, reduceMotion: false)
+        let latePeak = FlowWeftMotion.failureShakeOffsetX(token: 0.625, reduceMotion: false)
+        XCTAssertGreaterThan(earlyPeak, 1.5)
+        XCTAssertLessThanOrEqual(earlyPeak, 2.5)
+        XCTAssertLessThan(secondCycleOpposite, -1.0)
+        XCTAssertGreaterThan(latePeak, 0.5)
+        XCTAssertLessThan(latePeak, earlyPeak, "Second cycle must dampen below first cycle amplitude")
+
+        // 3. Reduce Motion strictly suppresses horizontal shake displacement across all phases
+        for sample: CGFloat in [0.0, 0.125, 0.375, 0.625, 1.125] {
+            XCTAssertEqual(FlowWeftMotion.failureShakeOffsetX(token: sample, reduceMotion: true), 0.0, accuracy: 0.0001)
+        }
+    }
 }
 
 @MainActor

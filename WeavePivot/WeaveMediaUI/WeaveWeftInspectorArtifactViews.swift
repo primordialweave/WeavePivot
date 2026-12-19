@@ -70,7 +70,7 @@ public struct JadeInspectorArtifactPreviewCard: View {
         self.focusedBundlePath = focusedBundlePath
         self.isMasked = isMasked
         self.displayTitle = displayTitle ?? asset.preferredDisplayTitle
-        self.displayBody = displayBody ?? (asset.defaultSearchableText.isEmpty ? asset.defaultDisplayTitle : asset.defaultSearchableText)
+        self.displayBody = displayBody ?? (asset.previewBodyText.isEmpty ? asset.defaultDisplayTitle : asset.previewBodyText)
         self.fileFallbackIcon = fileFallbackIcon
         self.missingSourceBadgeText = missingSourceBadgeText
         self.relocateActionTitle = relocateActionTitle
@@ -89,6 +89,9 @@ public struct JadeInspectorArtifactPreviewCard: View {
     var brightGold: Color { theme.brightGold }
     var deepGold: Color { theme.deepGold }
     var isMissingExternalFile: Bool { asset.sourceAvailability == .missingExternalFile }
+    var hasPreviewMetadata: Bool {
+        JadeAssetPreviewMetadataHeader.hasVisibleMetadata(alias: asset.customAlias, tags: asset.tags)
+    }
 
     /// Resolves the canonical artifact form for the inspector card, promoting external image files
     /// that have a loaded thumbnail into Song Hanging Scrolls while keeping archives/docs intact.
@@ -429,15 +432,26 @@ public struct JadeInspectorArtifactPreviewCard: View {
                             }
 
                             ScrollView {
-                                Text(displayBody)
-                                    .font(JadeTypography.body)
-                                    .foregroundStyle(inkBody)
-                                    .textSelection(.enabled)
-                                    .lineSpacing(4)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 14)
-                                    .padding(.top, 12)
-                                    .padding(.bottom, isRichText ? 22 : 16)
+                                VStack(alignment: .leading, spacing: 8) {
+                                    if !isMasked && hasPreviewMetadata {
+                                        JadeAssetPreviewMetadataHeader(
+                                            alias: asset.customAlias,
+                                            tags: asset.tags,
+                                            compact: false,
+                                            showsDivider: true
+                                        )
+                                    }
+                                    Text(displayBody)
+                                        .font(JadeTypography.body)
+                                        .foregroundStyle(inkBody)
+                                        .textSelection(.enabled)
+                                        .lineSpacing(4)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.top, 12)
+                                .padding(.bottom, isRichText ? 22 : 16)
                             }
                             .scrollIndicators(.hidden)
                             .clipShape(shape)
@@ -521,8 +535,16 @@ public struct JadeInspectorArtifactPreviewCard: View {
                         .padding(.vertical, 6)
 
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 5) {
-                            if asset.kind == .file {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !isMasked && hasPreviewMetadata {
+                                JadeAssetPreviewMetadataHeader(
+                                    alias: asset.customAlias,
+                                    tags: asset.tags,
+                                    compact: true,
+                                    showsDivider: true
+                                )
+                            }
+                            if asset.kind == .file && JadeAssetPreviewMetadataHeader.trimmedAlias(asset.customAlias) == nil {
                                 Text(displayTitle)
                                     .font(JadeTypography.caption)
                                     .fontWeight(.semibold)

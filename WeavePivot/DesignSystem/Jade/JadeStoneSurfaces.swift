@@ -331,13 +331,31 @@ public struct JadeObsidianSculptedSurface<Surface: InsettableShape>: View {
     }
 
     public var body: some View {
-        if let spec = resolvedSpec {
+        if tone == .regular, resolvedTintMaterial == nil {
+            let fill: Color = pressed
+                ? JadeObsidianPalette.wellTranslucent
+                : (hovered ? JadeObsidianPalette.controlTranslucentHover : JadeObsidianPalette.controlTranslucent)
+            ZStack {
+                shape.fill(fill)
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(hovered ? 0.15 : 0.10),
+                            hovered ? JadeObsidianPalette.specularRimHover : JadeObsidianPalette.specularRim
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+            }
+        } else if let spec = resolvedSpec {
             JadeStoneSurface(
                 shape: shape,
                 spec: spec,
                 hovered: hovered,
                 pressed: pressed,
-                elevation: tone == .prominent || tone == .destructive ? max(elevation, 0.96) : elevation
+                elevation: tone == .prominent || tone == .destructive ? max(elevation, 0.96) : min(elevation, 0.56)
             )
         } else {
             shape.fill(Color.clear)
@@ -368,6 +386,7 @@ public struct JadeObsidianWellModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let hasAccentBorder = highlighted || tint != nil
         let borderTint = tint ?? JadeObsidianPalette.champagne
         content
             .background {
@@ -403,16 +422,25 @@ public struct JadeObsidianWellModifier: ViewModifier {
                 shape.strokeBorder(
                     LinearGradient(
                         colors: flat
-                            ? [borderTint.opacity(0.45), borderTint.opacity(0.45)]
-                            : [
-                                Color.black.opacity(0.58),
-                                borderTint.opacity(highlighted ? 0.28 : 0.12),
-                                borderTint.opacity(highlighted ? 0.46 : 0.24)
-                            ],
+                            ? [
+                                hasAccentBorder ? borderTint.opacity(0.45) : JadeObsidianPalette.flatOpaqueBorder,
+                                hasAccentBorder ? borderTint.opacity(0.45) : JadeObsidianPalette.flatOpaqueBorder
+                            ]
+                            : (hasAccentBorder
+                                ? [
+                                    Color.black.opacity(0.58),
+                                    borderTint.opacity(highlighted ? 0.28 : 0.14),
+                                    borderTint.opacity(highlighted ? 0.46 : 0.24)
+                                ]
+                                : [
+                                    Color.black.opacity(0.42),
+                                    JadeObsidianPalette.specularRim,
+                                    JadeObsidianPalette.specularRim
+                                ]),
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: highlighted ? 0.95 : 0.85
+                    lineWidth: highlighted ? 0.95 : 0.75
                 )
                 .allowsHitTesting(false)
             }

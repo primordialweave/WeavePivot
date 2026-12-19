@@ -311,7 +311,8 @@ extension PluginContractsAndSettingsTests {
         let printAllowlist: Set<String> = ["WeavePivot/App/ShellSmokeHarness.swift"]
         let displayLinkAllowlist: Set<String> = [
             "WeavePivot/WeaveKernel/StageHosts/WeftPendulumPhysics.swift",
-            "WeavePivot/WeaveKernel/StageHosts/IslandWukongStageOverlay.swift"
+            "WeavePivot/WeaveKernel/StageHosts/IslandWukongStageOverlay.swift",
+            "WeavePivot/App/MotionBenchmarkHarness.swift"
         ]
         let appCompositionRootAllowlist: Set<String> = [
             "WeavePivot/App/ApplicationController.swift",

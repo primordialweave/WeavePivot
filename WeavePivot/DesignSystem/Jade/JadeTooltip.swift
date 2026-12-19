@@ -907,6 +907,14 @@ private struct JadeTooltipActiveAlwaysProbe: NSViewRepresentable {
         }
     }
 
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: ActiveAlwaysTrackingView,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
+    }
+
     static func dismantleNSView(_ view: ActiveAlwaysTrackingView, coordinator: ()) {
         view.teardown()
     }
@@ -1065,6 +1073,14 @@ private struct JadeTooltipAnchorProbe: NSViewRepresentable {
             accentMaterial: accentMaterial,
             visualStyle: visualStyle
         )
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        nsView: AnchorView,
+        context: Context
+    ) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: .zero)
     }
 
     static func dismantleNSView(_ view: AnchorView, coordinator: ()) {
