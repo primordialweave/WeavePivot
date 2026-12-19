@@ -208,6 +208,7 @@ def verify_info_plist(
     expected_bundle_id: str = BUNDLE_IDENTIFIERS["WeavePivot"],
     expected_version: str | None = None,
     require_lsui: bool = True,
+    expected_localized_names: dict[str, str] | None = None,
 ) -> dict[str, object]:
     plist_path = app_path / "Contents/Info.plist"
     if not plist_path.is_file():
@@ -239,11 +240,11 @@ def verify_info_plist(
     if not display_name:
         raise VerificationError("Missing or empty CFBundleDisplayName in Info.plist")
 
-    expected_localized_names = {
+    localized_names = expected_localized_names or {
         "en": "WeavePivot",
         "zh-Hans": "织枢",
     }
-    for locale, expected_name in expected_localized_names.items():
+    for locale, expected_name in localized_names.items():
         strings_path = app_path / f"Contents/Resources/{locale}.lproj/InfoPlist.strings"
         if not strings_path.is_file():
             raise VerificationError(f"Missing localized InfoPlist.strings at {strings_path}")
@@ -303,6 +304,7 @@ def verify_release_bundle(
     *,
     distribution: bool = False,
     sign_id: str | None = None,
+    expected_worker_bundle_id: str | None = None,
 ) -> dict[str, object]:
     """Enforce strict Release signing, Hardened Runtime, zero get-task-allow, and worker App Sandbox."""
     worker_binary = app_path / "Contents/MacOS/WeaveJSCWorker"
@@ -340,6 +342,13 @@ def verify_release_bundle(
     worker_info = read_codesign_info(worker_binary, include_requirements=False)
     if not HARDENED_RUNTIME_RE.search(worker_info):
         raise VerificationError("WeaveJSCWorker does not enable Hardened Runtime.")
+    if expected_worker_bundle_id is not None:
+        id_match = re.search(r"^Identifier=(.+)$", worker_info, re.M)
+        actual_worker_id = id_match.group(1).strip() if id_match else ""
+        if actual_worker_id != expected_worker_bundle_id:
+            raise VerificationError(
+                f"Unexpected WeaveJSCWorker Identifier={actual_worker_id!r}, expected {expected_worker_bundle_id!r}"
+            )
 
     worker_ents = read_codesign_entitlements(worker_binary)
     if worker_ents.get("com.apple.security.app-sandbox") is not True:
@@ -399,6 +408,7 @@ def resign_inside_out(
     timestamp: bool = True,
     app_entitlements: Path = ROOT / "WeavePivot/Resources/WeavePivot.entitlements",
     worker_entitlements: Path = ROOT / "WeavePivot/WeaveJSCWorker/WeaveJSCWorker.entitlements",
+    worker_bundle_id: str = BUNDLE_IDENTIFIERS["WeaveJSCWorker"],
 ) -> None:
     """Re-sign nested binaries, sandboxed WeaveJSCWorker, and top-level .app inside-out."""
     ts_flag = "--timestamp" if timestamp and identity != "-" else "--timestamp=none"
@@ -428,7 +438,7 @@ def resign_inside_out(
                 "runtime",
                 ts_flag,
                 "--identifier",
-                BUNDLE_IDENTIFIERS["WeaveJSCWorker"],
+                worker_bundle_id,
                 "--entitlements",
                 str(worker_entitlements),
                 "--sign",
@@ -536,9 +546,10 @@ def sync_launch_services(
         [LSREGISTER, "-dump"], text=True, errors="ignore"
     )
     stale: set[str] = set()
+    id_rx = re.compile(rf"^identifier:\s+{re.escape(bundle_id)}(?:\s|$)", re.M)
     path_rx = re.compile(r"^path:\s+(.+?)\s+\(0x[0-9a-f]+\)\s*$", re.M)
     for block in dump.split("-" * 80):
-        if bundle_id in block:
+        if id_rx.search(block):
             for m in path_rx.finditer(block):
                 p = m.group(1)
                 real = os.path.realpath(p) if os.path.exists(p) else p

@@ -113,10 +113,7 @@ public actor ThumbnailService {
     }
 
     public static func defaultCacheDirectory() -> URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return caches
-            .appendingPathComponent("WeavePivot", isDirectory: true)
+        WeaveRuntimeEnvironment.cachesDirectoryURL()
             .appendingPathComponent("Thumbnails", isDirectory: true)
     }
 

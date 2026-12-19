@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import WeavePluginKit
 
 /// Status snapshot for managed one-click AI Coding Agent Hook integrations (`ADR-038`).
 public struct ZhiweiAgentHookInstallStatus: Sendable, Equatable {
@@ -57,10 +58,7 @@ public struct ZhiweiAgentHookInstaller: Sendable {
         if let hooksDirectoryURL {
             self.hooksDirectoryURL = hooksDirectoryURL
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? home.appendingPathComponent("Library/Application Support", isDirectory: true)
-            self.hooksDirectoryURL = appSupport
-                .appendingPathComponent("WeavePivot", isDirectory: true)
+            self.hooksDirectoryURL = WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
                 .appendingPathComponent("agent-hooks", isDirectory: true)
         }
         self.claudeSettingsURL = claudeSettingsURL

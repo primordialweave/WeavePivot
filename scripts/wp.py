@@ -20,6 +20,7 @@ from __future__ import annotations
 from pathlib import Path
 import argparse
 import json
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -48,7 +49,11 @@ from wp_lib.homebrew import (
     write_cask_atomic,
 )
 from wp_lib.hooks import install_hooks, remove_hooks
-from wp_lib.local_build import build_local_app
+from wp_lib.local_build import (
+    apply_dev_variant_bundle_customization,
+    build_local_app,
+    variant_config,
+)
 from wp_lib.packaging import (
     DMG_ARCHITECTURES,
     DISTRIBUTION_LEGAL_FILES,
@@ -188,11 +193,13 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def cmd_build_local(args: argparse.Namespace) -> int:
     build_local_app(
+        variant=args.variant,
         dev_ui=not args.no_dev_ui,
         register_only=args.register_only,
         arch_mode=args.arch,
         sign_identity_override=args.sign_identity,
         allow_swift_warnings=args.allow_swift_warnings,
+        install_to_applications=args.install,
     )
     return 0
 
@@ -408,18 +415,84 @@ def run_self_tests() -> int:
                 f"https://github.com/primordialweave/WeavePivot/releases/download/v0.1.0/{item['name']}"
             )
 
-    # 4. Safe clean target discovery preserves .build/WeavePivot.app unless --all
+    # 4. Safe clean target discovery preserves local built .app bundles unless --all
     with tempfile.TemporaryDirectory() as tmp_str:
         fake_root = Path(tmp_str)
         (fake_root / ".build/WeavePivot.app").mkdir(parents=True)
+        (fake_root / ".build/WeavePivot Dev.app").mkdir(parents=True)
         (fake_root / ".build/verify-all").mkdir(parents=True)
         (fake_root / "poc/demo/.build").mkdir(parents=True)
         default_targets = {p.relative_to(fake_root).as_posix() for p in collect_clean_targets(root=fake_root)}
         assert ".build/WeavePivot.app" not in default_targets, default_targets
+        assert ".build/WeavePivot Dev.app" not in default_targets, default_targets
         assert ".build/verify-all" in default_targets, default_targets
         assert "poc/demo/.build" in default_targets, default_targets
         all_targets = {p.relative_to(fake_root).as_posix() for p in collect_clean_targets(root=fake_root, include_all=True)}
         assert ".build" in all_targets and "poc/demo/.build" in all_targets, all_targets
+
+        # 4b. Dev variant config & bundle customization isolates Bundle ID, URL scheme, doc rank & localized names
+        dev_cfg = variant_config("dev")
+        prod_cfg = variant_config("prod")
+        assert dev_cfg["bundle_id"] == "com.willxue.pw.weavepivot.dev"
+        assert dev_cfg["worker_bundle_id"] == "com.willxue.pw.weavepivot.dev.jscworker"
+        assert prod_cfg["bundle_id"] == "com.willxue.pw.weavepivot"
+        fake_dev_app = fake_root / "WeavePivot Dev.app"
+        (fake_dev_app / "Contents/Resources/en.lproj").mkdir(parents=True)
+        (fake_dev_app / "Contents/Resources/zh-Hans.lproj").mkdir(parents=True)
+        (fake_dev_app / "Contents/Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "com.willxue.pw.weavepivot",
+                    "CFBundleDisplayName": "WeavePivot",
+                    "CFBundleName": "WeavePivot",
+                    "CFBundleURLTypes": [
+                        {
+                            "CFBundleURLName": "com.willxue.pw.weavepivot.deeplink",
+                            "CFBundleURLSchemes": ["weavepivot"],
+                        }
+                    ],
+                    "CFBundleDocumentTypes": [
+                        {
+                            "CFBundleTypeName": "WeavePivot Flow",
+                            "LSHandlerRank": "Owner",
+                        }
+                    ],
+                },
+                fmt=plistlib.FMT_XML,
+            )
+        )
+        (fake_dev_app / "Contents/Resources/en.lproj/InfoPlist.strings").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleDisplayName": "WeavePivot",
+                    "CFBundleName": "WeavePivot",
+                    "NSCalendarsFullAccessUsageDescription": "Calendar permission",
+                },
+                fmt=plistlib.FMT_BINARY,
+            )
+        )
+        (fake_dev_app / "Contents/Resources/zh-Hans.lproj/InfoPlist.strings").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleDisplayName": "织枢",
+                    "CFBundleName": "织枢",
+                    "NSCalendarsFullAccessUsageDescription": "日历权限",
+                },
+                fmt=plistlib.FMT_BINARY,
+            )
+        )
+        apply_dev_variant_bundle_customization(fake_dev_app, icon_source_dir=None)
+        patched_info = plistlib.loads((fake_dev_app / "Contents/Info.plist").read_bytes())
+        assert patched_info["CFBundleIdentifier"] == "com.willxue.pw.weavepivot.dev"
+        assert patched_info["CFBundleDisplayName"] == "WeavePivot Dev"
+        assert patched_info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["weavepivot-dev"]
+        assert patched_info["CFBundleDocumentTypes"][0]["LSHandlerRank"] == "Alternate"
+        patched_en = read_localized_info(fake_dev_app / "Contents/Resources/en.lproj/InfoPlist.strings")
+        patched_zh = read_localized_info(fake_dev_app / "Contents/Resources/zh-Hans.lproj/InfoPlist.strings")
+        assert patched_en["CFBundleDisplayName"] == "WeavePivot Dev"
+        assert patched_en["NSCalendarsFullAccessUsageDescription"] == "Calendar permission"
+        assert patched_zh["CFBundleDisplayName"] == "织枢 Dev"
+        assert patched_zh["NSCalendarsFullAccessUsageDescription"] == "日历权限"
 
         # 5. Managed pre-commit hook install & remove inside an isolated git repo
         subprocess.run(["git", "init", "-q", str(fake_root)], check=True)
@@ -450,6 +523,10 @@ def run_self_tests() -> int:
     assert parsed_check.command == "check" and parsed_check.check_self_test is True and parsed_check.self_test is False
     parsed_verify = parser.parse_args(["verify", "--full", "--test-plan", "coverage"])
     assert parsed_verify.command == "verify" and parsed_verify.full is True and parsed_verify.test_plan == "coverage"
+    parsed_local_default = parser.parse_args(["build-local"])
+    assert parsed_local_default.variant == "dev" and parsed_local_default.install is False
+    parsed_local_install = parser.parse_args(["build-local", "--variant", "dev", "--arch", "host", "--install"])
+    assert parsed_local_install.variant == "dev" and parsed_local_install.arch == "host" and parsed_local_install.install is True
 
     # 8. Versioning helper: tag parsing, pbxproj round-trip, and tag mismatch rejection
     stable_tag = parse_release_tag("v1.2.3")
@@ -643,7 +720,6 @@ sys.exit(9)
 
     # On macOS exercise actual Xcode strings encodings with the same reader used by packaging.
     if sys.platform == "darwin":
-        import plistlib
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "InfoPlist.strings"
             sample_info = {"CFBundleDisplayName": "织枢"}
@@ -697,11 +773,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_verify.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_verify.set_defaults(func=cmd_verify)
 
-    p_local = sub.add_parser("build-local", help="Build Release WeavePivot.app into .build/WeavePivot.app.")
+    p_local = sub.add_parser(
+        "build-local",
+        help="Build isolated WeavePivot Dev.app (default) or prod WeavePivot.app with stable signing & LS sync.",
+    )
+    p_local.add_argument(
+        "--variant",
+        choices=("dev", "prod"),
+        default="dev",
+        help="Build isolated Dev variant (default, com.willxue.pw.weavepivot.dev) or prod variant.",
+    )
     p_local.add_argument("--no-dev-ui", action="store_true", help="Disable -DWEAVE_DEV_UI debug tools.")
     p_local.add_argument("--register-only", action="store_true", help="Skip compilation; only clean & sync LaunchServices.")
     p_local.add_argument("--arch", choices=("universal", "host"), default="universal", help="Build universal or host-only slice (default: universal).")
     p_local.add_argument("--sign-identity", default=None, help="Explicit signing identity or '-' for ad-hoc.")
+    p_local.add_argument("--install", action="store_true", help="Atomically install built app into /Applications and sync LaunchServices to it.")
     p_local.add_argument("--allow-swift-warnings", action="store_true", help="Do not fail on Swift compiler warnings.")
     p_local.set_defaults(func=cmd_build_local)
 

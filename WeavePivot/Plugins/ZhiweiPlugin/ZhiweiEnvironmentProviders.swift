@@ -428,10 +428,7 @@ public final class LiveAgentHookProvider: @unchecked Sendable, ZhiweiAgentHookPr
         if let directoryURL {
             resolvedDir = directoryURL
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-            resolvedDir = appSupport
-                .appendingPathComponent("WeavePivot", isDirectory: true)
+            resolvedDir = WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
                 .appendingPathComponent("agent-hooks", isDirectory: true)
         }
         self.directoryURL = resolvedDir

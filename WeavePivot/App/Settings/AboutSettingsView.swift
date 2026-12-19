@@ -556,10 +556,13 @@ struct AboutSettingsView: View {
     private var versionLabel: String? {
         let build = controller.appBuildInfo
         guard let version = build.version else { return nil }
+        let base: String
         if let buildNumber = build.buildNumber {
-            return String(format: controller.text("settings.about.versionWithBuild"), version, buildNumber)
+            base = String(format: controller.text("settings.about.versionWithBuild"), version, buildNumber)
+        } else {
+            base = String(format: controller.text("settings.about.version"), version)
         }
-        return String(format: controller.text("settings.about.version"), version)
+        return WeaveRuntimeEnvironment.isDevVariant ? "\(base) · Dev" : base
     }
 
     private var activePluginCount: Int {

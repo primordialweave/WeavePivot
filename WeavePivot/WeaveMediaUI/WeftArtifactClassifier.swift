@@ -151,7 +151,7 @@ public enum WeftArtifactClassifier {
             return true
         }
         if let bundleID = asset.sourceBundleID?.lowercased(),
-           bundleID == "com.willxue.pw.weavepivot" || bundleID.contains("screencapture") {
+           WeaveRuntimeEnvironment.isWeavePivotBundleIdentifier(bundleID) || bundleID.contains("screencapture") {
             return true
         }
         if asset.tags.contains(where: { tag in

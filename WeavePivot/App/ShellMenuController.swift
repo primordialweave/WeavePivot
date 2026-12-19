@@ -115,9 +115,11 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
 
     func relabel() {
         guard let controller else { return }
-        let name = controller.text("app.name")
+        let baseName = controller.text("app.name")
+        let name = WeaveRuntimeEnvironment.isDevVariant ? "\(baseName) Dev" : baseName
         updateStatusIcon()
         statusItem?.button?.setAccessibilityLabel(name)
+        statusItem?.button?.toolTip = WeaveRuntimeEnvironment.isDevVariant ? name : nil
         JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
         JadePopoverPresenter.shared.dismiss(token: controlCenterPopoverToken)
         applicationMenu = makeMenu()
