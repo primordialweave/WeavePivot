@@ -165,7 +165,7 @@ public struct AppUpdateService: Sendable {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let destination = directory.appendingPathComponent(release.asset.name, isDirectory: false)
-        let client = AppUpdateHTTPClient()
+        let client = AppUpdateHTTPClient(makeConfiguration: makeSessionConfiguration)
         progress(.downloading(0))
         try await client.download(release.asset, to: destination) { progress(.downloading($0)) }
         try Task.checkCancellation()

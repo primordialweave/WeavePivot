@@ -2,6 +2,7 @@ import CoreServices
 import CryptoKit
 import Darwin
 import Foundation
+import Security
 import XCTest
 @testable import WeaveServices
 
@@ -400,6 +401,114 @@ final class AppUpdateServiceTests: XCTestCase {
         }
     }
 
+    func testAdHocHardenedSigningInfoRequiresAdHocRuntimeAndNoTeamIdentifier() {
+        let validFlags = SecCodeSignatureFlags.adhoc.rawValue | SecCodeSignatureFlags.runtime.rawValue
+        XCTAssertTrue(AppUpdateInstaller.isAdHocHardenedSigningInfo([
+            kSecCodeInfoFlags as String: NSNumber(value: validFlags)
+        ]))
+        // Missing hardened runtime flag must be rejected.
+        XCTAssertFalse(AppUpdateInstaller.isAdHocHardenedSigningInfo([
+            kSecCodeInfoFlags as String: NSNumber(value: SecCodeSignatureFlags.adhoc.rawValue)
+        ]))
+        // Missing ad-hoc flag must be rejected.
+        XCTAssertFalse(AppUpdateInstaller.isAdHocHardenedSigningInfo([
+            kSecCodeInfoFlags as String: NSNumber(value: SecCodeSignatureFlags.runtime.rawValue)
+        ]))
+        // Any team-signed bundle must never be classified as ad-hoc.
+        XCTAssertFalse(AppUpdateInstaller.isAdHocHardenedSigningInfo([
+            kSecCodeInfoFlags as String: NSNumber(value: validFlags),
+            kSecCodeInfoTeamIdentifier as String: "ABCDE12345"
+        ]))
+    }
+
+    func testAdHocHardenedBundleVerificationAndNoDeveloperIDDowngrade() throws {
+        let manager = FileManager.default
+        let root = try AppUpdateInstaller.makePrivateDirectory(in: manager.temporaryDirectory)
+        defer { try? manager.removeItem(at: root) }
+
+        let validBundle = try makeSignedFixtureBundle(
+            in: root,
+            name: "ValidWeavePivot.app",
+            bundleID: "com.willxue.pw.weavepivot",
+            hardenedRuntime: true
+        )
+        XCTAssertTrue(AppUpdateInstaller.matchesAdHocHardenedBundle(at: validBundle))
+        XCTAssertTrue(AppUpdateInstaller.matchesCandidateBundle(at: validBundle, trustMode: .adHocHardened))
+        // Strict monotonic trust: a Developer ID installation must never accept an ad-hoc candidate.
+        XCTAssertFalse(AppUpdateInstaller.matchesCandidateBundle(
+            at: validBundle, trustMode: .developerID(team: "ABCDE12345")
+        ))
+
+        // Bundle signed without hardened runtime must be rejected.
+        let unhardened = try makeSignedFixtureBundle(
+            in: root,
+            name: "Unhardened.app",
+            bundleID: "com.willxue.pw.weavepivot",
+            hardenedRuntime: false
+        )
+        XCTAssertFalse(AppUpdateInstaller.matchesAdHocHardenedBundle(at: unhardened))
+        XCTAssertFalse(AppUpdateInstaller.matchesCandidateBundle(at: unhardened, trustMode: .adHocHardened))
+
+        // Bundle with mismatched identifier must be rejected.
+        let wrongID = try makeSignedFixtureBundle(
+            in: root,
+            name: "Other.app",
+            bundleID: "com.example.untrusted",
+            hardenedRuntime: true
+        )
+        XCTAssertFalse(AppUpdateInstaller.matchesAdHocHardenedBundle(at: wrongID))
+
+        // Tampering with a sealed file after signing must fail strict signature validation.
+        let tamperTarget = validBundle.appendingPathComponent("Contents/Resources/payload.txt")
+        try Data("tampered".utf8).write(to: tamperTarget)
+        XCTAssertFalse(AppUpdateInstaller.matchesAdHocHardenedBundle(at: validBundle))
+        XCTAssertFalse(AppUpdateInstaller.matchesCandidateBundle(at: validBundle, trustMode: .adHocHardened))
+    }
+
+    private func makeSignedFixtureBundle(
+        in root: URL,
+        name: String,
+        bundleID: String,
+        hardenedRuntime: Bool
+    ) throws -> URL {
+        let manager = FileManager.default
+        let bundle = root.appendingPathComponent(name, isDirectory: true)
+        let macOS = bundle.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        let resources = bundle.appendingPathComponent("Contents/Resources", isDirectory: true)
+        try manager.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try manager.createDirectory(at: resources, withIntermediateDirectories: true)
+
+        let executable = macOS.appendingPathComponent("WeavePivotFixture")
+        try manager.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
+        try Data("sealed".utf8).write(to: resources.appendingPathComponent("payload.txt"))
+
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": bundleID,
+            "CFBundleExecutable": "WeavePivotFixture",
+            "CFBundleName": "WeavePivot",
+            "CFBundleShortVersionString": "1.2.3",
+            "CFBundleVersion": "123",
+            "CFBundlePackageType": "APPL"
+        ]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        var args = ["--force", "--sign", "-", "--identifier", bundleID]
+        if hardenedRuntime {
+            args.append(contentsOf: ["--options", "runtime"])
+        }
+        args.append(bundle.path)
+        process.arguments = args
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, "codesign fixture failed for \(name)")
+        return bundle
+    }
+
     private func withInstallationFixture(
         installed: String, _ check: (AppUpdateInstaller.Target, URL, AppUpdateVersion) throws -> Void
     ) throws {
@@ -416,7 +525,7 @@ final class AppUpdateServiceTests: XCTestCase {
         let stage = try AppUpdateInstaller.makePrivateDirectory(in: root).appendingPathComponent("WeavePivot.app")
         try manager.createDirectory(at: stage, withIntermediateDirectories: false)
         let original = try XCTUnwrap(AppUpdateInstaller.FileIdentity(directoryAt: target))
-        try check(.init(url: target, teamIdentifier: "fixture", identity: original),
+        try check(.init(url: target, trustMode: .adHocHardened, identity: original),
                   stage, XCTUnwrap(AppUpdateVersion("1.2.3")))
     }
 }

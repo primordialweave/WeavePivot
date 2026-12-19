@@ -8793,6 +8793,23 @@
         }
       }
     },
+    "settings.update.downloadAndRestart" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download & Update"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载并更新"
+          }
+        }
+      }
+    },
     "settings.update.downloading" : {
       "extractionState" : "manual",
       "localizations" : {

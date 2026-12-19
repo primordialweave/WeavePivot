@@ -8,9 +8,14 @@ enum AppUpdateInstaller {
     private static let bundleIdentifier = "com.willxue.pw.weavepivot"
     private static let downloadsFolder = "WeavePivot-VerifiedInstallers"
 
+    enum TrustMode: Equatable, Sendable {
+        case developerID(team: String)
+        case adHocHardened
+    }
+
     struct Target {
         let url: URL
-        let teamIdentifier: String
+        let trustMode: TrustMode
         let identity: FileIdentity
     }
 
@@ -37,9 +42,9 @@ enum AppUpdateInstaller {
               url.resolvingSymlinksInPath().path == url.path,
               manager.isWritableFile(atPath: url.deletingLastPathComponent().path),
               let identity = FileIdentity(directoryAt: url),
-              let team = runningTeamIdentifier(),
-              matchesPublisher(at: url, team: team, notarized: false) else { return nil }
-        return Target(url: url, teamIdentifier: team, identity: identity)
+              let trustMode = runningTrustMode(),
+              matchesInstalledBundle(at: url, trustMode: trustMode) else { return nil }
+        return Target(url: url, trustMode: trustMode, identity: identity)
     }
 
     static func isStandardDestination(_ url: URL, home: URL) -> Bool {
@@ -143,7 +148,7 @@ enum AppUpdateInstaller {
         let staging = try makePrivateDirectory(in: target.url.deletingLastPathComponent())
         let staged = staging.appendingPathComponent(bundleName, isDirectory: true)
         do {
-            try await stageImage(image, version: version, team: target.teamIdentifier, at: staged)
+            try await stageImage(image, version: version, trustMode: target.trustMode, at: staged)
             try Task.checkCancellation()
         } catch {
             try? FileManager.default.removeItem(at: staging)
@@ -191,7 +196,7 @@ enum AppUpdateInstaller {
         }
     }
 
-    private static func stageImage(_ image: URL, version: String, team: String, at destination: URL) async throws {
+    private static func stageImage(_ image: URL, version: String, trustMode: TrustMode, at destination: URL) async throws {
         // Keep the mount separate from the download so cleanup cannot traverse a mounted volume.
         let mount = try makePrivateDirectory(in: FileManager.default.temporaryDirectory)
         let filesystem = volumeIdentity(at: mount)
@@ -219,7 +224,7 @@ enum AppUpdateInstaller {
             let app = mount.appendingPathComponent(bundleName, isDirectory: true)
             guard app.resolvingSymlinksInPath().path == app.path,
                   FileIdentity(directoryAt: app) != nil,
-                  matchesPublisher(at: app, team: team, notarized: true) else {
+                  matchesCandidateBundle(at: app, trustMode: trustMode) else {
                 throw AppUpdateError.installationFailed
             }
             try FileManager.default.copyItem(at: app, to: destination)
@@ -237,8 +242,7 @@ enum AppUpdateInstaller {
             throw AppUpdateError.installationFailed
         }
         guard isExpectedBundle(at: destination, version: version),
-              matchesPublisher(at: destination, team: team, notarized: true),
-              await run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", destination.path]) else {
+              await verifyStagedCandidate(at: destination, trustMode: trustMode) else {
             throw AppUpdateError.installationFailed
         }
     }
@@ -254,19 +258,113 @@ enum AppUpdateInstaller {
         return true
     }
 
-    private static func runningTeamIdentifier() -> String? {
+    private static func runningTrustMode() -> TrustMode? {
         var running: SecCode?
         var code: SecStaticCode?
         var information: CFDictionary?
         guard SecCodeCopySelf(SecCSFlags(), &running) == errSecSuccess, let running,
               SecCodeCopyStaticCode(running, SecCSFlags(), &code) == errSecSuccess, let code,
               SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
-              let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
-              team.utf8.count == 10,
-              team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }),
-              let requirement = publisherRequirement(team: team, notarized: false),
+              let info = information as? [String: Any] else { return nil }
+
+        // A team-signed build must satisfy strict Developer ID pinning and never downgrade to ad-hoc.
+        if let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty {
+            guard isValidTeamIdentifier(team),
+                  let requirement = publisherRequirement(team: team, notarized: false),
+                  SecCodeCheckValidity(running, SecCSFlags(), requirement) == errSecSuccess else { return nil }
+            return .developerID(team: team)
+        }
+
+        // Official adhoc-hardened releases rely on pinned HTTPS origin + mandatory SHA-256 DMG checks
+        // plus strict nested code-signature validation with hardened runtime enabled.
+        guard isAdHocHardenedSigningInfo(info),
+              let requirement = adHocRequirement(),
               SecCodeCheckValidity(running, SecCSFlags(), requirement) == errSecSuccess else { return nil }
+        return .adHocHardened
+    }
+
+    private static func matchesInstalledBundle(at url: URL, trustMode: TrustMode) -> Bool {
+        switch trustMode {
+        case .developerID(let team):
+            matchesPublisher(at: url, team: team, notarized: false)
+        case .adHocHardened:
+            matchesAdHocHardenedBundle(at: url)
+        }
+    }
+
+    static func matchesCandidateBundle(at url: URL, trustMode: TrustMode) -> Bool {
+        switch trustMode {
+        case .developerID(let team):
+            return matchesPublisher(at: url, team: team, notarized: true)
+        case .adHocHardened:
+            // Allow monotonic upgrades from adhoc-hardened releases to notarized Developer ID releases.
+            if let team = signedTeamIdentifier(at: url) {
+                return matchesPublisher(at: url, team: team, notarized: true)
+            }
+            return matchesAdHocHardenedBundle(at: url)
+        }
+    }
+
+    private static func verifyStagedCandidate(at destination: URL, trustMode: TrustMode) async -> Bool {
+        switch trustMode {
+        case .developerID(let team):
+            guard matchesPublisher(at: destination, team: team, notarized: true) else { return false }
+            return await run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", destination.path])
+        case .adHocHardened:
+            if let team = signedTeamIdentifier(at: destination) {
+                guard matchesPublisher(at: destination, team: team, notarized: true) else { return false }
+                return await run("/usr/sbin/spctl", ["--assess", "--type", "execute", "--ignore-cache", destination.path])
+            }
+            return matchesAdHocHardenedBundle(at: destination)
+        }
+    }
+
+    static func isAdHocHardenedSigningInfo(_ info: [String: Any]) -> Bool {
+        if let team = info[kSecCodeInfoTeamIdentifier as String] as? String, !team.isEmpty {
+            return false
+        }
+        guard let rawFlags = (info[kSecCodeInfoFlags as String] as? NSNumber)?.uint32Value else {
+            return false
+        }
+        let required = SecCodeSignatureFlags.adhoc.rawValue | SecCodeSignatureFlags.runtime.rawValue
+        return (rawFlags & required) == required
+    }
+
+    static func matchesAdHocHardenedBundle(at url: URL) -> Bool {
+        guard let requirement = adHocRequirement() else { return false }
+        var code: SecStaticCode?
+        guard SecStaticCodeCreateWithPath(url as CFURL, SecCSFlags(), &code) == errSecSuccess, let code
+        else { return false }
+        var information: CFDictionary?
+        guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let info = information as? [String: Any],
+              isAdHocHardenedSigningInfo(info) else { return false }
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate |
+                               kSecCSCheckNestedCode | kSecCSRestrictSymlinks)
+        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+    }
+
+    private static func signedTeamIdentifier(at url: URL) -> String? {
+        var code: SecStaticCode?
+        var information: CFDictionary?
+        guard SecStaticCodeCreateWithPath(url as CFURL, SecCSFlags(), &code) == errSecSuccess, let code,
+              SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess,
+              let team = (information as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String,
+              isValidTeamIdentifier(team) else { return nil }
         return team
+    }
+
+    private static func isValidTeamIdentifier(_ team: String) -> Bool {
+        team.utf8.count == 10
+            && team.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) })
+    }
+
+    private static func adHocRequirement() -> SecRequirement? {
+        let requirementText = #"identifier "\#(bundleIdentifier)""#
+        var requirement: SecRequirement?
+        guard SecRequirementCreateWithString(requirementText as CFString, SecCSFlags(), &requirement) == errSecSuccess
+        else { return nil }
+        return requirement
     }
 
     private static func publisherRequirement(team: String, notarized: Bool) -> SecRequirement? {

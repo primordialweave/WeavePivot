@@ -18,11 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **软件更新弹窗视觉升级与常驻更新日志进度条**：重构 `AppUpdateDialog` 液态青玉弹窗布局，标题栏新增版本与包体大小徽标，点击「下载并更新」后保留上方可滚动更新说明并在下方平滑展开雕刻青玉线性下载进度条与实时百分比（覆盖下载、校验、安装、重启全阶段，消除切态后的空白塌陷并适配减少动态效果与降低透明度）。
+  - **Refined Software Update Sheet with Persistent Notes & Progress Bar**: Redesign `AppUpdateDialog` with a header version/size pill, keep scrollable release notes mounted throughout download/verification/installation/restart, and dock a sculpted Liquid Celadon linear progress bar directly beneath the notes (eliminating modal void collapse while respecting Reduce Motion and Reduce Transparency).
 - **知微冷启动零 TCC 弹窗与按需授权**：将「浏览器下载实时进度（下载目录）」与「蓝牙耳机增强桥接（开盖靠近弹窗 / 降噪模式切换）」的默认配置调整为按需关闭（与 Finder 拷贝进度及系统截图目录监听一致），并新增 `CBCentralManager` 授权前置守卫，即使重置 TCC 后再次冷启动也不会自动触发蓝牙权限弹窗；基础蓝牙耳机电量仍通过零权限 IORegistry / CoreAudio 开箱可用。
   - **Zero-TCC Cold Launch & On-Demand Authorization for Zhiwei**: Default Browser Downloads tracking (Downloads folder) and Bluetooth Enhanced Bridge (proximity lid-open / ANC mode control) to opt-in off alongside Finder copy progress and Desktop screenshot watching, and guard `CBCentralManager` creation against unprompted cold-launch TCC popups while keeping basic Bluetooth headset telemetry working via zero-TCC IORegistry/CoreAudio.
 
 ### Fixed
 
+- **官方正式版下载完成后自动安装并重启**：在 `AppUpdateInstaller` 中实现分级信任模型（`TrustMode.developerID` / `TrustMode.adHocHardened`），在保持 Developer ID 签名与公证单调不降级的前提下，为标准 `/Applications/WeavePivot.app` 与 `~/Applications/WeavePivot.app` 路径下的官方 `adhoc-hardened` 正式版启用「固定 HTTPS 源 + SHA-256 强制校验 + 嵌套代码签名与 Hardened Runtime 严格核验 + 原子替换与自动重启回滚」闭环，无需再手动打开 DMG 拖拽安装。
+  - **Automatic In-Place Install & Relaunch for Official Releases**: Add two-tier trust verification (`TrustMode.developerID` / `TrustMode.adHocHardened`) in `AppUpdateInstaller` so official `adhoc-hardened` releases installed in `/Applications/WeavePivot.app` or `~/Applications/WeavePivot.app` automatically install atomically and relaunch after pinned-HTTPS + SHA-256 + strict nested hardened-runtime code-signature checks, while preserving strict non-downgrading Developer ID + notarization rules.
 - **应用内检查更新免疫 GitHub API 匿名限流**：将 `AppUpdateService` 的主元数据查询源切换为不限流的静态发布清单 `releases/latest/download/latest.json`（含严格域名与版本 Tag 重定向锁定、SHA-256 校验与 `wp.py` 打包阶段自动内嵌的双语更新说明），对不含内嵌日志的历史版本降级为容错补全并保留 `api.github.com` 兜底回退，彻底修复出口 IP 触发 GitHub 60 次/小时限流（`HTTP 403`）导致「无法检查更新」的问题。
   - **Rate-Limit-Resilient In-App Update Checks**: Switch `AppUpdateService` primary discovery to the unthrottled static `releases/latest/download/latest.json` manifest (with strict tag/CDN redirect pinning, SHA-256 verification, and bilingual release notes embedded during `wp.py` packaging), degrade gracefully on older releases without embedded notes, and retain `api.github.com` as fallback so GitHub's 60 req/hr unauthenticated `HTTP 403` IP limit no longer breaks update checks.
 

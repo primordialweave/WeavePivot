@@ -329,6 +329,7 @@ extension JadeDesignSystemAndIconsTests {
             (($0 as? NSAccessibilityProtocol)?.accessibilityValue() as? String) == release.notes
                 || $0.accessibilityLabel?() == release.notes || $0.accessibilityTitle?() == release.notes
         }, "Release notes must be readable by assistive technology.")
+        let availableHeight = sheet.frame.height
         let download = try XCTUnwrap(actions.first { $0.accessibilityIdentifier?() == "settings.update.download" })
         XCTAssertEqual(download.accessibilityPerformPress?(), true)
         let started = await waitUntil { updater.phase == .downloading(0.5) }
@@ -338,7 +339,17 @@ extension JadeDesignSystemAndIconsTests {
             self.elements(in: content).contains { $0.accessibilityIdentifier?() == "settings.update.background" }
         }
         XCTAssertTrue(hasBackgroundAction)
-        let background = try XCTUnwrap(elements(in: content).first {
+        let downloadingElements = elements(in: content)
+        XCTAssertTrue(downloadingElements.contains {
+            (($0 as? NSAccessibilityProtocol)?.accessibilityValue() as? String) == release.notes
+                || $0.accessibilityLabel?() == release.notes || $0.accessibilityTitle?() == release.notes
+        }, "Release notes must remain visible while downloading.")
+        let progressBar = try XCTUnwrap(downloadingElements.first {
+            $0.accessibilityIdentifier?() == "settings.update.progressBar"
+        }, "Download progress bar must be shown beneath the release notes.")
+        XCTAssertEqual((progressBar as? NSAccessibilityProtocol)?.accessibilityValue() as? String, "50%")
+        XCTAssertGreaterThanOrEqual(sheet.frame.height, availableHeight, "Sheet height must not collapse during download.")
+        let background = try XCTUnwrap(downloadingElements.first {
             $0.accessibilityIdentifier?() == "settings.update.background"
         })
         XCTAssertEqual(background.accessibilityPerformPress?(), true)
