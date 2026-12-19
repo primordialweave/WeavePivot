@@ -20,6 +20,15 @@ struct PrivacyPermissionsSettingsView: View {
     @State private var capabilityAuditExpanded = false
     @State private var pendingRevokeAllNetwork = false
     @State private var passiveProbeTask: Task<Void, Never>?
+    @State private var lastPassiveProbeUptime: TimeInterval = 0
+
+    static let passiveProbeDeferralNanoseconds: UInt64 = 220_000_000
+    static let passiveProbeTTLSeconds: TimeInterval = 3.0
+
+    static func shouldRunPassiveProbe(lastUptime: TimeInterval, now: TimeInterval, force: Bool) -> Bool {
+        if force || lastUptime <= 0 { return true }
+        return (now - lastUptime) >= passiveProbeTTLSeconds
+    }
 
     private var auditEntries: [OSPermissionAuditEntry] {
         LivePermissionSnapshot.canonicalOrder(controller.resolvedPermissionAuditEntries())
@@ -54,6 +63,7 @@ struct PrivacyPermissionsSettingsView: View {
                 ) {
                     controller.presentPermissionCenter(focusing: nil, openSystemSettings: false)
                 }
+                .jadeWindowPortalAnchor(id: "settings.privacy.permissionCenter", cornerRadius: 14)
                 .accessibilityIdentifier("settings.privacy.openPermissionCenter")
             }
             VStack(spacing: 0) {
@@ -175,10 +185,7 @@ struct PrivacyPermissionsSettingsView: View {
         }
         .onJadeWarmTabActiveChange(initial: true) { active in
             if active {
-                Task { @MainActor in
-                    guard warmTabActivity.isActive else { return }
-                    refreshPassivePermissionStates()
-                }
+                schedulePassivePermissionRefresh(deferForTransition: true, force: false)
             } else {
                 passiveProbeTask?.cancel()
                 passiveProbeTask = nil
@@ -190,8 +197,9 @@ struct PrivacyPermissionsSettingsView: View {
             applyLivePermissionSnapshot(snapshot)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            lastPassiveProbeUptime = 0
             guard warmTabActivity.isActive else { return }
-            refreshPassivePermissionStates()
+            schedulePassivePermissionRefresh(deferForTransition: true, force: true)
         }
         .onDisappear {
             passiveProbeTask?.cancel()
@@ -528,10 +536,10 @@ struct PrivacyPermissionsSettingsView: View {
     private func performPermissionAction(for permission: OSPermissionKind) {
         if LivePermissionSnapshot.supportsDragToSystemSettings(permission) {
             controller.presentPermissionCenter(focusing: permission, openSystemSettings: true)
-            refreshPassivePermissionStates()
+            schedulePassivePermissionRefresh(deferForTransition: false, force: true)
         } else {
             controller.triggerPermissionGrantFlow(for: permission) {
-                refreshPassivePermissionStates()
+                schedulePassivePermissionRefresh(deferForTransition: false, force: true)
             }
         }
     }
@@ -542,18 +550,35 @@ struct PrivacyPermissionsSettingsView: View {
         calendarPermissionState = snapshot.calendars
         automationPermissionState = snapshot.automation
         controller.clipboardStore.refreshCaptureState()
+        lastPassiveProbeUptime = ProcessInfo.processInfo.systemUptime
     }
 
-    private func refreshPassivePermissionStates() {
-        controller.clipboardStore.refreshCaptureState()
-        accessibilityGranted = controller.clipboardStore.directPasteService.isAccessibilityTrusted
+    private func schedulePassivePermissionRefresh(deferForTransition: Bool, force: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard Self.shouldRunPassiveProbe(lastUptime: lastPassiveProbeUptime, now: now, force: force) else {
+            return
+        }
         passiveProbeTask?.cancel()
         passiveProbeTask = Task { @MainActor in
+            if deferForTransition {
+                // Defer passive permission IPC/TCC checks until the 200 ms pageEnter GPU spring settles
+                // so warm Settings tab switches (`09b`) keep Frame 0–16 strictly off the main-thread budget.
+                try? await Task.sleep(nanoseconds: Self.passiveProbeDeferralNanoseconds)
+                guard !Task.isCancelled, warmTabActivity.isActive else { return }
+            }
+            let currentNow = ProcessInfo.processInfo.systemUptime
+            guard Self.shouldRunPassiveProbe(lastUptime: lastPassiveProbeUptime, now: currentNow, force: force) else {
+                return
+            }
+            lastPassiveProbeUptime = currentNow
+            controller.clipboardStore.refreshCaptureState()
+            accessibilityGranted = controller.clipboardStore.directPasteService.isAccessibilityTrusted
             let snapshot = await controller.probePassivePermissionsAsync()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, warmTabActivity.isActive else { return }
             screenRecordingGranted = snapshot.screenRecording
             calendarPermissionState = snapshot.calendar
             automationPermissionState = snapshot.automation
+            lastPassiveProbeUptime = ProcessInfo.processInfo.systemUptime
         }
     }
 
@@ -598,6 +623,26 @@ private struct PrivacyTagWrapLayout: Layout {
         }
 
         return CGSize(width: min(maxWidth, measuredWidth), height: currentY + rowHeight)
+    }
+
+    func explicitAlignment(
+        of _: HorizontalAlignment,
+        in _: CGRect,
+        proposal _: ProposedViewSize,
+        subviews _: Subviews,
+        cache _: inout ()
+    ) -> CGFloat? {
+        nil
+    }
+
+    func explicitAlignment(
+        of _: VerticalAlignment,
+        in _: CGRect,
+        proposal _: ProposedViewSize,
+        subviews _: Subviews,
+        cache _: inout ()
+    ) -> CGFloat? {
+        nil
     }
 
     func placeSubviews(

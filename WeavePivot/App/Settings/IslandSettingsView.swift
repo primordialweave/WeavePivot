@@ -874,10 +874,10 @@ private struct IslandPersonaPreviewCard: View {
             ? IslandAccentOptics.obsidianGold
             : IslandAccentOptics.resolve(for: accentMaterial)
         let champagne = rimPalette == .goldenWeft
-            ? Color(red: 246.0 / 255.0, green: 223.0 / 255.0, blue: 170.0 / 255.0)
+            ? JadeObsidianPalette.champagneBright
             : optics.crown
         let warmGold = rimPalette == .goldenWeft
-            ? Color(red: 223.0 / 255.0, green: 184.0 / 255.0, blue: 108.0 / 255.0)
+            ? JadeObsidianPalette.champagne
             : optics.body
         let miniShape = NotchIslandShape(
             midX: 74,
@@ -891,29 +891,35 @@ private struct IslandPersonaPreviewCard: View {
         Button(action: action) {
             VStack(spacing: 8) {
                 ZStack(alignment: .top) {
-                    // Warm obsidian-dusk & champagne-sunlight backdrop so black-gold glass refraction,
-                    // opaque pure obsidian, and gilded lustre read clearly at thumbnail scale.
+                    // Clean neutral desktop backdrop so Obsidian Glass (cool midnight gradient),
+                    // matte Pure Black (stealth), and Gilded Glow (warm obsidian-gold gradient) differentiate immediately.
                     LinearGradient(
                         colors: [
-                            Color(red: 0.24, green: 0.21, blue: 0.18),
-                            Color(red: 0.13, green: 0.12, blue: 0.14)
+                            Color(red: 0.21, green: 0.23, blue: 0.26),
+                            Color(red: 0.13, green: 0.14, blue: 0.17)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
 
-                    RadialGradient(
-                        colors: [
-                            champagne.opacity(0.62),
-                            warmGold.opacity(0.28),
+                    if style != .pureObsidian {
+                        let backdropGlow: Color = switch style {
+                        case .obsidianGlass:
+                            Color(red: 0.42, green: 0.58, blue: 0.86).opacity(0.24)
+                        case .celadonLustre:
+                            warmGold.opacity(0.36)
+                        case .pureObsidian:
                             Color.clear
-                        ],
-                        center: UnitPoint(x: 0.5, y: 0.66),
-                        startRadius: 6,
-                        endRadius: 64
-                    )
+                        }
+                        RadialGradient(
+                            colors: [backdropGlow, Color.clear],
+                            center: UnitPoint(x: 0.5, y: 0.72),
+                            startRadius: 6,
+                            endRadius: 62
+                        )
+                    }
 
-                    // Simulated menu bar strip + top-anchored miniature Black-Gold Weave Island.
+                    // Simulated menu bar strip + top-anchored miniature Weave Island.
                     Rectangle()
                         .fill(Color.white.opacity(0.14))
                         .frame(height: 11)
@@ -928,15 +934,15 @@ private struct IslandPersonaPreviewCard: View {
                             surfaceStyle: style,
                             translucency: translucency,
                             showsFiligree: showsFiligree,
-                            cursorSpecularX: style == .pureObsidian ? nil : 0.62,
-                            showDormantGoldRim: false,
+                            cursorSpecularX: nil,
+                            showDormantGoldRim: style != .pureObsidian,
                             rimPalette: rimPalette,
                             reduceMotion: reduceMotion,
                             reduceTransparency: reduceTransparency,
                             accentColor: optics.body,
                             accentHighlightColor: optics.crown
                         )
-                        // Mini resident Wukong golden visor on left + camera cutout + top-right icons + Bento tiles.
+                        // Mini resident Wukong golden visor on left + camera cutout + top-right icons + neutral translucent tiles.
                         VStack(spacing: 5) {
                             HStack(spacing: 4) {
                                 Capsule(style: .continuous)
@@ -944,11 +950,11 @@ private struct IslandPersonaPreviewCard: View {
                                     .frame(width: 9, height: 4.5)
                                 Spacer(minLength: 2)
                                 Capsule(style: .continuous)
-                                    .fill(Color.white.opacity(style == .pureObsidian ? 0.14 : 0.22))
+                                    .fill(Color.white.opacity(0.16))
                                     .frame(width: 22, height: 3)
                                 Spacer(minLength: 2)
                                 HStack(spacing: 2) {
-                                    Circle().fill(warmGold.opacity(0.85)).frame(width: 4, height: 4)
+                                    Circle().fill(warmGold.opacity(0.90)).frame(width: 4, height: 4)
                                     Circle().fill(Color.white.opacity(0.32)).frame(width: 4, height: 4)
                                 }
                             }
@@ -957,33 +963,29 @@ private struct IslandPersonaPreviewCard: View {
 
                             HStack(spacing: 4) {
                                 ForEach(0..<3, id: \.self) { idx in
-                                    let tileFill: Color = {
-                                        switch style {
-                                        case .pureObsidian:
-                                            return idx == 0 ? Color.white.opacity(0.12) : Color.white.opacity(0.06)
-                                        case .obsidianGlass:
-                                            return idx == 0 ? warmGold.opacity(0.26) : Color.white.opacity(0.09)
-                                        case .celadonLustre:
-                                            return idx == 0 ? champagne.opacity(0.36) : warmGold.opacity(0.18)
+                                    let tileBorder: Color = switch style {
+                                    case .pureObsidian:
+                                        Color.white.opacity(0.06)
+                                    case .obsidianGlass:
+                                        Color(red: 0.78, green: 0.86, blue: 0.98).opacity(0.14)
+                                    case .celadonLustre:
+                                        warmGold.opacity(0.20)
+                                    }
+                                    ZStack(alignment: .bottomLeading) {
+                                        RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                            .fill(reduceTransparency ? JadeObsidianPalette.tile : JadeObsidianPalette.tileTranslucent)
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                                    .strokeBorder(tileBorder, lineWidth: 0.55)
+                                            )
+                                        if idx == 0 {
+                                            Capsule(style: .circular)
+                                                .fill(warmGold)
+                                                .frame(width: 11, height: 3.5)
+                                                .padding(3.5)
                                         }
-                                    }()
-                                    let tileBorder: Color = {
-                                        switch style {
-                                        case .pureObsidian:
-                                            return Color.white.opacity(idx == 0 ? 0.22 : 0.10)
-                                        case .obsidianGlass:
-                                            return idx == 0 ? champagne.opacity(0.58) : warmGold.opacity(0.20)
-                                        case .celadonLustre:
-                                            return idx == 0 ? champagne.opacity(0.88) : champagne.opacity(0.38)
-                                        }
-                                    }()
-                                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                        .fill(tileFill)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-                                                .strokeBorder(tileBorder, lineWidth: 0.6)
-                                        )
-                                        .frame(width: 30, height: 21)
+                                    }
+                                    .frame(width: 30, height: 21)
                                 }
                             }
                         }

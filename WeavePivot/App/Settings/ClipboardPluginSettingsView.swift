@@ -131,8 +131,12 @@ struct ClipboardPluginSettingsView: View {
         .onAppear { updateClipboardAccessibilityState() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard warmTabActivity.isActive else { return }
-            controller.clipboardStore.refreshCaptureState()
-            updateClipboardAccessibilityState()
+            Task { @MainActor in
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, warmTabActivity.isActive else { return }
+                controller.clipboardStore.refreshCaptureState()
+                updateClipboardAccessibilityState()
+            }
         }
         .onJadeWarmTabActiveChange { active in
             if active {

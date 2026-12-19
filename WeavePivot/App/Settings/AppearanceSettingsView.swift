@@ -36,7 +36,7 @@ struct AppearanceSettingsView: View {
             // MARK: 1. Theme & Colors
             HStack(alignment: .center, spacing: 12) {
                 JadeSectionHeader(controller.text("settings.appearance.themeSection"), showsRule: true)
-                JadeEclipseThemeToggle(
+                JadeIsolatedEclipseThemeToggle(
                     isDark: appearanceState.resolvedColorScheme == .dark,
                     size: .regular,
                     title: controller.text("nav.appearance.themeMode"),

@@ -131,7 +131,7 @@ final class PermissionCenterPanel: NSPanel {
         collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         isMovable = true
         isMovableByWindowBackground = false
-        animationBehavior = .utilityWindow
+        animationBehavior = .none
     }
 
     override var canBecomeKey: Bool { false }
@@ -214,7 +214,8 @@ final class PermissionCenterWindowController: NSObject, NSWindowDelegate {
 
     func present(
         focusing permission: OSPermissionKind? = nil,
-        openSystemSettings: Bool = false
+        openSystemSettings: Bool = false,
+        source: WindowLaunchSource? = nil
     ) {
         guard let controller else { return }
         controller.cancelPendingForegroundYield()
@@ -226,6 +227,9 @@ final class PermissionCenterWindowController: NSObject, NSWindowDelegate {
         }
 
         let targetFrame = Self.resolveFloatingFrame(on: activeVisibleScreenFrame())
+        let wasIdleVisible = panel.map {
+            $0.isVisible && !controller.windowPortalCoordinator.isFlightActive(for: $0)
+        } ?? false
         if panel == nil {
             let newPanel = PermissionCenterPanel(contentRect: targetFrame)
             let hostingView = PermissionCenterFirstMouseHostingView(
@@ -240,19 +244,37 @@ final class PermissionCenterWindowController: NSObject, NSWindowDelegate {
                     }
                 )
             )
-            newPanel.contentView = hostingView
+            hostingView.frame = CGRect(origin: .zero, size: targetFrame.size)
+            newPanel.contentViewController = JadePortalViewStageController(hostedView: hostingView)
             newPanel.setFrame(targetFrame, display: false)
             newPanel.invalidateShadow()
             newPanel.delegate = self
             panel = newPanel
-        } else if let existing = panel, !existing.isVisible {
+        } else if let existing = panel, !existing.isVisible,
+                  !controller.windowPortalCoordinator.isFlightActive(for: existing) {
             existing.setFrame(targetFrame, display: false)
             existing.invalidateShadow()
         }
 
         model.isMonitoring = true
-        panel?.title = controller.text("settings.permissionCenter.title")
-        panel?.orderFrontRegardless()
+        if let activePanel = panel {
+            activePanel.title = controller.text("settings.permissionCenter.title")
+            if wasIdleVisible {
+                activePanel.orderFrontRegardless()
+            } else {
+                let launchSource = source ?? controller.makePermissionCenterLaunchSource()
+                let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+                controller.windowPortalCoordinator.present(
+                    window: activePanel,
+                    source: launchSource,
+                    activate: false,
+                    rhythm: controller.currentUserSettings.appearance.motionRhythm,
+                    reduceMotion: reduceMotion
+                ) { [weak activePanel] in
+                    activePanel?.invalidateShadow()
+                }
+            }
+        }
         if openSystemSettings, let permission {
             grant(permission)
         }
@@ -267,21 +289,46 @@ final class PermissionCenterWindowController: NSObject, NSWindowDelegate {
         controller.triggerPermissionGrantFlow(for: permission)
     }
 
-    func dismiss() {
+    func dismiss(immediate: Bool = false) {
         let closingPanel = panel
         let wasVisible = closingPanel?.isVisible == true
         model.isMonitoring = false
         model.isPresented = false
         model.focusedPermission = nil
-        closingPanel?.orderOut(nil)
-        if wasVisible {
-            controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: closingPanel)
+
+        guard let closingPanel else { return }
+        if immediate || controller?.automated != false || !wasVisible {
+            controller?.windowPortalCoordinator.cancelImmediate(for: closingPanel, approveFinalClose: true)
+            closingPanel.orderOut(nil)
+            if wasVisible {
+                controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: closingPanel)
+            }
+            return
+        }
+
+        if let controller {
+            let reduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            let closeNow = controller.windowPortalCoordinator.interceptClose(
+                window: closingPanel,
+                rhythm: controller.currentUserSettings.appearance.motionRhythm,
+                reduceMotion: reduceMotion
+            ) { [weak self, weak closingPanel] in
+                closingPanel?.orderOut(nil)
+                self?.controller?.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: closingPanel)
+            }
+            if closeNow {
+                closingPanel.orderOut(nil)
+                controller.scheduleForegroundYieldIfNoInteractiveWindowsRemain(excluding: closingPanel)
+            }
+        } else {
+            closingPanel.orderOut(nil)
         }
     }
 
     func shutDown() {
-        dismiss()
+        dismiss(immediate: true)
         if let existing = panel {
+            controller?.windowPortalCoordinator.forget(window: existing)
             panel = nil
             existing.delegate = nil
             existing.contentViewController = nil
@@ -510,7 +557,8 @@ struct PermissionCenterView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             guard model.isMonitoring else { return }
             Task { @MainActor in
-                guard model.isMonitoring else { return }
+                await JadeTransitionActivity.shared.waitUntilTransitionsSettle()
+                guard !Task.isCancelled, model.isMonitoring else { return }
                 await refreshLiveSnapshot()
             }
         }

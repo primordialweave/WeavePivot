@@ -926,6 +926,7 @@ extension ApplicationController {
             themeTransitionCoordinator.cancelAllImmediately()
             windowPortalCoordinator.cancelAllImmediately()
         }
+        JadeTransitionActivity.shared.markTransition(duration: 0.30)
         let changed = clipboardStore.mistEnabled != enabled
         pluginMistStateBox.set(enabled)
         clipboardStore.setMistEnabled(enabled)

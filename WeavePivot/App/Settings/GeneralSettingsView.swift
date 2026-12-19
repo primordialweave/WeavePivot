@@ -15,6 +15,7 @@ struct GeneralSettingsView: View {
 
     @State private var isCleaningOrphans = false
     @State private var showingResetConfirm = false
+    @Environment(\.jadeAppearance) private var jadeAppearance
 
     private static let storageLimitOptionsBytes = UserSettings.allowedManagedBlobSoftLimitBytes
 
@@ -23,7 +24,7 @@ struct GeneralSettingsView: View {
         let runtimeState = controller.runtimeState
         let updater = controller.appUpdater
         let general = runtimeState.generalPreferences
-        let density = appearanceState.appearancePreferences.density
+        let density = jadeAppearance.density
         let softLimitBytes = Self.normalizedSoftLimit(runtimeState.clipboardManagedBlobSoftLimitBytes)
         let availableTabs = controller.availableDefaultHubTabs()
         let selectedDefaultTab = availableTabs.contains(general.defaultHubTab) ? general.defaultHubTab : .desk

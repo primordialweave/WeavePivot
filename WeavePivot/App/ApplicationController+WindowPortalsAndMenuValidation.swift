@@ -13,7 +13,20 @@ extension ApplicationController {
     // MARK: - Cross-Window Portal Launch Sources (Spatial Consistency & Dynamic Re-Query)
 
     func makeIslandLaunchSource() -> WindowLaunchSource {
-        WindowLaunchSource(id: "island", cornerRadius: 20, thumbnail: nil) { [weak self] in
+        WindowLaunchSource(
+            id: "island",
+            cornerRadius: 16,
+            thumbnail: nil,
+            prefersObsidianCapsule: true,
+            onWillReturn: { [weak self] in
+                guard let self, !self.automated, self.islandHost.context.state == .dormant else { return }
+                self.islandHost.triggerSwallowReceptiveDip()
+            },
+            onDidReturn: { [weak self] in
+                guard let self, !self.automated, self.islandHost.context.state == .dormant else { return }
+                self.islandHost.triggerSwallowSettle()
+            }
+        ) { [weak self] in
             self?.islandHost.portalAnchorScreenRect
         }
     }
@@ -52,6 +65,79 @@ extension ApplicationController {
             }
             return JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: cardID)?.rect
         }
+    }
+
+    func makeWeftCardLaunchSource(assetID: UUID) -> WindowLaunchSource {
+        let thumb = deskStore.thumbnails[assetID] ?? clipboardStore.thumbnails[assetID]
+        return WindowLaunchSource(
+            id: "weft.card.\(assetID.uuidString)",
+            cornerRadius: 14,
+            thumbnail: thumb
+        ) { [weak self] in
+            guard let self else { return nil }
+            if let weftRect = self.weftHost.cardScreenRect(for: assetID) {
+                return weftRect
+            }
+            return self.islandHost.portalAnchorScreenRect
+        }
+    }
+
+    func resolveQuickLookPreviewAnchor(
+        assetID: UUID,
+        origin: ClipboardPreviewOrigin
+    ) -> ClipboardQuickLookController.SourcePreviewAnchor {
+        let thumb = deskStore.thumbnails[assetID] ?? clipboardStore.thumbnails[assetID]
+        if origin == .floatingStage {
+            if let weftRect = weftHost.cardScreenRect(for: assetID) {
+                return .init(screenRect: weftRect, transitionImage: thumb)
+            }
+            return .init(screenRect: islandHost.portalAnchorScreenRect, transitionImage: thumb)
+        }
+        guard windows.hub?.isVisible == true, selectedDynamicPluginTabID == nil else {
+            return .init(screenRect: nil, transitionImage: thumb)
+        }
+        let idStr = assetID.uuidString
+        let candidateIDs: [String] = switch selectedHubTab {
+        case .clipboard:
+            ["clipboard.inspector.\(idStr)", "clipboard.asset.\(idStr)"]
+        case .captures:
+            ["captures.stage.\(idStr)", "desk.inspector.\(idStr)", "desk.asset.\(idStr)"]
+        default:
+            ["desk.inspector.\(idStr)", "desk.asset.\(idStr)", "clipboard.inspector.\(idStr)", "clipboard.asset.\(idStr)"]
+        }
+        for anchorID in candidateIDs {
+            if let resolved = JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: anchorID) {
+                return .init(screenRect: resolved.rect, transitionImage: thumb)
+            }
+        }
+        return .init(screenRect: nil, transitionImage: thumb)
+    }
+
+    func makePreviewLaunchSource(
+        assetID: UUID,
+        origin: ClipboardPreviewOrigin
+    ) -> WindowLaunchSource {
+        let thumb = deskStore.thumbnails[assetID] ?? clipboardStore.thumbnails[assetID]
+        return WindowLaunchSource(
+            id: "preview.\(assetID.uuidString)",
+            cornerRadius: 15,
+            thumbnail: thumb,
+            prefersObsidianCapsule: origin == .floatingStage && !weftHost.isRevealed
+        ) { [weak self] in
+            self?.resolveQuickLookPreviewAnchor(assetID: assetID, origin: origin).screenRect
+        }
+    }
+
+    func makePermissionCenterLaunchSource(fromMenu: Bool = false) -> WindowLaunchSource {
+        if fromMenu {
+            return makeMenuBarLaunchSource()
+        }
+        if JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: "settings.privacy.permissionCenter") != nil {
+            return WindowLaunchSource(id: "settings.privacy.permissionCenter", cornerRadius: 14, thumbnail: nil) {
+                JadeWindowPortalAnchorRegistry.shared.resolveAnchor(id: "settings.privacy.permissionCenter")?.rect
+            }
+        }
+        return makeIslandLaunchSource()
     }
 
     func consumeHubLaunchSource() -> WindowLaunchSource {
@@ -289,7 +375,8 @@ extension ApplicationController {
         revealApplicationDataDirectoryInFinder()
     }
     @objc func openPermissionCenter(_ sender: Any?) {
-        presentPermissionCenter(focusing: nil, openSystemSettings: false)
+        let source = makePermissionCenterLaunchSource(fromMenu: sender is NSMenuItem)
+        presentPermissionCenter(focusing: nil, openSystemSettings: false, source: source)
     }
     @objc func quit(_ sender: Any?) {
         if automated {
@@ -346,6 +433,9 @@ extension ApplicationController {
         settingsApplyGeneration &+= 1
         settingsApplyTask?.cancel()
         settingsApplyTask = nil
+        deferredAppearanceRuntimeGeneration &+= 1
+        deferredAppearanceRuntimeTask?.cancel()
+        deferredAppearanceRuntimeTask = nil
         startupTask?.cancel()
         startupTask = nil
         taskStreamObserver?.cancel()

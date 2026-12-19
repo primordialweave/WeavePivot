@@ -517,9 +517,14 @@ extension ApplicationController {
     /// Presents the standalone floating Permission Center window (drag-to-grant + auto-detection).
     func presentPermissionCenter(
         focusing permission: OSPermissionKind? = nil,
-        openSystemSettings: Bool = false
+        openSystemSettings: Bool = false,
+        source: WindowLaunchSource? = nil
     ) {
-        permissionCenter.present(focusing: permission, openSystemSettings: openSystemSettings)
+        permissionCenter.present(
+            focusing: permission,
+            openSystemSettings: openSystemSettings,
+            source: source ?? makePermissionCenterLaunchSource()
+        )
     }
 
     /// Triggers the OS grant / System Settings deep-link flow for a permission.
@@ -863,10 +868,15 @@ extension ApplicationController {
         let islandChanged = (old.island != effective.island)
         let generalChanged = (old.general != effective.general)
 
-        if appearanceChanged {
-            syncAppearanceRuntime(deferDockIcon: themeTransitionToken != nil)
-        }
+        // Commit the WindowServer GPU corona wavefront immediately so Frame 0 expands the eclipse ring
+        // at locked 120 Hz before any deferred non-foreground surface work runs.
         themeTransitionCoordinator.commitTransition(themeTransitionToken)
+        if appearanceChanged {
+            syncAppearanceRuntime(
+                deferDockIcon: themeTransitionToken != nil,
+                deferSecondarySurfaces: themeTransitionToken != nil
+            )
+        }
 
         if islandChanged || nonShellSettingsChanged {
             islandHost.applyGoldRimSettings(effective)

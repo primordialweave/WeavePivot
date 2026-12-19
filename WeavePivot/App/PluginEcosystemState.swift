@@ -28,6 +28,8 @@ final class PluginEcosystemState {
     var activeDeclarativeHubTabs: [(pluginID: String, descriptor: HubSidebarDescriptor)] = []
     var activeToolboxTools: [PluginToolboxToolDescriptor] = []
     var activeMenuBarItems: [PluginMenuBarItemDescriptor] = []
+    var activeControlCenterControls: [ControlCenterControlDescriptor] = []
+    var controlCenterPreferences: ControlCenterPreferences = .defaults
     var pinnedMenuBarPluginIDs: Set<String> = []
     var pinnedPluginMenus: [PinnedPluginMenu] = []
     var uninstallingPluginIDs: Set<String> = []

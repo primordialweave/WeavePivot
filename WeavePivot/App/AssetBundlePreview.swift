@@ -19,6 +19,12 @@ struct AssetBundlePreview<Detail: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @State private var hoveredIndex: Int?
+    @State private var detailEntered = false
+    @State private var overviewEntered = true
+    @State private var pageSlideOffset: CGFloat = 0
+    @State private var pageSlideOpacity: Double = 1
+    @State private var pageSlideAnimating = false
+    @State private var pageSlideTask: Task<Void, Never>?
 
     let entries: [AssetBundlePreviewEntry]
     var totalCount: Int = 0
@@ -42,7 +48,10 @@ struct AssetBundlePreview<Detail: View>: View {
     }
 
     var body: some View {
-        Group {
+        // Keep `detailWorkspace` / `QLPreviewView` un-wrapped by removal transitions so AppKit QuickLook
+        // releases synchronously when switching to source views or returning to the slipcase overview;
+        // apply pure-GPU arrival glides (`PAT-HERO`) directly on the active stage instead.
+        ZStack {
             if selectedIndex != nil {
                 detailWorkspace
             } else {
@@ -53,9 +62,81 @@ struct AssetBundlePreview<Detail: View>: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .animation(
+                    overviewEntered
+                        ? JadeMotion.resolve(JadeMotion.deckSwitch, reduceMotion: reduceMotion)
+                        : nil
+                ) { view in
+                    view
+                        .scaleEffect((overviewEntered || reduceMotion) ? 1.0 : 1.018, anchor: .center)
+                        .opacity((overviewEntered || reduceMotion) ? 1.0 : 0.72)
+                }
             }
         }
-        .onChange(of: selectedIndex) { hoveredIndex = nil }
+        .onChange(of: selectedIndex) { oldIndex, newIndex in
+            hoveredIndex = nil
+            if oldIndex == nil, newIndex != nil {
+                triggerDetailEntrance()
+            } else if oldIndex != nil, newIndex == nil {
+                cancelPageSlide()
+                triggerOverviewEntrance()
+            } else if let oldIndex, let newIndex, oldIndex != newIndex {
+                triggerDirectionalPageGlide(direction: newIndex > oldIndex ? 1 : -1)
+            }
+        }
+        .onDisappear {
+            cancelPageSlide()
+        }
+    }
+
+    private func cancelPageSlide() {
+        pageSlideTask?.cancel()
+        pageSlideTask = nil
+        pageSlideAnimating = false
+        pageSlideOffset = 0
+        pageSlideOpacity = 1
+    }
+
+    private func triggerDetailEntrance() {
+        cancelPageSlide()
+        guard !reduceMotion else {
+            detailEntered = true
+            return
+        }
+        detailEntered = false
+        pageSlideTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            detailEntered = true
+        }
+    }
+
+    private func triggerOverviewEntrance() {
+        guard !reduceMotion else {
+            overviewEntered = true
+            return
+        }
+        overviewEntered = false
+        pageSlideTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            overviewEntered = true
+        }
+    }
+
+    private func triggerDirectionalPageGlide(direction: CGFloat) {
+        cancelPageSlide()
+        guard !reduceMotion else { return }
+        pageSlideAnimating = false
+        pageSlideOffset = direction * 18
+        pageSlideOpacity = 0.72
+        pageSlideTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            pageSlideAnimating = true
+            pageSlideOffset = 0
+            pageSlideOpacity = 1.0
+        }
     }
 
     private var detailWorkspace: some View {
@@ -65,6 +146,15 @@ struct AssetBundlePreview<Detail: View>: View {
                 .frame(width: 40)
 
             detail()
+                .animation(
+                    pageSlideAnimating
+                        ? JadeMotion.resolve(JadeMotion.heroPage, reduceMotion: reduceMotion)
+                        : nil
+                ) { view in
+                    view
+                        .offset(x: reduceMotion ? 0 : pageSlideOffset)
+                        .opacity(reduceMotion ? 1.0 : pageSlideOpacity)
+                }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(.rect(cornerRadius: 12))
                 .jadeSurface(.inset, radius: 12)
@@ -80,6 +170,15 @@ struct AssetBundlePreview<Detail: View>: View {
             .frame(width: 40)
         }
         .padding(JadeSpacing.sm)
+        .animation(
+            detailEntered
+                ? JadeMotion.resolve(JadeMotion.deckSwitch, reduceMotion: reduceMotion)
+                : nil
+        ) { view in
+            view
+                .offset(y: (detailEntered || reduceMotion) ? 0 : 6)
+                .opacity((detailEntered || reduceMotion) ? 1.0 : 0.76)
+        }
     }
 
     private func artwork(width: CGFloat, height: CGFloat) -> some View {

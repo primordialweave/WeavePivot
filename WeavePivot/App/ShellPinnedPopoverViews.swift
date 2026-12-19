@@ -5,7 +5,7 @@ import WeaveKernelCore
 import WeaveServices
 import WeaveDesignSystem
 
-/// Live Obsidian Gold popover content anchored directly to 敛星's pinned standalone menu-bar icon.
+/// Live Liquid Celadon Jade popover content anchored directly to 敛星's pinned standalone menu-bar icon (`ADR-039`).
 struct PinnedMenuBarDeckPopoverView: View {
     let controller: ApplicationController
     let autoFocusSearch: Bool
@@ -116,8 +116,8 @@ struct PinnedMenuBarDeckPopoverView: View {
     }
 }
 
-/// Live Obsidian Gold popover anchored to any pinned plugin's standalone menu-bar status icon
-/// when that plugin declares an Island widget (e.g. 晴岚 Qinglan Weather & third-party plugins).
+/// Live Liquid Celadon Jade popover anchored to any pinned plugin's standalone menu-bar status icon
+/// when that plugin declares an Island widget (e.g. 晴岚 Qinglan Weather & third-party plugins, `ADR-039`).
 struct PinnedPluginWidgetPopoverView: View {
     let controller: ApplicationController
     let pluginID: String
@@ -183,6 +183,7 @@ struct PinnedPluginWidgetPopoverView: View {
                     pluginID: pluginID,
                     surfaceID: widgetID,
                     snapshot: snapshot,
+                    embedDeckFrame: false,
                     resolveText: { key in
                         controller.localizedPluginText(key, pluginID: pluginID)
                     },

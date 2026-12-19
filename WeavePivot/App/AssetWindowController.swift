@@ -110,6 +110,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                 defer: false
             )
             window.animationBehavior = .none
+            window.backgroundColor = .clear
             window.title = latest.preferredDisplayTitle
             window.contentMinSize = CGSize(width: min(520, size.width), height: min(380, size.height))
             window.isReleasedWhenClosed = false
@@ -129,7 +130,7 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
                     chromeWindow: window
                 )
             )
-            window.applyJadeTitlebar()
+            window.applyJadeTitlebar(toolbarIdentifier: "WeavePivotAssetTitlebar")
             window.setContentSize(size)
             if let hub, hub.isVisible, let visible {
                 let frame = window.frame
@@ -142,10 +143,17 @@ final class AssetWindowController: NSObject, NSWindowDelegate {
             }
             self.windows[key] = window
             controller.cancelPendingForegroundYield()
+            let fallbackThumbnail: NSImage? = image.map { decoded in
+                NSImage(
+                    cgImage: decoded.pixels,
+                    size: NSSize(width: decoded.pixels.width, height: decoded.pixels.height)
+                )
+            }
+            let resolvedSource = launchSource.withFallbackThumbnail(fallbackThumbnail)
             let liveReduceMotion = controller.suppressesMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             controller.windowPortalCoordinator.present(
                 window: window,
-                source: launchSource,
+                source: resolvedSource,
                 activate: !controller.automated,
                 rhythm: controller.currentUserSettings.appearance.motionRhythm,
                 reduceMotion: liveReduceMotion
@@ -348,7 +356,7 @@ struct AssetWindowContent: View {
         if let controller = controllerBox.value {
             let appearanceState = controller.appearanceState
             let _ = appearanceState.language
-            VStack(spacing: JadeSpacing.xs) {
+            VStack(spacing: 0) {
                 titlebar
                 workspace(controller: controller)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -376,20 +384,11 @@ struct AssetWindowContent: View {
             JadeAssetTitlePlaque(title: currentFile?.lastPathComponent ?? asset.preferredDisplayTitle, size: .standard)
                 .accessibilityAddTraits(.isHeader)
         }
-        // Reserve matching space on both sides so the title is centered across the window.
-        .padding(.horizontal, 102)
-        .frame(maxWidth: .infinity, minHeight: 39)
-        .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
-        .allowsWindowActivationEvents()
-        .overlay(alignment: .leading) {
-            if let chromeWindow {
-                JadeWindowControls(window: chromeWindow) { [controllerBox] key in
-                    controllerBox.value?.text(key) ?? key
-                }
-                .padding(.leading, JadeLayout.windowInset + 5)
-            }
-        }
+        // Symmetric inset clears the native `.unified` traffic lights (52 pt titlebar) while centering the plaque;
+        // hit-testing passes through to AppKit for native traffic lights, window dragging, and double-click zoom.
+        .padding(.horizontal, 90)
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
