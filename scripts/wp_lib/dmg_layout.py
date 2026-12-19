@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 import filecmp
+import os
 import plistlib
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -15,13 +17,20 @@ from .bundle_verify import VerificationError
 
 VOLUME_NAME = "WeavePivot"
 WINDOW_WIDTH = 660
-# Finder measures the whole window including its 28-point titlebar when toolbar,
-# tab, path, and status bars are hidden (`Show* = False`). Match the 448-point
-# installer canvas tightly so no empty bottom strip appears.
-WINDOW_HEIGHT = 476
-APP_POSITION = (164, 294)
-APPLICATIONS_POSITION = (496, 294)
+# Finder sizes WindowBounds to the entire window including chrome. Matching
+# 460 pt to the 660x432 pt canvas fits minimal chrome (28 pt titlebar -> 432 pt)
+# with zero bottom gap, while keeping the 104 pt icons (y=198) and Finder labels
+# (y=262..272) cleanly visible even when global Tab (40), Path (26), and Status
+# (30) bars shrink the viewport to 336 pt.
+WINDOW_HEIGHT = 460
+APP_POSITION = (176, 198)
+APPLICATIONS_POSITION = (484, 198)
 ICON_SIZE = 104
+HIDDEN_LEGAL_NOTICES: tuple[str, ...] = (
+    "LICENSE",
+    "NOTICE",
+    "THIRD_PARTY_NOTICES.md",
+)
 BACKGROUND_ASSET = ROOT / "design/assets/backgrounds/installer/background-weavepivot-installer.tiff"
 BACKGROUND_PATH = Path(".background") / "installer.tiff"
 MAC_EPOCH_OFFSET = 2_082_844_800
@@ -91,9 +100,9 @@ def _finder_store(background_alias: bytes) -> bytes:
     icon_view = {
         "viewOptionsVersion": 1,
         "backgroundType": 2,
-        "backgroundColorRed": 0.039,
-        "backgroundColorGreen": 0.043,
-        "backgroundColorBlue": 0.055,
+        "backgroundColorRed": 0.345,
+        "backgroundColorGreen": 0.490,
+        "backgroundColorBlue": 0.443,
         "backgroundImageAlias": background_alias,
         "arrangeBy": "none",
         "gridOffsetX": 0.0,
@@ -114,9 +123,9 @@ def _finder_store(background_alias: bytes) -> bytes:
         (".", b"vSrn", b"long", struct.pack(">I", 1)),
         ("WeavePivot.app", b"Iloc", b"blob", _icon_location(APP_POSITION)),
         ("Applications", b"Iloc", b"blob", _icon_location(APPLICATIONS_POSITION)),
-        ("LICENSE", b"Iloc", b"blob", _icon_location((164, 660))),
-        ("NOTICE", b"Iloc", b"blob", _icon_location((330, 660))),
-        ("THIRD_PARTY_NOTICES.md", b"Iloc", b"blob", _icon_location((496, 660))),
+        ("LICENSE", b"Iloc", b"blob", _icon_location((176, 362))),
+        ("NOTICE", b"Iloc", b"blob", _icon_location((330, 362))),
+        ("THIRD_PARTY_NOTICES.md", b"Iloc", b"blob", _icon_location((484, 362))),
     ]
     leaf = bytearray(struct.pack(">II", 0, len(records)))
     for name, code, kind, value in sorted(records, key=lambda row: (row[0].casefold(), row[1])):
@@ -151,14 +160,26 @@ def _finder_store(background_alias: bytes) -> bytes:
     return bytes(store)
 
 
+def _hide_staged_legal_notices(volume: Path) -> None:
+    """Keep GPL notice files readable at the volume root while hiding them from Finder icon view."""
+    for name in HIDDEN_LEGAL_NOTICES:
+        notice = volume / name
+        if notice.is_file():
+            os.chflags(notice, notice.stat().st_flags | stat.UF_HIDDEN)
+
+
 def verify_finder_layout(volume: Path) -> None:
-    """Check the final, read-only volume's artwork and portable Finder records."""
+    """Check the final, read-only volume's artwork, hidden notices, and portable Finder records."""
     background = volume / BACKGROUND_PATH
     layout = volume / ".DS_Store"
     if not background.is_file() or not filecmp.cmp(BACKGROUND_ASSET, background, shallow=False):
         raise VerificationError("Installer background is missing or differs from the release artwork")
     if not layout.is_file() or layout.read_bytes() != _finder_store(_background_alias(volume)):
         raise VerificationError("Installer Finder layout or its volume-relative background alias is invalid")
+    for name in HIDDEN_LEGAL_NOTICES:
+        notice = volume / name
+        if notice.is_file() and not (notice.stat().st_flags & stat.UF_HIDDEN):
+            raise VerificationError(f"Installer legal notice is not hidden from Finder icon view: {name}")
 
 
 def build_finder_dmg_image(dmg_src: Path, output_dmg: Path) -> None:
@@ -188,6 +209,7 @@ def build_finder_dmg_image(dmg_src: Path, output_dmg: Path) -> None:
         try:
             if not (volume / BACKGROUND_PATH).is_file() or not volume.is_mount():
                 raise VerificationError("Could not locate the staged installer artwork in the disk image")
+            _hide_staged_legal_notices(volume)
             (volume / ".DS_Store").write_bytes(_finder_store(_background_alias(volume)))
         finally:
             detach = ["hdiutil", "detach", str(volume)]

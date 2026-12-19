@@ -617,6 +617,30 @@ sys.exit(9)
     parsed_brew = parser.parse_args(["homebrew", "--manifest", "latest.json", "--validate"])
     assert parsed_brew.command == "homebrew" and parsed_brew.validate is True
 
+    # 8. DMG Finder layout invariants (keeps icon labels above worst-case 124pt chrome fold)
+    from wp_lib.dmg_layout import (
+        APPLICATIONS_POSITION,
+        APP_POSITION,
+        BACKGROUND_ASSET,
+        HIDDEN_LEGAL_NOTICES,
+        ICON_SIZE,
+        WINDOW_HEIGHT,
+        WINDOW_WIDTH,
+        _finder_store,
+    )
+    assert WINDOW_WIDTH == 660 and WINDOW_HEIGHT == 460
+    assert ICON_SIZE == 104
+    assert APP_POSITION[1] == APPLICATIONS_POSITION[1]
+    max_chrome_viewport_h = WINDOW_HEIGHT - 124  # 28 title + 40 tab + 26 path + 30 status
+    label_bottom_y = APP_POSITION[1] + 74        # empirically measured on macOS 26 Finder for 104pt icons
+    assert max_chrome_viewport_h - label_bottom_y >= 48, (
+        f"DMG icon labels too close to max-chrome bottom fold: {max_chrome_viewport_h - label_bottom_y}pt"
+    )
+    assert BACKGROUND_ASSET.is_file()
+    assert set(HIDDEN_LEGAL_NOTICES) == set(DISTRIBUTION_LEGAL_FILES)
+    sample_store = _finder_store(b"alias")
+    assert sample_store[4:8] == b"Bud1" and len(sample_store) == 4 + 8192 + 8192
+
     # On macOS exercise actual Xcode strings encodings with the same reader used by packaging.
     if sys.platform == "darwin":
         import plistlib
