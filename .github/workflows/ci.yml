@@ -111,9 +111,10 @@ jobs:
       - name: Run Unified Engineering Standards Gate & Self-Test
         run: python3 scripts/wp.py check --self-test
 
-      - name: Run Unified Python CLI Self-Test, Version Consistency & Size Audit
+      - name: Run Unified Python CLI Self-Test, Changelog Gate, Version Consistency & Size Audit
         run: |
           python3 scripts/wp.py --self-test
+          python3 scripts/wp.py changelog
           python3 scripts/wp.py version
           python3 scripts/wp.py size-audit --strict
 

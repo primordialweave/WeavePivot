@@ -13,11 +13,12 @@
 通过 GitHub Releases 与官网分发 macOS 安装包。Release 一次构建 Universal（`arm64 + x86_64`），再分别导出通用、Apple 芯片和 Intel 芯片 DMG。ZIP 仍提供通用版。
 
 ```bash
-# 查看或统一更新 Xcode 4 处 MARKETING_VERSION / CURRENT_PROJECT_VERSION
+# 查看或统一更新 Xcode 4 处 MARKETING_VERSION / CURRENT_PROJECT_VERSION，并校验 CHANGELOG.md 已定稿目标版本
 python3 scripts/wp.py version
 python3 scripts/wp.py version --set 1.0.1 --bump-build
+python3 scripts/wp.py changelog --require-version v1.0.1
 
-# 本地执行社区直发完整打包
+# 本地执行社区直发完整打包（自动提取 CHANGELOG.md 对应版本双语说明至 .build/release/RELEASE_CHANGELOG.md）
 python3 scripts/wp.py package --dmg --zip --stable-alias --output-dir .build/release
 ```
 
@@ -70,7 +71,7 @@ Developer ID 模式逐项签名、公证、装订并验收三个镜像，解包�
 
 ## 4. 应用内更新
 
-「设置 → 关于 → 检查更新」获取官方 GitHub Releases 的稳定版。发现新版本后显示发布说明，选择「下载」开始获取对应芯片的 DMG。「后台下载」收起窗口，回到「关于」可查看进度。通用设置中的「自动检查更新」默认关闭，打开后在启动时及运行期间每 24 小时检查一次，发现新版本时在屏幕右下角提醒。
+「设置 → 关于 → 检查更新」获取官方 GitHub Releases 的稳定版。发版说明直接提取自根目录 [CHANGELOG.md](../../CHANGELOG.md) 中对应版本的中英双语章节（遵循 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)）。发现新版本后显示发布说明，选择「下载」开始获取对应芯片的 DMG。「后台下载」收起窗口，回到「关于」可查看进度。通用设置中的「自动检查更新」默认关闭，打开后在启动时及运行期间每 24 小时检查一次，发现新版本时在屏幕右下角提醒。
 
 更新器核对下载大小和 SHA-256。运行中的应用具有 Developer ID 签名且位于可写的 `/Applications` 或 `~/Applications` 时，下载后的应用须通过同发布者签名、公证、版本及架构检查，随后替换并重新打开。社区包和本地开发签名包在验证摘要后提供「打开安装包」，由用户在 Finder 完成替换。
 

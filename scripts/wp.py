@@ -2,11 +2,12 @@
 """WeavePivot unified Python engineering CLI (stdlib-only).
 
 Subcommands:
-  check        Run the 40-rule engineering standards gate (optional --self-test / --strict)
+  check        Run the 49-rule engineering standards gate (optional --self-test / --strict)
   verify       Tiered verification runner (--quick incremental | --full clean | --release)
   build-local  Build Release WeavePivot.app into .build/WeavePivot.app with stable signing & LS sync
   package      Build once, package universal, Apple silicon, and Intel DMGs, and write release indexes
   homebrew     Render and validate the Homebrew Cask definition (Casks/weavepivot.rb)
+  changelog    Validate Keep a Changelog 1.1.0 bilingual CHANGELOG.md or extract version release notes
   version      Inspect, bump, or tag-validate MARKETING_VERSION / CURRENT_PROJECT_VERSION
   hooks        Install or remove the managed Git pre-commit hook
   icons        Run Jade dynamic icon verification (forwards args to verify_jade_icons.py)
@@ -41,6 +42,10 @@ from wp_lib.bundle_verify import (
     sanitize_text,
 )
 from wp_lib.clean import clean_artifacts, collect_clean_targets
+from wp_lib.changelog import (
+    extract_release_notes,
+    validate_changelog,
+)
 from wp_lib.homebrew import (
     extract_cask_inputs_from_manifest,
     generate_cask_from_manifest,
@@ -257,6 +262,39 @@ def cmd_homebrew(args: argparse.Namespace) -> int:
         print(f"Wrote Homebrew Cask ({summary}) -> {args.output}", flush=True)
     else:
         print(cask_text, end="", flush=True)
+    return 0
+
+
+def cmd_changelog(args: argparse.Namespace) -> int:
+    if args.extract:
+        notes = extract_release_notes(
+            args.extract,
+            args.path,
+            include_heading=not args.no_heading,
+        )
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(notes, encoding="utf-8")
+            print(f"Extracted release notes for {args.extract} -> {args.output}", flush=True)
+        else:
+            print(notes, end="", flush=True)
+        return 0
+
+    result = validate_changelog(args.path, require_version=args.require_version)
+    if args.json:
+        print(json.dumps(result, indent=2), flush=True)
+    else:
+        matched_suffix = (
+            f", verified [{result['matchedVersion']}]"
+            if result.get("matchedVersion")
+            else ""
+        )
+        print(
+            f"CHANGELOG.md OK (Keep a Changelog 1.1.0 bilingual: "
+            f"{result['releaseCount']} releases, latest {result['latestVersion']} on {result['latestDate']}, "
+            f"{result['unreleasedEntries']} unreleased entries{matched_suffix}).",
+            flush=True,
+        )
     return 0
 
 
@@ -718,6 +756,53 @@ sys.exit(9)
     sample_store = _finder_store(b"alias")
     assert sample_store[4:8] == b"Bud1" and len(sample_store) == 4 + 8192 + 8192
 
+    # 13. Keep a Changelog 1.1.0 bilingual validator & release-notes extractor
+    live_cl = validate_changelog(require_version="v0.3.0")
+    assert live_cl["releaseCount"] >= 4 and live_cl["matchedVersion"] == "0.3.0", live_cl
+    extracted_030 = extract_release_notes("v0.3.0")
+    assert "## [0.3.0] - 2026-12-19" in extracted_030 and "### Added" in extracted_030
+    assert "**Full Changelog**:" in extracted_030
+    with tempfile.TemporaryDirectory() as tmp_str:
+        bad_cl = Path(tmp_str) / "CHANGELOG.md"
+        bad_cl.write_text(
+            "# Changelog\n\n"
+            "Based on https://keepachangelog.com/en/1.1.0/ and https://semver.org/spec/v2.0.0.html.\n\n"
+            "## [Unreleased]\n\n"
+            "## [0.1.0] - 2026-12-07\n\n"
+            "### Added\n\n"
+            "- English only item without Chinese translation.\n\n"
+            "[unreleased]: https://github.com/primordialweave/WeavePivot/compare/v0.1.0...HEAD\n"
+            "[0.1.0]: https://github.com/primordialweave/WeavePivot/releases/tag/v0.1.0\n",
+            encoding="utf-8",
+        )
+        try:
+            validate_changelog(bad_cl)
+            raise AssertionError("Expected monolingual CHANGELOG entry to raise VerificationError")
+        except VerificationError:
+            pass
+
+        good_cl = Path(tmp_str) / "GOOD_CHANGELOG.md"
+        good_cl.write_text(
+            "# Changelog\n\n"
+            "Based on https://keepachangelog.com/en/1.1.0/ and https://semver.org/spec/v2.0.0.html.\n\n"
+            "## [Unreleased]\n\n"
+            "## [0.1.0] - 2026-12-07\n\n"
+            "### Added\n\n"
+            "- **首个版本**：发布织枢首个公开版本。\n"
+            "  - **Initial Release**: Publish the first public release of WeavePivot.\n\n"
+            "[unreleased]: https://github.com/primordialweave/WeavePivot/compare/v0.1.0...HEAD\n"
+            "[0.1.0]: https://github.com/primordialweave/WeavePivot/releases/tag/v0.1.0\n",
+            encoding="utf-8",
+        )
+        assert validate_changelog(good_cl, require_version="v0.1.0")["matchedVersion"] == "0.1.0"
+        try:
+            validate_changelog(good_cl, require_version="v0.2.0")
+            raise AssertionError("Expected missing release version in CHANGELOG to raise VerificationError")
+        except VerificationError:
+            pass
+    parsed_cl = parser.parse_args(["changelog", "--require-version", "v0.3.0"])
+    assert parsed_cl.command == "changelog" and parsed_cl.require_version == "v0.3.0"
+
     # On macOS exercise actual Xcode strings encodings with the same reader used by packaging.
     if sys.platform == "darwin":
         with tempfile.TemporaryDirectory() as temp:
@@ -825,6 +910,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_brew.add_argument("--validate", action="store_true", help="Run ruby -c and (if installed) brew style on the generated Cask.")
     p_brew.add_argument("--require-brew", action="store_true", help="Fail --validate if brew is not installed on PATH.")
     p_brew.set_defaults(func=cmd_homebrew)
+
+    p_cl = sub.add_parser(
+        "changelog",
+        help="Validate Keep a Changelog 1.1.0 bilingual CHANGELOG.md or extract version release notes.",
+    )
+    p_cl.add_argument("--path", type=Path, default=None, help="Optional path to CHANGELOG.md (default: repo root).")
+    p_cl.add_argument(
+        "--require-version",
+        default=None,
+        help="Require a finalized release section for this version or git tag (e.g. v0.3.0 or 0.3.0).",
+    )
+    p_cl.add_argument(
+        "--extract",
+        default=None,
+        help="Extract curated bilingual release notes for this version or git tag.",
+    )
+    p_cl.add_argument("--no-heading", action="store_true", help="Omit the '## [X.Y.Z] - YYYY-MM-DD' line when using --extract.")
+    p_cl.add_argument("--output", type=Path, default=None, help="Write extracted release notes to this path (default: stdout).")
+    p_cl.add_argument("--json", action="store_true", help="Emit machine-readable JSON validation report.")
+    p_cl.set_defaults(func=cmd_changelog)
 
     p_ver = sub.add_parser("version", help="Inspect, update, or tag-validate Xcode MARKETING_VERSION / CURRENT_PROJECT_VERSION.")
     p_ver.add_argument("--set", dest="set_version", default=None, help="Set MARKETING_VERSION across all Xcode configs (SemVer X.Y.Z).")
