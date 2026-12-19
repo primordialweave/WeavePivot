@@ -368,6 +368,18 @@ public final class JadeActiveCursorCoordinator {
         )
     }
 
+    /// Fast-path refresh for containers (such as `JadeWarmTabDeckView`) that may live inside either
+    /// a regular key `NSWindow` (Hub / Settings) or a tracked `.nonactivatingPanel`. Skips pointer
+    /// hit resolution completely when `window` is not tracked and no panel currently owns the cursor.
+    public func refreshForCurrentPointerIfTracking(window: NSWindow?, forceApply: Bool = false) {
+        if !hasOwnedPanelCursor && dragOverrides.isEmpty {
+            guard let window, monitors[ObjectIdentifier(window)] != nil else {
+                return
+            }
+        }
+        refreshForCurrentPointer(forceApply: forceApply)
+    }
+
     fileprivate func handleMonitorEvent(
         for window: NSWindow,
         atScreenPoint screenPoint: NSPoint,
@@ -461,6 +473,12 @@ public final class JadeActiveCursorCoordinator {
         respectWindowServerTopmost: Bool
     ) -> NSWindow? {
         let eligible = eligibleTrackedWindows(containing: screenPoint)
+        let preferredEligible = preferredWindow.flatMap {
+            isWindowEligible($0, containing: screenPoint) ? $0 : nil
+        }
+        guard !eligible.isEmpty || preferredEligible != nil else {
+            return nil
+        }
 
         if respectWindowServerTopmost {
             let topmostNumber = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
@@ -468,22 +486,21 @@ public final class JadeActiveCursorCoordinator {
                 // If WindowServer reports a concrete topmost window at this screen point, only claim
                 // cursor ownership when that topmost window IS one of our tracked panels — preventing
                 // occluded `.activeAlways` panels from hijacking the cursor over foreground windows.
-                if let preferredWindow,
-                   preferredWindow.windowNumber == topmostNumber,
-                   isWindowEligible(preferredWindow, containing: screenPoint) {
-                    return preferredWindow
+                if let preferredEligible,
+                   preferredEligible.windowNumber == topmostNumber {
+                    return preferredEligible
                 }
                 return eligible.first { $0.windowNumber == topmostNumber }
             }
         }
 
-        if let preferredWindow, isWindowEligible(preferredWindow, containing: screenPoint) {
+        if let preferredEligible {
             // Even when `preferredWindow` delivered an event, a higher-level tracked overlay panel
             // (e.g. JadeMenu / JadePopover opened above Weave Island) takes precedence at overlap points.
             let higherOverlay = eligible.first { candidate in
-                candidate !== preferredWindow && candidate.level.rawValue > preferredWindow.level.rawValue
+                candidate !== preferredEligible && candidate.level.rawValue > preferredEligible.level.rawValue
             }
-            return higherOverlay ?? preferredWindow
+            return higherOverlay ?? preferredEligible
         }
 
         return eligible.first

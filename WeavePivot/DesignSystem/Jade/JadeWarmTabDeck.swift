@@ -1136,9 +1136,9 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         // Rebuild once after activation so the visible page performs its initial rendering.
         buildPrewarmedSlotIfNeeded()
 
-        // 7. Refresh active-always panel cursor immediately, while deferring full-tree AppKit
-        // `invalidateCursorRects(for:)` until the pageEnter spring settles off Frame 0.
-        JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
+        // 7. Refresh active-always panel cursor immediately only when tracked, while deferring full-tree
+        // AppKit `invalidateCursorRects(for:)` until the pageEnter spring settles off Frame 0.
+        JadeActiveCursorCoordinator.shared.refreshForCurrentPointerIfTracking(window: window)
         scheduleSettledCursorRectInvalidation(motionDisabled: switchMotionDisabled)
 
         // 8. Bound live cached slot count via LRU eviction of already-settled hidden tabs.
@@ -1251,14 +1251,18 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         if motionDisabled {
             deferredCursorRectRefreshTask = Task { @MainActor [weak self] in
                 await Task.yield()
-                guard !Task.isCancelled, let self, let hostWindow = self.window, hostWindow.isVisible else { return }
+                guard !Task.isCancelled, let self else { return }
+                self.deferredCursorRectRefreshTask = nil
+                guard let hostWindow = self.window, hostWindow.isVisible else { return }
                 hostWindow.invalidateCursorRects(for: self)
             }
             return
         }
         deferredCursorRectRefreshTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(230), tolerance: .milliseconds(30))
-            guard !Task.isCancelled, let self, let hostWindow = self.window, hostWindow.isVisible else { return }
+            guard !Task.isCancelled, let self else { return }
+            self.deferredCursorRectRefreshTask = nil
+            guard let hostWindow = self.window, hostWindow.isVisible else { return }
             hostWindow.invalidateCursorRects(for: self)
         }
     }
@@ -1531,8 +1535,12 @@ public final class JadeWarmTabDeckView<Key: Hashable, InvalidationToken: Equatab
         slot.stageView.layer?.opacity = hidden ? 0.0 : 1.0
         slot.stageView.layer?.zPosition = hidden ? -1.0 : 2.0
         CATransaction.commit()
-        window?.invalidateCursorRects(for: self)
-        JadeActiveCursorCoordinator.shared.refreshForCurrentPointer()
+        let hasPendingCursorRectRefresh = deferredCursorRectRefreshTask != nil
+        let hasOtherActiveExit = slots.values.contains { $0 !== slot && $0.hideTask != nil }
+        if !hasPendingCursorRectRefresh && !hasOtherActiveExit {
+            window?.invalidateCursorRects(for: self)
+        }
+        JadeActiveCursorCoordinator.shared.refreshForCurrentPointerIfTracking(window: window)
         if hidden {
             evictExcessRestingSlots()
         }

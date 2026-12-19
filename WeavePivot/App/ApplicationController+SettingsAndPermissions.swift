@@ -726,14 +726,17 @@ extension ApplicationController {
     /// Off-MainActor passive TCC permission snapshot for Settings UI so visiting or activating
     /// the Privacy tab never stalls the main thread on `tccd` / AppleEvents IPC.
     func probePassivePermissionsAsync() async -> (
+        accessibility: Bool,
         screenRecording: Bool,
         calendar: PermissionState,
         automation: PermissionState
     ) {
-        guard !automated else {
-            return (false, .notDetermined, .notDetermined)
+        if automated {
+            let axTrusted = smokeMockMenuBarScanner?.isAccessibilityTrusted() ?? false
+            return (axTrusted, false, .notDetermined, .notDetermined)
         }
         return await Task.detached(priority: .utility) {
+            let accessibility = AXIsProcessTrusted()
             let screenRecording = CGPreflightScreenCaptureAccess()
             let calendar: PermissionState = switch EKEventStore.authorizationStatus(for: .event) {
             case .fullAccess: .granted
@@ -742,7 +745,7 @@ extension ApplicationController {
             @unknown default: .notDetermined
             }
             let automation = LiveAppleEventsMediaProvider.passiveOverallPermissionState()
-            return (screenRecording, calendar, automation)
+            return (accessibility, screenRecording, calendar, automation)
         }.value
     }
 

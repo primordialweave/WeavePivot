@@ -1418,13 +1418,15 @@ enum MotionBenchmarkHarness {
         try? await Task.sleep(for: .milliseconds(420))
         await measure(probe: probe, name: "09a-settings-tab-cold") {
             for destination in settingsDestinations {
+                probe.currentPhase = "cold-\(destination.accessibilityID)"
                 controller.appearanceState.requestedSettingsDestination = destination
                 try? await Task.sleep(for: .milliseconds(260))
             }
         }
         await measure(probe: probe, name: "09b-settings-tab-warm") {
-            for _ in 0..<2 {
+            for round in 0..<2 {
                 for destination in settingsDestinations {
+                    probe.currentPhase = "warm-r\(round)-\(destination.accessibilityID)"
                     controller.appearanceState.requestedSettingsDestination = destination
                     try? await Task.sleep(for: .milliseconds(260))
                 }
@@ -1433,13 +1435,16 @@ enum MotionBenchmarkHarness {
         await measure(probe: probe, name: "09c-settings-tab-interrupt") {
             let rapidDestinations: [SettingsDestination] = [.general, .appearance, .island, .plugins, .shortcuts]
             for destination in rapidDestinations {
+                probe.currentPhase = "rapid-\(destination.accessibilityID)"
                 controller.appearanceState.requestedSettingsDestination = destination
                 try? await Task.sleep(for: .milliseconds(50))
             }
             try? await Task.sleep(for: .milliseconds(220))
             for delayMs in [50, 100] {
+                probe.currentPhase = "reverse-\(delayMs)ms-to-appearance"
                 controller.appearanceState.requestedSettingsDestination = .appearance
                 try? await Task.sleep(for: .milliseconds(delayMs))
+                probe.currentPhase = "reverse-\(delayMs)ms-back-general"
                 controller.appearanceState.requestedSettingsDestination = .general
                 try? await Task.sleep(for: .milliseconds(220))
             }
@@ -1451,6 +1456,11 @@ enum MotionBenchmarkHarness {
         let payload: [String: Any] = [
             "mode": "tabs-only",
             "scenarios": probe.summaryRecords(),
+            "shellTabWarmSpikes": probe.spikes(for: "04b-shell-tab-warm"),
+            "shellTabInterruptSpikes": probe.spikes(for: "04c-shell-tab-interrupt"),
+            "settingsTabColdSpikes": probe.spikes(for: "09a-settings-tab-cold"),
+            "settingsTabWarmSpikes": probe.spikes(for: "09b-settings-tab-warm"),
+            "settingsTabInterruptSpikes": probe.spikes(for: "09c-settings-tab-interrupt"),
         ]
         _ = writeReport(payload, to: outputPath)
         return true

@@ -3118,6 +3118,67 @@ final class FluidMotionStageTests: XCTestCase {
         )
         XCTAssertEqual(deck.slotLastActivationKind(for: "B"), .coldSwitch)
     }
+
+    func testJadeActiveCursorCoordinatorFastPathSkipsUntrackedWindowAndEmptyEligibleSet() {
+        let coordinator = JadeActiveCursorCoordinator.shared
+        coordinator.resetForTesting()
+        defer { coordinator.resetForTesting() }
+
+        let regularWindow = NSWindow(
+            contentRect: NSRect(x: 160, y: 160, width: 420, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        regularWindow.isReleasedWhenClosed = false
+        defer { regularWindow.orderOut(nil) }
+
+        // Untracked regular key window (e.g. Hub / Settings) must short-circuit without taking cursor ownership.
+        XCTAssertEqual(coordinator.activeMonitoredWindowCount, 0)
+        XCTAssertEqual(coordinator.registeredRegionCount, 0)
+        coordinator.refreshForCurrentPointerIfTracking(window: regularWindow)
+        XCTAssertEqual(coordinator.activeMonitoredWindowCount, 0)
+        XCTAssertNil(
+            coordinator.resolveStyle(
+                atScreenPoint: NSPoint(x: 240, y: 240),
+                respectWindowServerTopmost: true
+            )
+        )
+
+        // When a tracked nonactivating panel has a registered region, points outside all tracked panels
+        // still short-circuit to nil without claiming cursor ownership.
+        let panel = NSPanel(
+            contentRect: NSRect(x: 600, y: 200, width: 240, height: 180),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.level = .statusBar
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 180))
+        let regionView = NSView(frame: NSRect(x: 20, y: 20, width: 120, height: 80))
+        root.addSubview(regionView)
+        panel.contentView = root
+        panel.orderFrontRegardless()
+        defer { panel.orderOut(nil) }
+
+        coordinator.registerRegion(token: UUID(), view: regionView, style: .resizeHorizontal)
+        XCTAssertEqual(coordinator.activeMonitoredWindowCount, 1)
+        XCTAssertNil(
+            coordinator.resolveStyle(
+                atScreenPoint: NSPoint(x: 20, y: 20),
+                respectWindowServerTopmost: true
+            )
+        )
+        let insidePoint = panel.convertPoint(toScreen: NSPoint(x: 60, y: 60))
+        XCTAssertEqual(
+            coordinator.resolveStyle(
+                atScreenPoint: insidePoint,
+                respectWindowServerTopmost: false
+            ),
+            .resizeHorizontal
+        )
+    }
 }
 
 

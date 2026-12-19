@@ -353,10 +353,11 @@ public struct JadeSelectableRow<Leading: View, Trailing: View>: View {
         .buttonStyle(JadePressableStyle(scale: 0.985))
         .onHover { JadeScrollActivity.shared.applyHover($0, to: &isHovered) }
         .animation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion), value: isHovered)
-        .animation(
-            JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion),
-            value: selected
-        )
+        // Intentionally omit `.animation(..., value: selected)` on the whole row (mirrors
+        // `ShellSidebarNavItem`): animating `Text` font weight + `foregroundStyle` forces SwiftUI
+        // into 120 Hz CPU `RBInterpolatedDisplayListContents` CJK glyph path tessellation and
+        // `CABackingStoreSynchronize` WindowServer stalls; selection motion is driven on GPU by
+        // `JadeGlidingSelectionRail`.
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

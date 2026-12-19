@@ -246,7 +246,10 @@ extension ApplicationController {
                 { try await deskRepo.blobStore.totalManagedBytes() }
             ) ?? 0
         }
-        managedStorageBytes = max(0, clipboardBytes + deskBytes)
+        let totalManagedBytes = max(0, clipboardBytes + deskBytes)
+        if managedStorageBytes != totalManagedBytes {
+            managedStorageBytes = totalManagedBytes
+        }
     }
 
     @discardableResult

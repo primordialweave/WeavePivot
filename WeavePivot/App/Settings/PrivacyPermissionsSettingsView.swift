@@ -572,12 +572,20 @@ struct PrivacyPermissionsSettingsView: View {
             }
             lastPassiveProbeUptime = currentNow
             controller.clipboardStore.refreshCaptureState()
-            accessibilityGranted = controller.clipboardStore.directPasteService.isAccessibilityTrusted
             let snapshot = await controller.probePassivePermissionsAsync()
             guard !Task.isCancelled, warmTabActivity.isActive else { return }
-            screenRecordingGranted = snapshot.screenRecording
-            calendarPermissionState = snapshot.calendar
-            automationPermissionState = snapshot.automation
+            if accessibilityGranted != snapshot.accessibility {
+                accessibilityGranted = snapshot.accessibility
+            }
+            if screenRecordingGranted != snapshot.screenRecording {
+                screenRecordingGranted = snapshot.screenRecording
+            }
+            if calendarPermissionState != snapshot.calendar {
+                calendarPermissionState = snapshot.calendar
+            }
+            if automationPermissionState != snapshot.automation {
+                automationPermissionState = snapshot.automation
+            }
             lastPassiveProbeUptime = ProcessInfo.processInfo.systemUptime
         }
     }
