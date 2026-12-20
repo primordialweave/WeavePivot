@@ -198,7 +198,7 @@ struct OnboardingStageActView: View {
                     onStartRecordingShortcut(action)
                 } label: {
                     HStack(spacing: 6) {
-                        WeaveKeycapBadge(bindingText)
+                        JadeKeycapBadge(bindingText)
                         JadeIcon(name: .pencil, size: 12, material: accent)
                     }
                     .padding(.horizontal, 8)

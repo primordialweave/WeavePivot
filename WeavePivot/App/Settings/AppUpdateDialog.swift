@@ -221,6 +221,7 @@ struct AppUpdateDialog: View {
             }
             .frame(height: 7)
             .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.updatesFrequently)
             .accessibilityLabel(Text(localize(key)))
             .accessibilityValue(Text(percentageText ?? ""))
             .accessibilityIdentifier("settings.update.progressBar")
