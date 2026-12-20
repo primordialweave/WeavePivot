@@ -323,10 +323,19 @@ extension JadeDesignSystemAndIconsTests {
         let displayed = await waitUntil {
             self.elements(in: content).contains { $0.accessibilityIdentifier?() == "settings.update.download" }
         }
+        let accessibilityTextValue: (AnyObject) -> String? = { element in
+            if let value = (element as? NSAccessibilityProtocol)?.accessibilityValue() as? String, !value.isEmpty {
+                return value
+            }
+            if let description = element.accessibilityValueDescription?(), !description.isEmpty {
+                return description
+            }
+            return nil
+        }
         let actions = elements(in: content)
         XCTAssertTrue(displayed)
         XCTAssertTrue(actions.contains {
-            (($0 as? NSAccessibilityProtocol)?.accessibilityValue() as? String) == release.notes
+            accessibilityTextValue($0) == release.notes
                 || $0.accessibilityLabel?() == release.notes || $0.accessibilityTitle?() == release.notes
         }, "Release notes must be readable by assistive technology.")
         let availableHeight = sheet.frame.height
@@ -335,19 +344,25 @@ extension JadeDesignSystemAndIconsTests {
         let started = await waitUntil { updater.phase == .downloading(0.5) }
         XCTAssertTrue(started)
         content.rootView = AnyView(content.rootView.environment(\.accessibilityEnabled, true))
-        let hasBackgroundAction = await waitUntil {
-            self.elements(in: content).contains { $0.accessibilityIdentifier?() == "settings.update.background" }
+        let hasDownloadProgress = await waitUntil {
+            let nodes = self.elements(in: content)
+            guard nodes.contains(where: { $0.accessibilityIdentifier?() == "settings.update.background" }),
+                  let bar = nodes.first(where: { $0.accessibilityIdentifier?() == "settings.update.progressBar" })
+            else {
+                return false
+            }
+            return accessibilityTextValue(bar) == "50%"
         }
-        XCTAssertTrue(hasBackgroundAction)
+        XCTAssertTrue(hasDownloadProgress)
         let downloadingElements = elements(in: content)
         XCTAssertTrue(downloadingElements.contains {
-            (($0 as? NSAccessibilityProtocol)?.accessibilityValue() as? String) == release.notes
+            accessibilityTextValue($0) == release.notes
                 || $0.accessibilityLabel?() == release.notes || $0.accessibilityTitle?() == release.notes
         }, "Release notes must remain visible while downloading.")
         let progressBar = try XCTUnwrap(downloadingElements.first {
             $0.accessibilityIdentifier?() == "settings.update.progressBar"
         }, "Download progress bar must be shown beneath the release notes.")
-        XCTAssertEqual((progressBar as? NSAccessibilityProtocol)?.accessibilityValue() as? String, "50%")
+        XCTAssertEqual(accessibilityTextValue(progressBar), "50%")
         XCTAssertGreaterThanOrEqual(sheet.frame.height, availableHeight, "Sheet height must not collapse during download.")
         let background = try XCTUnwrap(downloadingElements.first {
             $0.accessibilityIdentifier?() == "settings.update.background"
