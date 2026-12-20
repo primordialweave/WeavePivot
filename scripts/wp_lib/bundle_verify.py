@@ -190,13 +190,19 @@ def verify_macho_binaries(
 
 def read_localized_info(path: Path) -> dict:
     """Xcode can emit UTF-16 strings with a UTF-8 XML declaration. Normalize without changing the signed file."""
-    result = subprocess.run(
-        ["/usr/bin/plutil", "-convert", "xml1", "-o", "-", str(path)],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-    )
-    if result.returncode:
-        raise VerificationError(f"Invalid localized InfoPlist.strings in {path.parent.name}")
-    localized = plistlib.loads(result.stdout)
+    if Path("/usr/bin/plutil").is_file():
+        result = subprocess.run(
+            ["/usr/bin/plutil", "-convert", "xml1", "-o", "-", str(path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+        if result.returncode:
+            raise VerificationError(f"Invalid localized InfoPlist.strings in {path.parent.name}")
+        localized = plistlib.loads(result.stdout)
+    else:
+        try:
+            localized = plistlib.loads(path.read_bytes())
+        except Exception as exc:
+            raise VerificationError(f"Invalid localized InfoPlist.strings in {path.parent.name}: {exc}") from exc
     if not isinstance(localized, dict):
         raise VerificationError(f"Expected a localized dictionary in {path.parent.name}")
     return localized
