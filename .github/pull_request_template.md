@@ -8,6 +8,7 @@
 - [ ] 仅使用公开 macOS API，无第三方未审批依赖、无静默后台联网
 - [ ] 不破坏外部用户原始文件；日志与测试夹具不含个人隐私数据或本机路径
 - [ ] 涉及 UI 文案已同步 `WeavePivot/Resources/*.xcstrings`（简中 + 英文）；新增图标已走 `.agents/skills/jade-icons`
+- [ ] 已在根目录 `CHANGELOG.md` 的 `## [Unreleased]`（或发版版本章节）同步维护中英双语变更说明，并通过 `python3 scripts/wp.py changelog`
 - [ ] 若踩到新坑或变更关键基线，已更新 `HANDOFF.MD`
 
 ## 验证记录（Verification）

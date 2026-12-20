@@ -112,10 +112,7 @@ public actor ExternalPluginManager {
     }
 
     public static func defaultDirectoryURL() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return appSupport
-            .appendingPathComponent("WeavePivot", isDirectory: true)
+        WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
             .appendingPathComponent("InstalledPlugins", isDirectory: true)
     }
 

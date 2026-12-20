@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/primordialweave/WeavePivot/releases/latest">下载发布版</a> ·
+  <a href="CHANGELOG.md">更新日志</a> ·
   <a href="https://github.com/primordialweave/WeavePivot/actions/workflows/ci.yml">持续集成</a> ·
   <a href="docs/decisions/DECISIONS.md">架构决策</a> ·
   <a href="https://github.com/primordialweave/WeavePivot/issues">问题反馈</a>

@@ -80,9 +80,12 @@ jobs:
           print(f"Release preflight OK: tag={info['tag']} version={info['baseVersion']} prerelease={info['prerelease']} draft={draft}")
           PY
 
-      - name: Run 49-Rule Engineering Standards Gate, Size Audit & CLI Self-Tests
+      - name: Run 49-Rule Engineering Standards Gate, Changelog Check, Size Audit & CLI Self-Tests
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           python3 scripts/wp.py check --self-test
+          python3 scripts/wp.py changelog --require-version "$RELEASE_TAG"
           python3 scripts/wp.py size-audit --strict
           python3 scripts/wp.py --self-test
           python3 scripts/wp.py plugin --self-test
@@ -252,7 +255,16 @@ jobs:
               raise SystemExit("The release manifest and checksum index disagree")
           subprocess.run(["sha256sum", "-c", "SHA256SUMS.txt"], cwd=rel_dir, check=True)
 
-          # Generate categorized changelog from .github/release.yml via GitHub API
+          curated_changelog_file = rel_dir / "RELEASE_CHANGELOG.md"
+          if not curated_changelog_file.is_file():
+              raise SystemExit(
+                  f"ERROR: RELEASE_CHANGELOG.md missing for {tag}; ensure CHANGELOG.md documents [{version}] before tagging."
+              )
+          curated_changelog = curated_changelog_file.read_text(encoding="utf-8").strip()
+          if not curated_changelog:
+              raise SystemExit(f"ERROR: RELEASE_CHANGELOG.md for {tag} is empty.")
+
+          # Extract optional "## New Contributors" block from GitHub API without replacing curated bilingual notes
           gen = subprocess.run(
               [
                   "gh", "api",
@@ -263,12 +275,22 @@ jobs:
               capture_output=True,
               text=True,
           )
-          changelog_body = ""
+          contributors_section = ""
           if gen.returncode == 0:
-              changelog_body = json.loads(gen.stdout).get("body", "").strip()
+              generated_body = json.loads(gen.stdout).get("body", "")
+              marker = "## New Contributors"
+              if marker in generated_body:
+                  tail = generated_body[generated_body.index(marker):].splitlines()
+                  kept = [ln for ln in tail if not ln.strip().startswith("**Full Changelog**:")]
+                  contributors_section = "\n".join(kept).strip()
 
+          changelog_body = (
+              curated_changelog + "\n\n" + contributors_section
+              if contributors_section
+              else curated_changelog
+          )
           appendix = (rel_dir / "RELEASE_NOTES_APPENDIX.md").read_text(encoding="utf-8").strip()
-          full_notes = (changelog_body + "\n\n---\n\n" + appendix) if changelog_body else appendix
+          full_notes = changelog_body + "\n\n---\n\n" + appendix
           notes_file = rel_dir / "RELEASE_NOTES.md"
           notes_file.write_text(full_notes + "\n", encoding="utf-8")
 

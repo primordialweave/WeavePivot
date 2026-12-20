@@ -137,6 +137,10 @@ final class ZhiweiPluginTests: XCTestCase {
         XCTAssertTrue(power.isObserving)
         XCTAssertTrue(audio.isObserving)
         XCTAssertTrue(camera.isObserving)
+        XCTAssertFalse(downloads.isObserving, "Browser Downloads tracking defaults off so first launch triggers zero Downloads TCC prompts")
+
+        // Opting in to browser downloads starts the Downloads observer on demand
+        await plugin.handleSettingChanged(key: WeaveZhiweiPlugin.SettingKey.downloadsEnabled, value: .bool(true))
         XCTAssertTrue(downloads.isObserving)
 
         // Dispatch strictly through `any IslandWidgetContributing` existential (`HANDOFF.MD` guard)
@@ -677,6 +681,8 @@ final class ZhiweiPluginTests: XCTestCase {
             )
         )
         defer { Task { await plugin.deactivate() } }
+
+        await plugin.handleSettingChanged(key: WeaveZhiweiPlugin.SettingKey.downloadsEnabled, value: .bool(true))
 
         let fileURL = URL(fileURLWithPath: "/tmp/ReleaseBuild.dmg")
         let done = ZhiweiDownloadEntry(
@@ -1513,6 +1519,7 @@ final class ZhiweiPluginTests: XCTestCase {
                 kernelVersion: SemanticVersion(major: 0, minor: 1, patch: 0)
             )
         )
+        await plugin.handleSettingChanged(key: WeaveZhiweiPlugin.SettingKey.downloadsEnabled, value: .bool(true))
 
         let url1 = URL(fileURLWithPath: "/tmp/weave-batch-1.pdf")
         let url2 = URL(fileURLWithPath: "/tmp/weave-batch-2.png")

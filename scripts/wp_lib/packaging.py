@@ -21,6 +21,7 @@ from . import (
     REQUIRED_DEPLOYMENT_TARGET,
     ROOT,
 )
+from .changelog import default_changelog_path, extract_release_notes
 from .bundle_verify import (
     VerificationError,
     assert_no_swift_warnings,
@@ -74,9 +75,10 @@ def build_latest_manifest(
     signing_mode: str,
     repo: str,
     artifacts: list[dict[str, object]],
+    notes: str | None = None,
 ) -> dict[str, object]:
     """Build static JSON metadata consumed by the website and optional user-triggered update checks."""
-    return {
+    manifest: dict[str, object] = {
         "schemaVersion": 1,
         "product": "WeavePivot",
         "version": version,
@@ -88,6 +90,11 @@ def build_latest_manifest(
         "releaseUrl": f"https://github.com/{repo}/releases/tag/{tag}",
         "artifacts": artifacts,
     }
+    if notes is not None:
+        cleaned_notes = notes.strip()
+        if cleaned_notes:
+            manifest["notes"] = cleaned_notes
+    return manifest
 
 
 def render_release_notes_appendix(
@@ -472,15 +479,27 @@ def package_release(
                 canonical_artifacts, staging=staging, tag=release_tag, repo=github_repo, stable_alias=stable_alias,
             )
 
+            changelog_excerpt_path = out_dir / "RELEASE_CHANGELOG.md"
+            changelog_excerpt_text: str | None = None
+            if default_changelog_path().is_file():
+                try:
+                    changelog_excerpt_text = extract_release_notes(release_tag)
+                except VerificationError:
+                    changelog_excerpt_text = None
+
             manifest = build_latest_manifest(
                 version=app_version,
                 tag=release_tag,
                 signing_mode=signing_mode,
                 repo=github_repo,
                 artifacts=manifest_artifacts,
+                notes=changelog_excerpt_text,
             )
             manifest_path = staging / "latest.json"
-            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            manifest_path.write_text(
+                json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
 
             appendix_text = render_release_notes_appendix(
                 version=app_version,
@@ -494,14 +513,23 @@ def package_release(
             with tempfile.TemporaryDirectory(prefix=".weavepivot-notes-", dir=appendix_path.parent) as notes_tmp:
                 staged_notes = Path(notes_tmp) / appendix_path.name
                 staged_notes.write_text(appendix_text, encoding="utf-8")
+                staged_changelog: Path | None = None
+                if changelog_excerpt_text is not None:
+                    staged_changelog = Path(notes_tmp) / changelog_excerpt_path.name
+                    staged_changelog.write_text(changelog_excerpt_text, encoding="utf-8")
                 # Keep the previous release intact until all individual archives pass verification.
                 for source in (*staged_artifacts, *indexes, manifest_path):
                     source.replace(out_dir / source.name)
                 staged_notes.replace(appendix_path)
+                if staged_changelog is not None:
+                    staged_changelog.replace(changelog_excerpt_path)
             produced_files = [out_dir / artifact.name for artifact in staged_artifacts]
 
+            summary_files = [*produced_files, out_dir / "SHA256SUMS.txt", out_dir / manifest_path.name, appendix_path]
+            if changelog_excerpt_text is not None:
+                summary_files.append(changelog_excerpt_path)
             print(f"Created release artifacts in {out_dir}:", flush=True)
-            for p in [*produced_files, out_dir / "SHA256SUMS.txt", out_dir / manifest_path.name, appendix_path]:
+            for p in summary_files:
                 print(f"  - {p.name}", flush=True)
     else:
         print("[4/4] Artifact archiving skipped (pass --zip and/or --dmg to package).", flush=True)

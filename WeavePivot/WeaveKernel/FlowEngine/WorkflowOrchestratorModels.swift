@@ -443,7 +443,7 @@ final class FlowTempArtifactManager: Sendable {
 
     init(runID: UUID) {
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("WeavePivot-FlowRuns", isDirectory: true)
+            .appendingPathComponent(WeaveRuntimeEnvironment.temporarySubdirectoryName("FlowRuns"), isDirectory: true)
             .appendingPathComponent(runID.uuidString, isDirectory: true)
         self.runDirectory = base
     }

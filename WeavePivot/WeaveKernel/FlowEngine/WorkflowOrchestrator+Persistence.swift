@@ -36,10 +36,7 @@ public final class WorkflowPersistenceStore: @unchecked Sendable {
     }
 
     public static func defaultFileURL() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return appSupport
-            .appendingPathComponent("WeavePivot", isDirectory: true)
+        WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
             .appendingPathComponent("Workflows", isDirectory: true)
             .appendingPathComponent("workflows.json")
     }

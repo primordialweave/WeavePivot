@@ -539,6 +539,16 @@ struct AboutSettingsView: View {
                 )
                 .accessibilityIdentifier("settings.about.openShortcuts")
             }
+
+            JadePill(
+                controller.text("onboarding.menu.replay"),
+                icon: .weaveIsland,
+                emphasis: .soft,
+                height: 34
+            ) {
+                controller.openOnboardingGuide(nil)
+            }
+            .accessibilityIdentifier("settings.about.openOnboarding")
         }
     }
 
@@ -556,10 +566,13 @@ struct AboutSettingsView: View {
     private var versionLabel: String? {
         let build = controller.appBuildInfo
         guard let version = build.version else { return nil }
+        let base: String
         if let buildNumber = build.buildNumber {
-            return String(format: controller.text("settings.about.versionWithBuild"), version, buildNumber)
+            base = String(format: controller.text("settings.about.versionWithBuild"), version, buildNumber)
+        } else {
+            base = String(format: controller.text("settings.about.version"), version)
         }
-        return String(format: controller.text("settings.about.version"), version)
+        return WeaveRuntimeEnvironment.isDevVariant ? "\(base) · Dev" : base
     }
 
     private var activePluginCount: Int {

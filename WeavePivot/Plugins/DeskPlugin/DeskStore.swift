@@ -95,8 +95,7 @@ public enum DeskDragProviderFactory {
     public static func makeItemProvider(
         for asset: WeaveAsset,
         repository: SQLiteAssetRepository,
-        stagingDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("WeavePivot-DeskDrag", isDirectory: true)
+        stagingDirectory: URL = defaultStagingDirectory
     ) -> NSItemProvider {
         switch asset.payloadLocation {
         case .inlineText(let text):

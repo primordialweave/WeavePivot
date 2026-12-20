@@ -2132,13 +2132,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Browser Downloads Progress"
+            "value": "Browser Downloads Progress (Downloads Folder)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "浏览器下载实时进度"
+            "value": "浏览器下载实时进度（需下载目录权限）"
           }
         }
       }

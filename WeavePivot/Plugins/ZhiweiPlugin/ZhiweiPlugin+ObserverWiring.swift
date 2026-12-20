@@ -6,7 +6,7 @@ import WeavePluginKit
 extension WeaveZhiweiPlugin {
     // MARK: - Observer Wiring & Diff-Based Transient Pulses
 
-    func reconcileObservers() {
+    func reconcileObservers(requestBluetoothAuthorizationIfNeeded: Bool = false) {
         let (active, cfg, running, prevBluetoothEnhanced) = lock.withLock {
             (isActivated, config, activeObservers, activeBluetoothEnhancedMode)
         }
@@ -58,17 +58,22 @@ extension WeaveZhiweiPlugin {
             if needsBluetoothStart {
                 let initial = peripheralBatteryProvider.currentEntries()
                 let initialHeadsets = headsetProvider.currentHeadsets()
+                let awaitingAuth = cfg.bluetoothEnhancedBridgeEnabled
+                    && !requestBluetoothAuthorizationIfNeeded
+                    && !headsetProvider.isEnhancedBridgeAuthorized
                 lock.withLock {
                     peripheralBatteries = initial
                     connectedHeadsets = initialHeadsets
                     activeObservers.insert(.bluetooth)
                     activeBluetoothEnhancedMode = cfg.bluetoothEnhancedBridgeEnabled
+                    bluetoothEnhancedAwaitingAuth = awaitingAuth
                 }
                 peripheralBatteryProvider.startObserving { [weak self] entries in
                     self?.handlePeripheralBatteriesChange(entries)
                 }
                 headsetProvider.startObserving(
                     enhancedMode: cfg.bluetoothEnhancedBridgeEnabled,
+                    requestAuthorizationIfNeeded: requestBluetoothAuthorizationIfNeeded,
                     onHeadsetsChanged: { [weak self] headsets, isInitialBaseline in
                         self?.handleHeadsetsChange(headsets, isInitialBaseline: isInitialBaseline)
                     },
@@ -77,11 +82,16 @@ extension WeaveZhiweiPlugin {
                     }
                 )
             } else if needsEnhancedRestart {
+                let awaitingAuth = cfg.bluetoothEnhancedBridgeEnabled
+                    && !requestBluetoothAuthorizationIfNeeded
+                    && !headsetProvider.isEnhancedBridgeAuthorized
                 lock.withLock {
                     activeBluetoothEnhancedMode = cfg.bluetoothEnhancedBridgeEnabled
+                    bluetoothEnhancedAwaitingAuth = awaitingAuth
                 }
                 headsetProvider.startObserving(
                     enhancedMode: cfg.bluetoothEnhancedBridgeEnabled,
+                    requestAuthorizationIfNeeded: requestBluetoothAuthorizationIfNeeded,
                     onHeadsetsChanged: { [weak self] headsets, isInitialBaseline in
                         self?.handleHeadsetsChange(headsets, isInitialBaseline: isInitialBaseline)
                     },
@@ -96,6 +106,7 @@ extension WeaveZhiweiPlugin {
             lock.withLock {
                 activeObservers.remove(.bluetooth)
                 activeBluetoothEnhancedMode = false
+                bluetoothEnhancedAwaitingAuth = false
                 peripheralBatteries = []
                 connectedHeadsets = []
             }

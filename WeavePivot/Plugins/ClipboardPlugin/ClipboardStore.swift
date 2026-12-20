@@ -410,7 +410,10 @@ public final class ClipboardStore {
         self.broker = broker
         self.dragStagingDirectory = broker.board.name == .general
             ? ClipboardDragProviderFactory.clipboardStagingDirectory
-            : FileManager.default.temporaryDirectory.appendingPathComponent("WeavePivot-ClipboardDrag-\(UUID().uuidString)", isDirectory: true)
+            : FileManager.default.temporaryDirectory.appendingPathComponent(
+                WeaveRuntimeEnvironment.temporarySubdirectoryName("ClipboardDrag-\(UUID().uuidString)"),
+                isDirectory: true
+            )
         self.settings = settings
         self.stableDeskRepository = deskRepository
         self.persistentDatabaseURL = persistentDatabaseURL
@@ -660,9 +663,7 @@ public final class ClipboardStore {
     }
 
     public static func defaultStorageURLs() -> (database: URL, blobs: URL) {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        let baseDir = appSupport.appendingPathComponent("WeavePivot", isDirectory: true)
+        let baseDir = WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
         let dbURL = baseDir.appendingPathComponent("Database", isDirectory: true)
             .appendingPathComponent("weavepivot.sqlite")
         let blobsURL = baseDir.appendingPathComponent("ManagedBlobs", isDirectory: true)

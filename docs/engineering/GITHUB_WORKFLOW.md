@@ -11,13 +11,13 @@
 ## 1. 端到端研发工作流总览
 
 ```text
-GitHub Issue ──▶ 语义分支 (feat/ fix/ chore/) ──▶ 本地快循环 (wp.py verify --quick)
+GitHub Issue ──▶ 语义分支 (feat/ fix/ chore/) + 更新 CHANGELOG.md [Unreleased] ──▶ 本地快循环 (wp.py verify --quick)
                                                         │
                                                         ▼
-PR 评审 + CI 全绿 ◀── 全量本地验收 (wp.py verify --full + size-audit --strict)
+PR 评审 + CI 全绿 ◀── 全量本地验收 (wp.py verify --full + wp.py changelog + size-audit --strict)
        │
        ▼ (Squash & Merge 至 main，外部贡献须完成 CLA v1.0 核验)
-wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.Y.Z-rc.1)
+归档 CHANGELOG.md [X.Y.Z] + wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.Y.Z-rc.1)
                                                         │
                                                         ▼
 .github/workflows/release.yml (Preflight → Build/Test/Smoke → Three DMGs and Universal ZIP → GitHub Release → Homebrew Tap)
@@ -42,6 +42,7 @@ wp.py version --set X.Y.Z --bump-build ──▶ 推送 SemVer Tag (vX.Y.Z / vX.
 | `python3 scripts/wp.py build-local` | 构建本地 Release `.build/WeavePivot.app`、自动发现本地代码签名证书稳定 TCC 并同步 LaunchServices | 真机手工交互验证（加 `--arch host` 单架构加速） |
 | `python3 scripts/wp.py package --dmg --zip --stable-alias` | 打包通用、Apple 芯片和 Intel 芯片三个 DMG，以及通用 ZIP、ZIP 固定别名、校验清单和发版说明 | 本地发版演练 / Release CI（加 `--distribution` 切换 Developer ID 公证） |
 | `python3 scripts/wp.py homebrew --manifest <latest.json> --validate` | 由 `latest.json` 生成并校验 `Casks/weavepivot.rb`（自动选择分架构 `arm64`/`x86_64` 或回退 `universal` DMG） | 本地核验 Homebrew Cask / Release CI 自动同步 `primordialweave/homebrew-tap` |
+| `python3 scripts/wp.py changelog [--require-version vX.Y.Z \| --extract vX.Y.Z]` | 校验根目录 `CHANGELOG.md` 满足 Keep a Changelog 1.1.0 与中英双语规范，或提取指定版本发版说明 | 每次改动后、CI 门禁与发版前核验 |
 | `python3 scripts/wp.py version [--set X.Y.Z --bump-build \| --check-tag vX.Y.Z]` | 单真源查看、统一更新 4 处 `project.pbxproj` 版本/构建号并执行 `plutil -lint`、校验 Tag 一致性 | 准备发版与 CI Preflight |
 | `python3 scripts/wp.py size-audit --strict` | 审计源码/测试单文件行数、10 份 `.xcstrings` 均衡、`Assets.xcassets` 体积与 HEIC 规范、`poc/` 缓存 | 提 PR 前与阶段体量治理 |
 | `python3 scripts/wp.py icons --changed` | 校验修改过的液态青玉动态图标几何与居中（透传 `verify_jade_icons.py`） | 新增/修改 `JadeIconName` 图标时 |
@@ -102,8 +103,10 @@ python3 scripts/wp.py verify --quick
 
 ### 4.2 分支、PR 与开源许可核查
 1. **分支命名**：从 `main` 拉取语义化短分支（`feat/*`、`fix/*`、`perf/*`、`docs/*`、`chore/*`）。
-2. **提交前全量自检**：
+2. **同步维护双语 `CHANGELOG.md` 并执行提交前全量自检**：
+   - 任何面向用户或工程基线的改动，必须在根目录 [CHANGELOG.md](../../CHANGELOG.md) 的 `## [Unreleased]` 下按 Keep a Changelog 1.1.0 分类（`Added` / `Changed` / `Deprecated` / `Removed` / `Fixed` / `Security`）补充中英双语条目；
    ```bash
+   python3 scripts/wp.py changelog
    python3 scripts/wp.py verify --full --smoke-trials 1
    python3 scripts/wp.py size-audit --strict
    ```
@@ -120,31 +123,34 @@ python3 scripts/wp.py verify --quick
 ## 5. 一键发版流程（Tag 驱动自动构建与发布）
 
 ### 5.1 正式版与预发布版（Pre-release）发版步骤
-1. 在 `main` 或发版准备分支统一更新 4 处 `project.pbxproj` 版本号与构建号（严禁手工只改单处配置）：
+1. 在 `main` 或发版准备分支定稿根目录 [CHANGELOG.md](../../CHANGELOG.md)：
+   - 将 `## [Unreleased]` 下累积的中英双语变更归档至新版本标题 `## [X.Y.Z] - YYYY-MM-DD`（保留顶部干净的 `## [Unreleased]`），并更新文件底部的 `[unreleased]` 与 `[X.Y.Z]` GitHub `compare` 链接；
+   - 统一更新 4 处 `project.pbxproj` 版本号与构建号（严禁手工只改单处配置），并校验 `CHANGELOG.md` 已包含目标版本：
    ```bash
-   python3 scripts/wp.py version --set 0.1.0 --bump-build
+   python3 scripts/wp.py version --set 0.4.0 --bump-build
+   python3 scripts/wp.py changelog --require-version v0.4.0
    ```
 2. 执行发版前终检（含双架构打包与体量审计）并合入 `main`：
    ```bash
    python3 scripts/wp.py verify --release --smoke-trials 1
    python3 scripts/wp.py size-audit --strict
-   git commit -am "chore(release): bump version to 0.1.0"
+   git commit -am "chore(release): prepare v0.4.0 release and changelog"
    ```
 3. 在 `main` 最新提交上打 SemVer 附注 Tag 并推送：
    - **正式版**（会更新 `/releases/latest/` 固定下载直链）：
      ```bash
-     git tag -a v0.1.0 -m "Release v0.1.0"
-     git push origin v0.1.0
+     git tag -a v0.4.0 -m "Release v0.4.0"
+     git push origin v0.4.0
      ```
-   - **预发布版**（如 `v0.1.0-rc.1` / `v0.1.0-beta.1`，自动标记 GitHub `Pre-release`，**不会**覆盖官网 `/releases/latest/`）：
+   - **预发布版**（如 `v0.4.0-rc.1` / `v0.4.0-beta.1`，自动标记 GitHub `Pre-release`，**不会**覆盖官网 `/releases/latest/`）：
      ```bash
-     git tag -a v0.1.0-rc.1 -m "Pre-release v0.1.0-rc.1"
-     git push origin v0.1.0-rc.1
+     git tag -a v0.4.0-rc.1 -m "Pre-release v0.4.0-rc.1"
+     git push origin v0.4.0-rc.1
      ```
 4. `.github/workflows/release.yml` 自动执行：
-   - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 100% 一致 + 49 条静态门禁 + CLI 自测（不匹配秒级失败，零浪费 macOS Runner）；
-   - **Build & Release（`macos-26`）**：SwiftPM 编译、XCTest 与原生 Smoke。使用 `wp.py package --dmg --zip --stable-alias` 一次构建通用应用，再导出并校验三种 DMG 和通用 ZIP。
-   - **Publish（Ubuntu）**：确认架构、产物与校验清单匹配后，将更新日志放在安装说明前，再发布 GitHub Release。
+   - **Preflight（Ubuntu）**：校验 Tag 与 `MARKETING_VERSION` 100% 一致 + `wp.py changelog --require-version` 校验 `CHANGELOG.md` 已定稿对应版本章节 + 49 条静态门禁 + CLI 自测（不匹配或漏写更新日志均秒级失败，零浪费 macOS Runner）；
+   - **Build & Release（`macos-26`）**：SwiftPM 编译、XCTest 与原生 Smoke。使用 `wp.py package --dmg --zip --stable-alias` 一次构建通用应用，导出并校验三种 DMG、通用 ZIP 以及从 `CHANGELOG.md` 提取的 `RELEASE_CHANGELOG.md`。
+   - **Publish（Ubuntu）**：确认架构、产物与校验清单匹配后，将 `CHANGELOG.md` 中该版本的详实中英双语更新日志置于安装校验附录之前，发布至 GitHub Release（同时直接供应用内「设置 → 关于 → 检查更新」展示）。
    - **Update Homebrew Tap（Ubuntu，仅正式非草稿版）**：从本次产物 `latest.json` 生成并校验 `Casks/weavepivot.rb`，在已配置 `HOMEBREW_TAP_TOKEN` 时自动提交推送至 `primordialweave/homebrew-tap`（未配置时发出 Warning 跳过，不阻断发版）。
 
 ### 5.2 手动发版演练（Draft Release）

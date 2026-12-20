@@ -182,10 +182,7 @@ public actor PluginCatalogStore {
     }
 
     public static func defaultDirectoryURL() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return appSupport
-            .appendingPathComponent("WeavePivot", isDirectory: true)
+        WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
             .appendingPathComponent("PluginCatalogs", isDirectory: true)
     }
 

@@ -87,8 +87,18 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
     public var islandPreferencesBeforeProfileOverride: IslandPreferences?
     /// Last primary Hub module selected by the user (`ADR-027`, supports `GeneralDefaultHubTab.rememberLast`).
     public var lastActiveHubTabRawValue: String
+    /// Current first-launch onboarding experience version.
+    /// Fresh installs start at `0`, while pre-existing `settings.json` files without this key migrate automatically.
+    public static let currentOnboardingVersion: Int = 1
+
     /// Developer mode toggle for exposing Design System inspection surfaces (`Stage 3 Wave 1B`).
     public var developerModeEnabled: Bool
+    /// Highest completed first-launch onboarding version (`0` = not yet completed).
+    public var completedOnboardingVersion: Int
+
+    public var needsOnboarding: Bool {
+        completedOnboardingVersion < Self.currentOnboardingVersion
+    }
 
     enum CodingKeys: String, CodingKey {
         case languageRawValue
@@ -113,6 +123,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         case islandPreferencesBeforeProfileOverride
         case lastActiveHubTabRawValue
         case developerModeEnabled
+        case completedOnboardingVersion
     }
 
     public init(
@@ -137,7 +148,8 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         flowWorkspaceModeRawValue: String = "studio",
         islandPreferencesBeforeProfileOverride: IslandPreferences? = nil,
         lastActiveHubTabRawValue: String = "desk",
-        developerModeEnabled: Bool = false
+        developerModeEnabled: Bool = false,
+        completedOnboardingVersion: Int = 0
     ) {
         self.languageRawValue = language.rawValue
         self.userSettings = Self.clamped(userSettings)
@@ -171,6 +183,7 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         self.islandPreferencesBeforeProfileOverride = islandPreferencesBeforeProfileOverride?.sanitized()
         self.lastActiveHubTabRawValue = Self.normalizedHubTabRawValue(lastActiveHubTabRawValue)
         self.developerModeEnabled = developerModeEnabled
+        self.completedOnboardingVersion = max(0, completedOnboardingVersion)
     }
 
     public init(from decoder: Decoder) throws {
@@ -218,6 +231,10 @@ public struct PersistedPreferences: Codable, Sendable, Equatable {
         let rawLastTab = try container.decodeIfPresent(String.self, forKey: .lastActiveHubTabRawValue) ?? "desk"
         self.lastActiveHubTabRawValue = Self.normalizedHubTabRawValue(rawLastTab)
         self.developerModeEnabled = try container.decodeIfPresent(Bool.self, forKey: .developerModeEnabled) ?? false
+        self.completedOnboardingVersion = max(
+            0,
+            try container.decodeIfPresent(Int.self, forKey: .completedOnboardingVersion) ?? 0
+        )
     }
 
     public mutating func setShortcutBinding(_ combination: KeyCombination?, forActionID actionID: String) {
@@ -474,11 +491,18 @@ public final class SettingsStore: @unchecked Sendable {
         }
     }
 
+    /// Persists onboarding completion asynchronously without blocking the main thread.
+    @discardableResult
+    public func markOnboardingCompleted(
+        version: Int = PersistedPreferences.currentOnboardingVersion
+    ) -> PersistedPreferences {
+        updateAsyncPersist { prefs in
+            prefs.completedOnboardingVersion = max(prefs.completedOnboardingVersion, max(0, version))
+        }
+    }
+
     public static func defaultFileURL() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        return appSupport
-            .appendingPathComponent("WeavePivot", isDirectory: true)
+        WeaveRuntimeEnvironment.applicationSupportDirectoryURL()
             .appendingPathComponent("Preferences", isDirectory: true)
             .appendingPathComponent("settings.json")
     }
@@ -490,6 +514,7 @@ public final class SettingsStore: @unchecked Sendable {
         sanitized.deskViewModeRawValue = PersistedPreferences.normalizedCollectionViewModeRawValue(preferences.deskViewModeRawValue)
         sanitized.flowWorkspaceModeRawValue = PersistedPreferences.normalizedFlowWorkspaceModeRawValue(preferences.flowWorkspaceModeRawValue)
         sanitized.controlCenter = preferences.controlCenter.sanitized()
+        sanitized.completedOnboardingVersion = max(0, preferences.completedOnboardingVersion)
         return sanitized
     }
 
@@ -762,6 +787,11 @@ public final class SettingsStore: @unchecked Sendable {
                 try JSONSerialization.jsonObject(with: data)
             } as? [String: Any]
             let hasExplicitDevMode = rawObject?["developerModeEnabled"] != nil
+            if rawObject?["completedOnboardingVersion"] == nil {
+                // Pre-existing settings.json created before onboarding was introduced:
+                // mark current version completed so upgrading users are never interrupted on launch.
+                decoded.completedOnboardingVersion = PersistedPreferences.currentOnboardingVersion
+            }
             let migrated = applyingLegacyDefaults(
                 to: decoded,
                 legacyDefaults: legacyDefaults,

@@ -13,12 +13,28 @@ public protocol ZhiweiBluetoothHeadsetProviding: Sendable {
     func requestRefresh(allowEnhancedBridge: Bool)
     func startObserving(
         enhancedMode: Bool,
+        requestAuthorizationIfNeeded: Bool,
         onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
         onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
     )
     func stopObserving()
     @discardableResult
     func setListeningMode(_ mode: JadeHeadsetListeningMode, forAddress address: String) -> Bool
+}
+
+public extension ZhiweiBluetoothHeadsetProviding {
+    func startObserving(
+        enhancedMode: Bool,
+        onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
+        onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
+    ) {
+        startObserving(
+            enhancedMode: enhancedMode,
+            requestAuthorizationIfNeeded: false,
+            onHeadsetsChanged: onHeadsetsChanged,
+            onProximityCard: onProximityCard
+        )
+    }
 }
 
 // MARK: - Live Dual-Tier Bluetooth Headset Provider (IOBluetooth Bridge + CoreBluetooth Continuity + Zero-TCC SPBluetoothDataType)
@@ -85,14 +101,39 @@ public final class LiveBluetoothHeadsetProvider: NSObject, @unchecked Sendable, 
         lock.withLock { cachedHeadsets }
     }
 
+    /// Returns whether CoreBluetooth (`CBCentralManager`) may be instantiated without triggering
+    /// an unsolicited macOS Bluetooth permission popup during cold launch.
+    public static func shouldInstantiateCentralManager(
+        enhancedMode: Bool,
+        authorization: CBManagerAuthorization,
+        requestAuthorizationIfNeeded: Bool
+    ) -> Bool {
+        guard enhancedMode else { return false }
+        switch authorization {
+        case .allowedAlways:
+            return true
+        case .notDetermined:
+            return requestAuthorizationIfNeeded
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     public func startObserving(
         enhancedMode: Bool,
+        requestAuthorizationIfNeeded: Bool,
         onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
         onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
     ) {
         stopObserving()
         let auth = CBManager.authorization
-        let canUseEnhanced = enhancedMode && auth != .denied && auth != .restricted
+        let canUseEnhanced = Self.shouldInstantiateCentralManager(
+            enhancedMode: enhancedMode,
+            authorization: auth,
+            requestAuthorizationIfNeeded: requestAuthorizationIfNeeded
+        )
 
         let wakeObs = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
@@ -546,6 +587,8 @@ public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, Zhiw
     public var isEnhancedBridgeAuthorized = true
     public private(set) var isObserving = false
     public private(set) var enhancedModeActive = false
+    public private(set) var lastRequestedAuthorizationIfNeeded = false
+    public private(set) var startCount = 0
     public private(set) var lastSetListeningMode: (mode: JadeHeadsetListeningMode, address: String)?
 
     public init(headsets: [ZhiweiBluetoothHeadsetTelemetry] = []) {
@@ -562,6 +605,7 @@ public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, Zhiw
 
     public func startObserving(
         enhancedMode: Bool,
+        requestAuthorizationIfNeeded: Bool,
         onHeadsetsChanged: @escaping @Sendable ([ZhiweiBluetoothHeadsetTelemetry], Bool) -> Void,
         onProximityCard: @escaping @Sendable (ZhiweiBluetoothHeadsetTelemetry) -> Void
     ) {
@@ -570,6 +614,8 @@ public final class MockZhiweiBluetoothHeadsetProvider: @unchecked Sendable, Zhiw
             self.onProximity = onProximityCard
             self.isObserving = true
             self.enhancedModeActive = enhancedMode
+            self.lastRequestedAuthorizationIfNeeded = requestAuthorizationIfNeeded
+            self.startCount += 1
         }
     }
 

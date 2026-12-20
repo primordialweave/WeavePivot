@@ -115,9 +115,11 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
 
     func relabel() {
         guard let controller else { return }
-        let name = controller.text("app.name")
+        let baseName = controller.text("app.name")
+        let name = WeaveRuntimeEnvironment.isDevVariant ? "\(baseName) Dev" : baseName
         updateStatusIcon()
         statusItem?.button?.setAccessibilityLabel(name)
+        statusItem?.button?.toolTip = WeaveRuntimeEnvironment.isDevVariant ? name : nil
         JadeMenuPresenter.shared.dismiss(token: statusMenuToken, immediately: true)
         JadePopoverPresenter.shared.dismiss(token: controlCenterPopoverToken)
         applicationMenu = makeMenu()
@@ -1147,6 +1149,13 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
 
     private func makeHelpMainMenu(controller: ApplicationController) -> NSMenu {
         let menu = NSMenu(title: controller.text("menubar.help"))
+        menu.addItem(makeMenuItem(
+            title: controller.text("onboarding.menu.replay"),
+            action: #selector(ApplicationController.openOnboardingGuide(_:)),
+            target: controller,
+            identifier: "menubar.help.onboarding"
+        ))
+        menu.addItem(.separator())
         menu.addItem(makeMenuItem(
             title: controller.text("settings.tab.shortcuts"),
             action: #selector(ApplicationController.openShortcutsSettings(_:)),

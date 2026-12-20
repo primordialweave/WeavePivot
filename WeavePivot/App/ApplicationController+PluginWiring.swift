@@ -705,6 +705,9 @@ extension ApplicationController {
         captureCoordinator.ownScreenshotWindowIDs = {
             Set(Self.visibleCaptureContentWindows.map { CGWindowID($0.windowNumber) })
         }
+        captureCoordinator.onRequestScreenRecordingGuidance = { [weak self] openSystemSettings in
+            self?.presentPermissionCenter(focusing: .screenRecording, openSystemSettings: openSystemSettings)
+        }
         captureCoordinator.quickRecordingShortcut = { [weak self] in
             self?.islandHost.shortcutHint(for: .captureQuickRecord)
         }

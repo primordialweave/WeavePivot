@@ -486,9 +486,10 @@ public final class ZhiweiAgentUnixSocketServer: @unchecked Sendable {
         if primary.utf8.count <= Self.maxSunPathUTF8Bytes {
             return primary
         }
+        let fallbackDirName = WeaveRuntimeEnvironment.agentSocketFallbackDirectoryName()
         if let darwinTemp = darwinUserTempDirectoryURL() {
             let scoped = darwinTemp
-                .appendingPathComponent("wp-agent", isDirectory: true)
+                .appendingPathComponent(fallbackDirName, isDirectory: true)
                 .appendingPathComponent("s.sock")
                 .path
             if scoped.utf8.count <= Self.maxSunPathUTF8Bytes {
@@ -496,7 +497,7 @@ public final class ZhiweiAgentUnixSocketServer: @unchecked Sendable {
             }
         }
         // Final fallback still lives inside a dedicated 0700 per-user subdirectory, never directly in `/tmp`.
-        return "/tmp/wp-agent-\(getuid())/s.sock"
+        return "/tmp/\(fallbackDirName)-\(getuid())/s.sock"
     }
 
     private static func darwinUserTempDirectoryURL() -> URL? {

@@ -6,7 +6,7 @@ Thank you for helping improve WeavePivot. Please read [AGENTS.md](AGENTS.md), th
 
 1. Discuss large changes, new dependencies, architecture, privacy, permissions or brand assets in an issue before implementation.
 2. Fork or create a focused branch from `main`; keep changes minimal and follow the documented 14-module DAG architecture, Liquid Celadon Glass UI standards, and public macOS 26+ API constraints.
-3. Run the local engineering checks before opening a PR (`python3 scripts/wp.py verify --quick` during iteration; `python3 scripts/wp.py verify --full --smoke-trials 1` and `python3 scripts/wp.py size-audit --strict` before submission).
+3. Record notable changes bilingually (Simplified Chinese + English) under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md) following [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/), and run the local engineering checks before opening a PR (`python3 scripts/wp.py changelog`, `python3 scripts/wp.py verify --quick` during iteration; `python3 scripts/wp.py verify --full --smoke-trials 1` and `python3 scripts/wp.py size-audit --strict` before submission).
 4. Submit a PR with purpose, changed files, relevant requirements, test commands and results, known limitations and rollback. Mark unexecuted tests as not run.
 5. Preserve copyright notices and license identifiers; for new first-party source files use an appropriate copyright line and `SPDX-License-Identifier: GPL-3.0-only`. Do not replace third-party license headers.
 6. Declare provenance and exact licenses for new code, dependencies and assets. Update [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `design/assets/manifest.csv` where relevant. Do not include user data, credentials or unlicensed materials.

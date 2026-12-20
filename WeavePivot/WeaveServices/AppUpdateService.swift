@@ -34,13 +34,92 @@ public enum AppUpdateError: Error, Equatable, Sendable {
 
 /// First-party update client. The installed program is changed only after explicit download and platform trust validation.
 public struct AppUpdateService: Sendable {
-    public init() {}
+    private let makeSessionConfiguration: (@Sendable () -> URLSessionConfiguration)?
+
+    public init() {
+        self.makeSessionConfiguration = nil
+    }
+
+    init(makeSessionConfiguration: (@Sendable () -> URLSessionConfiguration)?) {
+        self.makeSessionConfiguration = makeSessionConfiguration
+    }
 
     @concurrent public func checkForUpdate(currentVersion: String) async throws -> AppUpdateRelease? {
         guard let current = AppUpdateVersion(currentVersion) else { throw AppUpdateError.invalidRelease }
         AppUpdateInstaller.pruneInstalledDownloads(through: current, in: FileManager.default.temporaryDirectory)
-        let client = AppUpdateHTTPClient()
-        guard let data = try await client.metadata(at: AppUpdateOrigin.latest, limit: 1024 * 1024, missingIsEmpty: true) else {
+        let client = AppUpdateHTTPClient(makeConfiguration: makeSessionConfiguration)
+        if let manifestOutcome = try await checkViaLatestManifest(current: current, client: client) {
+            return manifestOutcome
+        }
+        return try await checkViaGitHubAPI(current: current, client: client)
+    }
+
+    /// Queries the unthrottled static `latest.json` release manifest first so users never fail on
+    /// GitHub's 60 req/hr unauthenticated `api.github.com` IP rate limit.
+    /// Returns `.some(release)` when an update is available, `.some(nil)` when already up to date,
+    /// or `nil` when `latest.json` is unavailable and callers should fall back to the GitHub API.
+    private func checkViaLatestManifest(
+        current: AppUpdateVersion,
+        client: AppUpdateHTTPClient
+    ) async throws -> AppUpdateRelease?? {
+        let data: Data?
+        do {
+            data = try await client.metadata(
+                at: AppUpdateOrigin.latestManifest,
+                limit: 1024 * 1024,
+                redirectPolicy: .latestManifest,
+                missingIsEmpty: true
+            )
+        } catch {
+            try Task.checkCancellation()
+            return nil
+        }
+        guard let data else { return nil }
+        guard let manifest = try? AppUpdateLatestManifest.decode(data) else { return nil }
+        let (version, asset, digest): (AppUpdateVersion, AppUpdateAsset, String)
+        do {
+            let resolved = try manifest.validatedVersion()
+            guard resolved > current else { return .some(nil) }
+            let selected = try manifest.installer(architecture: .current)
+            version = resolved
+            asset = selected.asset
+            digest = selected.sha256
+        } catch {
+            return nil
+        }
+
+        var notes = manifest.changeNotes
+        if notes.isEmpty, let tagURL = AppUpdateOrigin.release(tag: manifest.tag) {
+            // Best-effort notes enrichment for older manifests without embedded `notes`; never block updates on API rate limits.
+            if let apiData = try? await client.metadata(at: tagURL, limit: 1024 * 1024, redirectPolicy: .none, missingIsEmpty: true),
+               let apiRelease = try? AppUpdateReleaseMetadata.decode(apiData),
+               !apiRelease.draft, !apiRelease.prerelease, apiRelease.tagName == manifest.tag {
+                notes = apiRelease.changeNotes
+            }
+        }
+        try Task.checkCancellation()
+        return .some(
+            AppUpdateRelease(
+                version: version.string,
+                notes: notes,
+                downloadSize: asset.size,
+                canInstallAutomatically: AppUpdateInstaller.installationTarget() != nil,
+                asset: asset,
+                sha256: digest
+            )
+        )
+    }
+
+    private func checkViaGitHubAPI(
+        current: AppUpdateVersion,
+        client: AppUpdateHTTPClient
+    ) async throws -> AppUpdateRelease? {
+        guard let data = try await client.metadata(
+            at: AppUpdateOrigin.latest,
+            limit: 1024 * 1024,
+            redirectPolicy: .none,
+            missingIsEmpty: true
+        ) else {
             return nil
         }
         let release = try AppUpdateReleaseMetadata.decode(data)
@@ -60,7 +139,7 @@ public struct AppUpdateService: Sendable {
         } else {
             // Older releases include a checksum list instead of per-asset digest metadata.
             let checksums = try release.asset(named: "SHA256SUMS.txt")
-            guard let contents = try await client.metadata(at: checksums.url, limit: 128 * 1024),
+            guard let contents = try await client.metadata(at: checksums.url, limit: 128 * 1024, redirectPolicy: .asset),
                   let sha256 = AppUpdateChecksum.publishedDigest(in: contents, for: asset.name) else {
                 throw AppUpdateError.invalidRelease
             }
@@ -86,7 +165,7 @@ public struct AppUpdateService: Sendable {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let destination = directory.appendingPathComponent(release.asset.name, isDirectory: false)
-        let client = AppUpdateHTTPClient()
+        let client = AppUpdateHTTPClient(makeConfiguration: makeSessionConfiguration)
         progress(.downloading(0))
         try await client.download(release.asset, to: destination) { progress(.downloading($0)) }
         try Task.checkCancellation()
@@ -176,9 +255,13 @@ struct AppUpdateReleaseMetadata: Decodable {
     let assets: [Asset]
 
     var changeNotes: String {
+        Self.sanitizeChangeNotes(body)
+    }
+
+    static func sanitizeChangeNotes(_ raw: String?) -> String {
         // Older releases put the packaging appendix first. New releases put it last.
         let separator = "\n\n---\n\n"
-        let sections = (body ?? "").replacingOccurrences(of: "\r\n", with: "\n")
+        let sections = (raw ?? "").replacingOccurrences(of: "\r\n", with: "\n")
             .components(separatedBy: separator)
         let notes = sections.filter {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("## 安装包与校验（Downloads & Verification）")
@@ -222,12 +305,79 @@ struct AppUpdateReleaseMetadata: Decodable {
     }
 }
 
+struct AppUpdateLatestManifest: Decodable {
+    struct Artifact: Decodable {
+        let name: String
+        let kind: String
+        let architecture: String
+        let sizeBytes: Int64
+        let sha256: String
+        let downloadUrl: URL
+    }
+
+    let schemaVersion: Int
+    let version: String
+    let tag: String
+    let notes: String?
+    let artifacts: [Artifact]
+
+    var changeNotes: String {
+        AppUpdateReleaseMetadata.sanitizeChangeNotes(notes)
+    }
+
+    static func decode(_ data: Data) throws -> Self {
+        let decoder = JSONDecoder()
+        guard let manifest = try? decoder.decode(Self.self, from: data),
+              manifest.schemaVersion == 1 else {
+            throw AppUpdateError.invalidRelease
+        }
+        return manifest
+    }
+
+    func validatedVersion() throws -> AppUpdateVersion {
+        guard let parsed = AppUpdateVersion(version), tag == "v\(parsed.string)" else {
+            throw AppUpdateError.invalidRelease
+        }
+        return parsed
+    }
+
+    func installer(architecture: AppUpdateArchitecture) throws -> (asset: AppUpdateAsset, sha256: String) {
+        let candidates = [
+            "WeavePivot-\(architecture.rawValue).dmg",
+            "WeavePivot-\(tag)-\(architecture.rawValue).dmg",
+            "WeavePivot-universal.dmg",
+            "WeavePivot-\(tag)-universal.dmg",
+        ]
+        guard let name = candidates.first(where: { candidate in artifacts.contains { $0.name == candidate } }) else {
+            throw AppUpdateError.invalidRelease
+        }
+        let matching = artifacts.filter { $0.name == name }
+        guard matching.count == 1,
+              let artifact = matching.first,
+              artifact.kind == "dmg",
+              artifact.sizeBytes > 0,
+              artifact.sizeBytes <= 512 * 1024 * 1024,
+              let url = AppUpdateOrigin.asset(tag: tag, name: name, advertisedAt: artifact.downloadUrl),
+              let sha256 = AppUpdateChecksum.normalized(artifact.sha256) else {
+            throw AppUpdateError.invalidRelease
+        }
+        let asset = AppUpdateAsset(name: name, size: artifact.sizeBytes, digest: "sha256:\(sha256)", url: url)
+        return (asset, sha256)
+    }
+}
+
 enum AppUpdateOrigin {
     private static let repositoryPath = "/primordialweave/WeavePivot"
     static let latest = URL(string: "https://api.github.com/repos" + repositoryPath + "/releases/latest")!
+    static let latestManifest = URL(string: "https://github.com" + repositoryPath + "/releases/latest/download/latest.json")!
     private static let assetHosts: Set<String> = [
         "release-assets.githubusercontent.com", "objects.githubusercontent.com"
     ]
+
+    static func release(tag: String) -> URL? {
+        guard tag.hasPrefix("v"), AppUpdateVersion(String(tag.dropFirst())) != nil else { return nil }
+        return URL(string: "https://api.github.com/repos" + repositoryPath + "/releases/tags/" + tag)
+    }
 
     static func asset(tag: String, name: String, advertisedAt url: URL) -> URL? {
         let prefix = repositoryPath + "/releases/download/"
@@ -245,6 +395,26 @@ enum AppUpdateOrigin {
         guard let value = secureComponents(destination), let host = value.host?.lowercased(),
               assetHosts.contains(host) else { return false }
         return value.percentEncodedPath.hasPrefix("/github-production-release-asset")
+    }
+
+    static func isLatestManifestRedirect(_ destination: URL) -> Bool {
+        if isAssetRedirect(destination) { return true }
+        let prefix = repositoryPath + "/releases/download/"
+        guard let value = secureComponents(destination),
+              value.host?.lowercased() == "github.com",
+              value.query == nil,
+              value.percentEncodedPath.lowercased().hasPrefix(prefix.lowercased()) else {
+            return false
+        }
+        let tail = value.percentEncodedPath.dropFirst(prefix.count)
+        let segments = tail.split(separator: "/", omittingEmptySubsequences: false)
+        guard segments.count == 2,
+              segments[1] == "latest.json",
+              segments[0].hasPrefix("v"),
+              AppUpdateVersion(String(segments[0].dropFirst())) != nil else {
+            return false
+        }
+        return true
     }
 
     private static func secureComponents(_ url: URL) -> URLComponents? {
@@ -292,14 +462,44 @@ enum AppUpdateChecksum {
     }
 }
 
-struct AppUpdateHTTPClient {
-    func metadata(at url: URL, limit: Int, missingIsEmpty: Bool = false) async throws -> Data? {
-        let delegate = AppUpdateRedirectGuard(allowsAssetRedirects: url != AppUpdateOrigin.latest)
-        let session = URLSession(configuration: Self.configuration(timeout: 20))
+enum AppUpdateRedirectPolicy: Sendable {
+    case none
+    case asset
+    case latestManifest
+
+    func allows(_ destination: URL) -> Bool {
+        switch self {
+        case .none:
+            return false
+        case .asset:
+            return AppUpdateOrigin.isAssetRedirect(destination)
+        case .latestManifest:
+            return AppUpdateOrigin.isLatestManifestRedirect(destination)
+        }
+    }
+}
+
+struct AppUpdateHTTPClient: Sendable {
+    private let makeConfiguration: (@Sendable () -> URLSessionConfiguration)?
+
+    init(makeConfiguration: (@Sendable () -> URLSessionConfiguration)? = nil) {
+        self.makeConfiguration = makeConfiguration
+    }
+
+    func metadata(
+        at url: URL,
+        limit: Int,
+        redirectPolicy: AppUpdateRedirectPolicy = .none,
+        missingIsEmpty: Bool = false
+    ) async throws -> Data? {
+        let delegate = AppUpdateRedirectGuard(policy: redirectPolicy)
+        let session = URLSession(configuration: makeConfiguration?() ?? Self.configuration(timeout: 20))
         defer { session.invalidateAndCancel() }
         var request = Self.request(url)
-        if url == AppUpdateOrigin.latest {
+        if url.host?.lowercased() == "api.github.com" {
             request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        } else if url == AppUpdateOrigin.latestManifest {
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
         }
         do {
             let (bytes, response) = try await session.bytes(for: request, delegate: delegate)
@@ -321,12 +521,13 @@ struct AppUpdateHTTPClient {
 
     func download(
         _ asset: AppUpdateAsset, to destination: URL,
-        configuration: URLSessionConfiguration = Self.configuration(timeout: 900),
+        configuration: URLSessionConfiguration? = nil,
         progress: @escaping @Sendable (Double?) -> Void
     ) async throws {
+        let resolvedConfig = configuration ?? makeConfiguration?() ?? Self.configuration(timeout: 900)
         let (completion, signal) = AsyncThrowingStream<Void, any Error>.makeStream()
         let delegate = AppUpdateDownloadDelegate(size: asset.size, destination: destination, progress: progress, signal: signal)
-        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let session = URLSession(configuration: resolvedConfig, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         // The async download(for:) convenience API takes over progress delivery on macOS.
         let task = session.downloadTask(with: Self.request(asset.url))
@@ -367,18 +568,18 @@ struct AppUpdateHTTPClient {
 }
 
 private class AppUpdateRedirectGuard: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let allowsAssetRedirects: Bool
+    private let policy: AppUpdateRedirectPolicy
 
-    init(allowsAssetRedirects: Bool) {
-        self.allowsAssetRedirects = allowsAssetRedirects
+    init(policy: AppUpdateRedirectPolicy) {
+        self.policy = policy
     }
 
     func urlSession(
         _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard allowsAssetRedirects, request.httpMethod == "GET",
-              let url = request.url, AppUpdateOrigin.isAssetRedirect(url) else {
+        guard request.httpMethod == "GET",
+              let url = request.url, policy.allows(url) else {
             completionHandler(nil)
             return
         }
@@ -402,7 +603,7 @@ private final class AppUpdateDownloadDelegate: AppUpdateRedirectGuard, URLSessio
         self.destination = destination
         self.progress = progress
         self.signal = signal
-        super.init(allowsAssetRedirects: true)
+        super.init(policy: .asset)
     }
 
     func urlSession(

@@ -49,8 +49,13 @@ def collect_clean_targets(
         if build_dir.exists():
             targets.append(build_dir)
     elif include_derived and build_dir.exists():
-        # Preserve .build/WeavePivot.app and .dSYM by default so local TCC app stays intact
-        keep = {"WeavePivot.app", "WeavePivot.app.dSYM"}
+        # Preserve local built app bundles and .dSYMs by default so local TCC grants stay intact
+        keep = {
+            "WeavePivot.app",
+            "WeavePivot.app.dSYM",
+            "WeavePivot Dev.app",
+            "WeavePivot Dev.app.dSYM",
+        }
         for child in sorted(build_dir.iterdir()):
             if child.name not in keep:
                 targets.append(child)

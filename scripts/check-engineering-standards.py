@@ -1928,6 +1928,7 @@ def check_bundled_fonts_and_privacy(root: pathlib.Path) -> list[Violation]:
                         scan_targets.append(p)
     for extra_rel in (
         "Package.swift",
+        "CHANGELOG.md",
         "HANDOFF.MD",
         "WeavePivot.xcodeproj/project.pbxproj",
         "WeavePivot/Resources/Localizable.xcstrings",
@@ -2032,7 +2033,7 @@ def check_jade_icon_catalog(root: pathlib.Path) -> list[Violation]:
 
 MILESTONE_TOKEN_RE = re.compile(r"(?:Phase|Stage|Sprint)\d+", re.IGNORECASE)
 XCTESTCASE_CLASS_RE = re.compile(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^\{]*\bXCTestCase\b")
-PROTECTED_GOVERNANCE_FILES = {"agents.md", "package.swift"}
+PROTECTED_GOVERNANCE_FILES = {"agents.md", "changelog.md", "package.swift"}
 
 
 def check_naming_and_repo_hygiene(root: pathlib.Path) -> list[Violation]:
@@ -2088,7 +2089,7 @@ def check_naming_and_repo_hygiene(root: pathlib.Path) -> list[Violation]:
                         ".gitignore",
                         idx,
                         raw_line.strip(),
-                        "Tracked governance files (AGENTS.md, Package.swift) must never be ignored in .gitignore.",
+                        "Tracked governance files (AGENTS.md, CHANGELOG.md, Package.swift) must never be ignored in .gitignore.",
                     )
                 )
 

@@ -983,7 +983,7 @@ extension ApplicationController {
         previousBackdrop: WindowBackdropStyle
     ) -> JadeWindowThemeTransitionCoordinator.TransitionToken? {
         guard !suppressesMotion, !clipboardStore.mistEnabled else { return nil }
-        let visibleShellWindows: [NSWindow] = [windows.hub, windows.settings]
+        let visibleShellWindows: [NSWindow] = [windows.hub, windows.settings, visibleOnboardingWindow]
             .compactMap { $0 }
             .filter { $0.isVisible && !$0.isMiniaturized }
         guard !visibleShellWindows.isEmpty else { return nil }
@@ -1089,5 +1089,88 @@ extension ApplicationController {
         next.appearance.weftCardStyle = preservedWeftCardStyle
         next.appearance.detachedCapsulePosition = preservedDetachedCapsule
         updateClipboardSettings(next)
+    }
+
+    // MARK: - First-Launch Onboarding ("Celadon Unboxing")
+
+    func presentOnboarding(isReplay: Bool = false) {
+        onboardingController.present(isReplay: isReplay)
+    }
+
+    @objc func openOnboardingGuide(_ sender: Any?) {
+        guard !automated else { return }
+        presentOnboarding(isReplay: true)
+    }
+
+    func markOnboardingCompleted() {
+        _ = settingsStore.markOnboardingCompleted()
+    }
+
+    func playOnboardingCue(_ cue: JadeAcousticCue) {
+        guard !automated else { return }
+        playJadeAcousticIfEnabled(cue)
+    }
+
+    func deliverOnboardingWelcomeCard(fromScreenPoint origin: CGPoint?) async {
+        if let bootstrap = storageBootstrapTask {
+            await bootstrap.value
+        }
+
+        let title = text("onboarding.welcomeCard.title")
+        let body = text("onboarding.welcomeCard.body")
+        let tag = text("onboarding.welcomeCard.badge")
+        let fingerprint = "weavepivot.onboarding.welcome.v1"
+
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText(body),
+            plainText: body,
+            contentFingerprint: fingerprint,
+            sourceBundleID: Bundle.main.bundleIdentifier,
+            byteCount: Int64(body.utf8.count),
+            customAlias: title,
+            tags: [tag]
+        )
+
+        var savedAsset = asset
+        do {
+            savedAsset = try await deskStore.repository.upsert(asset)
+            await deskStore.reload()
+        } catch {
+            WeaveBoundaryDiagnostics.record(
+                error,
+                domain: .sqlite,
+                operation: "onboarding.deliverWelcomeCard"
+            )
+        }
+
+        if islandHost.livePreviewMode != .off {
+            islandHost.setLivePreviewMode(.off)
+        }
+
+        if !automated {
+            let screenID: UInt32? = (visibleOnboardingWindow?.screen ?? NSScreen.main).flatMap {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+            }
+            islandHost.triggerDeliberateCollect(
+                summary: title,
+                sourcePoint: origin,
+                sourceScreenID: screenID,
+                assetUUID: savedAsset.id,
+                kind: .text,
+                destination: .desk
+            )
+            if origin == nil || !currentUserSettings.island.returnFlightEnabled {
+                playJadeAcousticIfEnabled(.liquidSwallow)
+            }
+        }
+    }
+
+    func openHubAfterOnboarding(source: WindowLaunchSource?) {
+        pendingHubLaunchSource = source
+        selectedDynamicPluginTabID = nil
+        selectedHubTab = .desk
+        apply(.openHub)
     }
 }

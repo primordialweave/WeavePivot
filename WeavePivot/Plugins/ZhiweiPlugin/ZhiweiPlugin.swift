@@ -223,7 +223,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                             PluginSettingField(
                                 id: SettingKey.bluetoothEnhancedBridgeEnabled,
                                 titleKey: "zhiwei.settings.bluetoothEnhancedBridge",
-                                control: .toggle(defaultValue: true),
+                                control: .toggle(defaultValue: false),
                                 visibleWhen: PluginSettingVisibilityCondition(
                                     fieldID: SettingKey.bluetoothEnabled,
                                     matchingValues: ["true"]
@@ -300,7 +300,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                             PluginSettingField(
                                 id: SettingKey.downloadsEnabled,
                                 titleKey: "zhiwei.settings.downloads",
-                                control: .toggle(defaultValue: true)
+                                control: .toggle(defaultValue: false)
                             ),
                             PluginSettingField(
                                 id: SettingKey.finderCopyProgressEnabled,
@@ -394,6 +394,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
     var settingsBroker: (any PluginSettingsBroker)?
     var activeObservers: Set<ObserverKind> = []
     var activeBluetoothEnhancedMode = false
+    var bluetoothEnhancedAwaitingAuth = false
     var activeAgentApprovalMode = false
     var agentObserverGeneration: UInt64 = 0
     var agentEngine = ZhiweiAgentSessionEngine()
@@ -527,6 +528,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             settingsBroker = nil
             activeObservers.removeAll()
             activeBluetoothEnhancedMode = false
+            bluetoothEnhancedAwaitingAuth = false
             activeAgentApprovalMode = false
             agentObserverGeneration &+= 1
             _ = agentEngine.clearAll()
@@ -557,26 +559,53 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         Self.logger.debug("WeaveZhiweiPlugin deactivated")
     }
 
-    /// Re-evaluates permission-gated observers (Accessibility `CGEventTap` HUD takeover) after
-    /// live OS permission state changes without restarting unrelated observers.
+    /// Re-evaluates permission-gated observers (Accessibility `CGEventTap` HUD takeover and
+    /// enhanced Bluetooth headset telemetry) after live OS permission state changes without
+    /// restarting unrelated observers.
     public func refreshAfterPermissionChange() {
-        let (active, cfg) = lock.withLock { (isActivated, config) }
+        let (active, cfg, needsBluetoothReattach) = lock.withLock {
+            (isActivated, config, activeObservers.contains(.bluetooth) && bluetoothEnhancedAwaitingAuth)
+        }
         guard active else { return }
-        let wantsTap = cfg.volumeKeyHudTakeoverEnabled && (cfg.volumeEnabled || cfg.brightnessEnabled)
-        guard wantsTap && !volumeKeyInterceptor.isTapActive else { return }
-        let started = volumeKeyInterceptor.startIntercepting(
-            shouldConsume: { [weak self] cmd in
-                self?.shouldConsumeHardwareKey(cmd) ?? false
-            },
-            onCommand: { [weak self] cmd in
-                self?.handleHardwareVolumeKey(cmd)
-            }
-        )
-        if started {
+        var didChange = false
+
+        if needsBluetoothReattach && cfg.bluetoothEnabled && cfg.bluetoothEnhancedBridgeEnabled && headsetProvider.isEnhancedBridgeAuthorized {
             lock.withLock {
-                activeObservers.insert(.volumeKeyHud)
+                bluetoothEnhancedAwaitingAuth = false
                 revision &+= 1
             }
+            headsetProvider.startObserving(
+                enhancedMode: true,
+                requestAuthorizationIfNeeded: false,
+                onHeadsetsChanged: { [weak self] headsets, isInitialBaseline in
+                    self?.handleHeadsetsChange(headsets, isInitialBaseline: isInitialBaseline)
+                },
+                onProximityCard: { [weak self] record in
+                    self?.handleProximityHeadsetCard(record)
+                }
+            )
+            didChange = true
+        }
+
+        let wantsTap = cfg.volumeKeyHudTakeoverEnabled && (cfg.volumeEnabled || cfg.brightnessEnabled)
+        if wantsTap && !volumeKeyInterceptor.isTapActive {
+            let started = volumeKeyInterceptor.startIntercepting(
+                shouldConsume: { [weak self] cmd in
+                    self?.shouldConsumeHardwareKey(cmd) ?? false
+                },
+                onCommand: { [weak self] cmd in
+                    self?.handleHardwareVolumeKey(cmd)
+                }
+            )
+            if started {
+                lock.withLock {
+                    activeObservers.insert(.volumeKeyHud)
+                    revision &+= 1
+                }
+                didChange = true
+            }
+        }
+        if didChange {
             hostActions.onLiveStateChanged()
         }
     }
@@ -659,7 +688,8 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             workMinutes: updated.pomodoroMinutes,
             breakMinutes: updated.shortBreakMinutes
         )
-        reconcileObservers()
+        let requestBluetoothAuth = key == SettingKey.bluetoothEnhancedBridgeEnabled && updated.bluetoothEnhancedBridgeEnabled
+        reconcileObservers(requestBluetoothAuthorizationIfNeeded: requestBluetoothAuth)
         if !updated.transientPulsesEnabled {
             hostActions.onDismissTransientPulses()
         } else if !updated.agentHooksEnabled {

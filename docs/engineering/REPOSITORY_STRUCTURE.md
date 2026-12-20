@@ -10,6 +10,7 @@
 ```text
 WeavePivot/ (仓库根目录)
 ├── README.md                             # 项目总览、实测基线与全仓文档导航地图
+├── CHANGELOG.md                          # Keep a Changelog 1.1.0 中英双语变更日志与发版说明单一真源
 ├── AGENTS.md                             # AI 协作研发强制行为契约（49 条机检红线）
 ├── HANDOFF.MD                            # 跨阶段工程交接、决策演进与踩坑台账
 ├── Package.swift                         # 本地 SwiftPM 16 模块单向 DAG（6 核心 + 10 隔离插件 + 3 ObjC Helper）与无头 WeaveCoreTests 清单（ADR-027）
@@ -134,4 +135,4 @@ WeavePivot/ (仓库根目录)
    - `docs/testing/reports/` 保持轻量化文本日志与必要关键视觉证据（建议总量 ≤ 25 MiB），禁止将高分辨率录屏或重复全量截图提交入库；通过 `python3 scripts/wp.py size-audit --strict` 持续审计上述全部预算。
 5. **源码/测试领域命名与仓库卫生契约（`PRJ-03`）**：
    - `WeavePivot/` 与 `Tests/` 下全部 Swift 文件名与 `XCTestCase` 类名必须采用稳定业务域命名，严禁出现 `Phase1..N` / `Stage1..N` 等里程碑编号；多文件拆分遵循 `<PrimaryType>+<Domain>.swift`；
-   - `.gitignore` 严禁忽略已受控的工程治理文件（`HANDOFF.MD`、`AGENTS.md`、`Package.swift`），确保跨轮交接台账与协作红线始终受版本控制。
+   - `.gitignore` 严禁忽略已受控的工程治理文件（`AGENTS.md`、`CHANGELOG.md`、`Package.swift`），确保跨轮变更日志与协作红线始终受版本控制。

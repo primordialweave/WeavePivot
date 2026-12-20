@@ -162,6 +162,7 @@ extension ApplicationController {
     @objc func toggleIsland(_ sender: Any?) { islandHost.toggleFromUserAction() }
     @objc func captureRegion(_ sender: Any?) {
         guard !automated, isCapturePluginEnabled else { return }
+        onboardingControllerStorage?.noteCaptureShortcutTriggered()
         _ = captureCoordinator.beginInteractiveCapture()
     }
     @objc func captureRepeatLast(_ sender: Any?) {
@@ -357,7 +358,8 @@ extension ApplicationController {
         if weftHost.isRevealed {
             weftHost.dismiss()
         } else {
-            weftHost.reveal(on: NSScreen.main, openSearch: false, ignoreFullScreenCheck: true)
+            syncWeftAssets()
+            weftHost.reveal(on: NSScreen.main, openSearch: true, ignoreFullScreenCheck: true)
         }
     }
     @objc func toggleClipboardQuickMenuFromMenu(_ sender: Any?) {
@@ -468,6 +470,7 @@ extension ApplicationController {
         windowPortalCoordinator.cancelAllImmediately()
         assetWindows.closeAll()
         islandHost.shutDown()
+        onboardingControllerStorage?.tearDownForTermination()
         permissionCenter.shutDown()
         windows.shutDown()
         menus.uninstall()

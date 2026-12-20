@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/primordialweave/WeavePivot/releases/latest">Releases</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
   <a href="https://github.com/primordialweave/WeavePivot/actions/workflows/ci.yml">Continuous integration</a> ·
   <a href="docs/decisions/DECISIONS.md">Architecture decisions</a> ·
   <a href="https://github.com/primordialweave/WeavePivot/issues">Issue tracker</a>

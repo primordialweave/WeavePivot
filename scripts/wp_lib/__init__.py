@@ -25,6 +25,12 @@ BUNDLE_IDENTIFIERS: dict[str, str] = {
     "WeaveJSCWorker": "com.willxue.pw.weavepivot.jscworker",
 }
 
+DEV_BUNDLE_IDENTIFIERS: dict[str, str] = {
+    "WeavePivot": "com.willxue.pw.weavepivot.dev",
+    "WeavePivotTests": "com.willxue.pw.weavepivot.dev.tests",
+    "WeaveJSCWorker": "com.willxue.pw.weavepivot.dev.jscworker",
+}
+
 ALLOWED_DEBUG_APP_ENTITLEMENTS: set[str] = {
     "com.apple.security.personal-information.calendars",
     "com.apple.security.personal-information.location",

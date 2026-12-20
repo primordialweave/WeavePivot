@@ -358,12 +358,12 @@ public final class DirectPasteService {
 public enum ClipboardDragProviderFactory {
     public static var clipboardStagingDirectory: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("WeavePivot-ClipboardDrag", isDirectory: true)
+            .appendingPathComponent(WeaveRuntimeEnvironment.temporarySubdirectoryName("ClipboardDrag"), isDirectory: true)
     }
 
     public static var deskStagingDirectory: URL {
         URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("WeavePivot-DeskDrag", isDirectory: true)
+            .appendingPathComponent(WeaveRuntimeEnvironment.temporarySubdirectoryName("DeskDrag"), isDirectory: true)
     }
 
     public static func clearStagedFiles(preservingBlobIDs: Set<UUID> = [], stagingDirectory: URL? = nil) async throws {
@@ -440,8 +440,7 @@ public enum ClipboardDragProviderFactory {
     public static func makeItemProvider(
         for asset: WeaveAsset,
         repository: SQLiteAssetRepository,
-        stagingDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("WeavePivot-ClipboardDrag", isDirectory: true)
+        stagingDirectory: URL = clipboardStagingDirectory
     ) -> NSItemProvider {
         switch asset.payloadLocation {
         case .inlineText(let text):
@@ -461,7 +460,7 @@ public enum ClipboardDragProviderFactory {
             if !asset.scopes.contains(.clipboardHistory), asset.scopes.contains(.deskResident),
                stagingDirectory.path == clipboardStagingDirectory.path {
                 directory = stagingDirectory.deletingLastPathComponent()
-                    .appendingPathComponent("WeavePivot-DeskDrag", isDirectory: true)
+                    .appendingPathComponent(WeaveRuntimeEnvironment.temporarySubdirectoryName("DeskDrag"), isDirectory: true)
             } else {
                 directory = stagingDirectory
             }
@@ -851,7 +850,7 @@ public final class ClipboardQuickLookController: NSObject, QLPreviewPanelDataSou
 
     public init(
         stagingDirectory: URL = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-            .appendingPathComponent("WeavePivot-QuickLook", isDirectory: true)
+            .appendingPathComponent(WeaveRuntimeEnvironment.temporarySubdirectoryName("QuickLook"), isDirectory: true)
     ) {
         self.stagingDirectory = stagingDirectory
         super.init()
