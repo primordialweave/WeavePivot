@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-20
+
 ### Added
 
 - **首次安装四幕交互式引导「青玉开物（Celadon Unboxing）」**：新增独立引导窗口 `OnboardingWindowController` 与四幕实景引导（初见琢玉定调：120 Hz 日蚀主题波前与 6 枚玉质色球即时预览；寻枢唤醒织岛：真实织岛流光、刘海/胶囊形态适配与可拖拽/点击的「青玉试手笺」飞入织台体验；凝席场景与快捷键：3 套场景预设与 `⇧⌘V` / `⇧⌘6` 即时试唤与在线改绑；守界本地隐私与按需授权：三大隐私承诺、零冷启动弹窗的可选系统授权与开机自启开关，完成后平滑切入织台）。同步在 `SettingsStore` 引入 `completedOnboardingVersion` 与老用户静默迁移（不打扰已升级用户），并在帮助菜单与关于页提供随时重放入口。
@@ -31,7 +33,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Reliable Golden Weft Summon & Draggable Permission Center for Screen Recording**: Fix Golden Weft flashing and auto-dismissing after 160 ms when triggered from Onboarding or the menu bar by syncing assets and revealing in active search mode (`openSearch: true`) after button `mouseUp`; wire `CaptureCoordinator`'s Screen Recording authorization and Settings actions into the floating drag-to-grant `PermissionCenterWindowController` alongside System Settings.
 - **官方正式版下载完成后自动安装并重启**：在 `AppUpdateInstaller` 中实现分级信任模型（`TrustMode.developerID` / `TrustMode.adHocHardened`），在保持 Developer ID 签名与公证单调不降级的前提下，为标准 `/Applications/WeavePivot.app` 与 `~/Applications/WeavePivot.app` 路径下的官方 `adhoc-hardened` 正式版启用「固定 HTTPS 源 + SHA-256 强制校验 + 嵌套代码签名与 Hardened Runtime 严格核验 + 原子替换与自动重启回滚」闭环，无需再手动打开 DMG 拖拽安装。
   - **Automatic In-Place Install & Relaunch for Official Releases**: Add two-tier trust verification (`TrustMode.developerID` / `TrustMode.adHocHardened`) in `AppUpdateInstaller` so official `adhoc-hardened` releases installed in `/Applications/WeavePivot.app` or `~/Applications/WeavePivot.app` automatically install atomically and relaunch after pinned-HTTPS + SHA-256 + strict nested hardened-runtime code-signature checks, while preserving strict non-downgrading Developer ID + notarization rules.
-
 - **应用内检查更新免疫 GitHub API 匿名限流**：将 `AppUpdateService` 的主元数据查询源切换为不限流的静态发布清单 `releases/latest/download/latest.json`（含严格域名与版本 Tag 重定向锁定、SHA-256 校验与 `wp.py` 打包阶段自动内嵌的双语更新说明），对不含内嵌日志的历史版本降级为容错补全并保留 `api.github.com` 兜底回退，彻底修复出口 IP 触发 GitHub 60 次/小时限流（`HTTP 403`）导致「无法检查更新」的问题。
   - **Rate-Limit-Resilient In-App Update Checks**: Switch `AppUpdateService` primary discovery to the unthrottled static `releases/latest/download/latest.json` manifest (with strict tag/CDN redirect pinning, SHA-256 verification, and bilingual release notes embedded during `wp.py` packaging), degrade gracefully on older releases without embedded notes, and retain `api.github.com` as fallback so GitHub's 60 req/hr unauthenticated `HTTP 403` IP limit no longer breaks update checks.
 
@@ -151,7 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **沙盒化外部插件执行与零隐私诊断加固**：外部 JavaScriptCore 插件强制运行于独立 `WeaveJSCWorker` macOS App Sandbox 子进程（默认零网络权限，经 `PluginNetworkGateway` HTTPS 代理与 DNS IP 钉扎防重绑定管控）；加固 `LogRedactor` 线性时间 16 KB 截断与 PEM 正则防回溯（ReDoS），并通过 `WeaveBoundaryDiagnostics` 收口零隐私边界异常摘要。
   - **Sandboxed Plugin Worker & Zero-Privacy Redaction Hardening**: Execute external JavaScriptCore plugins inside an out-of-process App Sandboxed `WeaveJSCWorker` (zero direct network access, mediated by `PluginNetworkGateway` HTTPS proxy and DNS IP pinning), harden `LogRedactor` against PEM/token ReDoS backtracking, and converge boundary error summaries onto zero-privacy `WeaveBoundaryDiagnostics`.
 
-[unreleased]: https://github.com/primordialweave/WeavePivot/compare/v0.3.0...HEAD
+[unreleased]: https://github.com/primordialweave/WeavePivot/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/primordialweave/WeavePivot/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/primordialweave/WeavePivot/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/primordialweave/WeavePivot/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/primordialweave/WeavePivot/compare/v0.1.0...v0.1.1
