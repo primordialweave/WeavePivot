@@ -171,6 +171,18 @@ extension CaptureCoordinator {
 
     public func requestPermissionPrompt() {
         guard isAvailable else { return }
+        if permissionProvider.currentPermissionState() == .granted {
+            permissionState = .granted
+            dismissPermissionWindow()
+            _ = beginInteractiveCapture()
+            return
+        }
+        if let onRequestScreenRecordingGuidance {
+            permissionState = permissionProvider.currentPermissionState()
+            dismissPermissionWindow()
+            onRequestScreenRecordingGuidance(true)
+            return
+        }
         let granted = permissionProvider.requestPermission()
         permissionState = granted ? .granted : .denied
         if granted {
@@ -183,6 +195,11 @@ extension CaptureCoordinator {
 
     public func openPermissionSettings() {
         guard isAvailable else { return }
+        if let onRequestScreenRecordingGuidance {
+            dismissPermissionWindow()
+            onRequestScreenRecordingGuidance(true)
+            return
+        }
         permissionProvider.openScreenRecordingSettings()
     }
 

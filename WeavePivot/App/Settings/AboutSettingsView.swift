@@ -539,6 +539,16 @@ struct AboutSettingsView: View {
                 )
                 .accessibilityIdentifier("settings.about.openShortcuts")
             }
+
+            JadePill(
+                controller.text("onboarding.menu.replay"),
+                icon: .weaveIsland,
+                emphasis: .soft,
+                height: 34
+            ) {
+                controller.openOnboardingGuide(nil)
+            }
+            .accessibilityIdentifier("settings.about.openOnboarding")
         }
     }
 

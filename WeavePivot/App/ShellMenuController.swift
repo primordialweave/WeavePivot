@@ -1150,6 +1150,13 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
     private func makeHelpMainMenu(controller: ApplicationController) -> NSMenu {
         let menu = NSMenu(title: controller.text("menubar.help"))
         menu.addItem(makeMenuItem(
+            title: controller.text("onboarding.menu.replay"),
+            action: #selector(ApplicationController.openOnboardingGuide(_:)),
+            target: controller,
+            identifier: "menubar.help.onboarding"
+        ))
+        menu.addItem(.separator())
+        menu.addItem(makeMenuItem(
             title: controller.text("settings.tab.shortcuts"),
             action: #selector(ApplicationController.openShortcutsSettings(_:)),
             target: controller,

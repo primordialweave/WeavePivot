@@ -480,7 +480,7 @@ extension ApplicationController {
                     if NSApp?.appearance?.name != latestNSAppearance?.name {
                         NSApp?.appearance = latestNSAppearance
                     }
-                    for win in [self.windows.hub, self.windows.settings].compactMap({ $0 }) {
+                    for win in [self.windows.hub, self.windows.settings, self.visibleOnboardingWindow].compactMap({ $0 }) {
                         if win.appearance?.name != latestNSAppearance?.name {
                             win.appearance = latestNSAppearance
                         }
@@ -511,7 +511,7 @@ extension ApplicationController {
         windows.syncAllWindowThemes()
         if !automated {
             let targetNSAppearance = prefs.themeMode.nsAppearance
-            for win in [windows.hub, windows.settings].compactMap({ $0 }) {
+            for win in [windows.hub, windows.settings, visibleOnboardingWindow].compactMap({ $0 }) {
                 if win.appearance?.name != targetNSAppearance?.name {
                     win.appearance = targetNSAppearance
                 }

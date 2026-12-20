@@ -141,6 +141,9 @@ public final class CaptureCoordinator {
     @ObservationIgnored public var includesOwnWindowsInScreenshots = false
     @ObservationIgnored public var ownScreenshotWindowIDs: @MainActor () -> Set<CGWindowID> = { [] }
     @ObservationIgnored public var suspendWindowsForLiveCapture: (@MainActor () -> (@MainActor () -> Void))?
+    /// Optional app-host hook that opens the floating drag-to-grant Permission Center focused on
+    /// `.screenRecording` alongside System Settings instead of falling back to the legacy static prompt.
+    @ObservationIgnored public var onRequestScreenRecordingGuidance: (@MainActor (_ openSystemSettings: Bool) -> Void)?
     @ObservationIgnored var restoreWindowsAfterLiveCapture: (@MainActor () -> Void)?
     @ObservationIgnored public var isMistShieldActive: @MainActor () -> Bool = { false }
     @ObservationIgnored private var mistEnabled = false

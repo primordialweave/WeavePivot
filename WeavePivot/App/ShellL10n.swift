@@ -9,7 +9,7 @@ enum ShellL10n {
     /// Routes localization keys to their domain String Catalog (`*.xcstrings`) in O(1)
     /// while falling back to the default `Localizable` table if a key is not found there.
     static func tableName(for key: String) -> String? {
-        if key.hasPrefix("settings.") { return "Settings" }
+        if key.hasPrefix("settings.") || key.hasPrefix("onboarding.") { return "Settings" }
         if key.hasPrefix("toolbox.") { return "Toolbox" }
         if key.hasPrefix("gallery.") { return "Gallery" }
         if key.hasPrefix("flow.") { return "Flow" }

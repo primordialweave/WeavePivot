@@ -311,6 +311,18 @@ final class ApplicationController: NSObject {
     @ObservationIgnored lazy var pluginRegistry = PluginRegistry()
     @ObservationIgnored let kernelEventBus = KernelEventBus()
     @ObservationIgnored let assetWindows = AssetWindowController()
+    @ObservationIgnored var onboardingControllerStorage: OnboardingWindowController?
+    var onboardingController: OnboardingWindowController {
+        if let existing = onboardingControllerStorage {
+            return existing
+        }
+        let created = OnboardingWindowController(controller: self)
+        onboardingControllerStorage = created
+        return created
+    }
+    var visibleOnboardingWindow: NSWindow? {
+        onboardingControllerStorage?.window
+    }
     @ObservationIgnored let themeTransitionCoordinator = JadeWindowThemeTransitionCoordinator()
     @ObservationIgnored let windowPortalCoordinator = JadeWindowPortalCoordinator()
     @ObservationIgnored var pendingHubLaunchSource: WindowLaunchSource?
@@ -1099,7 +1111,9 @@ final class ApplicationController: NSObject {
                 clearedActionIDs: settingsStore.current.clearedShortcutActionIDs
             )
         }
-        if !automated && savedSettings.general.openHubWindowOnLaunch {
+        if !automated && settingsStore.current.needsOnboarding {
+            presentOnboarding(isReplay: false)
+        } else if !automated && savedSettings.general.openHubWindowOnLaunch {
             openHubAtPreferredTab()
         }
         startAsyncStorageBootstrapIfNeeded()
