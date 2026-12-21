@@ -212,6 +212,12 @@ public final class CapturePlugin: @unchecked Sendable,
             titleKey: "plugin.capture.context.extractOCR",
             supportedTypeIdentifiers: ["public.image"],
             iconSystemName: "ocr"
+        ),
+        DeskContextActionDescriptor(
+            id: "capture.desk.ocrAndTranslate",
+            titleKey: "plugin.capture.context.ocrAndTranslate",
+            supportedTypeIdentifiers: ["public.image"],
+            iconSystemName: "translateText"
         )
     ]
     public let assetTransforms: [PluginAssetTransformDescriptor] = [
@@ -220,6 +226,13 @@ public final class CapturePlugin: @unchecked Sendable,
             pluginID: CapturePlugin.pluginID,
             titleKey: "plugin.capture.transform.ocrExtract",
             iconName: "ocr",
+            supportedKinds: [.image]
+        ),
+        PluginAssetTransformDescriptor(
+            id: "capture.transform.ocrAndTranslate",
+            pluginID: CapturePlugin.pluginID,
+            titleKey: "plugin.capture.transform.ocrAndTranslate",
+            iconName: "translateText",
             supportedKinds: [.image]
         ),
         PluginAssetTransformDescriptor(
@@ -403,7 +416,7 @@ public final class CapturePlugin: @unchecked Sendable,
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.screenCapture, .assetStoreReadWrite, .pasteboardWrite],
-            optionalCapabilities: [.externalFileBookmark, .accessibilityEventPost],
+            optionalCapabilities: [.externalFileBookmark, .accessibilityEventPost, .localTranslation],
             activationEvents: [.onCommand("capture.region"), .onStageVisible("island")],
             canDisable: true
         )

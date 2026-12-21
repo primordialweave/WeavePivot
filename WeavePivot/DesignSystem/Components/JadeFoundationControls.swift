@@ -606,12 +606,12 @@ public struct JadeFoundationEditor: View {
                     JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
                 }
                 Text(error)
-                    .font(WeaveTypography.caption.font)
+                    .font(JadeTypography.caption)
                     .foregroundStyle(isObsidian ? JadeObsidianPalette.cinnabar : JadeMaterial.destructiveForeground(for: colorScheme))
             }
         } else if !help.isEmpty {
             Text(help)
-                .font(WeaveTypography.caption.font)
+                .font(JadeTypography.caption)
                 .foregroundStyle(JadePalette.muted(for: surfacePalette))
         }
     }
@@ -743,7 +743,7 @@ public struct JadePreciseNumber: View {
                 HStack(spacing: 5) {
                     JadeIcon(name: .errorCircle, size: 14, style: .relief, material: .cinnabarRed)
                     Text(invalidHint)
-                        .font(WeaveTypography.caption.font)
+                        .font(JadeTypography.caption)
                         .foregroundStyle(JadeMaterial.destructiveForeground(for: colorScheme))
                 }
             }

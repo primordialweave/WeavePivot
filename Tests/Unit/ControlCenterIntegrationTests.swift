@@ -38,6 +38,8 @@ final class ControlCenterIntegrationTests: XCTestCase {
         XCTAssertTrue(ids.contains(ControlCenterBuiltInID.menuBarReveal))
         XCTAssertTrue(ids.contains(ControlCenterBuiltInID.zhiweiVolume))
         XCTAssertTrue(ids.contains(ControlCenterBuiltInID.flowQuickRun))
+        XCTAssertTrue(ids.contains(ControlCenterBuiltInID.translateQuick))
+        XCTAssertTrue(ids.contains(ControlCenterBuiltInID.translateCard))
         XCTAssertTrue(ids.contains(ControlCenterBuiltInID.calendarAgenda))
         XCTAssertTrue(ids.contains(ControlCenterBuiltInID.quickNoteCard))
         XCTAssertTrue(ids.contains(ControlCenterBuiltInID.toolboxOpen))

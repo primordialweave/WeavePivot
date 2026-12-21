@@ -29,6 +29,24 @@ extension WeaveMenuBarPlugin {
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderMenuBarDeckSnapshot(
+            widgetID: widgetID,
+            size: size,
+            mode: mode,
+            isCompartment: isCompartment,
+            controlCenterTileSize: nil,
+            fieldValues: fieldValues
+        )
+    }
+
+    func renderMenuBarDeckSnapshot(
+        widgetID: String,
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        controlCenterTileSize: ControlCenterTileSize?,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         let trusted = mode == .preview ? true : scanner.isAccessibilityTrusted()
         if mode == .live && trusted {
             let needsInitialScan = await MainActor.run { !self.hasCompletedTrustedScan }
@@ -51,28 +69,30 @@ extension WeaveMenuBarPlugin {
 
         let effectiveApps: [MenuBarManagedApp] = {
             if mode == .preview && liveApps.isEmpty {
-                return MockMenuBarScanner.sampleItems()
-                    .filter { isManageableBundleID($0.bundleID) }
-                    .map {
-                        MenuBarManagedApp(
-                            bundleID: $0.bundleID,
-                            appName: $0.appName,
-                            appBundlePath: $0.appBundlePath,
-                            isSystemApp: false,
-                            isRunning: true,
-                            isOverflowed: $0.isOverflowed,
-                            itemCount: 1,
-                            primaryItemID: $0.id,
-                            tier: .pinnedVisible,
-                            isFavoritePinned: false,
-                            subItems: [$0]
-                        )
-                    }
+                let raw = MockMenuBarScanner.sampleItems().filter { isManageableBundleID($0.bundleID) }
+                return raw.enumerated().map { idx, item in
+                    let isVeiled = idx >= max(1, raw.count / 2)
+                    return MenuBarManagedApp(
+                        bundleID: item.bundleID,
+                        appName: item.appName,
+                        appBundlePath: item.appBundlePath,
+                        isSystemApp: false,
+                        isRunning: true,
+                        isOverflowed: item.isOverflowed,
+                        itemCount: 1,
+                        primaryItemID: item.id,
+                        tier: isVeiled ? .collected : .pinnedVisible,
+                        isFavoritePinned: idx == 0,
+                        subItems: [item]
+                    )
+                }
             }
             return liveApps
         }()
 
-        let hiddenCount = state.allHiddenBundleIDs.filter { isManageableBundleID($0) }.count
+        let hiddenCount: Int = mode == .preview && liveApps.isEmpty
+            ? effectiveApps.filter { $0.tier != .pinnedVisible }.count
+            : state.allHiddenBundleIDs.filter { isManageableBundleID($0) }.count
         let subtitle: String? = hiddenCount > 0 ? "\(hiddenCount)" : nil
         let searchQuery = fieldValues["search"]?.stringValue ?? ""
 
@@ -134,6 +154,17 @@ extension WeaveMenuBarPlugin {
             []
         }
 
+        let resolvedLayout: JadeMenuBarDeckLayout = if isCompartment {
+            .compartment
+        } else {
+            switch size {
+            case .small1x1: .compact1x1
+            case .wide2x1: .wide2x1
+            case .tall1x2: .tall1x2
+            case .canvas2x2: .canvas2x2
+            }
+        }
+
         let deckModel = JadeMenuBarDeckModel(
             status: deckStatus,
             titleKey: "plugin.menubar.widget.title",
@@ -158,7 +189,10 @@ extension WeaveMenuBarPlugin {
             displayMode: state.deckDisplayMode.declarativeMode,
             uninstalledCount: uninstalledCount,
             setDisplayModeActionPrefix: ActionID.setDisplayModePrefix,
-            cleanupUninstalledActionID: ActionID.cleanupUninstalled
+            cleanupUninstalledActionID: ActionID.cleanupUninstalled,
+            layout: resolvedLayout,
+            controlCenterTileSize: controlCenterTileSize,
+            openDropdownActionID: ActionID.openDropdown
         )
 
         return JadeDeclarativeViewSnapshot(
@@ -178,7 +212,12 @@ extension WeaveMenuBarPlugin {
     ) async -> JadeDeclarativeViewSnapshot? {
         let actionID = event.actionID
         let feedback = await MainActor.run { self.activeContext?.services?.feedback }
-        if actionID == ActionID.scan {
+        if actionID == ActionID.openDropdown {
+            await MainActor.run {
+                self.hostActions.openDropdown()
+            }
+            await feedback?.performHaptic(.alignment)
+        } else if actionID == ActionID.scan {
             await performScan(refreshHost: false)
             await feedback?.performHaptic(.alignment)
         } else if actionID == ActionID.requestAccessibility {

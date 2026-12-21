@@ -50,6 +50,8 @@ struct PluginSettingsHostView: View {
                                     controller: controller,
                                     onOpenPrivacy: onOpenPrivacy
                                 )
+                            } else if pluginID == BuiltInPluginID.translate {
+                                TranslatePluginSettingsView(controller: controller)
                             }
                         }
                         if pluginID == BuiltInPluginID.menuBar {
@@ -206,6 +208,60 @@ struct JadeSchemaSettingsRenderer: View {
         controller.localizedPluginText(key, pluginID: pluginID)
     }
 
+    private struct ResolvedDropdownOption: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    /// Merges any persisted dynamic city entries (e.g. located / custom cities from `customCitiesJSON`)
+    /// or non-preset active IDs into declarative dropdown choices so Settings always reflects the real value.
+    private func resolvedDropdownOptions(
+        for field: PluginSettingField,
+        staticOptions: [PluginSettingOption],
+        currentID: String
+    ) -> [ResolvedDropdownOption] {
+        var result: [ResolvedDropdownOption] = []
+        var seenIDs: Set<String> = []
+        var seenTitles: Set<String> = []
+
+        func appendOption(id: String, title: String) {
+            let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedID.isEmpty, !trimmedTitle.isEmpty else { return }
+            guard !seenIDs.contains(trimmedID), !seenTitles.contains(trimmedTitle) else { return }
+            seenIDs.insert(trimmedID)
+            seenTitles.insert(trimmedTitle)
+            result.append(ResolvedDropdownOption(id: trimmedID, title: trimmedTitle))
+        }
+
+        if field.id == "city",
+           let rawJSON = controller.pluginSettingsStore.value(forKey: "customCitiesJSON", pluginID: pluginID)?.stringValue,
+           let data = rawJSON.data(using: .utf8),
+           let items = WeaveBoundaryDiagnostics.runOptional(
+               domain: .settings,
+               operation: "pluginSettings.decodeCustomCities",
+               { try JSONSerialization.jsonObject(with: data) as? [[String: Any]] }
+           ) {
+            for item in items {
+                guard let key = item["key"] as? String,
+                      let label = item["label"] as? String else { continue }
+                let isLocated = (item["isLocated"] as? Bool) == true || key == "located"
+                let displayTitle = isLocated ? "⌖ \(label)" : label
+                appendOption(id: key, title: displayTitle)
+            }
+        }
+
+        for option in staticOptions {
+            appendOption(id: option.id, title: pText(option.titleKey))
+        }
+
+        if !currentID.isEmpty, !seenIDs.contains(currentID) {
+            appendOption(id: currentID, title: currentID)
+        }
+
+        return result
+    }
+
     private var fieldsByID: [String: PluginSettingField] {
         var result: [String: PluginSettingField] = [:]
         for section in schema.sections {
@@ -317,19 +373,20 @@ struct JadeSchemaSettingsRenderer: View {
             )
         case .dropdown(let options, let defaultID):
             let currentID = controller.declarativeSettingValue(for: field, pluginID: pluginID).stringValue ?? defaultID
+            let resolvedOptions = resolvedDropdownOptions(for: field, staticOptions: options, currentID: currentID)
             SettingsDropdownRow(
                 title: pText(field.titleKey),
                 selection: Binding(
                     get: {
-                        let match = options.first(where: { $0.id == currentID }) ?? options.first
-                        return match.map { pText($0.titleKey) } ?? ""
+                        let match = resolvedOptions.first(where: { $0.id == currentID }) ?? resolvedOptions.first
+                        return match?.title ?? ""
                     },
                     set: { title in
-                        guard let match = options.first(where: { pText($0.titleKey) == title }) else { return }
+                        guard let match = resolvedOptions.first(where: { $0.title == title }) else { return }
                         controller.setDeclarativeSettingValue(.string(match.id), for: field, pluginID: pluginID)
                     }
                 ),
-                options: options.map { pText($0.titleKey) }
+                options: resolvedOptions.map(\.title)
             )
         case .text(let placeholderKey, let defaultValue, let monospaced):
             HStack(spacing: 12) {

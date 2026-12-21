@@ -2033,6 +2033,23 @@
         }
       }
     },
+    "flow.recipe.ocrTranslateCopy.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshot OCR & Translate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截图识字并翻译"
+          }
+        }
+      }
+    },
     "flow.recipe.renameSafeZip.title": {
       "extractionState": "manual",
       "localizations": {
@@ -2618,6 +2635,23 @@
         }
       }
     },
+    "flow.step.kind.translateText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline Translate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离线翻译"
+          }
+        }
+      }
+    },
     "flow.step.pasteboard": {
       "localizations": {
         "en": {
@@ -3025,6 +3059,57 @@
         }
       }
     },
+    "flow.translate.auto": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto Detect"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动识别"
+          }
+        }
+      }
+    },
+    "flow.translate.engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation Engine"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻译引擎"
+          }
+        }
+      }
+    },
+    "flow.translate.engineFollowDefault": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow Translate Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随译枢设置"
+          }
+        }
+      }
+    },
     "flow.validation.emptyLanguages": {
       "localizations": {
         "en": {
@@ -3152,6 +3237,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "单步超时时间需在 1–300 秒内。"
+          }
+        }
+      }
+    },
+    "flow.validation.invalidTranslationLanguages": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Translation source and target languages cannot be the same"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "翻译源语种与目标语种不能相同"
           }
         }
       }

@@ -111,6 +111,7 @@ public struct ClipboardHubView: View {
     @State var copiedAsPlainText = false
     @State var transientFeedbackKey: String?
     @State var previewSheetAsset: WeaveAsset?
+    @State var translationSourceText: String?
     @State var editorMode: ClipboardTextEditorMode?
     @State var editorDraftText: String = ""
     @State var editorPinSnippet: Bool = true
@@ -280,6 +281,7 @@ public struct ClipboardHubView: View {
                 || errorNotice != nil
                 || sourceExclusion != nil
                 || previewSheetAsset != nil
+                || translationSourceText != nil
                 || showingCustomMergeSheet
             guard !store.mistEnabled,
                   !hasOpenModal,
@@ -398,6 +400,30 @@ public struct ClipboardHubView: View {
         .jadeModal(item: $sourceExclusion) { source in
             sourceExclusionSheet(source)
         }
+        .jadeModal(
+            isPresented: Binding(
+                get: { translationSourceText != nil && !store.mistEnabled },
+                set: { if !$0 { translationSourceText = nil } }
+            ),
+            onDismiss: { translationSourceText = nil }
+        ) {
+            if let text = translationSourceText {
+                JadeOfflineTranslationDialog(
+                    text: text,
+                    autoTranslateOnAppear: true,
+                    localize: localize,
+                    onCopy: { translated in
+                        if store.copyText(translated) {
+                            JadeToastPresenter.shared.show(localize("clipboard.copied"), tone: .success)
+                        }
+                    },
+                    onSaveToDesk: { translated in
+                        await store.saveTextToDesk(translated, title: localize("capture.vision.translate")) != nil
+                    },
+                    onClose: { translationSourceText = nil }
+                )
+            }
+        }
         .onChange(of: store.mistEnabled) { _, enabled in
             if enabled {
                 pendingRemovalIDs = nil
@@ -412,6 +438,7 @@ public struct ClipboardHubView: View {
                 aliasDraft = ""
                 newTagDraft = ""
                 previewSheetAsset = nil
+                translationSourceText = nil
                 showingCustomMergeSheet = false
                 isInspectorPeeking = false
                 cardChoreography.resetImmediately()

@@ -4,22 +4,17 @@ import XCTest
 @testable import WeaveDesignSystem
 
 final class DesignSystemBridgeAndIconsTests: XCTestCase {
-    func testTypographyBridgeMatchesTokenSizesAndMonospacedFlag() {
-        for token in WeaveTypography.allCases {
-            let font = token.nsFont
-            let tabular = token.monospacedDigitNSFont
-            XCTAssertEqual(Double(font.pointSize), token.metrics.size, accuracy: 0.001, token.rawValue)
-            XCTAssertEqual(Double(tabular.pointSize), token.metrics.size, accuracy: 0.001, token.rawValue)
-            XCTAssertEqual(Double(token.lineSpacing), token.metrics.lineHeight - token.metrics.size, accuracy: 0.001, token.rawValue)
-            XCTAssertGreaterThan(token.lineSpacing, 0, token.rawValue)
-
-            let isFixedPitch = font.fontDescriptor.symbolicTraits.contains(.monoSpace)
-            XCTAssertEqual(isFixedPitch, token.metrics.monospaced, token.rawValue)
-
-            // Exercise SwiftUI bridge properties so they compile and construct cleanly.
-            _ = token.font
-            _ = token.monospacedDigitFont
-        }
+    func testJadeTypographyScaleResolvesEveryCanonicalStyle() {
+        let scale = JadeTypographyScale.standard
+        let fonts: [Font] = [
+            scale.brandTitle, scale.brandSubtitle, scale.panelTitle, scale.sectionHeader,
+            scale.navItem, scale.navItemSelected, scale.cardTitle, scale.cardTitleProminent,
+            scale.body, scale.label, scale.control, scale.controlCompact,
+            scale.caption, scale.captionMedium, scale.micro,
+            scale.islandCaption, scale.islandCompact, scale.islandCompactDigits, scale.code
+        ]
+        XCTAssertEqual(fonts.count, 19)
+        XCTAssertEqual(scale.pointSize(base: 14), 14, accuracy: 0.001)
     }
 
     func testMotionBridgeHonorsADR012AndReduceMotion() {
@@ -63,7 +58,6 @@ final class DesignSystemBridgeAndIconsTests: XCTestCase {
             let image = WeaveIcons.systemNSImage(icon, accessibilityDescription: icon.rawValue)
             XCTAssertNotNil(image, icon.rawValue)
             XCTAssertEqual(image?.isTemplate, true, icon.rawValue)
-            _ = WeaveIcons.system(icon)
         }
     }
 

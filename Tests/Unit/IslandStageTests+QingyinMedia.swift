@@ -21,7 +21,7 @@ extension IslandStageTests {
 
     @MainActor
     func testQingyinUniversalAudioLyricsAdaptersAndFourSizeMediaDeck() async throws {
-        // 1. LRC parser supports multi-timestamps, [offset:], millisecond stamps, plain lyrics, and active 3-line triplet lookup.
+        // 1. LRC parser supports multi-timestamps, [offset:] (positive shifts earlier per LRC spec), millisecond stamps, plain lyrics, and active 3-line triplet lookup.
         let lrcSample = """
         [ti:青玉案]
         [offset:500]
@@ -32,10 +32,10 @@ extension IslandStageTests {
         let parsedLRC = MediaLyricsEngine.parse(lrcSample)
         XCTAssertEqual(parsedLRC.count, 4)
         XCTAssertEqual(parsedLRC[0].text, "东风夜放花千树")
-        XCTAssertEqual(parsedLRC[0].time ?? -1, 1.5, accuracy: 0.01)
+        XCTAssertEqual(parsedLRC[0].time ?? -1, 0.5, accuracy: 0.01)
         XCTAssertEqual(parsedLRC[1].text, "更吹落、星如雨")
-        XCTAssertEqual(parsedLRC[1].time ?? -1, 6.75, accuracy: 0.01)
-        XCTAssertEqual(parsedLRC[3].time ?? -1, 16.0, accuracy: 0.01)
+        XCTAssertEqual(parsedLRC[1].time ?? -1, 5.75, accuracy: 0.01)
+        XCTAssertEqual(parsedLRC[3].time ?? -1, 15.0, accuracy: 0.01)
 
         let triplet = MediaLyricsEngine.activeTriplet(in: parsedLRC, at: 7.0)
         XCTAssertEqual(triplet.previous, "东风夜放花千树")
@@ -1270,5 +1270,433 @@ extension IslandStageTests {
         XCTAssertNil(sanitized["DYLD_INSERT_LIBRARIES"])
         XCTAssertNil(sanitized["DYLD_LIBRARY_PATH"])
         XCTAssertNil(sanitized["AWS_SECRET_ACCESS_KEY"])
+    }
+
+    func testNetEaseCoreAudioActivePreservesMediaRemoteTrackMetadataWhenPlaybackRateLags() async {
+        actor LaggingRateMockBridge: MediaRemoteBridgeServing {
+            var snapshot: MediaRemoteBridgeSnapshot?
+            var invalidateCount = 0
+            var refreshCount = 0
+            init(snapshot: MediaRemoteBridgeSnapshot?) { self.snapshot = snapshot }
+            func setSnapshotHandler(_ handler: (@Sendable (MediaRemoteBridgeSnapshot) -> Void)?) async {}
+            func ensureActive() async -> Bool { true }
+            func latestSnapshot(requestIfCold: Bool) async -> MediaRemoteBridgeSnapshot? { snapshot }
+            func sendTransport(_ command: MediaTransportCommand) async -> Bool { false }
+            func seek(toSeconds seconds: Double) async -> Bool { false }
+            func scheduleIdleTeardown(afterSeconds: TimeInterval) async {}
+            func cancelIdleTeardown() async {}
+            func stop() async {}
+            func invalidateCachedSnapshot(forBundleIdentifier bundleIdentifier: String) async {
+                invalidateCount += 1
+            }
+            func requestSnapshotRefresh() async {
+                refreshCount += 1
+            }
+            func counts() -> (invalidates: Int, refreshes: Int) {
+                (invalidateCount, refreshCount)
+            }
+        }
+
+        let laggingNetEase = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: false,
+            bundleIdentifier: "com.netease.163music",
+            appName: "网易云音乐",
+            title: "遇见",
+            artist: "孙燕姿",
+            album: "The Moment",
+            duration: 209.8,
+            elapsedTime: 42.0,
+            playbackRate: 0.0
+        )
+        let bridge = LaggingRateMockBridge(snapshot: laggingNetEase)
+        let provider = SystemMediaControlProvider(
+            mediaRemoteBridge: bridge,
+            runningBundleChecker: { $0 == "com.netease.163music" },
+            activeCoreSourcesProvider: {
+                [CoreAudioActiveSource(pid: 888, bundleID: "com.netease.163music", appName: "网易云音乐")]
+            }
+        )
+
+        let resolved = await provider.currentSnapshot(preferredPlayer: nil)
+        XCTAssertEqual(resolved.state, .playing, "Active CoreAudio + MediaRemote track metadata must stay .playing")
+        XCTAssertEqual(resolved.trackTitle, "遇见", "Must preserve real track title instead of falling back to app name")
+        XCTAssertEqual(resolved.artist, "孙燕姿")
+        XCTAssertEqual(resolved.duration ?? 0, 209.8, accuracy: 0.1)
+
+        // A transient empty MediaRemote event while CoreAudio still streams NetEase must not downgrade cached metadata.
+        let transientEmpty = MediaRemoteBridgeSnapshot(
+            hasInfo: false,
+            isPlaying: false,
+            bundleIdentifier: "com.netease.163music",
+            appName: "网易云音乐",
+            title: ""
+        )
+        await provider.handleMediaRemoteSnapshot(transientEmpty)
+        let countsAfterEmpty = await bridge.counts()
+        XCTAssertEqual(countsAfterEmpty.invalidates, 0, "Transient empty MR gap during active CoreAudio must not invalidate rich metadata")
+        XCTAssertEqual(countsAfterEmpty.refreshes, 0, "Invalidation path must never trigger a feedback-loop refresh")
+    }
+
+    func testMediaPlaybackSnapshotSemanticEquivalenceDeduplicatesTimestampDrift() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = t0.addingTimeInterval(0.4)
+        let base = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "遇见",
+            artist: "孙燕姿",
+            album: "The Moment",
+            automationState: .authorized,
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: 209.8,
+            position: 42.0,
+            positionCapturedAt: t0,
+            supportsSeek: true
+        )
+        let refreshedSame = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "遇见",
+            artist: "孙燕姿",
+            album: "The Moment",
+            automationState: .authorized,
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: 209.8,
+            position: 42.4,
+            positionCapturedAt: t1,
+            supportsSeek: true
+        )
+        XCTAssertTrue(base.isSemanticallyEquivalent(to: refreshedSame))
+
+        let seeked = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "遇见",
+            artist: "孙燕姿",
+            album: "The Moment",
+            automationState: .authorized,
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: 209.8,
+            position: 95.0,
+            positionCapturedAt: t1,
+            supportsSeek: true
+        )
+        XCTAssertFalse(base.isSemanticallyEquivalent(to: seeked))
+
+        let paused = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .paused,
+            trackTitle: "遇见",
+            artist: "孙燕姿",
+            album: "The Moment",
+            automationState: .authorized,
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: 209.8,
+            position: 42.4,
+            positionCapturedAt: t1,
+            supportsSeek: true
+        )
+        XCTAssertFalse(base.isSemanticallyEquivalent(to: paused))
+    }
+
+    func testMediaControlPluginOnlineLyricsActionOpensNetworkSettingsAndReflectsAuthorization() async {
+        final class FlagBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func mark() {
+                lock.lock()
+                value = true
+                lock.unlock()
+            }
+            var isMarked: Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return value
+            }
+        }
+
+        actor StaticSnapshotMediaProvider: MediaControlProviding {
+            let snapshot: MediaPlaybackSnapshot
+            init(snapshot: MediaPlaybackSnapshot) { self.snapshot = snapshot }
+            func startObserving(onChange: @escaping @Sendable (MediaPlaybackSnapshot) -> Void) async {}
+            func stopObserving() async {}
+            func passiveAutomationState(preferredPlayer: MediaPlayerTarget?) async -> MediaAutomationPermissionState { .authorized }
+            func currentSnapshot(preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot { snapshot }
+            func perform(_ command: MediaTransportCommand, preferredPlayer: MediaPlayerTarget?) async -> MediaPlaybackSnapshot { snapshot }
+            func openPlayer(_ preferredPlayer: MediaPlayerTarget?) async {}
+        }
+
+        let openedNetworkSettings = FlagBox()
+        let snapshot = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "遇见",
+            artist: "孙燕姿",
+            sourceBundleID: "com.netease.163music",
+            sourceAppName: "网易云音乐",
+            duration: 209.8,
+            position: 42.0,
+            positionCapturedAt: Date(),
+            supportsSeek: true
+        )
+        let provider = StaticSnapshotMediaProvider(snapshot: snapshot)
+        let plugin = MediaControlPlugin(
+            provider: provider,
+            hostActions: MediaControlPluginHostActions(
+                isMistEnabled: { false },
+                localize: { $0 },
+                openNetworkSettings: { openedNetworkSettings.mark() }
+            )
+        )
+
+        let viewSnapshot = await plugin.renderIslandWidget(
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            mode: .live,
+            isCompartment: false,
+            fieldValues: [:]
+        )
+        guard case .mediaDeck(_, let model) = viewSnapshot.nodes.first else {
+            return XCTFail("Expected mediaDeck declarative node")
+        }
+        XCTAssertFalse(model.onlineLyricsAuthorized, "Without authorized lrclib.net broker, onlineLyricsAuthorized must be false")
+        XCTAssertEqual(model.openNetworkSettingsActionID, "media.openNetworkSettings")
+
+        _ = await plugin.handleIslandWidgetAction(
+            JadeDeclarativeActionEvent(
+                pluginID: MediaControlPlugin.pluginID,
+                surfaceID: MediaControlPlugin.widgetID,
+                actionID: model.openNetworkSettingsActionID,
+                fieldValues: [:]
+            ),
+            widgetID: MediaControlPlugin.widgetID,
+            size: .canvas2x2,
+            isCompartment: false
+        )
+        XCTAssertTrue(openedNetworkSettings.isMarked, "Firing media.openNetworkSettings must invoke hostActions.openNetworkSettings")
+    }
+
+    @MainActor
+    func testQingyinLyricSyncClockAccuracyAndAdaptiveMultiLineWindows() async throws {
+        // 1. LRC negative offset delays timestamps while positive offset shifts them earlier per LRC spec.
+        let delayed = MediaLyricsEngine.parse("[offset:-500]\n[00:10.00]迟半拍入镜\n")
+        XCTAssertEqual(delayed.first?.time ?? -1, 10.5, accuracy: 0.01)
+
+        // 2. MediaRemoteBridgeSnapshot.liveElapsedSeconds(assumingPlaying: true) extrapolates smoothly
+        //    instead of rewinding back to stale track-start elapsedTime when CoreAudio overrides playback.
+        let anchorEpoch: Double = 1_797_753_000.0
+        let sampleNow = Date(timeIntervalSince1970: anchorEpoch + 120.0)
+        let flappedMR = MediaRemoteBridgeSnapshot(
+            hasInfo: true,
+            isPlaying: false,
+            bundleIdentifier: "com.netease.163music",
+            appName: "网易云音乐",
+            title: "后来",
+            artist: "刘若英",
+            album: "我等你",
+            duration: 341.0,
+            elapsedTime: 0.1,
+            playbackRate: 0.0,
+            timestampEpoch: anchorEpoch,
+            emittedAtEpoch: anchorEpoch + 120.0
+        )
+        XCTAssertEqual(flappedMR.liveElapsedSeconds(at: sampleNow, assumingPlaying: false) ?? -1, 0.1, accuracy: 0.01)
+        XCTAssertEqual(
+            flappedMR.liveElapsedSeconds(at: sampleNow, assumingPlaying: true) ?? -1,
+            120.1,
+            accuracy: 0.05,
+            "CoreAudio active override must extrapolate instead of snapping lyric clock back to 0:00"
+        )
+
+        // 3. Semantic equivalence rejects >= 0.35s clock resyncs while suppressing tiny sub-0.35s jitter.
+        let baseDate = Date(timeIntervalSince1970: 1_797_754_000)
+        let snapA = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "后来",
+            artist: "刘若英",
+            duration: 341,
+            position: 60.0,
+            positionCapturedAt: baseDate
+        )
+        let snapMinorJitter = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "后来",
+            artist: "刘若英",
+            duration: 341,
+            position: 61.10,
+            positionCapturedAt: baseDate.addingTimeInterval(1.0)
+        )
+        let snapRealResync = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "后来",
+            artist: "刘若英",
+            duration: 341,
+            position: 61.80,
+            positionCapturedAt: baseDate.addingTimeInterval(1.0)
+        )
+        XCTAssertTrue(snapA.isSemanticallyEquivalent(to: snapMinorJitter), "0.10s jitter must stay deduplicated")
+        XCTAssertFalse(snapA.isSemanticallyEquivalent(to: snapRealResync), "0.80s clock correction must propagate to lyrics")
+
+        // 4. Adaptive multi-line lyric window scales with vertical space and shifts unused edge slots cleanly.
+        let eightTimedLines = (0..<8).map { idx in
+            JadeMediaDeckLyricEntry(time: Double(idx * 10), text: "第\(idx + 1)句歌词")
+        }
+        let counts1x1 = JadeObsidianMediaDeckView.recommendedLineWindowCounts(
+            availableHeight: 80,
+            lineStride: 19,
+            maxBefore: 1,
+            maxAfter: 2
+        )
+        XCTAssertEqual(counts1x1.before, 1)
+        XCTAssertEqual(counts1x1.after, 2)
+
+        let counts2x1 = JadeObsidianMediaDeckView.recommendedLineWindowCounts(
+            availableHeight: 52,
+            lineStride: 15.5,
+            maxBefore: 1,
+            maxAfter: 2
+        )
+        XCTAssertEqual(counts2x1.before, 1)
+        XCTAssertEqual(counts2x1.after, 1)
+
+        let counts2x2 = JadeObsidianMediaDeckView.recommendedLineWindowCounts(
+            availableHeight: 185,
+            lineStride: 23.5,
+            maxBefore: 3,
+            maxAfter: 3
+        )
+        XCTAssertEqual(counts2x2.before, 3)
+        XCTAssertEqual(counts2x2.after, 3)
+
+        // At track start (pos = 2s -> activeIndex 0), 7-line window shifts surplus slots forward to show lines 1..7.
+        let startWindow = JadeObsidianMediaDeckView.resolvedLyricLines(
+            entries: eightTimedLines,
+            fallbackTriplet: (nil, nil, nil),
+            position: 2.0,
+            duration: 100.0,
+            beforeCount: 3,
+            afterCount: 3
+        )
+        XCTAssertEqual(startWindow.count, 7)
+        XCTAssertEqual(startWindow.first?.distance, 0)
+        XCTAssertEqual(startWindow.last?.text, "第7句歌词")
+
+        // Mid-track (pos = 40.0s -> activeIndex 4) centers active line with 3 previous and 3 upcoming lines.
+        let midWindow = JadeObsidianMediaDeckView.resolvedLyricLines(
+            entries: eightTimedLines,
+            fallbackTriplet: (nil, nil, nil),
+            position: 40.0,
+            duration: 100.0,
+            beforeCount: 3,
+            afterCount: 3
+        )
+        XCTAssertEqual(midWindow.count, 7)
+        XCTAssertEqual(midWindow.first(where: { $0.distance == 0 })?.text, "第5句歌词")
+        XCTAssertEqual(midWindow.filter { $0.distance < 0 }.count, 3)
+        XCTAssertEqual(midWindow.filter { $0.distance > 0 }.count, 3)
+
+        // Plain untimed lyrics advance proportionally with duration instead of freezing on line 0 forever.
+        let plainLines = (0..<10).map { JadeMediaDeckLyricEntry(time: nil, text: "纯文本第\($0 + 1)行") }
+        let plainMid = JadeObsidianMediaDeckView.resolvedLyricLines(
+            entries: plainLines,
+            fallbackTriplet: (nil, nil, nil),
+            position: 100.0,
+            duration: 200.0,
+            beforeCount: 2,
+            afterCount: 2
+        )
+        XCTAssertEqual(plainMid.count, 5)
+        XCTAssertEqual(plainMid.first(where: { $0.distance == 0 })?.text, "纯文本第6行")
+        let enginePlain = MediaLyricsEngine.lyricWindow(in: plainLines, at: 100.0, duration: 200.0, beforeCount: 2, afterCount: 2)
+        XCTAssertEqual(enginePlain.currentLine, "纯文本第6行")
+        XCTAssertEqual(enginePlain.previousLines.count, 2)
+        XCTAssertEqual(enginePlain.nextLines.count, 2)
+    }
+
+    func testQingyinLRCLIBPrefersDurationMatchedSyncedLyricsOverPlainOrWrongDurationGet() async throws {
+        actor LRCLIBStubBroker: PluginNetworkBroker {
+            var requestedPaths: [String] = []
+            func isNetworkEnabled() async -> Bool { true }
+            func approvedHosts() async -> Set<String> { [QingyinOnlineNetworkPolicy.lrclibHost] }
+            func send(_ request: PluginHTTPRequest) async throws -> PluginHTTPResponse {
+                requestedPaths.append(request.url.path)
+                if request.url.path == "/api/get" {
+                    // Exact endpoint returns plain-only lyrics (no timestamps)
+                    let body = """
+                    {"trackName":"海阔天空","artistName":"Beyond","duration":239,"plainLyrics":"今天我 寒夜里看雪飘过\\n怀着冷却了的心窝漂远方"}
+                    """
+                    return PluginHTTPResponse(
+                        statusCode: 200,
+                        headers: [:],
+                        body: Data(body.utf8),
+                        finalHost: QingyinOnlineNetworkPolicy.lrclibHost,
+                        durationMs: 12
+                    )
+                }
+                // Search returns a wrong-duration synced cut (239s) AND the true studio cut (326s)
+                let searchBody = """
+                [
+                  {"trackName":"海阔天空","artistName":"Beyond","duration":239,"syncedLyrics":"[00:10.00]短版错位歌词"},
+                  {"trackName":"海阔天空","artistName":"Beyond","duration":326,"syncedLyrics":"[00:19.00]今天我 寒夜里看雪飘过\\n[00:25.00]怀着冷却了的心窝漂远方"}
+                ]
+                """
+                return PluginHTTPResponse(
+                    statusCode: 200,
+                    headers: [:],
+                    body: Data(searchBody.utf8),
+                    finalHost: QingyinOnlineNetworkPolicy.lrclibHost,
+                    durationMs: 12
+                )
+            }
+        }
+
+        let broker = LRCLIBStubBroker()
+        let enricher = QingyinOnlineMetadataEnricher()
+        await enricher.configure(
+            networkBroker: broker,
+            dataDirectory: nil,
+            isMistEnabled: { false },
+            onEnriched: nil
+        )
+        let snap = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "海阔天空",
+            artist: "Beyond",
+            duration: 326.0,
+            position: 20.0,
+            positionCapturedAt: Date(),
+            artworkBase64: "already-has-art",
+            isAppIconFallback: false
+        )
+        let enriched = await enricher.enrichNow(for: snap, isUserInitiated: true)
+        let paths = await broker.requestedPaths
+        XCTAssertTrue(paths.contains("/api/get"))
+        XCTAssertTrue(paths.contains("/api/search"), "Plain-only /api/get must fall through to /api/search for synced lyrics")
+        XCTAssertEqual(enriched.lyrics.first?.text, "今天我 寒夜里看雪飘过")
+        XCTAssertEqual(enriched.lyrics.first?.time ?? -1, 19.0, accuracy: 0.01)
+
+        // Mismatched duration snapshot (e.g. a 210s live cut) must not reuse 326s cached timed lyrics.
+        let differentCut = MediaPlaybackSnapshot(
+            player: .neteaseMusic,
+            state: .playing,
+            trackTitle: "海阔天空",
+            artist: "Beyond",
+            duration: 210.0,
+            position: 20.0,
+            positionCapturedAt: Date(),
+            artworkBase64: "already-has-art",
+            isAppIconFallback: false
+        )
+        let mergedMismatch = await enricher.applyCachedEnrichment(to: differentCut)
+        XCTAssertTrue(mergedMismatch.lyrics.isEmpty, "Timed cached lyrics off by >15s must not be applied to a different cut")
     }
 }

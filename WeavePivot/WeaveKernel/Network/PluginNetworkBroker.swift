@@ -533,13 +533,21 @@ public enum PinnedHTTPWireCodec {
             "accept-encoding",
         ]
 
+        let hasExplicitUserAgent = headers.keys.contains {
+            $0.trimmingCharacters(in: .whitespaces).lowercased() == "user-agent"
+        }
+
         var lines: [String] = [
             "\(method.rawValue) \(pathAndQuery) HTTP/1.1",
             "Host: \(hostHeader)",
-            "User-Agent: WeavePivot-PluginGateway/1.0",
+        ]
+        if !hasExplicitUserAgent {
+            lines.append("User-Agent: WeavePivot-PluginGateway/1.0")
+        }
+        lines.append(contentsOf: [
             "Accept-Encoding: identity",
             "Connection: close",
-        ]
+        ])
 
         for name in headers.keys.sorted() {
             guard !containsCRLFOrControlBytes(name) else {

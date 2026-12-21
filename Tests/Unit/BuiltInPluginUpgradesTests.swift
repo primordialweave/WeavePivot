@@ -1101,6 +1101,167 @@ final class BuiltInPluginUpgradesTests: XCTestCase {
         try await registry.deactivate(id: ArchiveConvertPlugin.pluginID)
     }
 
+    private struct StubPluginOfflineTranslator: OfflineTranslationProviding, Sendable {
+        var simulateMissingPack: Bool = false
+
+        func supportedLanguageCodes() async -> [String] { ["en", "zh-Hans", "ja"] }
+
+        func inferLanguagePair(
+            for text: String,
+            preferredTargetCode: String?,
+            systemPreferredLanguages: [String]
+        ) -> (sourceCode: String, targetCode: String) {
+            LiveOfflineTranslationService().inferLanguagePair(
+                for: text,
+                preferredTargetCode: preferredTargetCode,
+                systemPreferredLanguages: systemPreferredLanguages
+            )
+        }
+
+        func translateStrictlyOffline(
+            _ text: String,
+            sourceCode: String?,
+            targetCode: String?,
+            outputMode: OfflineTranslationOutputMode
+        ) async -> OfflineTranslationOutcome {
+            if simulateMissingPack {
+                return .languagePackNotInstalled(sourceCode: "en", targetCode: "zh-Hans")
+            }
+            let raw = "译:\(text)"
+            return .translated(
+                text: OfflineTranslationFormatter.format(source: text, translated: raw, mode: outputMode),
+                sourceCode: sourceCode ?? "en",
+                targetCode: targetCode ?? "zh-Hans"
+            )
+        }
+
+        func translateBatchStrictlyOffline(
+            _ texts: [String],
+            sourceCode: String?,
+            targetCode: String?
+        ) async -> [OfflineTranslationOutcome] {
+            var out: [OfflineTranslationOutcome] = []
+            for item in texts {
+                out.append(await translateStrictlyOffline(item, sourceCode: sourceCode, targetCode: targetCode, outputMode: .translatedOnly))
+            }
+            return out
+        }
+    }
+
+    @MainActor
+    func testOfflineTranslationCrossStagePluginIntegrationAndCapabilityGating() async throws {
+        // 1. ClipboardPlugin Weft transform (`clipboard.transform.translateOffline`) + missing-pack & Mist Shield guards.
+        let clipBlobs = try ManagedBlobStore(mode: .memoryOnly)
+        let clipRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: clipBlobs)
+        let deskRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: try ManagedBlobStore(mode: .memoryOnly))
+        let testBoard = NSPasteboard.withUniqueName()
+        defer { testBoard.releaseGlobally() }
+        let clipStore = ClipboardStore(
+            repository: clipRepo,
+            broker: PasteboardBroker(board: testBoard),
+            settings: .defaults,
+            deskRepository: deskRepo
+        )
+        let clipPlugin = ClipboardPlugin(store: clipStore, liveMonitoring: false)
+        clipPlugin.translationService = StubPluginOfflineTranslator()
+        XCTAssertTrue(clipPlugin.manifest.optionalCapabilities.contains(.localTranslation))
+
+        let registry = PluginRegistry()
+        try await registry.register(clipPlugin)
+        try await registry.activate(id: ClipboardPlugin.pluginID)
+
+        let textAsset = WeaveAsset(
+            kind: .text,
+            scopes: [.clipboardHistory],
+            payloadLocation: .inlineText("Hello WeavePivot"),
+            plainText: "Hello WeavePivot",
+            contentFingerprint: "clip-trans-1",
+            byteCount: 16
+        )
+        let translatedOut = try await registry.applyAssetTransform(
+            pluginID: ClipboardPlugin.pluginID,
+            transformID: "clipboard.transform.translateOffline",
+            asset: textAsset
+        )
+        XCTAssertEqual(translatedOut, .text("译:Hello WeavePivot"))
+
+        // Missing pack throws typed `OfflineTranslationTransformError`.
+        clipPlugin.translationService = StubPluginOfflineTranslator(simulateMissingPack: true)
+        do {
+            _ = try await registry.applyAssetTransform(
+                pluginID: ClipboardPlugin.pluginID,
+                transformID: "clipboard.transform.translateOffline",
+                asset: textAsset
+            )
+            XCTFail("Expected languagePackNotInstalled error")
+        } catch let err as OfflineTranslationTransformError {
+            XCTAssertEqual(err, .languagePackNotInstalled(sourceCode: "en", targetCode: "zh-Hans"))
+        }
+
+        // Mist Shield blocks Clipboard transform & saveTextToDesk.
+        clipPlugin.translationService = StubPluginOfflineTranslator()
+        clipStore.setMistEnabled(true)
+        let mistSaved = await clipStore.saveTextToDesk("Secret", title: "Blocked")
+        XCTAssertNil(mistSaved)
+        clipStore.setMistEnabled(false)
+        let savedFromClip = await clipStore.saveTextToDesk("译:Hello WeavePivot", title: "Translated")
+        XCTAssertNotNil(savedFromClip)
+        XCTAssertEqual(savedFromClip?.customAlias, "Translated")
+
+        // 2. CapturePlugin one-step OCR & Translate (`capture.transform.ocrAndTranslate` & `capture.desk.ocrAndTranslate`).
+        let capBlobs = try ManagedBlobStore(mode: .memoryOnly)
+        let capRepo = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: capBlobs)
+        var capturedPasteboardTexts: [String] = []
+        let coordinator = CaptureCoordinator(
+            repository: capRepo,
+            taskEngine: TaskEngine(),
+            textRecognizer: MockOCRService(fixedText: "Celadon capture line"),
+            textPasteboardWriter: { capturedPasteboardTexts.append($0) },
+            presentsOverlays: false
+        )
+        coordinator.translationService = StubPluginOfflineTranslator()
+        let capPlugin = CapturePlugin(coordinator: coordinator)
+        XCTAssertTrue(capPlugin.manifest.optionalCapabilities.contains(.localTranslation))
+        try await registry.register(capPlugin)
+        try await registry.activate(id: CapturePlugin.pluginID)
+
+        let png = try Self.makeHighDetailTestPNGData()
+        let imgBlobID = UUID()
+        let imgAsset = WeaveAsset(
+            kind: .image,
+            scopes: [.deskResident],
+            payloadLocation: .managedBlob(blobID: imgBlobID, fileExtension: "png"),
+            contentFingerprint: "cap-trans-img",
+            byteCount: Int64(png.count)
+        )
+        _ = try await capRepo.publishManagedAssets([
+            SQLiteAssetRepository.ManagedAssetDraft(asset: imgAsset, title: "shot", searchText: "shot", blobData: png)
+        ])
+
+        let capTransformOut = try await registry.applyAssetTransform(
+            pluginID: CapturePlugin.pluginID,
+            transformID: "capture.transform.ocrAndTranslate",
+            asset: imgAsset
+        )
+        XCTAssertEqual(capTransformOut, .text("译:Celadon capture line"))
+
+        let taskID = await coordinator.extractAndTranslateText(from: imgAsset)
+        XCTAssertNotNil(taskID)
+        if let taskID {
+            await coordinator.taskEngine.awaitCompletion(id: taskID)
+        }
+        XCTAssertEqual(capturedPasteboardTexts.last, "译:Celadon capture line")
+
+        // 3. DeskStore.saveTextToDesk saves managed inline text cleanly.
+        let deskStore = DeskStore(repository: deskRepo, taskEngine: TaskEngine())
+        let savedDesk = await deskStore.saveTextToDesk("Translated note", title: "离线翻译")
+        XCTAssertNotNil(savedDesk)
+        XCTAssertEqual(savedDesk?.readableText, "Translated note")
+
+        try await registry.deactivate(id: CapturePlugin.pluginID)
+        try await registry.deactivate(id: ClipboardPlugin.pluginID)
+    }
+
     private static func makeHighDetailTestPNGData() throws -> Data {
         let width = 64
         let height = 64

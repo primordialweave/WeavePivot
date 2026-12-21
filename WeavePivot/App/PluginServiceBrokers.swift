@@ -17,6 +17,7 @@ import WeaveFlowPlugin
 import WeaveMediaControlPlugin
 import WeaveMenuBarPlugin
 import WeaveQuickNotePlugin
+import WeaveTranslatePlugin
 import WeaveZhiweiPlugin
 
 // MARK: - Capability-Gated Plugin Service Brokers (`PLUGIN_ARCHITECTURE.md §6`, `ADR-016`, `ADR-022`)
@@ -559,141 +560,6 @@ private struct LivePluginLogger: PluginLogger {
     }
 }
 
-/// One-shot `@MainActor` CoreLocation + MapKit reverse-geocoding helper (`ADR-026`, privacy-first).
-/// Requests coarse city-level accuracy (`kCLLocationAccuracyKilometer`) only on explicit user click,
-/// cleans up its delegate immediately, and bounds waiting to 8 seconds.
-@MainActor
-private final class SingleShotLocationFetcher: NSObject, CLLocationManagerDelegate {
-    private let manager = CLLocationManager()
-    private var continuation: CheckedContinuation<CLLocation, Error>?
-    private var timeoutTask: Task<Void, Never>?
-
-    isolated deinit {
-        timeoutTask?.cancel()
-    }
-
-    func fetchLocation() async throws -> CLLocation {
-        let status = manager.authorizationStatus
-        switch status {
-        case .denied, .restricted:
-            throw PluginLocationError.permissionDenied
-        default:
-            break
-        }
-
-        return try await withCheckedThrowingContinuation { cont in
-            self.continuation = cont
-            self.manager.desiredAccuracy = kCLLocationAccuracyKilometer
-            self.manager.delegate = self
-
-            self.timeoutTask = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(8))
-                self?.finish(with: .failure(PluginLocationError.timeout))
-            }
-
-            if status == .notDetermined {
-                self.manager.requestWhenInUseAuthorization()
-            } else {
-                self.manager.requestLocation()
-            }
-        }
-    }
-
-    private func finish(with result: Result<CLLocation, Error>) {
-        timeoutTask?.cancel()
-        timeoutTask = nil
-        manager.delegate = nil
-        manager.stopUpdatingLocation()
-        guard let cont = continuation else { return }
-        continuation = nil
-        cont.resume(with: result)
-    }
-
-    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        let status = manager.authorizationStatus
-        Task { @MainActor [weak self] in
-            guard let self, self.continuation != nil else { return }
-            switch status {
-            case .authorizedAlways:
-                self.manager.requestLocation()
-            case .denied, .restricted:
-                self.finish(with: .failure(PluginLocationError.permissionDenied))
-            case .notDetermined:
-                break
-            @unknown default:
-                self.manager.requestLocation()
-            }
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let latest = locations.last else { return }
-        Task { @MainActor [weak self] in
-            self?.finish(with: .success(latest))
-        }
-    }
-
-    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        let nsError = error as NSError
-        if nsError.domain == kCLErrorDomain && nsError.code == CLError.locationUnknown.rawValue {
-            return
-        }
-        let mapped: Error = (nsError.domain == kCLErrorDomain && nsError.code == CLError.denied.rawValue)
-            ? PluginLocationError.permissionDenied
-            : PluginLocationError.unavailable
-        Task { @MainActor [weak self] in
-            self?.finish(with: .failure(mapped))
-        }
-    }
-}
-
-/// Host-side explicit-action location broker injected into plugin contexts (`ADR-026`).
-private final class LivePluginLocationBroker: @unchecked Sendable, PluginLocationBroker {
-    private weak var controller: ApplicationController?
-
-    init(controller: ApplicationController) {
-        self.controller = controller
-    }
-
-    func requestCurrentLocation(isUserInitiated: Bool) async throws -> PluginLocationReading {
-        guard isUserInitiated else {
-            throw PluginLocationError.userInteractionRequired
-        }
-        let allowed = await MainActor.run(body: { () -> Result<Void, PluginLocationError> in
-            guard let controller = self.controller else { return .failure(.unavailable) }
-            if controller.clipboardStore.mistEnabled { return .failure(.blockedByMistShield) }
-            if controller.automated { return .failure(.unavailable) }
-            return .success(())
-        })
-        if case .failure(let error) = allowed {
-            throw error
-        }
-
-        let location = try await MainActor.run {
-            SingleShotLocationFetcher()
-        }.fetchLocation()
-
-        var cityName: String?
-        var regionName: String?
-        var countryCode: String?
-        if let request = MKReverseGeocodingRequest(location: location) {
-            if let items = try? await request.mapItems, let first = items.first {
-                cityName = first.addressRepresentations?.cityName ?? first.name
-                regionName = first.addressRepresentations?.cityWithContext
-                countryCode = first.addressRepresentations?.region?.identifier
-            }
-        }
-
-        return PluginLocationReading(
-            latitude: location.coordinate.latitude,
-            longitude: location.coordinate.longitude,
-            city: cityName,
-            region: regionName,
-            country: countryCode
-        )
-    }
-}
-
 extension ApplicationController {
     /// Builds capability-gated `PluginContextServices` for an activating plugin (`PLUGIN_ARCHITECTURE.md §6`).
     /// Privileged brokers are strictly `nil` unless the plugin declared and was granted the matching capability.
@@ -725,6 +591,12 @@ extension ApplicationController {
         let networkBroker: (any PluginNetworkBroker)? = allGranted.contains(.networkOutbound)
             ? networkGateway.broker(for: pid, policy: manifest.networkPolicy)
             : nil
+        let translationBroker: (any PluginTranslationBroker)? = allGranted.contains(.localTranslation)
+            ? LivePluginTranslationBroker(controller: self)
+            : nil
+        let locationBroker: (any PluginLocationBroker)? = allGranted.contains(.locationRead)
+            ? LivePluginLocationBroker(controller: self)
+            : nil
 
         return PluginContextServices(
             assets: assetBroker,
@@ -740,36 +612,13 @@ extension ApplicationController {
             logger: LivePluginLogger(pluginID: pid),
             network: networkBroker,
             secrets: secretStore.broker(for: pid),
-            location: LivePluginLocationBroker(controller: self)
+            location: locationBroker,
+            translation: translationBroker
         )
     }
 }
 
 // MARK: - Built-in Plugin Host Actions (`ADR-016`, `BKD-03`)
-
-/// Lock-protected current shell language so `@Sendable` plugin localization closures never touch `@MainActor` state.
-final class PluginLanguageBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var language: ShellLanguage = .system
-
-    var current: ShellLanguage { lock.withLock { language } }
-
-    func set(_ next: ShellLanguage) {
-        lock.withLock { language = next }
-    }
-}
-
-/// Lock-protected Mist Shield state mirror so `@Sendable` Island widget renderers read redaction status thread-safely.
-final class PluginMistStateBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var enabled: Bool = false
-
-    var isEnabled: Bool { lock.withLock { enabled } }
-
-    func set(_ next: Bool) {
-        lock.withLock { enabled = next }
-    }
-}
 
 extension ApplicationController {
     func makeBuiltInPluginLocalize() -> @Sendable (String) -> String {
@@ -946,6 +795,11 @@ extension ApplicationController {
                     self.islandHost.refreshActiveIslandWidgetSnapshots()
                     self.islandHost.refreshIslandLiveWings()
                 }
+            },
+            openNetworkSettings: { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.openPluginSettings(pluginID: MediaControlPlugin.pluginID)
+                }
             }
         )
     }
@@ -985,6 +839,12 @@ extension ApplicationController {
             openQuickSearch: { [weak self] in
                 guard let self, !self.automated else { return }
                 if !self.menus.presentPinnedMenuBarDeckPopover(autoFocusSearch: true) {
+                    self.islandHost.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
+                }
+            },
+            openDropdown: { [weak self] in
+                guard let self, !self.automated else { return }
+                if !self.menus.presentPinnedMenuBarDeckPopover(autoFocusSearch: false, allowMainStatusFallback: true) {
                     self.islandHost.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
                 }
             },
@@ -1273,6 +1133,109 @@ extension ApplicationController {
                     JadeToastPresenter.shared.show(message, tone: isWarning ? .warning : .success)
                 }
             }
+        )
+    }
+
+    func makeTranslateHostActions() -> TranslatePluginHostActions {
+        let mistBox = pluginMistStateBox
+        let isAutomated = automated
+        return TranslatePluginHostActions(
+            isMistEnabled: { mistBox.isEnabled },
+            localize: makeBuiltInPluginLocalize(),
+            readClipboardText: { [weak self] in
+                await MainActor.run {
+                    guard let self, !self.clipboardStore.mistEnabled else { return nil }
+                    if let latest = self.clipboardStore.items.first?.readableText, !latest.isEmpty {
+                        return latest
+                    }
+                    guard !self.automated,
+                          let raw = self.clipboardStore.broker.board.string(forType: .string),
+                          self.clipboardStore.broker.sensitiveFilter.match(in: raw) == nil else {
+                        return nil
+                    }
+                    return raw
+                }
+            },
+            pinTextToScreen: { [weak self] title, body in
+                await MainActor.run {
+                    guard let self, !self.clipboardStore.mistEnabled else { return false }
+                    let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return false }
+                    self.jadePinManager.pin(
+                        assetID: UUID(),
+                        payload: .text(title: title, body: trimmed, onCopy: { [weak self] copied in
+                            self?.writeSuppressedTextToPasteboard(copied)
+                        }),
+                        presentWindow: !isAutomated
+                    )
+                    return true
+                }
+            },
+            openCompartment: { [weak self] in
+                guard let self, !isAutomated else { return }
+                await MainActor.run {
+                    self.islandHost.selectPluginCompartment(WeaveTranslatePlugin.widgetID)
+                }
+            },
+            openLanguagePackSettings: {
+                guard !isAutomated else { return }
+                await MainActor.run {
+                    LiveOfflineTranslationService.openSystemLanguageSettings()
+                }
+            },
+            onStateChanged: { [weak self] in
+                await MainActor.run {
+                    self?.islandHost.refreshActiveIslandWidgetSnapshots()
+                }
+            },
+            onDeskAssetsMutated: { [weak self] in
+                await MainActor.run {
+                    guard let self else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        await self.deskStore.reload()
+                        self.syncIslandShelf()
+                        self.syncWeftAssets()
+                    }
+                }
+            },
+            showIslandSummary: { [weak self] summary in
+                await MainActor.run {
+                    guard let self else { return }
+                    let visible = self.clipboardStore.mistEnabled ? MistShieldMask.fixedPlaceholder : summary
+                    self.islandHost.triggerDeliberateCollect(summary: visible, sourcePoint: nil, sourceScreenID: nil)
+                }
+            },
+            onEngineConfigurationChanged: { [weak self] config in
+                await MainActor.run {
+                    self?.translationRouter.updateConfiguration(config)
+                    self?.pluginSettingsRevision &+= 1
+                }
+            }
+        )
+    }
+
+    func makeTranslationRouter() -> TranslationRouter {
+        let initialConfig = TranslationEngineConfiguration(
+            pluginSettings: pluginSettingsStore.record(for: BuiltInPluginID.translate).values
+        )
+        let gateway = pluginNetworkGateway
+        let secrets = pluginSecretStore
+        let mistBox = pluginMistStateBox
+        pluginSensitiveFilterBox.set(customPatterns: currentUserSettings.customSensitiveRegexPatterns)
+        let sensitiveBox = pluginSensitiveFilterBox
+        return TranslationRouter(
+            configuration: initialConfig,
+            networkProvider: {
+                gateway.broker(for: BuiltInPluginID.translate, policy: TranslateOnlineNetworkPolicy.policy)
+            },
+            hasSecretProvider: { key in
+                await secrets.hasSecret(forKey: key, pluginID: BuiltInPluginID.translate)
+            },
+            sensitiveTextChecker: { text in
+                sensitiveBox.containsSensitiveContent(text)
+            },
+            mistActiveProvider: { mistBox.isEnabled }
         )
     }
 

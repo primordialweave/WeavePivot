@@ -3,33 +3,50 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-/// Native Obsidian Gold (`鎏金墨玉`) × Liquid Celadon Jade calendar & almanac view for **月令** (`CalendarPlugin`).
-/// Renders five purpose-built footprints (`1×1`, `2×1`, `1×2`, `2×2`, and `compartment`),
-/// all hosted inside the unified `.jadeSurface(.inset)` Obsidian Gold surface,
-/// with interactive month navigation, clickable day selection, calendar-colored accent rails, live meeting progress,
-/// and full Reduce Motion / Reduce Transparency / Mist Shield support (`JUI-01..15`, `MOT-01..12`).
+/// Horological Astronomical Calendar & Meridian Instrument (`错金浑天月相仪 × 子午金轨 × 临会黄铜推闩`)
+/// for **月令 (Yueling / CalendarPlugin)** across:
+/// - **Island 4-Size Bento Matrix** (`1×1`, `2×1`, `1×2`, `2×2` · Obsidian Gold CNC Lacquer)
+/// - **Independent Notch-Fused Compartment** (`State 01` Meridian Overview ↔ `State 02` Imminent Meeting Eclipse Lock)
+/// - **Menu Bar Control Center** (`2×2` Moonphase Card · `4×2` Horizontal Meridian Bar · `Mist Eclipse Iris Shutter`)
+///
+/// Philosophy: *"Object is Control, Deformation is State"* — zero red-top calendar icons, zero flat event pills,
+/// zero standard join buttons, full offline no-permission & Mist Shield fidelity, and strict `0 fps` idle (`MOT-01..12`).
 public struct JadeObsidianCalendarDeckView: View {
     public let pluginID: String
     public let surfaceID: String
     public let model: JadeCalendarDeckModel
     public let crownColor: Color
+    public let compactControlCenterCard: Bool
+    public let initialEclipseLock: Bool
+    public let initialExpandedMonth: Bool
     public let resolveText: (String) -> String
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.jadeSurfacePalette) private var surfacePalette
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) var reduceTransparency
+    @Environment(\.jadeSurfacePalette) var surfacePalette
+    @Environment(\.colorScheme) var colorScheme
+    @Environment(\.jadeAccentMaterial) var accentMaterial
+    @Environment(\.islandSurfaceStyle) var islandSurfaceStyle
+    @Environment(\.jadeWarmTabActivity) var warmTabActivity
 
-    @State private var hoveredDayID: String?
-    @State private var hoveredEventID: String?
+    @State var isCompactFlipped: Bool = false
+    @State var isDeckHovered: Bool = false
+    @State var hoveredDayID: String?
+    @State var hoveredEventID: String?
+    @State var manualEclipseEventID: String?
+    @State var isMonthDrawerExpanded: Bool
+    @State var liveClockEpoch: Double
+    @State var didDismissAutoEclipseForID: String?
 
     public init(
         pluginID: String,
         surfaceID: String,
         model: JadeCalendarDeckModel,
         crownColor: Color = JadeObsidianPalette.champagne,
+        compactControlCenterCard: Bool = false,
+        initialEclipseLock: Bool = false,
+        initialExpandedMonth: Bool = false,
         resolveText: @escaping (String) -> String,
         onAction: @escaping @MainActor (JadeDeclarativeActionEvent) -> Void
     ) {
@@ -37,1281 +54,387 @@ public struct JadeObsidianCalendarDeckView: View {
         self.surfaceID = surfaceID
         self.model = model
         self.crownColor = crownColor
+        self.compactControlCenterCard = compactControlCenterCard
+        self.initialEclipseLock = initialEclipseLock
+        self.initialExpandedMonth = initialExpandedMonth
         self.resolveText = resolveText
         self.onAction = onAction
+        let seedEpoch = model.snapshotEpoch ?? Date().timeIntervalSince1970
+        self._liveClockEpoch = State(initialValue: seedEpoch)
+        self._isMonthDrawerExpanded = State(initialValue: initialExpandedMonth)
+        if initialEclipseLock {
+            let lockedID = model.spotlightEvent?.id
+                ?? model.events.first(where: { $0.meetingURL != nil })?.id
+                ?? model.events.first?.id
+            self._manualEclipseEventID = State(initialValue: lockedID)
+        } else {
+            self._manualEclipseEventID = State(initialValue: nil)
+        }
     }
 
-    // MARK: - Dual Palette (`JadeDeckPalette`)
+    // MARK: - Testable Astronomical & State Helpers (Pure, Zero-Timer, Offline)
 
-    private var deckPalette: JadeDeckPalette {
+    /// Computes normalized lunar cycle phase in `[0.0, 1.0)` where `0.0` is New Moon (`初一`),
+    /// `0.25` is First Quarter (`初八`), `0.50` is Full Moon (`十五`/`十六`), and `0.75` is Last Quarter (`廿三`).
+    public static func lunarPhaseFraction(lunarLabel: String?, fallbackDate: Date = Date()) -> Double {
+        if let label = lunarLabel, let parsedDay = parseChineseLunarDay(from: label) {
+            return normalizedLunarPhase(dayOfMonth: parsedDay)
+        }
+        let chinese = Calendar(identifier: .chinese)
+        let day = chinese.component(.day, from: fallbackDate)
+        return normalizedLunarPhase(dayOfMonth: day)
+    }
+
+    /// Computes quiet daytime solar progress in `[0.06, 0.96]` for the resting celestial meridian arc.
+    /// Evaluated once per view snapshot with zero idle timers (`0 fps` idle).
+    public static func solarDayProgress(for date: Date = Date(), calendar: Calendar = .current) -> Double {
+        let start = calendar.startOfDay(for: date)
+        let elapsed = max(0, date.timeIntervalSince(start))
+        let ratio = elapsed / 86_400.0
+        return max(0.06, min(0.96, ratio))
+    }
+
+    /// Lightweight offline day descriptor for the `2×1` pure-calendar week strip (zero permissions, zero timers).
+    public struct OfflineWeekDay: Identifiable, Sendable, Equatable {
+        public let id: String
+        public let weekdayShort: String
+        public let dayNumber: Int
+        public let isToday: Bool
+        public let isWeekend: Bool
+    }
+
+    /// Returns whether the `1×1` Lunar Astrolabe tile flips on tap.
+    /// Always enabled: authorized tiles flip to today's schedule, while no-permission tiles flip to a centered
+    /// Authorize / System Settings latch without cluttering the front astrolabe dial.
+    public static func compact1x1AllowsFlip(model: JadeCalendarDeckModel) -> Bool {
+        true
+    }
+
+    /// Computes a 7-day Monday-first offline week strip around `referenceDate` for the `2×1` no-permission calendar card.
+    public static func currentWeekStrip(
+        for referenceDate: Date = Date(),
+        weekdaySymbols: [String] = [],
+        calendar: Calendar = .current
+    ) -> [OfflineWeekDay] {
+        let startOfToday = calendar.startOfDay(for: referenceDate)
+        let weekday = calendar.component(.weekday, from: startOfToday)
+        let offsetFromMonday = (weekday + 5) % 7
+        guard let monday = calendar.date(byAdding: .day, value: -offsetFromMonday, to: startOfToday) else {
+            return []
+        }
+        let fallbackSymbols = ["一", "二", "三", "四", "五", "六", "日"]
+        let symbols = weekdaySymbols.count == 7 ? weekdaySymbols : fallbackSymbols
+        return (0..<7).compactMap { index in
+            guard let date = calendar.date(byAdding: .day, value: index, to: monday) else { return nil }
+            let dayNum = calendar.component(.day, from: date)
+            let isToday = calendar.isDate(date, inSameDayAs: startOfToday)
+            let isWeekend = index >= 5
+            return OfflineWeekDay(
+                id: "week-\(index)-\(dayNum)",
+                weekdayShort: symbols[index],
+                dayNumber: dayNum,
+                isToday: isToday,
+                isWeekend: isWeekend
+            )
+        }
+    }
+
+    /// Returns an event that qualifies for automatic **State 02 (Imminent Meeting Eclipse Lock)**:
+    /// starting within `≤ 5 minutes` (300 s) OR currently ongoing with a joinable `meetingURL`.
+    public static func imminentMeetingEvent(
+        in model: JadeCalendarDeckModel,
+        nowEpoch: Double
+    ) -> JadeCalendarDeckEvent? {
+        guard model.status == .authorized, model.isViewingToday else { return nil }
+        var candidates: [JadeCalendarDeckEvent] = []
+        if let spotlight = model.spotlightEvent {
+            candidates.append(spotlight)
+        }
+        for event in model.events where !candidates.contains(where: { $0.id == event.id }) {
+            candidates.append(event)
+        }
+        for event in candidates where !event.isAllDay && !event.isPast {
+            if let start = event.startEpoch {
+                let remaining = start - nowEpoch
+                if remaining >= 0 && remaining <= 300 {
+                    return event
+                }
+            }
+            if event.isOngoing, let url = event.meetingURL, !url.isEmpty {
+                return event
+            }
+        }
+        return nil
+    }
+
+    /// Formats remaining seconds into watchmaker `MM:SS` (`04:12`) for the Eclipse Lock plaque.
+    public static func formattedCountdownMMSS(secondsRemaining: Int) -> String {
+        let clamped = max(0, secondsRemaining)
+        let mins = clamped / 60
+        let secs = clamped % 60
+        return String(format: "%02d:%02d", mins, secs)
+    }
+
+    private static func normalizedLunarPhase(dayOfMonth: Int) -> Double {
+        let clamped = max(1, min(30, dayOfMonth))
+        let fraction = Double(clamped - 1) / 29.53059
+        return max(0.0, min(0.999, fraction))
+    }
+
+    private static func parseChineseLunarDay(from label: String) -> Int? {
+        let tokens: [(String, Int)] = [
+            ("三十", 30),
+            ("廿九", 29), ("廿八", 28), ("廿七", 27), ("廿六", 26), ("廿五", 25),
+            ("廿四", 24), ("廿三", 23), ("廿二", 22), ("廿一", 21), ("二十", 20),
+            ("十九", 19), ("十八", 18), ("十七", 17), ("十六", 16), ("十五", 15),
+            ("十四", 14), ("十三", 13), ("十二", 12), ("十一", 11),
+            ("初十", 10), ("初九", 9), ("初八", 8), ("初七", 7), ("初六", 6),
+            ("初五", 5), ("初四", 4), ("初三", 3), ("初二", 2), ("初一", 1)
+        ]
+        for (token, day) in tokens where label.contains(token) {
+            return day
+        }
+        return nil
+    }
+
+    // MARK: - Resolved Material & Astronomical State
+
+    var deckPalette: JadeDeckPalette {
         JadeDeckPalette.resolve(
             surfacePalette: surfacePalette,
             colorScheme: colorScheme,
             accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency,
+            islandSurfaceStyle: islandSurfaceStyle
+        )
+    }
+
+    var instrumentStyle: YuelingInstrumentStyle {
+        YuelingInstrumentStyle.resolve(
+            deckPalette: deckPalette,
+            islandSurfaceStyle: islandSurfaceStyle,
+            forceCeladon: compactControlCenterCard,
             reduceTransparency: reduceTransparency
         )
     }
 
-    private var champagne: Color { deckPalette.accent }
-    private var champagneBright: Color { deckPalette.accentBright }
-    private var celadonGlow: Color { deckPalette.emeraldGlow }
-    private var amberGlow: Color { deckPalette.amberGlow }
-    private var cinnabarSoft: Color { deckPalette.cinnabar }
-    private var primaryInk: Color { deckPalette.primaryInk }
-    private var secondaryInk: Color { deckPalette.secondaryInk }
-    private var tertiaryInk: Color { deckPalette.tertiaryInk }
-    private var obsidianGlyph: Color { deckPalette.onAccentGlyph }
-    private var hairline: Color { deckPalette.hairline }
+    var activeLunarPhase: Double {
+        Self.lunarPhaseFraction(
+            lunarLabel: model.selectedDayLunar ?? model.todayLunarShort ?? model.lunarSubtitle,
+            fallbackDate: Date(timeIntervalSince1970: model.snapshotEpoch ?? Date().timeIntervalSince1970)
+        )
+    }
+
+    var activeSolarProgress: Double {
+        let ref = Date(timeIntervalSince1970: model.snapshotEpoch ?? Date().timeIntervalSince1970)
+        return Self.solarDayProgress(for: ref)
+    }
+
+    var resolvedDayNumber: String {
+        if !model.todayDayNumber.isEmpty {
+            return model.todayDayNumber
+        }
+        let day = Calendar.current.component(.day, from: Date(timeIntervalSince1970: model.snapshotEpoch ?? Date().timeIntervalSince1970))
+        return "\(day)"
+    }
+
+    var resolvedMonthShort: String {
+        if !model.todayMonthShort.isEmpty {
+            return model.todayMonthShort
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMM"
+        return formatter.string(from: Date(timeIntervalSince1970: model.snapshotEpoch ?? Date().timeIntervalSince1970)).uppercased()
+    }
+
+    var timedEvents: [JadeCalendarDeckEvent] {
+        model.events.filter { !$0.isAllDay }
+    }
+
+    var displayAgendaEvents: [JadeCalendarDeckEvent] {
+        let timed = timedEvents
+        if !timed.isEmpty { return timed }
+        return model.events
+    }
+
+    var meetingDayFractions: [Double] {
+        let fracs = displayAgendaEvents.compactMap(\.dayFraction)
+        if !fracs.isEmpty { return fracs }
+        // Deterministic fallback derived from HH:mm labels if snapshot came from a synthetic fixture
+        return displayAgendaEvents.compactMap { Self.parseDayFraction(from: $0.timeLabel) }
+    }
+
+    static func parseDayFraction(from timeLabel: String) -> Double? {
+        let parts = timeLabel.split(separator: ":")
+        guard parts.count == 2,
+              let hour = Double(parts[0].trimmingCharacters(in: .whitespaces)),
+              let minute = Double(parts[1].trimmingCharacters(in: .whitespaces)),
+              hour >= 0, hour < 24, minute >= 0, minute < 60 else {
+            return nil
+        }
+        return (hour * 3600 + minute * 60) / 86_400.0
+    }
+
+    var isNoPermissionState: Bool {
+        model.status == .notDetermined || model.status == .denied
+    }
+
+    /// Resolves the currently active Eclipse Lock target event (manual selection OR auto imminent ≤ 5 min).
+    var activeEclipseEvent: JadeCalendarDeckEvent? {
+        guard model.layout == .compartment, model.status == .authorized else { return nil }
+        if let manualID = manualEclipseEventID {
+            if let match = model.events.first(where: { $0.id == manualID }) {
+                return match
+            }
+            if let spot = model.spotlightEvent, spot.id == manualID {
+                return spot
+            }
+        }
+        if let auto = Self.imminentMeetingEvent(in: model, nowEpoch: liveClockEpoch),
+           didDismissAutoEclipseForID != auto.id {
+            return auto
+        }
+        return nil
+    }
+
+    var eclipseCountdownDisplay: String {
+        guard let target = activeEclipseEvent else { return "00:00" }
+        if let start = target.startEpoch {
+            let remaining = Int((start - liveClockEpoch).rounded(.down))
+            if remaining > 0 {
+                return Self.formattedCountdownMMSS(secondsRemaining: remaining)
+            }
+            if let end = target.endEpoch {
+                let left = Int((end - liveClockEpoch).rounded(.down))
+                if left > 0 {
+                    return Self.formattedCountdownMMSS(secondsRemaining: left)
+                }
+            }
+        }
+        if let badge = target.countdownLabel, !badge.isEmpty {
+            return badge
+        }
+        return target.timeLabel
+    }
+
+    // MARK: - Body Dispatch
 
     public var body: some View {
+        let activeEclipse = activeEclipseEvent
+        let shouldTickCountdown = activeEclipse != nil
+            && !model.isPreviewMode
+            && !initialEclipseLock
+            && warmTabActivity.isActive
+
         Group {
-            if model.layout == .compartment {
-                compartmentContainer
+            if compactControlCenterCard {
+                YuelingControlCenterDeckView(
+                    model: model,
+                    tileSize: model.controlCenterTileSize ?? (model.layout == .wide2x1 ? .wide4x2 : .card2x2),
+                    style: instrumentStyle,
+                    lunarPhase: activeLunarPhase,
+                    solarProgress: activeSolarProgress,
+                    dayNumber: resolvedDayNumber,
+                    monthShort: resolvedMonthShort,
+                    agendaEvents: displayAgendaEvents,
+                    meetingFractions: meetingDayFractions,
+                    reduceMotion: reduceMotion,
+                    resolveText: resolveText,
+                    onJoinEvent: { joinOrOpen($0) },
+                    onAuthorize: { triggerPermissionAction() },
+                    onOpenCalendar: { dispatch(model.openCalendarAppActionID) }
+                )
+            } else if model.layout == .compartment {
+                YuelingCompartmentDeckView(
+                    model: model,
+                    style: instrumentStyle,
+                    lunarPhase: activeLunarPhase,
+                    solarProgress: activeSolarProgress,
+                    dayNumber: resolvedDayNumber,
+                    agendaEvents: displayAgendaEvents,
+                    meetingFractions: meetingDayFractions,
+                    activeEclipseEvent: activeEclipse,
+                    eclipseCountdownText: eclipseCountdownDisplay,
+                    isMonthDrawerExpanded: $isMonthDrawerExpanded,
+                    reduceMotion: reduceMotion,
+                    resolveText: resolveText,
+                    onEngageEclipse: { event in
+                        withAnimation(JadeMotion.resolve(JadeMotion.tactile, reduceMotion: reduceMotion)) {
+                            didDismissAutoEclipseForID = nil
+                            manualEclipseEventID = event.id
+                        }
+                    },
+                    onDismissEclipse: {
+                        withAnimation(JadeMotion.resolve(JadeMotion.tactile, reduceMotion: reduceMotion)) {
+                            if let auto = Self.imminentMeetingEvent(in: model, nowEpoch: liveClockEpoch) {
+                                didDismissAutoEclipseForID = auto.id
+                            }
+                            manualEclipseEventID = nil
+                        }
+                    },
+                    onJoinEvent: { joinOrOpen($0) },
+                    onSelectDay: { dispatch("\(model.selectDayActionPrefix)\($0)") },
+                    onPrevMonth: { dispatch(model.prevMonthActionID) },
+                    onNextMonth: { dispatch(model.nextMonthActionID) },
+                    onGoToday: { dispatch(model.goTodayActionID) },
+                    onAuthorize: { triggerPermissionAction() },
+                    onOpenCalendar: { dispatch(model.openCalendarAppActionID) },
+                    onRefresh: { dispatch(model.refreshActionID) }
+                )
             } else {
                 bentoBody
             }
+        }
+        .onChange(of: model.status) { _, newStatus in
+            if newStatus == .mistRedacted {
+                isCompactFlipped = false
+                manualEclipseEventID = nil
+            }
+        }
+        .onChange(of: model.snapshotEpoch) { _, nextEpoch in
+            if let nextEpoch {
+                liveClockEpoch = nextEpoch
+            }
+        }
+        .task(id: shouldTickCountdown) {
+            // Window-scoped 1s live MM:SS countdown ONLY while State 02 Eclipse Lock is actively displayed (0% idle CPU).
+            guard shouldTickCountdown else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { break }
+                liveClockEpoch = Date().timeIntervalSince1970
+            }
+        }
+        .onHover { hovering in
+            JadeScrollActivity.shared.applyHover(hovering, to: &isDeckHovered)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(resolveText(model.title))
     }
 
-    // MARK: - Bento Dispatch
-
-    @ViewBuilder
-    private var bentoBody: some View {
-        switch model.status {
-        case .notDetermined, .denied, .mistRedacted:
-            if model.layout == .compartment {
-                compartmentSpecialStatusBody
-            } else {
-                bentoSpecialStatusView
-            }
-        case .authorized:
-            switch model.layout {
-            case .compact1x1:
-                compact1x1View
-            case .wide2x1:
-                wide2x1View
-            case .tall1x2:
-                tall1x2View
-            case .canvas2x2:
-                canvas2x2View
-            case .compartment:
-                compartmentContainer
-            }
-        }
-    }
-
-    // MARK: - 1×1 Almanac Stamp + Up Next (`~124 × 80 pt`)
-
-    private var compact1x1View: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(model.todayWeekday)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(champagne)
-                    .lineLimit(1)
-                Spacer(minLength: 2)
-                if let badge = model.spotlightEvent?.countdownLabel {
-                    countdownPill(
-                        badge,
-                        isOngoing: model.spotlightEvent?.isOngoing == true,
-                        compact: true
-                    )
-                } else {
-                    Text(model.todayMonthShort)
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(tertiaryInk)
-                        .lineLimit(1)
-                }
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(model.todayDayNumber)
-                    .font(.system(size: 25, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(primaryInk)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                if let lunar = model.todayLunarShort {
-                    Text(lunar)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(tertiaryInk)
-                        .lineLimit(1)
-                } else if model.spotlightEvent?.countdownLabel != nil {
-                    Text(model.todayMonthShort)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(tertiaryInk)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.top, 1)
-
-            Spacer(minLength: 3)
-
-            if let next = model.spotlightEvent ?? model.events.first {
-                HStack(spacing: 5) {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(accentColor(hex: next.accentHex))
-                        .frame(width: 2.5, height: 14)
-                    Text(next.title)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(primaryInk.opacity(0.92))
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if !next.isAllDay {
-                        Text(next.timeLabel)
-                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(secondaryInk)
-                            .lineLimit(1)
-                    }
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3.5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(accentColor(hex: next.accentHex).opacity(0.11))
-                )
-            } else {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(celadonGlow.opacity(0.75))
-                        .frame(width: 5, height: 5)
-                    Text(resolveText("calendar.empty.clearShort"))
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(secondaryInk)
-                        .lineLimit(1)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    // MARK: - 2×1 Date Stamp + Spotlight Meeting Card (`~282 × 80 pt`)
-
-    private var wide2x1View: some View {
-        let spotlight = model.spotlightEvent ?? model.events.first
-        let secondEvent = model.events.first(where: { $0.id != spotlight?.id && !$0.isPast })
-
-        return HStack(alignment: .center, spacing: 10) {
-            // Left Almanac Date Stamp
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(model.todayWeekday)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(champagne)
-                    Text(model.todayMonthShort)
-                        .font(.system(size: 9, weight: .medium))
-                        .foregroundStyle(tertiaryInk)
-                }
-                .lineLimit(1)
-
-                Text(model.todayDayNumber)
-                    .font(.system(size: 28, weight: .semibold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(primaryInk)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-
-                Spacer(minLength: 2)
-
-                HStack(spacing: 4) {
-                    if let lunar = model.todayLunarShort {
-                        Text(lunar)
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(tertiaryInk)
-                            .lineLimit(1)
-                    }
-                    if !model.todayDotHexes.isEmpty {
-                        HStack(spacing: 2.5) {
-                            ForEach(Array(model.todayDotHexes.prefix(4).enumerated()), id: \.offset) { _, hex in
-                                Circle()
-                                    .fill(accentColor(hex: hex))
-                                    .frame(width: 4, height: 4)
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(width: 66, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-
-            Rectangle()
-                .fill(hairline)
-                .frame(width: 0.7)
-                .padding(.vertical, 3)
-
-            // Right Spotlight Agenda
-            VStack(alignment: .leading, spacing: 5) {
-                if let spotlight {
-                    wideSpotlightCard(spotlight)
-                    if let secondEvent {
-                        HStack(spacing: 5) {
-                            Circle()
-                                .fill(accentColor(hex: secondEvent.accentHex))
-                                .frame(width: 4.5, height: 4.5)
-                            Text(secondEvent.timeLabel)
-                                .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(tertiaryInk)
-                                .lineLimit(1)
-                            Text(secondEvent.title)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(secondaryInk)
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 2)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            JadeIcon(name: .calendar, size: 13, style: .engraved, monochromeColor: celadonGlow.opacity(0.85))
-                            Text(resolveText("calendar.empty.title"))
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(primaryInk.opacity(0.88))
-                                .lineLimit(1)
-                        }
-                        Text(model.weekOfYearLabel)
-                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(tertiaryInk)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-    }
-
-    private func wideSpotlightCard(_ event: JadeCalendarDeckEvent) -> some View {
-        let accent = accentColor(hex: event.accentHex)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 6) {
-                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                    .fill(accent)
-                    .frame(width: 2.5, height: 26)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(event.title)
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(primaryInk)
-                            .lineLimit(1)
-                        Spacer(minLength: 2)
-                        if let badge = event.countdownLabel {
-                            countdownPill(badge, isOngoing: event.isOngoing, compact: true)
-                        }
-                    }
-
-                    HStack(spacing: 5) {
-                        Text(formattedTimeSpan(event))
-                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(secondaryInk)
-                            .lineLimit(1)
-                        if let location = event.location, !location.isEmpty, event.meetingURL == nil {
-                            Text("· \(location)")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(tertiaryInk)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 2)
-                        if event.meetingURL != nil {
-                            HStack(spacing: 4) {
-                                microActionPill(
-                                    title: resolveText("calendar.action.joinShort"),
-                                    icon: .video,
-                                    prominent: true,
-                                    actionID: "\(model.joinMeetingActionPrefix)\(event.id)"
-                                )
-                                microIconButton(
-                                    icon: .copy,
-                                    tooltipKey: "calendar.action.copyMeetingLink",
-                                    actionID: "\(model.copyMeetingLinkPrefix)\(event.id)"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let progress = event.progress {
-                meetingProgressTrack(progress: progress, accent: accent, height: 2.5)
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(accent.opacity(reduceTransparency ? 0.16 : 0.11))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(accent.opacity(0.24), lineWidth: 0.65)
-                )
-        )
-    }
-
-    // MARK: - 1×2 Mini Month Calendar + Day Agenda (`~124 × 190 pt`)
-
-    private var tall1x2View: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            // Compact Month Header (neutral alabaster primary ink; gold reserved for Today)
-            HStack(spacing: 4) {
-                Text(model.monthTitle)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(primaryInk)
-                    .lineLimit(1)
-                if !model.isViewingToday {
-                    todayDotButton
-                }
-                Spacer(minLength: 2)
-                monthNavArrow(.arrowLeft, actionID: model.prevMonthActionID, tooltipKey: "calendar.action.prevMonth", size: 17)
-                monthNavArrow(.arrowRight, actionID: model.nextMonthActionID, tooltipKey: "calendar.action.nextMonth", size: 17)
-            }
-
-            // Interactive Compact Month Matrix
-            monthMatrixView(density: .compact)
-
-            // Selected Day Compact Agenda / Status (separated cleanly by whitespace, no hard hairline)
-            VStack(alignment: .leading, spacing: 3.5) {
-                if model.events.isEmpty {
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(celadonGlow.opacity(0.68))
-                            .frame(width: 4.5, height: 4.5)
-                        Text(resolveText("calendar.empty.clearShort"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(secondaryInk)
-                            .lineLimit(1)
-                    }
-                    .padding(.top, 2)
-                } else {
-                    ForEach(model.events.prefix(2)) { event in
-                        HStack(spacing: 5) {
-                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                                .fill(accentColor(hex: event.accentHex).opacity(0.85))
-                                .frame(width: 2.5, height: 17)
-                            VStack(alignment: .leading, spacing: 0.5) {
-                                Text(event.title)
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(event.isPast ? secondaryInk.opacity(0.65) : primaryInk)
-                                    .lineLimit(1)
-                                Text(event.timeLabel)
-                                    .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(tertiaryInk)
-                                    .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-            }
-            .padding(.top, 3)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    // MARK: - 2×2 Split Month Calendar + Agenda (`~282 × 190 pt`)
-
-    private var canvas2x2View: some View {
-        let allDayEvents = model.events.filter(\.isAllDay)
-        let timedEvents = model.events.filter { !$0.isAllDay }
-
-        return HStack(alignment: .top, spacing: 10) {
-            // Left Interactive Month Grid
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 4) {
-                    Text(model.monthTitle)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(primaryInk)
-                        .lineLimit(1)
-                    if !model.isViewingToday {
-                        todayDotButton
-                    }
-                    Spacer(minLength: 2)
-                    monthNavArrow(.arrowLeft, actionID: model.prevMonthActionID, tooltipKey: "calendar.action.prevMonth", size: 16)
-                    monthNavArrow(.arrowRight, actionID: model.nextMonthActionID, tooltipKey: "calendar.action.nextMonth", size: 16)
-                }
-
-                monthMatrixView(density: .medium)
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 4) {
-                    if let lunar = model.lunarSubtitle {
-                        Text(lunar)
-                            .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(tertiaryInk)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 2)
-                    Text(model.weekOfYearLabel)
-                        .font(.system(size: 8.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(tertiaryInk.opacity(0.85))
-                        .lineLimit(1)
-                }
-            }
-            .frame(width: 136)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-
-            Rectangle()
-                .fill(hairline)
-                .frame(width: 0.7)
-                .padding(.vertical, 2)
-
-            // Right Selected Day Agenda
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(model.selectedDayTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(primaryInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if !model.events.isEmpty {
-                        Text("\(model.events.count)")
-                            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(champagne)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(champagne.opacity(0.14), in: Capsule())
-                    }
-                }
-
-                if !allDayEvents.isEmpty {
-                    allDayStrip(allDayEvents, maxVisible: 2)
-                }
-
-                if timedEvents.isEmpty && allDayEvents.isEmpty {
-                    VStack(spacing: 5) {
-                        JadeIcon(name: .calendar, size: 16, style: .engraved, monochromeColor: tertiaryInk.opacity(0.75))
-                        Text(resolveText("calendar.empty.dayClear"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(secondaryInk)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                } else {
-                    VStack(alignment: .leading, spacing: 5) {
-                        ForEach(timedEvents.prefix(allDayEvents.isEmpty ? 4 : 3)) { event in
-                            compactAgendaRow(event)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private func compactAgendaRow(_ event: JadeCalendarDeckEvent) -> some View {
-        let accent = accentColor(hex: event.accentHex)
-        return HStack(alignment: .center, spacing: 6) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(accent)
-                .frame(width: 2.5, height: 26)
-
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 4) {
-                    Text(event.title)
-                        .font(.system(size: 10.5, weight: event.isOngoing ? .semibold : .medium))
-                        .foregroundStyle(event.isPast ? secondaryInk.opacity(0.60) : primaryInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if let badge = event.countdownLabel {
-                        countdownPill(badge, isOngoing: event.isOngoing, compact: true)
-                    }
-                }
-
-                HStack(spacing: 4) {
-                    Text(formattedTimeSpan(event))
-                        .font(.system(size: 9, weight: .medium).monospacedDigit())
-                        .foregroundStyle(tertiaryInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 2)
-                    if event.meetingURL != nil {
-                        microIconButton(
-                            icon: .video,
-                            tooltipKey: "calendar.action.joinMeeting",
-                            actionID: "\(model.joinMeetingActionPrefix)\(event.id)"
-                        )
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(
-            RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-                .fill(event.isOngoing ? accent.opacity(0.13) : Color.white.opacity(0.035))
-        )
-        .opacity(event.isPast ? 0.62 : 1.0)
-    }
-
-    // MARK: - Dedicated Compartment (`独立舱室`, hosted in unified `.jadeSurface(.inset)`)
-
-    private var compartmentContainer: some View {
-        Group {
-            switch model.status {
-            case .authorized:
-                compartmentAuthorizedBody
-            case .notDetermined, .denied, .mistRedacted:
-                compartmentSpecialStatusBody
-            }
-        }
-        .padding(.horizontal, 2)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private var compartmentAuthorizedBody: some View {
-        let spotlight = model.isViewingToday ? model.spotlightEvent : nil
-        let allDayEvents = model.events.filter(\.isAllDay)
-        let timedEvents = model.events.filter { !$0.isAllDay }
-        let timelineEvents: [JadeCalendarDeckEvent] = {
-            guard let spotlight, timedEvents.count > 1 else {
-                return spotlight != nil ? timedEvents.filter { $0.id != spotlight?.id } : timedEvents
-            }
-            return timedEvents.filter { $0.id != spotlight.id }
-        }()
-
-        return HStack(alignment: .top, spacing: 14) {
-            // Left Almanac Column
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    JadeIcon(name: .calendar, size: 15, style: .engraved, monochromeColor: secondaryInk)
-                    Text(model.monthTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(primaryInk)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if !model.isViewingToday {
-                        Button {
-                            dispatch(model.goTodayActionID)
-                        } label: {
-                            Text(resolveText("calendar.action.today"))
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(champagneBright)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 2.5)
-                                .background(
-                                    Capsule()
-                                        .fill(champagne.opacity(0.16))
-                                        .overlay(Capsule().strokeBorder(champagne.opacity(0.32), lineWidth: 0.6))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    monthNavArrow(.arrowLeft, actionID: model.prevMonthActionID, tooltipKey: "calendar.action.prevMonth", size: 20)
-                    monthNavArrow(.arrowRight, actionID: model.nextMonthActionID, tooltipKey: "calendar.action.nextMonth", size: 20)
-                }
-
-                monthMatrixView(density: .compartment)
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 6) {
-                    if let lunar = model.lunarSubtitle {
-                        Text(lunar)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(secondaryInk)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    Text(model.weekOfYearLabel)
-                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                        .foregroundStyle(tertiaryInk)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.05), in: Capsule())
-                }
-            }
-            .frame(width: 232)
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-
-            Rectangle()
-                .fill(hairline)
-                .frame(width: 0.75)
-                .padding(.vertical, 2)
-
-            // Right Agenda & Spotlight Column
-            VStack(alignment: .leading, spacing: 8) {
-                // Header
-                HStack(spacing: 6) {
-                    Text(model.selectedDayTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(primaryInk)
-                        .lineLimit(1)
-                    if let dayLunar = model.selectedDayLunar {
-                        Text(dayLunar)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(tertiaryInk)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    compartmentHeaderIconButton(
-                        icon: .refresh,
-                        tooltipKey: "calendar.action.refresh",
-                        actionID: model.refreshActionID
-                    )
-                    compartmentHeaderIconButton(
-                        icon: .openExternal,
-                        tooltipKey: "calendar.action.openCalendar",
-                        actionID: model.openCalendarAppActionID
-                    )
-                }
-
-                if let spotlight {
-                    compartmentSpotlightCard(spotlight)
-                }
-
-                if !allDayEvents.isEmpty {
-                    allDayStrip(allDayEvents, maxVisible: 3)
-                }
-
-                if timelineEvents.isEmpty && spotlight == nil && allDayEvents.isEmpty {
-                    VStack(spacing: 6) {
-                        JadeIcon(name: .calendar, size: 20, style: .engraved, monochromeColor: champagne.opacity(0.45))
-                        Text(resolveText("calendar.empty.dayClear"))
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(secondaryInk)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                } else if !timelineEvents.isEmpty {
-                    if timelineEvents.count <= 3 {
-                        VStack(alignment: .leading, spacing: 5) {
-                            ForEach(timelineEvents) { event in
-                                compartmentTimelineRow(event)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                    } else {
-                        JadeScrollViewport(reservesTrailingGutter: false) {
-                            VStack(alignment: .leading, spacing: 5) {
-                                ForEach(timelineEvents) { event in
-                                    compartmentTimelineRow(event)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                        }
-                        .frame(height: spotlight == nil ? 176 : 128)
-                    }
-                } else {
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func compartmentSpotlightCard(_ event: JadeCalendarDeckEvent) -> some View {
-        let accent = accentColor(hex: event.accentHex)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 8) {
-                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                    .fill(accent)
-                    .frame(width: 3, height: 34)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(event.title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(primaryInk)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let badge = event.countdownLabel {
-                            countdownPill(badge, isOngoing: event.isOngoing, compact: false)
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        HStack(spacing: 3.5) {
-                            JadeIcon(name: .clock, size: 10.5, style: .engraved, monochromeColor: secondaryInk)
-                            Text(formattedTimeSpan(event))
-                                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                .foregroundStyle(secondaryInk)
-                        }
-                        .lineLimit(1)
-
-                        if let location = event.location, !location.isEmpty {
-                            HStack(spacing: 3) {
-                                JadeIcon(name: .locationPin, size: 10.5, style: .engraved, monochromeColor: tertiaryInk)
-                                Text(location)
-                                    .font(.system(size: 10, weight: .regular))
-                                    .foregroundStyle(tertiaryInk)
-                                    .lineLimit(1)
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        if event.meetingURL != nil {
-                            HStack(spacing: 5) {
-                                microActionPill(
-                                    title: resolveText("calendar.action.joinShort"),
-                                    icon: .video,
-                                    prominent: true,
-                                    actionID: "\(model.joinMeetingActionPrefix)\(event.id)"
-                                )
-                                microIconButton(
-                                    icon: .copy,
-                                    tooltipKey: "calendar.action.copyMeetingLink",
-                                    actionID: "\(model.copyMeetingLinkPrefix)\(event.id)"
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if let progress = event.progress {
-                meetingProgressTrack(progress: progress, accent: accent, height: 3)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(accent.opacity(reduceTransparency ? 0.16 : 0.11))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .strokeBorder(accent.opacity(0.28), lineWidth: 0.75)
-                )
-        )
-    }
-
-    private func compartmentTimelineRow(_ event: JadeCalendarDeckEvent) -> some View {
-        let accent = accentColor(hex: event.accentHex)
-        let isHovered = hoveredEventID == event.id
-        return HStack(alignment: .center, spacing: 8) {
-            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                .fill(accent)
-                .frame(width: 2.5, height: 24)
-
-            Text(event.timeLabel)
-                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(event.isPast ? tertiaryInk : secondaryInk)
-                .frame(width: 36, alignment: .leading)
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(event.title)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(event.isPast ? secondaryInk.opacity(0.65) : primaryInk)
-                    .lineLimit(1)
-                if let location = event.location, !location.isEmpty {
-                    Text(location)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(tertiaryInk)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            if let badge = event.countdownLabel, !event.isPast {
-                countdownPill(badge, isOngoing: event.isOngoing, compact: true)
-            }
-
-            if event.meetingURL != nil {
-                HStack(spacing: 4) {
-                    microIconButton(
-                        icon: .video,
-                        tooltipKey: "calendar.action.joinMeeting",
-                        actionID: "\(model.joinMeetingActionPrefix)\(event.id)"
-                    )
-                    microIconButton(
-                        icon: .copy,
-                        tooltipKey: "calendar.action.copyMeetingLink",
-                        actionID: "\(model.copyMeetingLinkPrefix)\(event.id)"
-                    )
-                }
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5.5)
-        .background(
-            RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                .fill(isHovered ? Color.white.opacity(0.065) : Color.white.opacity(0.028))
-        )
-        .opacity(event.isPast ? 0.56 : 1.0)
-        .onHover { hovering in
-            if hovering {
-                guard !JadeScrollActivity.shared.isScrolling else { return }
-                hoveredEventID = event.id
-            } else if hoveredEventID == event.id {
-                hoveredEventID = nil
-            }
-        }
-    }
-
-    // MARK: - Special States (Not Determined / Denied / Mist Shield)
-
-    private var bentoSpecialStatusView: some View {
-        let isWide = (model.layout == .wide2x1 || model.layout == .canvas2x2)
-        return Group {
-            if isWide {
-                HStack(alignment: .center, spacing: 10) {
-                    compactDateBadge
-                        .frame(width: 66, alignment: .leading)
-                    Rectangle()
-                        .fill(hairline)
-                        .frame(width: 0.7)
-                        .padding(.vertical, 4)
-                    specialStatusActionColumn(compact: false)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(model.todayWeekday)
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(champagne)
-                        Text(model.todayDayNumber)
-                            .font(.system(size: 16, weight: .semibold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(primaryInk)
-                        Spacer(minLength: 0)
-                        if model.status == .mistRedacted {
-                            JadeIcon(name: .mistVeil, size: 12, style: .duoJade, material: .obsidianGold)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    specialStatusActionColumn(compact: true)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var compartmentSpecialStatusBody: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    JadeIcon(name: .calendar, size: 15, style: .duoJade, material: .obsidianGold)
-                    Text(model.monthTitle)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(champagneBright)
-                }
-                monthMatrixView(density: .compartment)
-            }
-            .frame(width: 232)
-
-            Rectangle()
-                .fill(hairline)
-                .frame(width: 0.75)
-                .padding(.vertical, 6)
-
-            specialStatusActionColumn(compact: false)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var compactDateBadge: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(model.todayWeekday)
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(champagne)
-            Text(model.todayDayNumber)
-                .font(.system(size: 27, weight: .semibold, design: .rounded).monospacedDigit())
-                .foregroundStyle(primaryInk)
-            if let lunar = model.todayLunarShort {
-                Text(lunar)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(tertiaryInk)
-                    .lineLimit(1)
-            } else {
-                Text(model.todayMonthShort)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(tertiaryInk)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func specialStatusActionColumn(compact: Bool) -> some View {
-        switch model.status {
-        case .notDetermined:
-            VStack(alignment: .leading, spacing: compact ? 5 : 8) {
-                if !compact {
-                    Text(resolveText("calendar.status.needsAccess"))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(primaryInk)
-                        .lineLimit(1)
-                }
-                champagneActionButton(
-                    title: resolveText(compact ? "calendar.action.authorizeShort" : "calendar.permission.authorize"),
-                    icon: .calendar,
-                    compact: compact,
-                    actionID: model.authorizeActionID
-                )
-            }
-
-        case .denied:
-            VStack(alignment: .leading, spacing: compact ? 5 : 8) {
-                HStack(spacing: 5) {
-                    JadeIcon(name: .warning, size: compact ? 11 : 13, style: .engraved, monochromeColor: amberGlow)
-                    Text(resolveText("calendar.status.denied"))
-                        .font(.system(size: compact ? 10 : 12, weight: .semibold))
-                        .foregroundStyle(primaryInk)
-                        .lineLimit(1)
-                }
-                champagneActionButton(
-                    title: resolveText("calendar.action.openSettings"),
-                    icon: .settings,
-                    compact: compact,
-                    actionID: model.openSettingsActionID
-                )
-            }
-
-        case .mistRedacted:
-            VStack(alignment: .leading, spacing: compact ? 4 : 6) {
-                HStack(spacing: 5) {
-                    JadeIcon(name: .mistVeil, size: compact ? 11 : 14, style: .duoJade, material: .obsidianGold)
-                    Text(resolveText("calendar.mist.badge"))
-                        .font(.system(size: compact ? 10 : 12, weight: .semibold))
-                        .foregroundStyle(champagneBright)
-                        .lineLimit(1)
-                }
-                if let eta = model.mistCountdownLabel {
-                    countdownPill(eta, isOngoing: false, compact: compact)
-                }
-            }
-
-        case .authorized:
-            EmptyView()
-        }
-    }
-
-    // MARK: - Interactive Month Calendar Matrix
-
-    private enum MatrixDensity {
-        case compact      // 1×2
-        case medium       // 2×2
-        case compartment  // dedicated chamber
-    }
-
-    private func monthMatrixView(density: MatrixDensity) -> some View {
-        let rowCount = max(5, model.dayCells.count / 7)
-        let cellHeight: CGFloat = switch density {
-        case .compact: rowCount > 5 ? 16.5 : 18.5
-        case .medium: rowCount > 5 ? 20.0 : 22.5
-        case .compartment: rowCount > 5 ? 25.5 : 27.5
-        }
-        let headerFont: CGFloat = switch density {
-        case .compact: 8.5
-        case .medium: 9.0
-        case .compartment: 9.5
-        }
-
-        return VStack(spacing: density == .compartment ? 3 : 2) {
-            HStack(spacing: density == .compartment ? 2 : 1) {
-                ForEach(Array(model.weekdaySymbols.enumerated()), id: \.offset) { _, symbol in
-                    Text(symbol)
-                        .font(.system(size: headerFont, weight: .medium))
-                        .foregroundStyle(tertiaryInk)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-
-            let cellSpacing: CGFloat = density == .compartment ? 2 : 1.5
-            let rows = stride(from: 0, to: model.dayCells.count, by: 7).map { start in
-                Array(model.dayCells[start..<min(start + 7, model.dayCells.count)])
-            }
-            VStack(spacing: cellSpacing) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, rowCells in
-                    HStack(spacing: cellSpacing) {
-                        ForEach(rowCells) { cell in
-                            dayCellButton(cell, density: density, height: cellHeight)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func dayCellButton(_ cell: JadeCalendarDeckDayCell, density: MatrixDensity, height: CGFloat) -> some View {
-        let isHovered = hoveredDayID == cell.id
-        let numberSize: CGFloat = switch density {
-        case .compact: 9.5
-        case .medium: 10.0
-        case .compartment: 10.5
-        }
-        let maxDots: Int = switch density {
-        case .compact: 1
-        case .medium: 2
-        case .compartment: 3
-        }
-        let dotSize: CGFloat = density == .compartment ? 3.0 : 2.2
-
-        let textColor: Color = {
-            if cell.isToday { return obsidianGlyph }
-            if !cell.isCurrentMonth { return tertiaryInk.opacity(0.36) }
-            if cell.isSelected { return champagneBright }
-            if cell.isWeekend { return secondaryInk }
-            return primaryInk.opacity(0.92)
-        }()
-
-        return Button {
-            guard !model.isPreviewMode else { return }
-            dispatch("\(model.selectDayActionPrefix)\(cell.id)")
-        } label: {
-            VStack(spacing: density == .compartment ? 1 : 0.5) {
-                Text("\(cell.dayNumber)")
-                    .font(.system(size: numberSize, weight: (cell.isToday || cell.isSelected) ? .bold : .medium).monospacedDigit())
-                    .foregroundStyle(textColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                if !cell.dotHexes.isEmpty {
-                    HStack(spacing: 1.5) {
-                        ForEach(Array(cell.dotHexes.prefix(maxDots).enumerated()), id: \.offset) { _, hex in
-                            Circle()
-                                .fill(cell.isToday ? obsidianGlyph.opacity(0.68) : accentColor(hex: hex).opacity(0.72))
-                                .frame(width: dotSize, height: dotSize)
-                        }
-                    }
-                    .frame(height: density == .compartment ? 7 : 3)
-                } else if density == .compartment, let lunar = cell.lunarShort, cell.isCurrentMonth {
-                    Text(lunar)
-                        .font(.system(size: 7, weight: .regular))
-                        .foregroundStyle(cell.isToday ? obsidianGlyph.opacity(0.72) : tertiaryInk.opacity(0.78))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .frame(height: 7)
-                } else {
-                    Color.clear
-                        .frame(height: density == .compartment ? 7 : 3)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(dayCellBackground(cell: cell, isHovered: isHovered, density: density))
-            .contentShape(RoundedRectangle(cornerRadius: density == .compact ? 5.5 : 6.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering in
-            if hovering {
-                guard !JadeScrollActivity.shared.isScrolling else { return }
-                hoveredDayID = cell.id
-            } else if hoveredDayID == cell.id {
-                hoveredDayID = nil
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func dayCellBackground(cell: JadeCalendarDeckDayCell, isHovered: Bool, density: MatrixDensity) -> some View {
-        let radius: CGFloat = density == .compact ? 5.5 : 6.5
-        if cell.isToday {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [champagneBright.opacity(0.95), champagne],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-        } else if cell.isSelected {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(champagne.opacity(0.15))
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(champagne.opacity(0.55), lineWidth: 0.8)
-                )
-        } else if isHovered {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(JadeObsidianPalette.warmWash)
+    // MARK: - Action Dispatchers
+
+    func triggerPermissionAction() {
+        if model.status == .denied {
+            dispatch(model.openSettingsActionID)
         } else {
-            Color.clear
+            dispatch(model.authorizeActionID)
         }
     }
 
-    // MARK: - Shared Controls & Micro Components
-
-    private func allDayStrip(_ events: [JadeCalendarDeckEvent], maxVisible: Int) -> some View {
-        HStack(spacing: 5) {
-            ForEach(events.prefix(maxVisible)) { event in
-                let accent = accentColor(hex: event.accentHex)
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(accent)
-                        .frame(width: 4.5, height: 4.5)
-                    Text(event.title)
-                        .font(.system(size: 9.5, weight: .medium))
-                        .foregroundStyle(primaryInk.opacity(0.92))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 6.5)
-                .padding(.vertical, 2.5)
-                .background(
-                    Capsule()
-                        .fill(accent.opacity(0.15))
-                        .overlay(Capsule().strokeBorder(accent.opacity(0.28), lineWidth: 0.6))
-                )
-            }
-            if events.count > maxVisible {
-                Text("+\(events.count - maxVisible)")
-                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(tertiaryInk)
-            }
-            Spacer(minLength: 0)
+    func joinOrOpen(_ event: JadeCalendarDeckEvent?) {
+        guard let event else {
+            dispatch(model.openCalendarAppActionID)
+            return
+        }
+        if let url = event.meetingURL, !url.isEmpty {
+            dispatch("\(model.joinMeetingActionPrefix)\(event.id)")
+        } else {
+            dispatch(model.openCalendarAppActionID)
         }
     }
 
-    private func countdownPill(_ text: String, isOngoing: Bool, compact: Bool) -> some View {
-        HStack(spacing: 3) {
-            if isOngoing {
-                Circle()
-                    .fill(celadonGlow)
-                    .frame(width: 4.5, height: 4.5)
-            }
-            Text(text)
-                .font(.system(size: compact ? 8.5 : 9.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(isOngoing ? celadonGlow : champagneBright)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, compact ? 5 : 6.5)
-        .padding(.vertical, compact ? 1.5 : 2.5)
-        .background {
-            JadeObsidianSculptedSurface(
-                shape: Capsule(),
-                tone: .soft,
-                tint: isOngoing ? .imperialEmerald : .obsidianGold,
-                elevation: 0.45
-            )
-        }
-    }
-
-    private func meetingProgressTrack(progress: Double, accent: Color, height: CGFloat) -> some View {
-        GeometryReader { proxy in
-            let width = max(4, proxy.size.width * CGFloat(max(0.04, min(1.0, progress))))
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.white.opacity(0.10))
-                Capsule()
-                    .fill(
-                        LinearGradient(
-                            colors: [accent, champagneBright],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: width)
-            }
-        }
-        .frame(height: height)
-    }
-
-    private var todayDotButton: some View {
-        Button {
-            dispatch(model.goTodayActionID)
-        } label: {
-            Circle()
-                .fill(champagne)
-                .frame(width: 5.5, height: 5.5)
-                .padding(3)
-        }
-        .buttonStyle(.plain)
-        .jadeTooltip(resolveText("calendar.action.today"))
-    }
-
-    private func monthNavArrow(_ icon: JadeIconName, actionID: String, tooltipKey: String, size: CGFloat) -> some View {
-        JadeIconButton(
-            icon: icon,
-            title: resolveText(tooltipKey),
-            selected: false,
-            size: size,
-            standAlone: true
-        ) {
-            dispatch(actionID)
-        }
-    }
-
-    private func compartmentHeaderIconButton(icon: JadeIconName, tooltipKey: String, actionID: String) -> some View {
-        JadeIconButton(
-            icon: icon,
-            title: resolveText(tooltipKey),
-            selected: false,
-            size: 22,
-            standAlone: true
-        ) {
-            dispatch(actionID)
-        }
-    }
-
-    private func microActionPill(title: String, icon: JadeIconName, prominent: Bool, actionID: String) -> some View {
-        JadePill(
-            title,
-            icon: icon,
-            emphasis: prominent ? .prominent : .soft,
-            material: .obsidianGold,
-            height: 19,
-            horizontalPadding: 7,
-            fontSize: 9.5
-        ) {
-            dispatch(actionID)
-        }
-    }
-
-    private func microIconButton(icon: JadeIconName, tooltipKey: String, actionID: String) -> some View {
-        JadeIconButton(
-            icon: icon,
-            title: resolveText(tooltipKey),
-            selected: false,
-            size: 19,
-            standAlone: true
-        ) {
-            dispatch(actionID)
-        }
-    }
-
-    private func champagneActionButton(title: String, icon: JadeIconName, compact: Bool, actionID: String) -> some View {
-        JadePill(
-            title,
-            icon: icon,
-            emphasis: .prominent,
-            material: .obsidianGold,
-            height: compact ? 22 : 26,
-            horizontalPadding: compact ? 9 : 12,
-            fontSize: compact ? 10 : 11
-        ) {
-            dispatch(actionID)
-        }
-    }
-
-    // MARK: - Formatting & Color Helpers
-
-    private func formattedTimeSpan(_ event: JadeCalendarDeckEvent) -> String {
-        if event.isAllDay { return event.timeLabel }
-        if let end = event.endTimeLabel, !end.isEmpty {
-            return "\(event.timeLabel)–\(end)"
-        }
-        return event.timeLabel
-    }
-
-    private func accentColor(hex: String?) -> Color {
-        guard let hex else { return celadonGlow }
-        let cleaned = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "#", with: "")
-        guard cleaned.count == 6, let rgb = UInt64(cleaned, radix: 16) else {
-            return celadonGlow
-        }
-        var r = Double((rgb >> 16) & 0xFF) / 255.0
-        var g = Double((rgb >> 8) & 0xFF) / 255.0
-        var b = Double(rgb & 0xFF) / 255.0
-        // Lift very dark calendar colors slightly so accent rails stay legible on obsidian
-        let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
-        if luminance < 0.28 {
-            let boost = 0.28 - luminance
-            r = min(1.0, r + boost)
-            g = min(1.0, g + boost)
-            b = min(1.0, b + boost)
-        }
-        return Color(red: r, green: g, blue: b)
-    }
-
-    private func dispatch(_ actionID: String) {
+    func dispatch(_ actionID: String) {
         guard !model.isPreviewMode else { return }
         onAction(
             JadeDeclarativeActionEvent(

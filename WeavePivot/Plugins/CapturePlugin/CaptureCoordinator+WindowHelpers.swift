@@ -351,6 +351,16 @@ extension CaptureCoordinator {
                     _ = await self.runOCRTask(cgImage: entry.output.cgImage, inputAssetIDs: [], generation: self.lifecycleGeneration)
                 }
             },
+            onTranslateText: { [weak self] cardID in
+                guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
+                self.queueCompletedCapture(entry.output, originalOutput: entry.originalOutput, document: entry.document)
+                self.quickAccessStack.dismiss(id: cardID, callbacks: self.makeQuickAccessCallbacks())
+                self.isPreviewOverlayActive = !self.quickAccessStack.isEmpty
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    _ = await self.runOCRAndTranslateTask(cgImage: entry.output.cgImage, inputAssetIDs: [], generation: self.lifecycleGeneration)
+                }
+            },
             onPin: { [weak self] cardID in
                 guard let self, let entry = self.quickAccessStack.entry(for: cardID) else { return }
                 self.copyCompletedCapture(entry.output)

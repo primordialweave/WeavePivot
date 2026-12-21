@@ -152,6 +152,8 @@ public final class CaptureCoordinator {
     }
     /// Custom sensitive regex patterns shared with Privacy settings for Jade Smart Redact (`CAP-P2-01`).
     @ObservationIgnored public var sensitiveRegexPatterns: [String] = []
+    /// Protocolized strictly on-device translation engine shared across inline OCR-translate, Quick Access, and plugin transforms.
+    @ObservationIgnored public var translationService: any OfflineTranslationProviding = RoutedTranslationService()
 
     @ObservationIgnored var isSelectionOverlayActive = false
     @ObservationIgnored var isPreviewOverlayActive = false

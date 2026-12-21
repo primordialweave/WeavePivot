@@ -52,6 +52,7 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
 
     public enum ActionID {
         public static let openCompartment = "menubar.openCompartment"
+        public static let openDropdown = "menubar.openDropdown"
         public static let quickSearch = "menubar.quickSearch"
         public static let scan = "menubar.scan"
         public static let requestAccessibility = "menubar.requestAccessibility"
@@ -76,12 +77,12 @@ public final class WeaveMenuBarPlugin: @unchecked Sendable,
             pluginID: WeaveMenuBarPlugin.pluginID,
             displayNameKey: "plugin.menubar.widget.title",
             iconName: "menuBarStars",
-            supportedSizes: [.canvas2x2],
+            supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
             defaultSize: .canvas2x2,
-            placement: .dedicatedCompartment,
+            placement: .both,
             supportsDormantLiveWing: false,
             preferredCompartmentWidth: 620,
-            preferredCompartmentHeight: 332,
+            preferredCompartmentHeight: 344,
             order: 16
         )
     ]

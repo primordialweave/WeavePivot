@@ -447,6 +447,9 @@ extension CaptureCoordinator {
                 onOCR: { [weak self] in
                     Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .ocr) }
                 },
+                onTranslate: { [weak self] in
+                    Task { @MainActor [weak self] in await self?.commitInlineCapture(action: .ocrAndTranslate) }
+                },
                 onCancel: { [weak self] in
                     self?.cancelOrDismiss()
                 }
@@ -487,6 +490,7 @@ extension CaptureCoordinator {
         case save
         case pin
         case ocr
+        case ocrAndTranslate
     }
 
     internal func commitInlineCapture(action: InlineCommitAction) async {
@@ -665,6 +669,9 @@ extension CaptureCoordinator {
                 session.cancelOrDismiss()
             case .ocr:
                 _ = await runOCRTask(cgImage: finalOutput.cgImage, inputAssetIDs: [], generation: lifecycleGeneration)
+                session.cancelOrDismiss()
+            case .ocrAndTranslate:
+                _ = await runOCRAndTranslateTask(cgImage: finalOutput.cgImage, inputAssetIDs: [], generation: lifecycleGeneration)
                 session.cancelOrDismiss()
             }
         } catch is CancellationError {

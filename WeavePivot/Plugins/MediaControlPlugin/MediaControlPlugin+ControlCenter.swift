@@ -12,7 +12,7 @@ extension MediaControlPlugin: ControlCenterContributing {
                 titleKey: "media.widget.title",
                 iconName: "music",
                 kind: .widgetCard,
-                supportedSizes: [.card2x2, .wide4x2, .pill2x1],
+                supportedSizes: [.card2x2, .bar4x1, .wide4x2, .pill2x1],
                 defaultSize: .card2x2,
                 defaultPinned: true,
                 dismissesOnTrigger: false,
@@ -35,18 +35,9 @@ extension MediaControlPlugin: ControlCenterContributing {
         if mistEnabled {
             return .mistRedacted(controlID: controlID)
         }
-        let widgetSize: IslandWidgetSize = switch size {
-        case .pill2x1: .wide2x1
-        case .card2x2: .small1x1
-        case .wide4x2: .wide2x1
-        default: .small1x1
-        }
-        let snapshot = await renderIslandWidget(
-            widgetID: Self.widgetID,
-            size: widgetSize,
-            mode: .live,
-            isCompartment: false,
-            fieldValues: [:]
+        let snapshot = await renderControlCenterDeckSnapshot(
+            size: size,
+            mistEnabled: mistEnabled
         )
         return ControlCenterControlState(
             controlID: controlID,
@@ -63,20 +54,25 @@ extension MediaControlPlugin: ControlCenterContributing {
     ) async throws -> ControlCenterControlState? {
         guard controlID == ControlCenterBuiltInID.mediaNowPlaying else { return nil }
         if case .declarativeEvent(let event) = action {
-            let widgetSize: IslandWidgetSize = size == .card2x2 ? .small1x1 : .wide2x1
-            if let updated = await handleIslandWidgetAction(
+            let widgetSize: IslandWidgetSize = switch size {
+            case .card2x2: .small1x1
+            case .pill2x1, .bar4x1: .wide2x1
+            case .wide4x2: .canvas2x2
+            default: .small1x1
+            }
+            _ = await handleIslandWidgetAction(
                 event,
                 widgetID: Self.widgetID,
                 size: widgetSize,
                 isCompartment: false
-            ) {
-                return ControlCenterControlState(
-                    controlID: controlID,
-                    isActive: true,
-                    isEnabled: true,
-                    cardSnapshot: updated
-                )
-            }
+            )
+            let refreshed = await renderControlCenterDeckSnapshot(size: size, mistEnabled: false)
+            return ControlCenterControlState(
+                controlID: controlID,
+                isActive: true,
+                isEnabled: true,
+                cardSnapshot: refreshed
+            )
         }
         return await controlCenterState(for: controlID, size: size, mistEnabled: false)
     }

@@ -32,15 +32,30 @@ extension QuickNotePlugin: ControlCenterContributing {
         guard controlID == ControlCenterBuiltInID.quickNoteCard else {
             return ControlCenterControlState(controlID: controlID, isEnabled: false)
         }
-        if mistEnabled {
-            return .mistRedacted(controlID: controlID)
-        }
         let widgetSize: IslandWidgetSize = size == .card2x2 ? .small1x1 : .wide2x1
-        let snapshot = await renderIslandWidget(
-            widgetID: Self.widgetID,
+        if mistEnabled {
+            let mistSnapshot = await renderDeckSnapshot(
+                size: widgetSize,
+                mode: .live,
+                isCompartment: false,
+                controlCenterTileSize: size,
+                forceMistRedacted: true,
+                fieldValues: [:]
+            )
+            return ControlCenterControlState(
+                controlID: controlID,
+                isActive: false,
+                isEnabled: false,
+                cardSnapshot: mistSnapshot,
+                isMistRedacted: true
+            )
+        }
+        let snapshot = await renderDeckSnapshot(
             size: widgetSize,
             mode: .live,
             isCompartment: false,
+            controlCenterTileSize: size,
+            forceMistRedacted: false,
             fieldValues: [:]
         )
         return ControlCenterControlState(
@@ -65,14 +80,56 @@ extension QuickNotePlugin: ControlCenterContributing {
                 size: widgetSize,
                 isCompartment: false
             ) {
+                let tagged = tagControlCenterSize(updated, size: size)
                 return ControlCenterControlState(
                     controlID: controlID,
                     isActive: true,
                     isEnabled: true,
-                    cardSnapshot: updated
+                    cardSnapshot: tagged
                 )
             }
         }
         return await controlCenterState(for: controlID, size: size, mistEnabled: false)
+    }
+
+    private func tagControlCenterSize(
+        _ snapshot: JadeDeclarativeViewSnapshot,
+        size: ControlCenterTileSize
+    ) -> JadeDeclarativeViewSnapshot {
+        let updatedNodes: [JadeDeclarativeNode] = snapshot.nodes.map { node in
+            guard case .noteDeck(let id, let model) = node else { return node }
+            let taggedModel = JadeNoteDeckModel(
+                layout: model.layout,
+                status: model.status,
+                title: model.title,
+                draft: model.draft,
+                placeholder: model.placeholder,
+                items: model.items,
+                totalCount: model.totalCount,
+                activeCount: model.activeCount,
+                doneCount: model.doneCount,
+                pinnedCount: model.pinnedCount,
+                showCompleted: model.showCompleted,
+                isPreviewMode: model.isPreviewMode,
+                acceptedDraftID: model.acceptedDraftID,
+                addActionID: model.addActionID,
+                toggleActionPrefix: model.toggleActionPrefix,
+                pinActionPrefix: model.pinActionPrefix,
+                deleteActionPrefix: model.deleteActionPrefix,
+                copyActionID: model.copyActionID,
+                saveToDeskActionID: model.saveToDeskActionID,
+                clearDoneActionID: model.clearDoneActionID,
+                toggleShowCompletedActionID: model.toggleShowCompletedActionID,
+                controlCenterTileSize: size
+            )
+            return .noteDeck(id: id, model: taggedModel)
+        }
+        return JadeDeclarativeViewSnapshot(
+            title: snapshot.title,
+            subtitle: snapshot.subtitle,
+            iconName: snapshot.iconName,
+            nodes: updatedNodes,
+            revision: snapshot.revision
+        )
     }
 }

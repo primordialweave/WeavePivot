@@ -187,34 +187,4 @@ public enum WeaveIcons {
             accessibilityDescription: accessibilityDescription
         )
     }
-
-    #if DEBUG || WEAVE_DEV_UI
-    public static func system(
-        _ preferred: String,
-        fallback: String,
-        accessibilityDescription: String? = nil
-    ) -> Image {
-        if let image = systemNSImage(
-            preferred,
-            fallback: fallback,
-            accessibilityDescription: accessibilityDescription
-        ) {
-            return Image(nsImage: image).renderingMode(.template)
-        }
-        let fallback = NSImage(size: NSSize(width: 14, height: 14))
-        fallback.isTemplate = true
-        return Image(nsImage: fallback).renderingMode(.template)
-    }
-
-    public static func system(
-        _ icon: WeaveSystemIcon,
-        accessibilityDescription: String? = nil
-    ) -> Image {
-        system(
-            icon.preferredSymbolName,
-            fallback: icon.fallbackSymbolName,
-            accessibilityDescription: accessibilityDescription
-        )
-    }
-    #endif
 }

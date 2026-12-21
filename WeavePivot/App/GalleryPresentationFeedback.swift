@@ -234,9 +234,30 @@ private struct GalleryEmptyExample: View {
                 }
             } else {
                 let emptyIcon: JadeIconName = kind == 0 ? .desk : (kind == 1 ? .search : .missingFile)
-                EmptyStateView(title: text("gallery.present." + kinds[kind]),
-                               subtitle: text("gallery.present." + kinds[kind] + "Hint"),
-                               jadeIcon: emptyIcon, actionTitle: text("gallery.present." + actions[kind])) { load(hasSample: true) }
+                VStack(spacing: 14) {
+                    JadeGlyph(emptyIcon, size: 54)
+                        .accessibilityHidden(true)
+                    VStack(spacing: 5) {
+                        Text(text("gallery.present." + kinds[kind]))
+                            .font(JadeTypography.cardTitleProminent)
+                            .foregroundStyle(JadePalette.ink)
+                        Text(text("gallery.present." + kinds[kind] + "Hint"))
+                            .font(JadeTypography.caption)
+                            .foregroundStyle(JadePalette.secondaryInk)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: 360)
+                    }
+                    JadeDivider()
+                        .frame(width: 132)
+                    JadePill(text("gallery.present." + actions[kind]), emphasis: .prominent, height: 34, horizontalPadding: 16) {
+                        load(hasSample: true)
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 22)
+                .frame(maxWidth: .infinity)
+                .jadeSurface(.inset, radius: 16)
             }
         }
         .task(id: revision) {

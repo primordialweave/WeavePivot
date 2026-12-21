@@ -462,7 +462,8 @@ extension ApplicationController {
             calendarPlugin,
             mediaControlPlugin,
             menuBarPlugin,
-            zhiweiPlugin
+            zhiweiPlugin,
+            translatePlugin
         ] {
             do {
                 try await pluginRegistry.register(plugin)
@@ -951,6 +952,8 @@ extension ApplicationController {
             if !automated { JadeToastPresenter.shared.dismiss(immediately: true) }
             workflowOrchestrator.clearSensitiveSessionPreviews()
             captureCoordinator.clearLastRecordingResult()
+            let routerRef = translationRouter
+            Task { await routerRef.clearCache() }
 
             var stagingDirs: [URL] = [clipboardStore.dragStagingDirectory, deskStore.dragStagingDirectory]
             if !automated {

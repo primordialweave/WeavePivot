@@ -286,9 +286,11 @@ struct OnboardingWakeIslandActView: View {
                     )
                     .overlay(
                         HStack(spacing: 8) {
-                            Circle()
-                                .fill(accentBody)
-                                .frame(width: 6, height: 6)
+                            JadeBead(
+                                material: accent,
+                                size: 6,
+                                motion: model.islandAwakened ? .breathing : .static
+                            )
                             Spacer(minLength: 0)
                             JadeIcon(name: .islandShelf, size: 12, material: accent)
                         }

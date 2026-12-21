@@ -44,52 +44,20 @@ final class UIPolishAndAnimationTests: XCTestCase {
 
     @MainActor
     func testPolishedComponentsInstantiateCleanly() {
-        _ = WeaveKeycapBadge("⌘F")
-        _ = WeaveKeycapBadge("⎋ Esc", tone: .onDark)
-        _ = JadeButton("Paste", systemIcon: .clipboardPaste, shortcutHint: "⌘V", variant: .primary) {}
-        _ = EmptyStateView(
-            title: "Empty",
-            subtitle: "Drop here",
-            jadeIcon: .desk,
-            backdropAssetName: "bg-bamboo-empty"
+        _ = JadeKeycapBadge("⌘F")
+        _ = JadeKeycapBadge("⎋ Esc", tone: .onDark)
+        _ = JadeButton("Paste", jadeIcon: .clipboard, shortcutHint: "⌘V", variant: .primary) {}
+        _ = JadeDivider()
+        _ = JadeGlyph(.brand, size: 34, material: .cinnabarRed)
+        _ = JadeWallpaper()
+        _ = JadeInstrumentObsidianShell(
+            palette: .obsidianGold(islandSurfaceStyle: .obsidianGlass, reduceTransparency: false),
+            cornerRadius: 18
         )
-        _ = AssetTile(
-            model: AssetTileModel(
-                id: UUID(),
-                kind: .file,
-                title: "Spec.pdf",
-                summary: "/tmp/Spec.pdf",
-                metadataText: "0 B · 12 KB",
-                isExternalReference: true,
-                isSelected: true
-            ),
-            fileExtensionBadge: "PDF",
-            onCopy: {},
-            onQuickLook: {}
+        _ = JadeInstrumentCeladonShell(
+            shape: RoundedRectangle(cornerRadius: 16, style: .continuous),
+            palette: .celadon(colorScheme: .light, reduceTransparency: false)
         )
-        _ = AssetTile(
-            model: AssetTileModel(
-                id: UUID(),
-                kind: .text,
-                title: "Celadon Accent",
-                summary: "#67D0B1",
-                metadataText: "7 chars"
-            )
-        )
-        _ = IslandActionTile(
-            title: "Desk",
-            jadeIcon: .desk,
-            shortcutHint: "⇧⌘D",
-            badgeText: "4"
-        ) {}
-
-        let begoniaPath = BegoniaWindowShape().inset(by: 2).path(in: CGRect(x: 0, y: 0, width: 64, height: 64))
-        XCTAssertFalse(begoniaPath.isEmpty)
-        _ = BegoniaMedallion(size: 56) { Image(systemName: "sparkles") }
-        _ = JadeCornerFrame()
-        _ = RuyiKnotDivider()
-        _ = CinnabarSealBadge("枢")
-        _ = CeladonAmbientBackdrop()
     }
 
     func testExpandedIslandLayoutAccommodatesShelfWithoutClipping() {
@@ -106,6 +74,6 @@ final class UIPolishAndAnimationTests: XCTestCase {
         XCTAssertNotNil(expanded)
         XCTAssertEqual(expanded?.islandRect.height ?? 0, 288, accuracy: 0.1)
         XCTAssertLessThanOrEqual(expanded?.islandRect.maxY ?? 999, expanded?.panelFrame.height ?? 0)
-        XCTAssertEqual(expanded?.bottomRadius, 28)
+        XCTAssertEqual(expanded?.bottomRadius, 32)
     }
 }

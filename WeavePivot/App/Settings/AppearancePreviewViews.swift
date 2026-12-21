@@ -409,9 +409,9 @@ struct AppearancePreviewColumn: View {
                 VStack(spacing: appearance.density == .compact ? 4 : 6) {
                     HStack(spacing: 5) {
                         HStack(spacing: 3) {
-                            Circle().fill(Color(red: 0.96, green: 0.37, blue: 0.34)).frame(width: 5, height: 5)
-                            Circle().fill(Color(red: 0.98, green: 0.74, blue: 0.24)).frame(width: 5, height: 5)
-                            Circle().fill(Color(red: 0.16, green: 0.78, blue: 0.38)).frame(width: 5, height: 5)
+                            JadeBead(material: .cinnabarRed, size: 5, elevation: 0.45)
+                            JadeBead(material: .amberHoney, size: 5, elevation: 0.45)
+                            JadeBead(material: .imperialEmerald, size: 5, elevation: 0.45)
                         }
                         .padding(.leading, 4)
                         Spacer(minLength: 0)

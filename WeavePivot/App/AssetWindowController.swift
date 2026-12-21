@@ -351,17 +351,51 @@ struct AssetWindowContent: View {
     weak var chromeWindow: NSWindow?
 
     @State private var imageDocument = CaptureAnnotationDocument()
+    @State private var showingTranslationSplit = false
+
+    private var translatableText: String? {
+        guard bundle == nil,
+              image == nil,
+              !asset.payloadLocation.isExternalUserFile,
+              let readable = asset.readableText,
+              !readable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return readable
+    }
 
     var body: some View {
         if let controller = controllerBox.value {
             let appearanceState = controller.appearanceState
             let _ = appearanceState.language
             VStack(spacing: 0) {
-                titlebar
+                ZStack(alignment: .trailing) {
+                    titlebar
+                    if translatableText != nil, !controller.clipboardStore.mistEnabled {
+                        JadeIconButton(
+                            icon: .translateText,
+                            title: controller.text(
+                                showingTranslationSplit
+                                    ? "plugin.translation.hideSplit"
+                                    : "plugin.translation.showSplit"
+                            ),
+                            selected: showingTranslationSplit,
+                            size: 28
+                        ) {
+                            showingTranslationSplit.toggle()
+                        }
+                        .padding(.trailing, 14)
+                    }
+                }
                 workspace(controller: controller)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .jadeSurface(.shell, radius: 21)
                     .padding([.horizontal, .bottom], JadeLayout.windowInset)
+            }
+            .onChange(of: controller.clipboardStore.mistEnabled) { _, active in
+                if active {
+                    showingTranslationSplit = false
+                }
             }
             .ignoresSafeArea(.container, edges: .top)
             .background { JadeWallpaper().ignoresSafeArea() }
@@ -410,25 +444,77 @@ struct AssetWindowContent: View {
                 .padding(JadeSpacing.sm)
         } else if asset.kind == .text, let code = asset.readableText, code.utf8.count <= AssetSourceDocument.byteLimit,
                   case .bambooCodeSlip(let tag) = WeftArtifactClassifier.classify(asset) {
-            AssetInlineSourcePreview(code: code, language: SourceCodeLanguage.infer(fromTag: tag) ?? .other)
-                .padding(JadeSpacing.sm)
+            bilingualSplitContainer(controller: controller, sourceText: code) {
+                AssetInlineSourcePreview(code: code, language: SourceCodeLanguage.infer(fromTag: tag) ?? .other)
+                    .padding(JadeSpacing.sm)
+            }
         } else {
-            GeometryReader { proxy in
-                let desk = scope == .deskResident
-                JadeInspectorArtifactPreviewCard(
-                    asset: asset,
-                    height: max(180, proxy.size.height - 32),
-                    thumbnail: desk ? controller.deskStore.thumbnails[asset.id] : controller.clipboardStore.thumbnails[asset.id],
-                    bundleThumbnails: desk ? controller.deskStore.filePathThumbnails : controller.clipboardStore.filePathThumbnails,
-                    isMasked: false,
-                    fileFallbackIcon: JadeIconName.forAsset(asset),
-                    onOpenURL: { url in
-                        guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
-                        NSWorkspace.shared.open(url)
+            bilingualSplitContainer(controller: controller, sourceText: translatableText) {
+                GeometryReader { proxy in
+                    let desk = scope == .deskResident
+                    JadeInspectorArtifactPreviewCard(
+                        asset: asset,
+                        height: max(180, proxy.size.height - 32),
+                        thumbnail: desk ? controller.deskStore.thumbnails[asset.id] : controller.clipboardStore.thumbnails[asset.id],
+                        bundleThumbnails: desk ? controller.deskStore.filePathThumbnails : controller.clipboardStore.filePathThumbnails,
+                        isMasked: false,
+                        fileFallbackIcon: JadeIconName.forAsset(asset),
+                        onOpenURL: { url in
+                            guard AssetContextDetector.isAllowedExternalWebURL(url) else { return }
+                            NSWorkspace.shared.open(url)
+                        }
+                    )
+                    .padding(16)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func bilingualSplitContainer<Primary: View>(
+        controller: ApplicationController,
+        sourceText: String?,
+        @ViewBuilder primary: () -> Primary
+    ) -> some View {
+        if showingTranslationSplit,
+           let sourceText,
+           !controller.clipboardStore.mistEnabled {
+            let box = controllerBox
+            HStack(spacing: 0) {
+                primary()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                JadeDivider(orientation: .vertical)
+                JadeBilingualTextSplitPane(
+                    sourceText: sourceText,
+                    localize: { key in box.value?.text(key) ?? key },
+                    onCopy: { translated in
+                        guard let current = box.value, !current.clipboardStore.mistEnabled else { return }
+                        let copied = current.writeSuppressedTextToPasteboard(translated)
+                        showCopyFeedback(copied, controller: current)
+                    },
+                    onSaveToDesk: { translated in
+                        guard let current = box.value, !current.clipboardStore.mistEnabled else { return false }
+                        let saved = await current.deskStore.saveTextToDesk(
+                            translated,
+                            title: current.text("capture.vision.translate")
+                        ) != nil
+                        if saved {
+                            JadeToastPresenter.shared.show(
+                                current.text("island.result.collected"),
+                                tone: .success,
+                                in: chromeWindow
+                            )
+                        }
+                        return saved
+                    },
+                    onClose: {
+                        showingTranslationSplit = false
                     }
                 )
-                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        } else {
+            primary()
         }
     }
 

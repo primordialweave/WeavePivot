@@ -222,9 +222,8 @@ private struct GalleryFoundationActions: View {
                 JadeFoundationEditor(title: t("annotation"), value: $editorDraft, placeholder: t("note"),
                                      readOnly: editorMode == 1)
                     .disabled(editorMode == 2)
-                WeaveSearchField(query: $query, placeholder: t("search"), clearAccessibilityLabel: t("clear"),
-                                 noResultsMessage: !search.isEmpty && !names.contains(where: { $0.localizedStandardContains(search) }) ? t("noMatch") : nil,
-                                 presentation: .jade) { search = $0 }
+                JadeSearchField(query: $query, placeholder: t("search"), clearAccessibilityLabel: t("clear"),
+                                noResultsMessage: !search.isEmpty && !names.contains(where: { $0.localizedStandardContains(search) }) ? t("noMatch") : nil) { search = $0 }
                 if !search.isEmpty {
                     ForEach(names.filter { $0.localizedStandardContains(search) }, id: \.self) { Text($0).font(JadeTypography.caption) }
                 }
@@ -234,10 +233,10 @@ private struct GalleryFoundationActions: View {
         case .tags:
             VStack(alignment: .leading, spacing: 10) {
                 JadeAssetTagEditor(tags: $tags, suggestions: names, text: text)
-                FilterChipBar(items: [
-                    FilterChipItem(id: "all", title: t("all"), count: tags.count),
-                    FilterChipItem(id: "matched", title: t("suggestions"), count: tags.filter { names.contains($0) }.count)
-                ], selection: $filter, jadeStyle: true)
+                JadeFilterChipBar(items: [
+                    JadeFilterChipItem(id: "all", title: t("all"), count: tags.count),
+                    JadeFilterChipItem(id: "matched", title: t("suggestions"), count: tags.filter { names.contains($0) }.count)
+                ], selection: $filter)
                 let results = filter == "all" ? tags : tags.filter { names.contains($0) }
                 Text(results.isEmpty ? t("noMatch") : results.joined(separator: " · "))
                     .font(JadeTypography.caption).foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
@@ -251,6 +250,14 @@ private struct GalleryFoundationActions: View {
                             material = stone
                         }
                     }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 9) {
+                        JadeBead(material: material, size: 6)
+                        JadeBead(material: material, size: 8.5)
+                        JadeBead(material: material, size: 11)
+                        JadeBead(material: material, size: 9, motion: .breathing)
+                            .padding(.leading, 3)
+                    }
                 }
                 HStack {
                     Text(text("jade.material." + material.rawValue))
@@ -260,7 +267,7 @@ private struct GalleryFoundationActions: View {
                     Text(t("shortcut"))
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
-                    WeaveKeycapBadge("⌘K", tone: surfacePalette == .obsidianGold ? .onDark : .standard)
+                    JadeKeycapBadge("⌘K", tone: surfacePalette == .obsidianGold ? .onDark : .standard)
                 }
             }
         default: EmptyView()

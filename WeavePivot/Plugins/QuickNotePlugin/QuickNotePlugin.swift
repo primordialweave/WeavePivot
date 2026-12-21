@@ -296,7 +296,7 @@ public final class QuickNotePlugin: @unchecked Sendable,
             placement: .both,
             supportsDormantLiveWing: false,
             preferredCompartmentWidth: 584,
-            preferredCompartmentHeight: 268,
+            preferredCompartmentHeight: 196,
             order: 10
         )
     ]
@@ -408,9 +408,27 @@ public final class QuickNotePlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderDeckSnapshot(
+            size: size,
+            mode: mode,
+            isCompartment: isCompartment,
+            controlCenterTileSize: nil,
+            forceMistRedacted: false,
+            fieldValues: fieldValues
+        )
+    }
+
+    func renderDeckSnapshot(
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        controlCenterTileSize: ControlCenterTileSize?,
+        forceMistRedacted: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         let state = await store.snapshotState()
         let deckLayout = resolveDeckLayout(size: size, isCompartment: isCompartment)
-        if hostActions.isMistEnabled() {
+        if forceMistRedacted || hostActions.isMistEnabled() {
             let mistModel = JadeNoteDeckModel(
                 layout: deckLayout,
                 status: .mistRedacted,
@@ -423,7 +441,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
                 doneCount: 0,
                 pinnedCount: 0,
                 showCompleted: state.showCompleted,
-                isPreviewMode: mode == .preview
+                isPreviewMode: mode == .preview,
+                controlCenterTileSize: controlCenterTileSize
             )
             return JadeDeclarativeViewSnapshot(
                 title: "quicknote.widget.title",
@@ -444,10 +463,10 @@ public final class QuickNotePlugin: @unchecked Sendable,
 
         let orderedItems = await store.orderedItems(from: effectiveItems, includeCompleted: state.showCompleted)
         let maxVisibleItems: Int = switch deckLayout {
-        case .compact1x1: 3
-        case .wide2x1: 3
-        case .tall1x2: 5
-        case .canvas2x2: 6
+        case .compact1x1: 12
+        case .wide2x1: 4
+        case .tall1x2: 6
+        case .canvas2x2: 8
         case .compartment: QuickNoteStoreActor.maxItems
         }
 
@@ -478,7 +497,8 @@ public final class QuickNotePlugin: @unchecked Sendable,
             pinnedCount: pinnedCount,
             showCompleted: state.showCompleted,
             isPreviewMode: mode == .preview,
-            acceptedDraftID: fieldValues["acceptedDraftID"]?.stringValue
+            acceptedDraftID: fieldValues["acceptedDraftID"]?.stringValue,
+            controlCenterTileSize: controlCenterTileSize
         )
 
         return JadeDeclarativeViewSnapshot(
@@ -602,6 +622,20 @@ public final class QuickNotePlugin: @unchecked Sendable,
             } else {
                 await context?.services?.feedback?.showToast(message: hostActions.localize("quicknote.toast.failed"), tone: .error)
             }
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                isCompartment: isCompartment,
+                fieldValues: event.fieldValues
+            )
+        }
+
+        if event.actionID == "quicknote.toggleShowCompleted" {
+            let current = await store.snapshotState().showCompleted
+            let target = event.fieldValues["showCompleted"]?.boolValue ?? !current
+            await store.setShowCompleted(target)
+            try? await context?.services?.settings?.setValue(.bool(target), forKey: "showCompletedNotes")
+            await context?.services?.feedback?.performHaptic(.alignment)
             return await renderIslandWidget(
                 widgetID: widgetID,
                 size: size,

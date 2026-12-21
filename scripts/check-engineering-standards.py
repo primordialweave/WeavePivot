@@ -2,7 +2,7 @@
 """
 WeavePivot Unified Engineering Standards Static Guard.
 
-Enforces the 49 active engineering, architecture, security & integrity rules:
+Enforces the 53 active engineering, architecture, horology, security & integrity rules:
   - JUI-01..15  (docs/design/JADE_UI_STANDARD.md via check-jade-ui-standard.py)
   - BKD-01..07  (docs/engineering/SWIFT_BACKEND_STANDARD.md)
   - BKD-08      (Cross-layer module boundaries: WeaveMediaUI DAG, App 8-file composition root, Plugins x StageHosts)
@@ -11,6 +11,7 @@ Enforces the 49 active engineering, architecture, security & integrity rules:
   - BKD-11      (Swift String .contains("\\r") / .contains("\\n") forbidden; use .utf8 / .unicodeScalars)
   - BKD-12      (Production classes/actors holding NSEvent monitors, DispatchSource, or stored POSIX FDs must declare primary deinit / isolated deinit)
   - MOT-01..12  (docs/design/MOTION_STANDARD.md V3.0 — Perceptual Spring single source, A2 Jade floating surfaces, auto-sleeping CADisplayLink allowlist, zero .shadow(.inner), zero Animatable GlassEffectContainer, zero matchedGeometryEffect, zero .easeIn(, zero StageHosts ViewThatFits)
+  - HOR-01..04  (docs/design/HOROLOGY_INSTRUMENT_STANDARD.md — Horology SSOT single-shell discipline, zero .clear gradient stops in horological instruments, zero .muttonFatWhite in Control Center / horology decks, zero resurrected deleted legacy Weave* compatibility layer)
   - TST-01..02  (docs/engineering/TESTING_AND_L10N_STANDARD.md)
   - L10N-01..04 (docs/engineering/TESTING_AND_L10N_STANDARD.md & docs/design/TERMINOLOGY_STANDARD.md SSOT)
   - PRJ-01      (Xcode project.pbxproj target membership sync via exact repo-relative POSIX paths)
@@ -82,6 +83,194 @@ MOT07_DISPLAYLINK_ALLOWLIST: set[str] = {
     "WeavePivot/App/MotionBenchmarkHarness.swift",
 }
 
+# Explicit 6-file Stage-2 thin forwarding facade allowlist (HOR-01).
+# These thin wrappers must delegate directly to `JadeInstrumentObsidianShell` / `JadeInstrumentCeladonShell` / `JadeInstrumentScrew`;
+# any new plugin or file outside `WeavePivot/DesignSystem/Horology/` must call `JadeInstrument*` directly.
+HOR01_STAGE2_THIN_FACADE_ALLOWLIST: set[str] = {
+    "WeavePivot/DesignSystem/Components/YujianInstrumentControls.swift",
+    "WeavePivot/DesignSystem/Components/YujianControlCenterDeckView.swift",
+    "WeavePivot/DesignSystem/Components/YuelingInstrumentControls.swift",
+    "WeavePivot/DesignSystem/Components/YuelingControlCenterDeckView.swift",
+    "WeavePivot/DesignSystem/Components/JadeObsidianLivePulseAtoms.swift",
+    "WeavePivot/DesignSystem/Components/LianxingInstrumentAtoms.swift",
+}
+
+HOROLOGY_INSTRUMENT_PREFIXES: tuple[str, ...] = (
+    "Qingyin",
+    "Yujian",
+    "Yueling",
+    "Zhiwei",
+    "Lianxing",
+    "Zhiliu",
+    "Yishu",
+    "Wanxiang",
+    "JadeObsidian",
+    "JadeControlCenter",
+    "JadePluginControlCenter",
+    "IslandSystem",
+)
+
+HOR01_LOCAL_SHELL_STRUCT_RX = re.compile(
+    r"^\s*(?:(?:public|internal|package|private|fileprivate)\s+)?struct\s+"
+    r"([A-Za-z_][A-Za-z0-9_]*(?:ObsidianChassis|CeladonGlassSurface|CeladonSurface|CornerScrew))\b"
+)
+HOR02_GRADIENT_CALL_RX = re.compile(r"\b(?:RadialGradient|LinearGradient|AngularGradient)\s*\(")
+HOR02_CLEAR_STOP_RX = re.compile(r"(?<![A-Za-z0-9_])(?:Color\s*\.\s*clear|\.\s*clear)\b")
+HOR03_MUTTON_FAT_RX = re.compile(r"\.muttonFatWhite\b")
+HOR04_LEGACY_COMPAT_RX = re.compile(
+    r"\b("
+    r"WeaveGlassSurfaceModifier|weaveGlassSurface|WeaveGlassGroup|WeaveSolidCardModifier|weaveSolidCard|"
+    r"WeavePressableButtonStyle|WeaveKeycapBadge|WeaveColorToken|WeaveAppearance|WeaveContrast|"
+    r"WeaveSpacing|WeaveRadius|WeaveTypography|WeaveSearchDebouncer|WeaveSearchField|"
+    r"BegoniaWindowShape|BegoniaMedallion|JadeCornerFrame|RuyiKnotDivider|CinnabarSealBadge|CeladonAmbientBackdrop|"
+    r"IslandActionTile|ClipRowModel|ClipRow|AssetTile|EmptyStateView|"
+    r"FilterChipBar|FilterChipItem|BatchActionBar|BatchActionItem|BatchActionMenu"
+    r")\b|\bWeaveIcons\s*\.\s*system\s*\("
+)
+
+
+def is_horology_instrument_path(rel_path: str) -> bool:
+    if rel_path.startswith("WeavePivot/DesignSystem/Horology/"):
+        return True
+    basename = posixpath.basename(rel_path)
+    if basename.startswith(HOROLOGY_INSTRUMENT_PREFIXES):
+        return True
+    if "ControlCenter" in basename and (
+        rel_path.startswith("WeavePivot/DesignSystem/") or rel_path.startswith("WeavePivot/Plugins/")
+    ):
+        return True
+    return False
+
+
+def _extract_balanced_block(text: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    for idx in range(open_idx, len(text)):
+        ch = text[idx]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return idx
+    return len(text) - 1
+
+
+def check_horology_and_legacy_source(rel_path: str, source: str, *, is_test: bool = False) -> list[Violation]:
+    """HOR-01..04: Horology SSOT single-shell discipline, zero .clear gradient stops, zero .muttonFatWhite in Control Center/Horology, zero legacy Weave* compatibility resurrection."""
+    violations: list[Violation] = []
+    raw_lines, _, call_lines = lex_swift_code(source)
+    call_text = "\n".join(call_lines)
+
+    # HOR-04: Deleted legacy compatibility layer must never be resurrected in production or tests
+    for idx, call_line in enumerate(call_lines, 1):
+        if not call_line.strip():
+            continue
+        snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else call_line.strip()
+        for lm in HOR04_LEGACY_COMPAT_RX.finditer(call_line):
+            sym = lm.group(1) or "WeaveIcons.system("
+            violations.append(
+                Violation(
+                    "HOR-04",
+                    rel_path,
+                    idx,
+                    snippet,
+                    f"Legacy compatibility symbol '{sym}' was deleted; use only the two canonical systems: Jade* (App/Hub) or Horology/ JadeInstrument* (Island/Compartments/Control Center).",
+                )
+            )
+
+    if is_test:
+        return violations
+
+    is_horology_ssot = rel_path.startswith("WeavePivot/DesignSystem/Horology/")
+    is_horology_surface = is_horology_instrument_path(rel_path)
+    is_control_center = "ControlCenter" in posixpath.basename(rel_path)
+
+    # HOR-01: Forbid private re-declaration of ObsidianChassis / CeladonGlassSurface / CeladonSurface / CornerScrew outside Horology/
+    if not is_horology_ssot:
+        line_offsets: list[int] = []
+        offset = 0
+        for line in call_lines:
+            line_offsets.append(offset)
+            offset += len(line) + 1
+        for idx, call_line in enumerate(call_lines, 1):
+            sm = HOR01_LOCAL_SHELL_STRUCT_RX.match(call_line)
+            if not sm:
+                continue
+            struct_name = sm.group(1)
+            snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else call_line.strip()
+            if rel_path not in HOR01_STAGE2_THIN_FACADE_ALLOWLIST:
+                violations.append(
+                    Violation(
+                        "HOR-01",
+                        rel_path,
+                        idx,
+                        snippet,
+                        f"Private horological shell/screw '{struct_name}' forbidden outside WeavePivot/DesignSystem/Horology/; use JadeInstrumentObsidianShell / JadeInstrumentCeladonShell / JadeInstrumentScrew directly.",
+                    )
+                )
+            else:
+                brace_pos = call_text.find("{", line_offsets[idx - 1])
+                if brace_pos != -1:
+                    end_pos = _extract_balanced_block(call_text, brace_pos, "{", "}")
+                    body = call_text[brace_pos : end_pos + 1]
+                    delegates_ssot = any(
+                        tok in body
+                        for tok in ("JadeInstrumentObsidianShell", "JadeInstrumentCeladonShell", "JadeInstrumentScrew")
+                    )
+                    draws_local = bool(re.search(r"\b(?:Canvas|LinearGradient|RadialGradient)\b", body))
+                    if not delegates_ssot or draws_local:
+                        violations.append(
+                            Violation(
+                                "HOR-01",
+                                rel_path,
+                                idx,
+                                snippet,
+                                f"Stage-2 facade '{struct_name}' must delegate strictly to JadeInstrument* SSOT with zero local Canvas/Gradient shell rendering.",
+                            )
+                        )
+
+    # HOR-02: Zero .clear / Color.clear inside gradients in Horology/ and horological instruments
+    if is_horology_surface:
+        seen_hor02_lines: set[int] = set()
+        for gm in HOR02_GRADIENT_CALL_RX.finditer(call_text):
+            paren_pos = gm.end() - 1
+            end_pos = _extract_balanced_block(call_text, paren_pos, "(", ")")
+            args_text = call_text[paren_pos : end_pos + 1]
+            for cm in HOR02_CLEAR_STOP_RX.finditer(args_text):
+                abs_pos = paren_pos + cm.start()
+                line_no = call_text.count("\n", 0, abs_pos) + 1
+                if line_no in seen_hor02_lines:
+                    continue
+                seen_hor02_lines.add(line_no)
+                snippet = raw_lines[line_no - 1].strip() if line_no - 1 < len(raw_lines) else ".clear"
+                violations.append(
+                    Violation(
+                        "HOR-02",
+                        rel_path,
+                        line_no,
+                        snippet,
+                        "Never use `.clear` / `Color.clear` inside gradients in Horology instruments; fade to same-hue `.opacity(0.0)` to avoid grey banding on Song Celadon glass.",
+                    )
+                )
+
+    # HOR-03: Zero legacy .muttonFatWhite in Control Center & Horology decks
+    if is_horology_surface or is_control_center:
+        for idx, call_line in enumerate(call_lines, 1):
+            if HOR03_MUTTON_FAT_RX.search(call_line):
+                snippet = raw_lines[idx - 1].strip() if idx - 1 < len(raw_lines) else call_line.strip()
+                violations.append(
+                    Violation(
+                        "HOR-03",
+                        rel_path,
+                        idx,
+                        snippet,
+                        "Legacy `.muttonFatWhite` is forbidden in Control Center and Horology decks; use JadeInstrumentCeladonShell / JadeInstrumentObsidianShell.",
+                    )
+                )
+
+    return violations
+
+
 # Explicit 8-file App/ composition-root allowlist per docs/architecture/05-module-boundaries.md (BKD-08).
 APP_COMPOSITION_ROOT_ALLOWLIST: set[str] = {
     "WeavePivot/App/ApplicationController.swift",
@@ -135,6 +324,7 @@ CANONICAL_PLUGIN_SPM_PRODUCTS: tuple[str, ...] = (
     "WeaveMediaControlPlugin",
     "WeaveMenuBarPlugin",
     "WeaveQuickNotePlugin",
+    "WeaveTranslatePlugin",
     "WeaveZhiweiPlugin",
 )
 
@@ -156,6 +346,7 @@ CANONICAL_SPM_TARGET_PATHS: dict[str, str] = {
     "WeaveMediaControlPlugin": "WeavePivot/Plugins/MediaControlPlugin",
     "WeaveMenuBarPlugin": "WeavePivot/Plugins/MenuBarPlugin",
     "WeaveQuickNotePlugin": "WeavePivot/Plugins/QuickNotePlugin",
+    "WeaveTranslatePlugin": "WeavePivot/Plugins/TranslatePlugin",
     "WeaveZhiweiPlugin": "WeavePivot/Plugins/ZhiweiPlugin",
 }
 
@@ -2107,7 +2298,9 @@ def run_all_checks(root: pathlib.Path) -> tuple[int, list[Violation]]:
     for p in sorted((root / "WeavePivot").rglob("*.swift")):
         prod_files += 1
         rel = p.relative_to(root).as_posix()
-        violations.extend(check_backend_and_motion_source(rel, p.read_text(encoding="utf-8")))
+        src = p.read_text(encoding="utf-8")
+        violations.extend(check_backend_and_motion_source(rel, src))
+        violations.extend(check_horology_and_legacy_source(rel, src, is_test=False))
 
     violations.extend(check_cross_plugin_coupling(root))
     violations.extend(check_cross_layer_boundaries(root))
@@ -2117,7 +2310,9 @@ def run_all_checks(root: pathlib.Path) -> tuple[int, list[Violation]]:
     for p in sorted((root / "Tests").rglob("*.swift")):
         test_files += 1
         rel = p.relative_to(root).as_posix()
-        violations.extend(check_test_source(rel, p.read_text(encoding="utf-8")))
+        src = p.read_text(encoding="utf-8")
+        violations.extend(check_test_source(rel, src))
+        violations.extend(check_horology_and_legacy_source(rel, src, is_test=True))
 
     violations.extend(check_l10n(root))
     violations.extend(check_terminology(root))
@@ -2809,12 +3004,65 @@ def run_self_test() -> int:
         return 1
     hits.extend(test_hits)
 
+    # Verify HOR-01..04 positive & negative cases
+    clean_horology = check_horology_and_legacy_source(
+        "WeavePivot/DesignSystem/Components/WanxiangTestInstrument.swift",
+        """
+        // zero .clear, zero .muttonFatWhite, zero WeaveColorToken, zero AssetTile
+        struct WanxiangCleanDeck: View {
+            var body: some View {
+                let model = AssetTileModel(id: UUID(), kind: .text, title: "ok", summary: "ok", metadataText: "ok")
+                _ = model
+                return RadialGradient(
+                    colors: [Color.orange.opacity(0.4), Color.orange.opacity(0.0)],
+                    center: .center,
+                    startRadius: 2,
+                    endRadius: 24
+                )
+            }
+        }
+        """,
+    )
+    if clean_horology:
+        print(f"SELF-TEST FAILED: false positive on clean horology code: {clean_horology}", file=sys.stderr)
+        return 1
+
+    bad_horology_hits = check_horology_and_legacy_source(
+        "WeavePivot/DesignSystem/Components/WanxiangBadControlCenter.swift",
+        """
+        struct BadPluginObsidianChassis: View { var body: some View { EmptyView() } }
+        let g1 = RadialGradient(colors: [Color.yellow.opacity(0.3), .clear], center: .center, startRadius: 1, endRadius: 12)
+        let g2 = LinearGradient(colors: [Color.clear, Color.black], startPoint: .top, endPoint: .bottom)
+        let mat: JadeMaterial = .muttonFatWhite
+        let oldToken = WeaveColorToken.surfaceCard
+        let oldBadge = WeaveKeycapBadge("⌘K")
+        let oldIcon = WeaveIcons.system(.clipboardCopy)
+        """,
+    )
+    bad_horology_rules = {v.rule for v in bad_horology_hits}
+    if (
+        bad_horology_rules != {"HOR-01", "HOR-02", "HOR-03", "HOR-04"}
+        or len([v for v in bad_horology_hits if v.rule == "HOR-02"]) != 2
+        or len([v for v in bad_horology_hits if v.rule == "HOR-04"]) != 3
+    ):
+        print(f"SELF-TEST FAILED: HOR-01..04 detection inaccurate: {bad_horology_hits}", file=sys.stderr)
+        return 1
+    bad_stage2_facade = check_horology_and_legacy_source(
+        "WeavePivot/DesignSystem/Components/YujianInstrumentControls.swift",
+        "struct YujianObsidianChassis: View { var body: some View { LinearGradient(colors: [.black], startPoint: .top, endPoint: .bottom) } }\n",
+    )
+    if not any(v.rule == "HOR-01" for v in bad_stage2_facade):
+        print(f"SELF-TEST FAILED: HOR-01 missed non-delegating Stage-2 facade: {bad_stage2_facade}", file=sys.stderr)
+        return 1
+    hits.extend(bad_horology_hits)
+
     rules_hit = {v.rule for v in hits}
     expected = {
         "BKD-01", "BKD-02", "BKD-04", "BKD-05", "BKD-06", "BKD-07",
         "BKD-09", "BKD-10", "BKD-11",
         "MOT-01", "MOT-02", "MOT-03", "MOT-04", "MOT-05", "MOT-06", "MOT-07",
         "MOT-08", "MOT-09", "MOT-10", "MOT-11", "MOT-12",
+        "HOR-01", "HOR-02", "HOR-03", "HOR-04",
         "TST-01", "TST-02",
         "L10N-03",
     }
@@ -2823,8 +3071,8 @@ def run_self_test() -> int:
         print(f"SELF-TEST FAILED: missed rules {missing}", file=sys.stderr)
         return 1
     print(
-        f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/test/l10n rules + "
-        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/L10N-04/PRJ-01/PRJ-02/PRJ-03/SEC-01 verified (49 active rules)."
+        f"SELF-TEST PASSED: all 15 UI + {len(expected)} inline backend/motion/horology/test/l10n rules + "
+        f"BKD-03/BKD-08/BKD-12/L10N-01/L10N-02/L10N-04/PRJ-01/PRJ-02/PRJ-03/SEC-01 verified (53 active rules)."
     )
     return 0
 
@@ -2854,7 +3102,7 @@ def main() -> int:
 
     print(
         f"Engineering Standards check PASSED (0 violations across {total_files} Swift files, "
-        f"project.pbxproj & *.xcstrings; 49 rules active: 15 UI + 12 BKD + 12 MOT + 2 TST + 4 L10N + 3 PRJ + 1 SEC)."
+        f"project.pbxproj & *.xcstrings; 53 rules active: 15 UI + 12 BKD + 12 MOT + 4 HOR + 2 TST + 4 L10N + 3 PRJ + 1 SEC)."
     )
     return 0
 

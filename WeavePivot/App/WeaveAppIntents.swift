@@ -10,6 +10,7 @@ import WeaveFlowEngine
 @MainActor
 enum WeaveAppIntentsBridge {
     weak static var controller: ApplicationController?
+    static var translationServiceOverride: (any OfflineTranslationProviding)?
 }
 
 /// Runs a declared deep-link action on an enabled WeavePivot plugin via macOS Shortcuts.
@@ -445,6 +446,120 @@ struct CleanTrackingURLIntent: AppIntent {
     }
 }
 
+/// Strictly offline text translation exposed to macOS Shortcuts (`builtin.translate`, `ADR-006`).
+/// Never triggers network calls or system download prompts; returns empty string when blocked by Safe Mode / Mist Shield / disabled plugin.
+struct TranslateTextOfflineIntent: AppIntent {
+    static let title: LocalizedStringResource = "Translate Text Offline"
+    static let description = IntentDescription("Translate text strictly offline using installed Apple Translation language packs.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Text")
+    var text: String
+
+    @Parameter(title: "Target Language Code", default: "auto")
+    var targetLanguage: String?
+
+    @Parameter(title: "Bilingual Output", default: false)
+    var bilingual: Bool?
+
+    init() {}
+
+    init(text: String, targetLanguage: String? = "auto", bilingual: Bool? = false) {
+        self.text = text
+        self.targetLanguage = targetLanguage
+        self.bilingual = bilingual
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .result(value: "")
+        }
+        let (allowed, service): (Bool, any OfflineTranslationProviding) = await MainActor.run {
+            let svc = WeaveAppIntentsBridge.translationServiceOverride ?? TranslationServiceRegistry.shared.current
+            guard let controller = WeaveAppIntentsBridge.controller else {
+                return (true, svc)
+            }
+            let permitted = !controller.isSafeModeActive
+                && controller.isPluginEnabled(BuiltInPluginID.translate)
+                && !controller.clipboardStore.mistEnabled
+            return (permitted, svc)
+        }
+        guard allowed else {
+            return .result(value: "")
+        }
+        let normalizedTarget = OfflineTranslationFormatter.normalizedCode(targetLanguage)
+        let mode: OfflineTranslationOutputMode = (bilingual == true) ? .bilingual : .translatedOnly
+        let outcome = await service.translateStrictlyOffline(
+            trimmed,
+            sourceCode: nil,
+            targetCode: normalizedTarget,
+            outputMode: mode
+        )
+        return .result(value: outcome.translatedText ?? "")
+    }
+}
+
+/// Strictly offline clipboard translation exposed to macOS Shortcuts (`builtin.translate`, `ADR-006`).
+/// Respects Safe Mode, plugin enablement, Mist Shield, and `SensitiveContentFilter` before reading or writing clipboard text.
+struct TranslateClipboardOfflineIntent: AppIntent {
+    static let title: LocalizedStringResource = "Translate Clipboard Offline"
+    static let description = IntentDescription("Translate the latest non-sensitive clipboard text strictly offline and copy the result.")
+    static let openAppWhenRun: Bool = false
+
+    @Parameter(title: "Target Language Code", default: "auto")
+    var targetLanguage: String?
+
+    @Parameter(title: "Bilingual Output", default: false)
+    var bilingual: Bool?
+
+    init() {}
+
+    init(targetLanguage: String? = "auto", bilingual: Bool? = false) {
+        self.targetLanguage = targetLanguage
+        self.bilingual = bilingual
+    }
+
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        let context: (controller: ApplicationController, text: String, service: any OfflineTranslationProviding)? = await MainActor.run {
+            guard let controller = WeaveAppIntentsBridge.controller,
+                  !controller.isSafeModeActive,
+                  controller.isPluginEnabled(BuiltInPluginID.translate),
+                  !controller.clipboardStore.mistEnabled else {
+                return nil
+            }
+            let rawText = controller.clipboardStore.items.first?.readableText
+                ?? (controller.automated ? nil : controller.clipboardStore.broker.board.string(forType: .string))
+            guard let trimmed = rawText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty,
+                  controller.clipboardStore.broker.sensitiveFilter.match(in: trimmed) == nil else {
+                return nil
+            }
+            let svc = WeaveAppIntentsBridge.translationServiceOverride ?? TranslationServiceRegistry.shared.current
+            return (controller, trimmed, svc)
+        }
+        guard let context else {
+            return .result(value: "")
+        }
+        let normalizedTarget = OfflineTranslationFormatter.normalizedCode(targetLanguage)
+        let mode: OfflineTranslationOutputMode = (bilingual == true) ? .bilingual : .translatedOnly
+        let outcome = await context.service.translateStrictlyOffline(
+            context.text,
+            sourceCode: nil,
+            targetCode: normalizedTarget,
+            outputMode: mode
+        )
+        guard let translated = outcome.translatedText, !translated.isEmpty else {
+            return .result(value: "")
+        }
+        await MainActor.run {
+            guard !context.controller.clipboardStore.mistEnabled else { return }
+            context.controller.writeSuppressedTextToPasteboard(translated)
+        }
+        return .result(value: translated)
+    }
+}
+
 /// Native macOS System Focus Filter (`SetFocusFilterIntent`, `ADR-034` Phase 3).
 /// Allows users in System Settings → Focus → Focus Filters → WeavePivot to silence non-urgent
 /// Island pulses or auto-enable Mist Shield whenever a macOS Focus Mode activates — 100% public AppIntents.
@@ -550,6 +665,14 @@ struct WeavePivotShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Clean URL",
             systemImageName: "link"
+        )
+        AppShortcut(
+            intent: TranslateClipboardOfflineIntent(),
+            phrases: [
+                "Translate clipboard offline in \(.applicationName)"
+            ],
+            shortTitle: "Translate Clipboard",
+            systemImageName: "translate"
         )
     }
 }

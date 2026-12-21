@@ -408,7 +408,7 @@ public final class CalendarPlugin: @unchecked Sendable,
             placement: .both,
             supportsDormantLiveWing: true,
             preferredCompartmentWidth: 620,
-            preferredCompartmentHeight: 264,
+            preferredCompartmentHeight: 196,
             order: 20
         )
     ]
@@ -548,11 +548,51 @@ public final class CalendarPlugin: @unchecked Sendable,
         isCompartment: Bool,
         fieldValues: [String: PluginSettingValue]
     ) async -> JadeDeclarativeViewSnapshot {
+        await renderDeckSnapshot(
+            size: size,
+            mode: mode,
+            isCompartment: isCompartment,
+            controlCenterTileSize: nil,
+            forceMistRedacted: false,
+            fieldValues: fieldValues
+        )
+    }
+
+    func renderDeckSnapshot(
+        size: IslandWidgetSize,
+        mode: IslandWidgetRenderMode,
+        isCompartment: Bool,
+        controlCenterTileSize: ControlCenterTileSize?,
+        forceMistRedacted: Bool,
+        fieldValues: [String: PluginSettingValue]
+    ) async -> JadeDeclarativeViewSnapshot {
         let cfg = await stateActor.config()
         let layout = deckLayout(for: size, isCompartment: isCompartment)
         let now = nowProvider()
         let calendar = CalendarAlmanac.gregorianCalendar(from: calendarProvider())
         let isChinese = prefersChineseLocale()
+
+        if forceMistRedacted {
+            let model = buildDeckModel(
+                layout: layout,
+                status: .mistRedacted,
+                now: now,
+                calendar: calendar,
+                isChinese: isChinese,
+                cfg: cfg,
+                allFetchedEvents: [],
+                mistCountdownLabel: nil,
+                isPreviewMode: mode == .preview,
+                controlCenterTileSize: controlCenterTileSize
+            )
+            return JadeDeclarativeViewSnapshot(
+                title: "calendar.widget.title",
+                subtitle: "calendar.mist.badge",
+                iconName: "calendar",
+                nodes: [.calendarDeck(id: "calendar.deck", model: model)],
+                revision: cfg.revision
+            )
+        }
 
         if mode == .preview {
             let previewEvents = buildPreviewEvents(now: now, calendar: calendar, isChinese: isChinese)
@@ -566,7 +606,8 @@ public final class CalendarPlugin: @unchecked Sendable,
                 cfg: cfg,
                 allFetchedEvents: previewEvents,
                 mistCountdownLabel: nil,
-                isPreviewMode: true
+                isPreviewMode: true,
+                controlCenterTileSize: controlCenterTileSize
             )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
@@ -590,7 +631,8 @@ public final class CalendarPlugin: @unchecked Sendable,
                 cfg: cfg,
                 allFetchedEvents: [],
                 mistCountdownLabel: nil,
-                isPreviewMode: false
+                isPreviewMode: false,
+                controlCenterTileSize: controlCenterTileSize
             )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
@@ -611,7 +653,8 @@ public final class CalendarPlugin: @unchecked Sendable,
                 cfg: cfg,
                 allFetchedEvents: [],
                 mistCountdownLabel: nil,
-                isPreviewMode: false
+                isPreviewMode: false,
+                controlCenterTileSize: controlCenterTileSize
             )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
@@ -666,7 +709,8 @@ public final class CalendarPlugin: @unchecked Sendable,
                     cfg: cfg,
                     allFetchedEvents: [],
                     mistCountdownLabel: safeETA,
-                    isPreviewMode: false
+                    isPreviewMode: false,
+                    controlCenterTileSize: controlCenterTileSize
                 )
                 return JadeDeclarativeViewSnapshot(
                     title: "calendar.widget.title",
@@ -703,7 +747,8 @@ public final class CalendarPlugin: @unchecked Sendable,
                 cfg: cfg,
                 allFetchedEvents: fetched,
                 mistCountdownLabel: nil,
-                isPreviewMode: false
+                isPreviewMode: false,
+                controlCenterTileSize: controlCenterTileSize
             )
             return JadeDeclarativeViewSnapshot(
                 title: "calendar.widget.title",
@@ -948,7 +993,8 @@ public final class CalendarPlugin: @unchecked Sendable,
         cfg: CalendarPluginStateActor.ConfigSnapshot,
         allFetchedEvents: [CalendarAgendaItem],
         mistCountdownLabel: String?,
-        isPreviewMode: Bool
+        isPreviewMode: Bool,
+        controlCenterTileSize: ControlCenterTileSize? = nil
     ) -> JadeCalendarDeckModel {
         let todayStart = calendar.startOfDay(for: now)
         let todayEnd = calendar.date(byAdding: .day, value: 1, to: todayStart) ?? todayStart.addingTimeInterval(86_400)
@@ -1053,15 +1099,15 @@ public final class CalendarPlugin: @unchecked Sendable,
                     selectedKey: selectedKey,
                     calendar: calendar,
                     events: [],
-                    includeLunar: showLunar && layout == .compartment
+                    includeLunar: showLunar && (layout == .compartment || layout == .canvas2x2)
                 )
             } else {
                 dayCells = []
             }
         }
 
-        let deckEvents = visibleEvents.map { mapEvent($0, now: now, compactCountdown: layout == .compact1x1 || layout == .tall1x2) }
-        let spotlightDeck = spotlightItem.map { mapEvent($0, now: now, compactCountdown: layout == .compact1x1) }
+        let deckEvents = visibleEvents.map { mapEvent($0, now: now, calendar: calendar, compactCountdown: layout == .compact1x1 || layout == .tall1x2) }
+        let spotlightDeck = spotlightItem.map { mapEvent($0, now: now, calendar: calendar, compactCountdown: layout == .compact1x1) }
 
         return JadeCalendarDeckModel(
             layout: layout,
@@ -1085,7 +1131,9 @@ public final class CalendarPlugin: @unchecked Sendable,
             todayTotalCount: todayTotalCount,
             todayRemainingCount: todayRemainingCount,
             isViewingToday: isViewingToday,
-            isPreviewMode: isPreviewMode
+            isPreviewMode: isPreviewMode,
+            controlCenterTileSize: controlCenterTileSize,
+            snapshotEpoch: now.timeIntervalSince1970
         )
     }
 
@@ -1125,7 +1173,7 @@ public final class CalendarPlugin: @unchecked Sendable,
         }
     }
 
-    private func mapEvent(_ item: CalendarAgendaItem, now: Date, compactCountdown: Bool) -> JadeCalendarDeckEvent {
+    private func mapEvent(_ item: CalendarAgendaItem, now: Date, calendar: Calendar, compactCountdown: Bool) -> JadeCalendarDeckEvent {
         let isOngoing = !item.isAllDay && item.startDate <= now && item.endDate > now
         let isPast = !item.isAllDay && item.endDate <= now
         let progress: Double? = {
@@ -1134,6 +1182,12 @@ public final class CalendarPlugin: @unchecked Sendable,
             guard total > 1 else { return nil }
             let elapsed = now.timeIntervalSince(item.startDate)
             return max(0.03, min(1.0, elapsed / total))
+        }()
+        let dayFraction: Double? = {
+            guard !item.isAllDay else { return nil }
+            let dayStart = calendar.startOfDay(for: item.startDate)
+            let secs = max(0, min(86_400, item.startDate.timeIntervalSince(dayStart)))
+            return secs / 86_400.0
         }()
         let timeLabel: String
         let endTimeLabel: String?
@@ -1161,7 +1215,10 @@ public final class CalendarPlugin: @unchecked Sendable,
             isAllDay: item.isAllDay,
             isOngoing: isOngoing,
             isPast: isPast,
-            progress: progress
+            progress: progress,
+            startEpoch: item.isAllDay ? nil : item.startDate.timeIntervalSince1970,
+            endEpoch: item.isAllDay ? nil : item.endDate.timeIntervalSince1970,
+            dayFraction: dayFraction
         )
     }
 

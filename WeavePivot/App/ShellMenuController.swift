@@ -454,12 +454,17 @@ final class ShellMenuController: NSObject, NSMenuDelegate {
         ]
     }
 
-    /// Opens 敛星's pinned standalone Liquid Celadon popover if pinned to the menu bar.
-    /// Returns `true` when presented, or `false` if 敛星 is not currently pinned as a standalone status item.
+    /// Opens 敛星's pinned standalone Liquid Celadon Star-Vault popover if pinned to the menu bar
+    /// (or anchored to WeavePivot's primary status item when `allowMainStatusFallback` is `true`, e.g. from Control Center's brass pull tab).
     @discardableResult
-    func presentPinnedMenuBarDeckPopover(autoFocusSearch: Bool = false) -> Bool {
-        guard let controller,
-              let button = pinnedStatusItems[BuiltInPluginID.menuBar]?.item.button else {
+    func presentPinnedMenuBarDeckPopover(
+        autoFocusSearch: Bool = false,
+        allowMainStatusFallback: Bool = false
+    ) -> Bool {
+        guard let controller else { return false }
+        let anchorButton = pinnedStatusItems[BuiltInPluginID.menuBar]?.item.button
+            ?? (allowMainStatusFallback ? statusItem?.button : nil)
+        guard let button = anchorButton else {
             return false
         }
         presentPinnedMenuBarDeckPopover(from: button, controller: controller, autoFocusSearch: autoFocusSearch)

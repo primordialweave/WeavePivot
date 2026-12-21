@@ -26,9 +26,9 @@ final class GalleryDesktopFieldTests: XCTestCase {
     @MainActor
     func testCompactBatchBarKeepsItsPrimaryActionAvailableOutsideTheMenu() throws {
         var copies = 0
-        let sample = BatchActionBar(selectedCount: 2, selectedLabel: "2 selected", actions: [
-            BatchActionItem(id: "copy", title: "Copy selection", systemIcon: .clipboardCopy) { copies += 1 },
-            BatchActionItem(id: "pin", title: "Pin selected examples", systemIcon: .clipboardPin) { XCTFail("Unexpected action") }
+        let sample = JadeBatchActionBar(selectedCount: 2, selectedLabel: "2 selected", actions: [
+            JadeBatchActionItem(id: "copy", title: "Copy selection", jadeIcon: .copy) { copies += 1 },
+            JadeBatchActionItem(id: "pin", title: "Pin selected examples", jadeIcon: .pin) { XCTFail("Unexpected action") }
         ], overflowTitle: "More", showsWhenEmpty: true)
         let host = NSHostingView(rootView: sample.frame(width: 220)
             .environment(\.accessibilityEnabled, true).environment(\.jadeForceOpaqueFallback, true))

@@ -470,6 +470,9 @@ public enum ControlCenterBuiltInID {
     public static let calendarAgenda = "builtin.calendar.cc.agenda"
     public static let quickNoteCard = "builtin.quicknote.cc.notes"
 
+    public static let translateQuick = "builtin.translate.cc.quick"
+    public static let translateCard = "builtin.translate.cc.card"
+
     public static let toolboxOCR = "builtin.archiveConvert.cc.ocr"
     public static let toolboxOpen = "builtin.archiveConvert.cc.open"
 

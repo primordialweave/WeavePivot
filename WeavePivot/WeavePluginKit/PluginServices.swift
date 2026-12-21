@@ -246,6 +246,124 @@ public protocol PluginLocationBroker: Sendable {
     func requestCurrentLocation(isUserInitiated: Bool) async throws -> PluginLocationReading
 }
 
+/// Output formatting mode for strictly on-device offline translation (`ADR-006`, `CAP-P2-05`).
+public enum OfflineTranslationOutputMode: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
+    case translatedOnly
+    case bilingual
+
+    public var id: String { rawValue }
+
+    public var localizationKey: String {
+        switch self {
+        case .translatedOnly: "plugin.translation.mode.translatedOnly"
+        case .bilingual: "plugin.translation.mode.bilingual"
+        }
+    }
+}
+
+/// Curated BCP-47 language presets used by Flow steps and quick pickers (pure Foundation).
+public enum OfflineTranslationLanguagePreset: String, CaseIterable, Codable, Sendable, Identifiable, Hashable {
+    case auto = "auto"
+    case zhHans = "zh-Hans"
+    case zhHant = "zh-Hant"
+    case en = "en"
+    case ja = "ja"
+    case ko = "ko"
+    case fr = "fr"
+    case de = "de"
+    case es = "es"
+
+    public var id: String { rawValue }
+
+    public var isAuto: Bool { self == .auto }
+
+    public static var explicitTargets: [OfflineTranslationLanguagePreset] {
+        allCases.filter { !$0.isAuto }
+    }
+
+    public func localizedTitle(autoLabel: String, locale: Locale = .current) -> String {
+        if isAuto { return autoLabel }
+        return locale.localizedString(forIdentifier: rawValue) ?? rawValue
+    }
+}
+
+/// Result of a strictly on-device offline translation attempt (`ADR-006`, `CAP-P2-05`, `F-03`).
+public enum OfflineTranslationOutcome: Equatable, Sendable {
+    case translated(text: String, sourceCode: String, targetCode: String)
+    case languagePackNotInstalled(sourceCode: String, targetCode: String)
+    case unsupportedLanguagePair(sourceCode: String, targetCode: String)
+    case failed(String)
+
+    public var translatedText: String? {
+        if case .translated(let text, _, _) = self { return text }
+        return nil
+    }
+
+    public var isSuccess: Bool {
+        if case .translated = self { return true }
+        return false
+    }
+}
+
+/// Capability-gated strictly on-device translation broker (`PluginCapability.localTranslation`, `ADR-006`).
+/// Never triggers cloud upload or system online consent dialogs; blocks immediately while Mist Shield is active.
+public protocol PluginTranslationBroker: Sendable {
+    func supportedLanguageCodes() async -> [String]
+    func inferLanguagePair(for text: String) -> (sourceCode: String, targetCode: String)
+    func translateOffline(
+        _ text: String,
+        sourceCode: String?,
+        targetCode: String?,
+        outputMode: OfflineTranslationOutputMode
+    ) async -> OfflineTranslationOutcome
+    func translateBatchOffline(
+        _ texts: [String],
+        sourceCode: String?,
+        targetCode: String?
+    ) async -> [OfflineTranslationOutcome]
+    func translate(
+        _ text: String,
+        sourceCode: String?,
+        targetCode: String?,
+        outputMode: OfflineTranslationOutputMode,
+        engineOverride: TranslationEngineID?
+    ) async -> OfflineTranslationOutcome
+    func activeEngineID() async -> TranslationEngineID
+}
+
+public extension PluginTranslationBroker {
+    func translate(
+        _ text: String,
+        sourceCode: String? = nil,
+        targetCode: String? = nil,
+        outputMode: OfflineTranslationOutputMode = .translatedOnly,
+        engineOverride: TranslationEngineID? = nil
+    ) async -> OfflineTranslationOutcome {
+        await translateOffline(text, sourceCode: sourceCode, targetCode: targetCode, outputMode: outputMode)
+    }
+
+    func activeEngineID() async -> TranslationEngineID {
+        .appleOffline
+    }
+
+    func translateOffline(
+        _ text: String,
+        sourceCode: String? = nil,
+        targetCode: String? = nil,
+        outputMode: OfflineTranslationOutputMode = .translatedOnly
+    ) async -> OfflineTranslationOutcome {
+        await translateOffline(text, sourceCode: sourceCode, targetCode: targetCode, outputMode: outputMode)
+    }
+
+    func translateBatchOffline(
+        _ texts: [String],
+        sourceCode: String? = nil,
+        targetCode: String? = nil
+    ) async -> [OfflineTranslationOutcome] {
+        await translateBatchOffline(texts, sourceCode: sourceCode, targetCode: targetCode)
+    }
+}
+
 /// Typed kernel event stream subscription (`PLUGIN_ARCHITECTURE.md §9`).
 public protocol PluginEventSubscribing: Sendable {
     func events() -> AsyncStream<KernelEvent>
@@ -254,7 +372,7 @@ public protocol PluginEventSubscribing: Sendable {
 // MARK: - Capability-Gated Services Container
 
 /// Runtime service handles injected into `PluginContext` upon activation.
-/// Privileged brokers (`assets`, `pasteboard`, `pinning`, `network`) are populated ONLY when the plugin
+/// Privileged brokers (`assets`, `pasteboard`, `pinning`, `network`, `translation`) are populated ONLY when the plugin
 /// declared and was granted the corresponding `PluginCapability` by `CapabilityGate`.
 /// Even when `network` is injected, every request remains blocked until the user opts in via Plugin Settings (`ADR-026`).
 public struct PluginContextServices: Sendable {
@@ -272,6 +390,7 @@ public struct PluginContextServices: Sendable {
     public let network: (any PluginNetworkBroker)?
     public let secrets: (any PluginSecretBroker)?
     public let location: (any PluginLocationBroker)?
+    public let translation: (any PluginTranslationBroker)?
 
     public init(
         assets: (any PluginAssetBroker)? = nil,
@@ -287,7 +406,8 @@ public struct PluginContextServices: Sendable {
         logger: (any PluginLogger)? = nil,
         network: (any PluginNetworkBroker)? = nil,
         secrets: (any PluginSecretBroker)? = nil,
-        location: (any PluginLocationBroker)? = nil
+        location: (any PluginLocationBroker)? = nil,
+        translation: (any PluginTranslationBroker)? = nil
     ) {
         self.assets = assets
         self.settings = settings
@@ -303,5 +423,6 @@ public struct PluginContextServices: Sendable {
         self.network = network
         self.secrets = secrets
         self.location = location
+        self.translation = translation
     }
 }

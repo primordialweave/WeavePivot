@@ -802,3 +802,33 @@
   - `python3 scripts/wp.py size-audit`（所有生产 Swift 文件 `<= 1500` 行、`.xcstrings <= 12000` 行）；
   - `swift build && swift test`（16 模块 DAG 0 警告 + `ControlCenterContractsTests` 与全部 `WeaveCoreTests` 通过）；
   - `xcodebuild test`（`ControlCenterIntegrationTests` 与相关核心单测全绿）。
+
+---
+
+### ADR-040 — 译枢（`builtin.translate`）多引擎路由架构与可选联网翻译隐私契约
+- **日期**：2026-12-20（维护者批准多引擎重构方向并落地）
+- **状态**：已批准（Accepted · 演进 ADR-006 / ADR-016 / ADR-022 / ADR-026）
+- **背景**：
+  1. 织枢 P0–P2 已建立跨舞台 Apple 端侧离线翻译底座与独立内置插件「译枢（`builtin.translate`）」，但仅靠系统离线语言包无法覆盖专业技术文档润色、小语种及用户已有翻译 API（Google / 微软 Azure / OpenAI 兼容模型 / 本机 Ollama / DeepLX / LibreTranslate 等）。
+  2. 为避免「各舞台割裂配置」与「绕过 `ADR-026` 零信任网络治理私自联网」，需将多引擎能力收口于共享路由层，并严格复用 `PluginNetworkGateway` 与 `PluginSecretStore`。
+- **决策**：
+  1. **单点配置、全域共享的 `TranslationRouter`（`WeaveServices/Translation/`）**：
+     - 在 `WeavePluginKit` 声明纯 Foundation 的 `TranslationEngineID`（`.appleOffline` / `.google` / `.microsoft` / `.openAICompatible` / `.customHTTP`）、`TranslationEngineConfig`、`TranslationEngineDescriptor` 与 `TranslationConnectivityCheckResult` 契约；
+     - 在 `WeaveServices/Translation/` 实现 5 组统一 `TranslationEngineProviding` 适配器：
+       - **Apple 本地（默认）**：`LiveOfflineTranslationService`（零联网、零费用、默认首选及离线兜底）；
+       - **Google 翻译**：支持官方 Cloud Translation v2（`translation.googleapis.com` + Keychain `X-Goog-Api-Key` 注入 + 原生数组批译）与可选社区免密通道（`translate.googleapis.com`，标注可能限流）；
+       - **微软翻译**：支持官方 Azure Translator v3（`api.cognitive.microsofttranslator.com` + Keychain `Ocp-Apim-Subscription-Key` + Region + 原生多段批译）与可选 Edge 免密通道（`edge.microsoft.com` + `api-edge.cognitive.microsofttranslator.com`，内存短效令牌缓存）；
+       - **OpenAI 兼容模型**：统一适配 OpenAI / DeepSeek / Gemini 兼容端点 / OpenRouter 及本机 `127.0.0.1` Ollama / LM Studio（`allowLocalhost`），支持自定义 Base URL、Model、System Prompt 与 JSON 数组结构化批译；
+       - **自定义 HTTP 模板**：支持自定义 URL、HTTP Method、Headers（含 `{{secret:custom_api_key}}` 占位）、JSON Body 模板（`{{text}}` / `{{source}}` / `{{target}}`）与轻量 JSONPath 提取器，免写死兼容 DeepLX、LibreTranslate 及企业网关。
+     - 通过 `TranslationRouter` 统一封装：内容哈希内存 LRU 缓存（雾隐护盾开启时立即清空）、**`SensitiveContentFilter` 出站前敏感词拦截**（命中密钥/私钥/Token 等禁止上传云端，自动回落 Apple 本地或阻断）、以及可配置失败降级链（云端断网/限流/未授权域名时自动回落 Apple 本地离线）。
+  2. **100% 遵循 `ADR-006` + `ADR-026` 零信任联网边界**：
+     - `WeaveTranslatePlugin` 将 `.networkOutbound` 列为**可选能力**并声明 `TranslateOnlineNetworkPolicy`（显式域名列表 + `allowLocalhost: true` + `allowUserCustomEndpoints: true`）；默认保持 100% 离线，仅在用户手动开启总开关并逐域名放行后才允许对应云端/本机引擎出站；
+     - 全部在线引擎**严禁直接调用 `URLSession`**（`BKD-04`），统一经宿主 `PluginNetworkGateway` 代发、反 SSRF 校验、`{{secret:<key>}}` Keychain 模板注入与脱敏审计；API Key 永不落明文配置或日志；
+     - 雾隐护盾开启时网络网关与路由器双层熔断，不发生任何外部请求。
+  3. **专属青玉设置页与全舞台赋能**：
+     - 「译枢」设置页升级为 `builtInCustom`（`TranslatePluginSettingsView`），提供主引擎与降级策略选择、逐引擎参数与 Keychain 密钥录入、一键「测试连接」，下方无缝衔接既有 `PluginNetworkAccessSection` 与系统权限审计；
+     - `ApplicationController` 将共享 `TranslationRouter` 注入全舞台（截图原位图译/视觉卡、剪贴板、织台、织纬、百宝箱、青玉贴屏、独立素材窗、织岛译仓、织流 `.translateText` 可选按步覆写引擎及 `AppIntents`）。
+- **验证依据**：
+  - `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（49 项全检 0 违规，严守 `BKD-04` / `BKD-08`）；
+  - `swift build && swift test`（17 模块 0 警告 + `TranslationRouter` 与 5 引擎适配器全量离线 Mock 单测通过）；
+  - `xcodebuild test` 与 Universal `Release`（`arm64 + x86_64`）构建全绿。

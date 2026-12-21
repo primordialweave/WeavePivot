@@ -44,6 +44,7 @@ struct PinnedMenuBarDeckPopoverView: View {
                     viewportHeight: JadeObsidianMenuBarDeckView.standalonePopoverViewportHeight,
                     showsBackdrop: false,
                     autoFocusOnAppear: autoFocusSearch,
+                    standaloneMenuBarDropdown: true,
                     resolveText: { key in
                         controller.localizedPluginText(key, pluginID: BuiltInPluginID.menuBar)
                     },
@@ -117,13 +118,16 @@ struct PinnedMenuBarDeckPopoverView: View {
 }
 
 /// Live Liquid Celadon Jade popover anchored to any pinned plugin's standalone menu-bar status icon
-/// when that plugin declares an Island widget (e.g. 晴岚 Qinglan Weather & third-party plugins, `ADR-039`).
+/// when that plugin declares an Island widget (e.g. 万象 Wanxiang & third-party plugins, `ADR-039`).
 struct PinnedPluginWidgetPopoverView: View {
     let controller: ApplicationController
     let pluginID: String
     let widgetID: String
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var snapshot: JadeDeclarativeViewSnapshot?
+    @State private var deferredActionTask: Task<Void, Never>?
 
     init(
         controller: ApplicationController,
@@ -142,6 +146,9 @@ struct PinnedPluginWidgetPopoverView: View {
     }
 
     var body: some View {
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
+        let shellShape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+
         Group {
             if let snapshot, snapshot.nodes.count == 1, case .weatherDeck(_, let model) = snapshot.nodes[0] {
                 let unframedModel = JadeWeatherDeckModel(
@@ -167,7 +174,13 @@ struct PinnedPluginWidgetPopoverView: View {
                     nextCityActionID: model.nextCityActionID,
                     cycleSceneActionID: model.cycleSceneActionID,
                     toggleUnitActionID: model.toggleUnitActionID,
-                    showsCardFrame: true
+                    locateActionID: model.locateActionID,
+                    addCityActionID: model.addCityActionID,
+                    addCityFieldID: model.addCityFieldID,
+                    addCityPlaceholder: model.addCityPlaceholder,
+                    removeCityActionID: model.removeCityActionID,
+                    citySuggestions: model.citySuggestions,
+                    showsCardFrame: false
                 )
                 JadeObsidianWeatherDeckView(
                     pluginID: pluginID,
@@ -178,6 +191,7 @@ struct PinnedPluginWidgetPopoverView: View {
                     },
                     onAction: handleAction
                 )
+                .padding(14)
             } else if let snapshot {
                 JadeDeclarativeViewRenderer(
                     pluginID: pluginID,
@@ -189,12 +203,24 @@ struct PinnedPluginWidgetPopoverView: View {
                     },
                     onAction: handleAction
                 )
-                .padding(12)
+                .padding(16)
             } else {
                 Color.clear
                     .frame(height: 220)
             }
         }
+        .background {
+            JadeInstrumentCeladonShell(
+                shape: shellShape,
+                palette: palette,
+                isHighlighted: false,
+                brushedGoldOutline: false,
+                showsCornerBolts: true,
+                boltDiameter: 6.4,
+                rimThickness: 4.8
+            )
+        }
+        .clipShape(shellShape)
         .frame(width: 448)
         .fixedSize(horizontal: false, vertical: true)
         .task {
@@ -206,9 +232,15 @@ struct PinnedPluginWidgetPopoverView: View {
                 isCompartment: true
             )
         }
+        .onDisappear {
+            deferredActionTask?.cancel()
+            deferredActionTask = nil
+        }
     }
 
     private func handleAction(_ event: JadeDeclarativeActionEvent) {
+        deferredActionTask?.cancel()
+        deferredActionTask = nil
         Task { @MainActor in
             if let updated = await controller.pluginRegistry.handleIslandWidgetAction(
                 event,
@@ -217,8 +249,30 @@ struct PinnedPluginWidgetPopoverView: View {
                 isCompartment: true
             ) {
                 snapshot = updated
+                if let deferredID = updated.deferredActionID, !deferredID.isEmpty {
+                    let deferredEvent = JadeDeclarativeActionEvent(
+                        pluginID: event.pluginID,
+                        surfaceID: event.surfaceID,
+                        actionID: deferredID
+                    )
+                    deferredActionTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(160))
+                        guard !Task.isCancelled else { return }
+                        if let resolved = await controller.pluginRegistry.handleIslandWidgetAction(
+                            deferredEvent,
+                            widgetID: widgetID,
+                            size: .canvas2x2,
+                            isCompartment: true
+                        ), !Task.isCancelled {
+                            snapshot = resolved
+                            controller.islandHost.refreshActiveIslandWidgetSnapshots()
+                            controller.pluginSettingsRevision &+= 1
+                        }
+                    }
+                }
             }
             controller.islandHost.refreshActiveIslandWidgetSnapshots()
+            controller.pluginSettingsRevision &+= 1
         }
     }
 }

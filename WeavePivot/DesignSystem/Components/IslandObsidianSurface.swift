@@ -5,6 +5,108 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
+/// Deterministic optical melt parameters for the three Weave Island base personas (`obsidianGlass` /
+/// `pureObsidian` / `celadonLustre`) across `SurfaceTranslucencyLevel` and accessibility fallbacks (`ADR-015`, `ADR-024`).
+///
+/// Design physics ("Optical Gravity Drip from the Notch"):
+/// - `0...safeAreaTop` remains pure `#000000` (`collarAlpha = 1.0` when notch-fused) so the MacBook hardware
+///   bezel fuses seamlessly with zero seam.
+/// - Below the collar, `obsidianGlass` melts nonlinearly down to crystal-translucent macOS 26 Liquid Glass,
+///   `celadonLustre` melts into a translucent subsurface jade glaze with bottom caustic uplight, and
+///   `pureObsidian` stays an opaque matte zero-glass darkroom monolith for maximum visual contrast between personas.
+public struct IslandSurfaceOpticalProfile: Sendable, Equatable {
+    public let glassOpacity: Double
+    public let upperMeltAlpha: Double
+    public let midAlpha: Double
+    public let bottomAlpha: Double
+    public let sheenStrength: Double
+    public let sheenHeightFraction: CGFloat
+    public let minimumBlackHoldFraction: CGFloat
+    public let filigreeOpacityScale: Double
+    public let perimeterRimOpacity: Double
+    public let perimeterRimWidth: CGFloat
+
+    public static func resolve(
+        surfaceStyle: IslandSurfaceStyle,
+        translucency: SurfaceTranslucencyLevel,
+        flat: Bool
+    ) -> IslandSurfaceOpticalProfile {
+        if flat {
+            let rimWidth: CGFloat = switch surfaceStyle {
+            case .obsidianGlass: 1.0
+            case .pureObsidian: 0.95
+            case .celadonLustre: 1.15
+            }
+            return IslandSurfaceOpticalProfile(
+                glassOpacity: 0.0,
+                upperMeltAlpha: 1.0,
+                midAlpha: 1.0,
+                bottomAlpha: 1.0,
+                sheenStrength: 0.0,
+                sheenHeightFraction: 0.50,
+                minimumBlackHoldFraction: surfaceStyle == .pureObsidian ? 0.46 : 0.0,
+                filigreeOpacityScale: 0.0,
+                perimeterRimOpacity: surfaceStyle == .celadonLustre ? 0.56 : 0.85,
+                perimeterRimWidth: rimWidth
+            )
+        }
+
+        switch surfaceStyle {
+        case .obsidianGlass:
+            let (upper, mid, bottom): (Double, Double, Double) = switch translucency {
+            case .airy: (0.68, 0.36, 0.14)
+            case .warm: (0.78, 0.50, 0.24)
+            case .solid: (0.88, 0.68, 0.46)
+            }
+            return IslandSurfaceOpticalProfile(
+                glassOpacity: 1.0,
+                upperMeltAlpha: upper,
+                midAlpha: mid,
+                bottomAlpha: bottom,
+                sheenStrength: 0.13,
+                sheenHeightFraction: 0.46,
+                minimumBlackHoldFraction: 0.0,
+                filigreeOpacityScale: 1.0,
+                perimeterRimOpacity: 0.24,
+                perimeterRimWidth: 0.90
+            )
+
+        case .pureObsidian:
+            return IslandSurfaceOpticalProfile(
+                glassOpacity: 0.0,
+                upperMeltAlpha: 0.99,
+                midAlpha: 0.99,
+                bottomAlpha: 0.99,
+                sheenStrength: 0.0,
+                sheenHeightFraction: 0.45,
+                minimumBlackHoldFraction: 0.46,
+                filigreeOpacityScale: 0.65,
+                perimeterRimOpacity: 0.085,
+                perimeterRimWidth: 0.65
+            )
+
+        case .celadonLustre:
+            let (upper, mid, bottom): (Double, Double, Double) = switch translucency {
+            case .airy: (0.74, 0.50, 0.28)
+            case .warm: (0.84, 0.64, 0.40)
+            case .solid: (0.92, 0.78, 0.58)
+            }
+            return IslandSurfaceOpticalProfile(
+                glassOpacity: 0.94,
+                upperMeltAlpha: upper,
+                midAlpha: mid,
+                bottomAlpha: bottom,
+                sheenStrength: 0.34,
+                sheenHeightFraction: 0.58,
+                minimumBlackHoldFraction: 0.0,
+                filigreeOpacityScale: 1.35,
+                perimeterRimOpacity: 0.42,
+                perimeterRimWidth: 1.0
+            )
+        }
+    }
+}
+
 /// Obsidian-celadon Weave Island 2.0 surface (`ADR-015`, `ADR-024`):
 /// - Strictly preserves `#000000` solid collar across `0...safeAreaTop` on notched displays with a smooth
 ///   feathered collar transition into the body below.
@@ -90,77 +192,90 @@ public struct IslandObsidianSurface: View {
         self.accentHighlightColor = accentHighlightColor
     }
 
-    private var translucencyOpacityOffset: Double {
-        switch translucency {
-        case .airy: -0.10
-        case .warm: 0.0
-        case .solid: 0.12
-        }
-    }
-
     public var body: some View {
         let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+        let optical = IslandSurfaceOpticalProfile.resolve(
+            surfaceStyle: surfaceStyle,
+            translucency: translucency,
+            flat: flat
+        )
         // ADR-015 + MOTION_STANDARD V2.0: Notch-docked dormant remains #000000 pure optical black;
         // notchless floating capsules and expanded below-collar island surfaces morph via Liquid Glass.
-        let enableNativeGlass = (showSheen || !shape.isNotchFused) && !flat && surfaceStyle != .pureObsidian
+        let enableNativeGlass = (showSheen || !shape.isNotchFused) && optical.glassOpacity > 0.001
         let bodyBox = shape.bodyRect
         let glassCorner = shape.isNotchFused ? shape.bottomRadius : min(shape.bottomRadius, min(bodyBox.width, bodyBox.height) / 2)
 
-        let midAlpha: Double = {
-            if flat { return 1.0 }
-            switch surfaceStyle {
-            case .obsidianGlass: return min(0.99, max(0.82, 0.93 + translucencyOpacityOffset))
-            case .pureObsidian: return 0.99
-            case .celadonLustre: return min(0.99, max(0.81, 0.93 + translucencyOpacityOffset))
-            }
-        }()
-        let bottomAlpha: Double = {
-            if flat { return 1.0 }
-            switch surfaceStyle {
-            case .obsidianGlass: return min(0.98, max(0.79, 0.91 + translucencyOpacityOffset))
-            case .pureObsidian: return 0.99
-            case .celadonLustre: return min(0.98, max(0.78, 0.91 + translucencyOpacityOffset))
-            }
-        }()
+        let upperMeltAlpha = optical.upperMeltAlpha
+        let midAlpha = optical.midAlpha
+        let bottomAlpha = optical.bottomAlpha
 
-        // Seamless vertical gradient stops: physical notch collar (`0...safeAreaTop`) stays 100% pure `#000000`
-        // (`ADR-015`) and melts smoothly downward into each persona's distinct optical mood with zero hard cut line.
+        // Deep Song-dynasty celadon kiln glaze base used by `celadonLustre` so it always reads unmistakably
+        // like translucent jade stone even under default `.goldenWeft` rim palette, while dynamically inheriting
+        // the user's selected `JadeMaterial` hue when `rimPalette == .followAccent`.
+        let celadonKilnCore = Color(red: 12.0 / 255.0, green: 36.0 / 255.0, blue: 30.0 / 255.0)
+        let celadonKilnHighlight = Color(red: 108.0 / 255.0, green: 214.0 / 255.0, blue: 178.0 / 255.0)
+        let lustreTintColor: Color = rimPalette == .followAccent
+            ? accentColor
+            : celadonKilnCore.mix(with: accentColor, by: 0.28, in: .perceptual)
+        let lustreSheenColor: Color = rimPalette == .followAccent
+            ? accentColor
+            : celadonKilnHighlight.mix(with: accentColor, by: 0.22, in: .perceptual)
+        let lustreSheenMidColor: Color = rimPalette == .followAccent
+            ? accentHighlightColor
+            : celadonKilnHighlight.mix(with: JadeObsidianPalette.champagneBright, by: 0.30, in: .perceptual)
+
+        // Seamless vertical optical melt ("Optical Gravity Drip"):
+        // physical notch collar (`0...safeAreaTop`) stays 100% pure `#000000` (`ADR-015`) and melts nonlinearly
+        // downward into each persona's distinct optical archetype with zero hard cut line.
         let bodyTopColor: Color = {
             if shape.isNotchFused {
                 return .black
             }
             switch surfaceStyle {
             case .obsidianGlass:
-                return Color(red: 8.0 / 255.0, green: 10.0 / 255.0, blue: 15.0 / 255.0, opacity: midAlpha)
+                return Color(red: 8.0 / 255.0, green: 11.0 / 255.0, blue: 18.0 / 255.0, opacity: upperMeltAlpha)
             case .pureObsidian:
                 return Color(red: 2.0 / 255.0, green: 2.0 / 255.0, blue: 3.0 / 255.0, opacity: 0.99)
             case .celadonLustre:
-                return Color(red: 13.0 / 255.0, green: 10.0 / 255.0, blue: 7.0 / 255.0, opacity: midAlpha)
+                return Color(red: 8.0 / 255.0, green: 18.0 / 255.0, blue: 15.0 / 255.0)
+                    .mix(with: lustreTintColor, by: 0.14, in: .perceptual)
+                    .opacity(upperMeltAlpha)
+            }
+        }()
+        let bodyUpperMeltColor: Color = {
+            switch surfaceStyle {
+            case .obsidianGlass:
+                return Color(red: 7.0 / 255.0, green: 10.0 / 255.0, blue: 17.0 / 255.0, opacity: upperMeltAlpha)
+            case .pureObsidian:
+                return Color(red: 2.0 / 255.0, green: 2.0 / 255.0, blue: 3.0 / 255.0, opacity: 0.99)
+            case .celadonLustre:
+                return Color(red: 9.0 / 255.0, green: 20.0 / 255.0, blue: 17.0 / 255.0)
+                    .mix(with: lustreTintColor, by: 0.16, in: .perceptual)
+                    .opacity(upperMeltAlpha)
             }
         }()
         let bodyMidColor: Color = {
             switch surfaceStyle {
             case .obsidianGlass:
-                return Color(red: 10.0 / 255.0, green: 14.0 / 255.0, blue: 22.0 / 255.0, opacity: midAlpha)
+                return Color(red: 14.0 / 255.0, green: 21.0 / 255.0, blue: 34.0 / 255.0, opacity: midAlpha)
             case .pureObsidian:
-                return Color(red: 3.0 / 255.0, green: 3.0 / 255.0, blue: 4.0 / 255.0, opacity: 0.99)
+                return Color(red: 4.0 / 255.0, green: 4.0 / 255.0, blue: 5.0 / 255.0, opacity: 0.99)
             case .celadonLustre:
-                return Color(red: 19.0 / 255.0, green: 15.0 / 255.0, blue: 11.0 / 255.0, opacity: midAlpha)
+                return Color(red: 13.0 / 255.0, green: 30.0 / 255.0, blue: 25.0 / 255.0)
+                    .mix(with: lustreTintColor, by: 0.26, in: .perceptual)
+                    .opacity(midAlpha)
             }
         }()
         let bodyBottomColor: Color = {
             switch surfaceStyle {
             case .obsidianGlass:
-                return Color(red: 19.0 / 255.0, green: 27.0 / 255.0, blue: 42.0 / 255.0, opacity: bottomAlpha)
+                return Color(red: 24.0 / 255.0, green: 38.0 / 255.0, blue: 58.0 / 255.0, opacity: bottomAlpha)
             case .pureObsidian:
-                return Color(red: 11.0 / 255.0, green: 11.0 / 255.0, blue: 13.0 / 255.0, opacity: 0.99)
+                return Color(red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 13.0 / 255.0, opacity: 0.99)
             case .celadonLustre:
-                if rimPalette == .followAccent {
-                    return Color(red: 18.0 / 255.0, green: 16.0 / 255.0, blue: 16.0 / 255.0)
-                        .mix(with: accentColor, by: 0.16, in: .perceptual)
-                        .opacity(bottomAlpha)
-                }
-                return Color(red: 38.0 / 255.0, green: 27.0 / 255.0, blue: 15.0 / 255.0, opacity: bottomAlpha)
+                return Color(red: 18.0 / 255.0, green: 48.0 / 255.0, blue: 39.0 / 255.0)
+                    .mix(with: lustreTintColor, by: 0.42, in: .perceptual)
+                    .opacity(bottomAlpha)
             }
         }()
 
@@ -173,9 +288,10 @@ public struct IslandObsidianSurface: View {
         let showGlassBody = enableNativeGlass && bodyBox.width > 0 && belowCollarHeight > 0 && bodyHeight > 0
         let showElevationShadow = showSheen && !flat && bodyBox.width > 0 && bodyBox.height > safeAreaTop + 8
         let glazeTopColor: Color = isPureDormantNotch ? .black : bodyTopColor
+        let glazeUpperMeltColor: Color = isPureDormantNotch ? .black : bodyUpperMeltColor
         let glazeMidColor: Color = isPureDormantNotch ? .black : bodyMidColor
         let glazeBottomColor: Color = isPureDormantNotch ? .black : bodyBottomColor
-        let stealthMidHold: CGFloat = surfaceStyle == .pureObsidian ? 0.44 : 0.0
+        let stealthMidHold: CGFloat = optical.minimumBlackHoldFraction
 
         ZStack(alignment: .topLeading) {
             // Keep elevation shadow, native Liquid Glass, obsidian glaze, and notch collar continuously mounted
@@ -225,7 +341,7 @@ public struct IslandObsidianSurface: View {
                             topExtend: 0
                         )
                     )
-                    .opacity(showGlassBody ? (surfaceStyle == .celadonLustre ? 0.88 : 0.84) : 0)
+                    .opacity(showGlassBody ? optical.glassOpacity : 0)
                 } else {
                     GlassEffectContainer(spacing: 12) {
                         Color.clear
@@ -233,36 +349,48 @@ public struct IslandObsidianSurface: View {
                             .glassEffect(.regular, in: bodyRoundedRect)
                             .glassEffectID("weave.island.glassBody", in: glassMorphNamespace)
                     }
-                    .opacity(showGlassBody ? (surfaceStyle == .celadonLustre ? 0.88 : 0.84) : 0)
+                    .opacity(showGlassBody ? optical.glassOpacity : 0)
                     .offset(y: bodyStartY)
                     .modifier(IslandMidXPinEffect(midX: shape.midX))
                 }
             }
 
             // Seamless top-black vertical optical body glaze (pure `#000000` in dormant notch-fused state,
-            // smoothly easing from `#000000` across `0...safeAreaTop` down into each persona's lower glass hue).
+            // smoothly melting from `#000000` across `0...safeAreaTop` down into each persona's lower glass hue).
             // When `useGPUAmbientGoldRim` is active, a fixed-frame `Animatable` `CAGradientLayer` host updates
             // geometry directly on the GPU without animating SwiftUI `.frame()` at 120 Hz.
-        let resolvedAccentColor: Color = rimPalette == .followAccent ? accentColor : JadeObsidianPalette.champagne
-        let resolvedAccentHighlight: Color = rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagneBright
-        let sheenStrength: Double = switch surfaceStyle {
-        case .obsidianGlass: 0.03
-        case .pureObsidian: 0.0
-        case .celadonLustre: 0.14
-        }
+        let sheenStrength = optical.sheenStrength
+        let sheenBottomColor: Color = {
+            guard !flat && sheenStrength > 0.001 else { return .clear }
+            switch surfaceStyle {
+            case .obsidianGlass:
+                return Color(red: 0.72, green: 0.86, blue: 1.0).opacity(sheenStrength)
+            case .pureObsidian:
+                return .clear
+            case .celadonLustre:
+                return lustreSheenColor.opacity(sheenStrength)
+            }
+        }()
+        let sheenMidColor: Color = {
+            guard !flat && sheenStrength > 0.001 else { return .clear }
+            switch surfaceStyle {
+            case .obsidianGlass:
+                return Color(red: 0.78, green: 0.90, blue: 1.0).opacity(sheenStrength * 0.34)
+            case .pureObsidian:
+                return .clear
+            case .celadonLustre:
+                return lustreSheenMidColor.opacity(sheenStrength * 0.44)
+            }
+        }()
         let perimeterRimColor: Color = switch surfaceStyle {
         case .obsidianGlass:
-            flat ? JadeObsidianPalette.flatOpaqueBorder : Color(red: 0.78, green: 0.86, blue: 0.98).opacity(0.11)
+            flat ? JadeObsidianPalette.flatOpaqueBorder : Color(red: 0.82, green: 0.90, blue: 1.0).opacity(optical.perimeterRimOpacity)
         case .pureObsidian:
-            flat ? JadeObsidianPalette.flatOpaqueBorder : Color.white.opacity(0.06)
+            flat ? JadeObsidianPalette.flatOpaqueBorder : Color.white.opacity(optical.perimeterRimOpacity)
         case .celadonLustre:
-            resolvedAccentHighlight.opacity(flat ? 0.54 : 0.24)
+            lustreSheenMidColor.opacity(optical.perimeterRimOpacity)
         }
-        let perimeterRimWidth: CGFloat = switch surfaceStyle {
-        case .obsidianGlass: flat ? 1.0 : 0.65
-        case .pureObsidian: flat ? 0.95 : 0.65
-        case .celadonLustre: flat ? 1.1 : 0.85
-        }
+        let perimeterRimWidth: CGFloat = optical.perimeterRimWidth
         if useGPUAmbientGoldRim {
             IslandGPUBodyGlazeAnimatableView(
                 midX: shape.midX,
@@ -274,24 +402,28 @@ public struct IslandObsidianSurface: View {
                 collarHoldHeight: shape.isNotchFused ? max(0, safeAreaTop + 1.5) : 0,
                 minimumBlackHoldFraction: stealthMidHold,
                 glazeTopColor: glazeTopColor,
+                glazeUpperMeltColor: glazeUpperMeltColor,
                 glazeMidColor: glazeMidColor,
                 glazeBottomColor: glazeBottomColor,
-                sheenBottomColor: flat ? .clear : resolvedAccentColor.opacity(sheenStrength),
-                sheenMidColor: flat ? .clear : resolvedAccentHighlight.opacity(sheenStrength * 0.42),
+                sheenBottomColor: sheenBottomColor,
+                sheenMidColor: sheenMidColor,
+                sheenHeightFraction: optical.sheenHeightFraction,
                 celadonBorderColor: nil,
                 fallbackRimColor: perimeterRimColor,
                 fallbackRimWidth: perimeterRimWidth
             )
         } else {
             let collarFraction = bodyHeight > 1
-                ? min(0.44, max(stealthMidHold, shape.isNotchFused ? (safeAreaTop + 1.5) / bodyHeight : 0.0))
+                ? min(0.46, max(stealthMidHold, shape.isNotchFused ? (safeAreaTop + 1.5) / bodyHeight : 0.0))
                 : 0.0
-            let midFraction = min(0.78, max(collarFraction + 0.22, 0.56))
+            let upperMeltFraction = min(0.62, max(collarFraction + 0.14, 0.28))
+            let midFraction = min(0.84, max(upperMeltFraction + 0.18, 0.58))
             ZStack {
                 LinearGradient(
                     stops: [
                         .init(color: glazeTopColor, location: 0.0),
                         .init(color: glazeTopColor, location: Double(collarFraction)),
+                        .init(color: glazeUpperMeltColor, location: Double(upperMeltFraction)),
                         .init(color: glazeMidColor, location: Double(midFraction)),
                         .init(color: glazeBottomColor, location: 1.0)
                     ],
@@ -301,12 +433,12 @@ public struct IslandObsidianSurface: View {
                 if !flat && sheenStrength > 0.001 {
                     LinearGradient(
                         colors: [
-                            resolvedAccentColor.opacity(sheenStrength),
-                            resolvedAccentHighlight.opacity(sheenStrength * 0.42),
+                            sheenBottomColor,
+                            sheenMidColor,
                             Color.clear
                         ],
                         startPoint: .bottom,
-                        endPoint: .center
+                        endPoint: UnitPoint(x: 0.5, y: 1.0 - optical.sheenHeightFraction)
                     )
                     .opacity(showSheen ? 1 : 0)
                 }
@@ -314,8 +446,12 @@ public struct IslandObsidianSurface: View {
             .frame(width: bodyBox.width, height: bodyHeight)
             .clipShape(bodyRoundedRect)
             .overlay {
-                expandedJadeRimOverlay(flat: flat, bodyRoundedRect: bodyRoundedRect)
-                    .opacity(showSheen ? 1 : 0)
+                expandedJadeRimOverlay(
+                    rimColor: perimeterRimColor,
+                    lineWidth: perimeterRimWidth,
+                    bodyRoundedRect: bodyRoundedRect
+                )
+                .opacity(showSheen ? 1 : 0)
             }
             .offset(y: bodyStartY)
             .modifier(IslandMidXPinEffect(midX: shape.midX))
@@ -351,10 +487,16 @@ public struct IslandObsidianSurface: View {
                     height: bodyHeight,
                     cornerRadius: effectiveCorner,
                     collarTop: shape.isNotchFused ? safeAreaTop : 0,
-                    deepColor: rimPalette == .followAccent ? accentColor : JadeObsidianPalette.burnishedGold,
-                    midColor: rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagne,
-                    crownColor: rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagneBright,
-                    opacityScale: surfaceStyle == .celadonLustre ? 1.15 : (surfaceStyle == .pureObsidian ? 0.85 : 1.0)
+                    deepColor: surfaceStyle == .celadonLustre
+                        ? lustreSheenColor
+                        : (rimPalette == .followAccent ? accentColor : JadeObsidianPalette.burnishedGold),
+                    midColor: surfaceStyle == .celadonLustre
+                        ? lustreSheenMidColor
+                        : (rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagne),
+                    crownColor: surfaceStyle == .celadonLustre
+                        ? lustreSheenMidColor
+                        : (rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagneBright),
+                    opacityScale: optical.filigreeOpacityScale
                 )
                 .frame(width: bodyBox.width, height: bodyHeight)
                 .transaction { $0.animation = nil }
@@ -380,23 +522,10 @@ public struct IslandObsidianSurface: View {
     /// `PaintShapeLayer` backing-store synchronization during 120 Hz spring morphs).
     @ViewBuilder
     private func expandedJadeRimOverlay(
-        flat: Bool,
+        rimColor: Color,
+        lineWidth: CGFloat,
         bodyRoundedRect: RoundedRectangle
     ) -> some View {
-        let resolvedAccentHighlight: Color = rimPalette == .followAccent ? accentHighlightColor : JadeObsidianPalette.champagneBright
-        let rimColor: Color = switch surfaceStyle {
-        case .obsidianGlass:
-            flat ? JadeObsidianPalette.flatOpaqueBorder : Color(red: 0.78, green: 0.86, blue: 0.98).opacity(0.11)
-        case .pureObsidian:
-            flat ? JadeObsidianPalette.flatOpaqueBorder : Color.white.opacity(0.06)
-        case .celadonLustre:
-            resolvedAccentHighlight.opacity(flat ? 0.54 : 0.24)
-        }
-        let lineWidth: CGFloat = switch surfaceStyle {
-        case .obsidianGlass: flat ? 1.0 : 0.65
-        case .pureObsidian: flat ? 0.95 : 0.65
-        case .celadonLustre: flat ? 1.1 : 0.85
-        }
         bodyRoundedRect
             .strokeBorder(rimColor, lineWidth: lineWidth)
     }
@@ -700,6 +829,120 @@ public struct IslandObsidianSlotBackground: View {
     }
 }
 
+/// Three-persona translucent Liquid Glass backing for floating Island companion drawers (e.g. below-Island widget gallery).
+/// Centralizes untinted `GlassEffectContainer` + `.glassEffect(.regular)` inside DesignSystem (`ADR-015` / `JUI-13`)
+/// while matching the active `IslandSurfaceStyle` (`obsidianGlass`, `pureObsidian`, `celadonLustre`) and opaque fallbacks.
+public struct IslandObsidianFloatingDrawerSurface: View {
+    public let cornerRadius: CGFloat
+    public let surfaceStyle: IslandSurfaceStyle
+    public let translucency: SurfaceTranslucencyLevel
+    public let accentColor: Color
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+
+    public init(
+        cornerRadius: CGFloat = 26,
+        surfaceStyle: IslandSurfaceStyle,
+        translucency: SurfaceTranslucencyLevel,
+        accentColor: Color = JadeObsidianPalette.champagne
+    ) {
+        self.cornerRadius = cornerRadius
+        self.surfaceStyle = surfaceStyle
+        self.translucency = translucency
+        self.accentColor = accentColor
+    }
+
+    public var body: some View {
+        let flat = forceOpaqueFallback || reduceTransparency || contrast == .increased
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let profile = IslandSurfaceOpticalProfile.resolve(
+            surfaceStyle: surfaceStyle,
+            translucency: translucency,
+            flat: flat
+        )
+        ZStack {
+            if !flat && profile.glassOpacity > 0 {
+                GlassEffectContainer(spacing: 12) {
+                    Color.clear
+                        .glassEffect(.regular, in: shape)
+                }
+                .opacity(profile.glassOpacity)
+            }
+
+            if flat || surfaceStyle == .pureObsidian {
+                shape.fill(
+                    surfaceStyle == .celadonLustre
+                        ? Color(red: 0.045, green: 0.115, blue: 0.105)
+                        : JadeObsidianPalette.shell
+                )
+            } else {
+                switch surfaceStyle {
+                case .obsidianGlass:
+                    let topAlpha = min(0.74, max(0.36, profile.midAlpha * 0.96))
+                    let bottomAlpha = min(0.56, max(0.24, profile.bottomAlpha * 1.12))
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.028, green: 0.032, blue: 0.038).opacity(topAlpha),
+                                Color(red: 0.045, green: 0.054, blue: 0.064).opacity(bottomAlpha)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                case .celadonLustre:
+                    let topAlpha = min(0.80, max(0.42, profile.midAlpha * 0.96))
+                    let bottomAlpha = min(0.62, max(0.30, profile.bottomAlpha * 1.15))
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.035, green: 0.105, blue: 0.095).opacity(topAlpha),
+                                Color(red: 0.055, green: 0.155, blue: 0.138).opacity(bottomAlpha)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                case .pureObsidian:
+                    shape.fill(JadeObsidianPalette.shell)
+                }
+            }
+        }
+        .overlay {
+            let topRim: Color = if flat {
+                JadeObsidianPalette.flatOpaqueBorder.opacity(0.75)
+            } else {
+                switch surfaceStyle {
+                case .obsidianGlass: Color.white.opacity(0.22)
+                case .pureObsidian: Color.white.opacity(0.095)
+                case .celadonLustre: accentColor.opacity(0.34)
+                }
+            }
+            let bottomRim: Color = if flat {
+                JadeObsidianPalette.flatOpaqueBorder.opacity(0.55)
+            } else {
+                switch surfaceStyle {
+                case .obsidianGlass: accentColor.opacity(0.14)
+                case .pureObsidian: Color.white.opacity(0.045)
+                case .celadonLustre: Color.white.opacity(0.12)
+                }
+            }
+            shape
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [topRim, Color.white.opacity(0.06), bottomRim],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// Non-animating canvas box (`EmptyAnimatableData` `Layout`) that places its child at exact
 /// `(midX - contentWidth / 2, minY)` with size `(contentWidth, contentHeight)` inside the constant
 /// `panelFrame`. Both position and size snap atomically on frame 0 with ZERO 120 Hz layout invalidation
@@ -835,533 +1078,3 @@ public struct IslandAnimatedRoundedClipShape: Shape {
         return Path(roundedRect: clipRect, cornerRadius: clampedRadius, style: .continuous)
     }
 }
-
-/// Pure-GPU `CALayer.shadowPath` elevation shadow for `IslandObsidianSurface`.
-/// Eliminates SwiftUI `.shadow(radius: 13)` offscreen `RBLayer` blur texture reallocations and
-/// `RB::SharedSurfaceGroup::wait_for_allocations` `mach_msg` stalls during 120 Hz spring morphs.
-/// Not `@MainActor`-isolated to satisfy Swift 6.2 `SE-0470` (`Animatable` conformance).
-struct IslandGPUElevationShadowAnimatableView: View, Animatable {
-    let midX: CGFloat
-    var minY: CGFloat
-    var width: CGFloat
-    var height: CGFloat
-    var cornerRadius: CGFloat
-    let isVisible: Bool
-
-    nonisolated var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
-        get {
-            AnimatablePair(
-                AnimatablePair(width, height),
-                AnimatablePair(minY, cornerRadius)
-            )
-        }
-        set {
-            width = newValue.first.first
-            height = newValue.first.second
-            minY = newValue.second.first
-            cornerRadius = newValue.second.second
-        }
-    }
-
-    var body: some View {
-            IslandGPUElevationShadowRepresentable(
-                midX: midX,
-                minY: minY,
-                width: width,
-                height: height,
-                cornerRadius: cornerRadius,
-                isVisible: isVisible
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .transaction { $0.animation = nil }
-    }
-}
-
-private struct IslandGPUElevationShadowRepresentable: NSViewRepresentable {
-    let midX: CGFloat
-    let minY: CGFloat
-    let width: CGFloat
-    let height: CGFloat
-    let cornerRadius: CGFloat
-    let isVisible: Bool
-
-    func makeNSView(context: Context) -> IslandGPUElevationShadowNSView {
-        let view = IslandGPUElevationShadowNSView()
-        view.update(
-            midX: midX,
-            minY: minY,
-            width: width,
-            height: height,
-            cornerRadius: cornerRadius,
-            isVisible: isVisible
-        )
-        return view
-    }
-
-    func updateNSView(_ nsView: IslandGPUElevationShadowNSView, context: Context) {
-        nsView.update(
-            midX: midX,
-            minY: minY,
-            width: width,
-            height: height,
-            cornerRadius: cornerRadius,
-            isVisible: isVisible
-        )
-    }
-}
-
-@MainActor
-private final class IslandGPUElevationShadowNSView: NSView {
-    private let shadowLayer = CALayer()
-    private var lastRect: CGRect = .zero
-    private var lastCornerRadius: CGFloat = -1
-    private var lastVisible: Bool?
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        shadowLayer.backgroundColor = NSColor.black.withAlphaComponent(0.28).cgColor
-        shadowLayer.cornerCurve = .continuous
-        shadowLayer.shadowColor = NSColor.black.cgColor
-        shadowLayer.shadowOpacity = 0.34
-        shadowLayer.shadowRadius = 13
-        shadowLayer.shadowOffset = CGSize(width: 0, height: 7)
-        shadowLayer.isHidden = true
-        layer?.addSublayer(shadowLayer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func update(
-        midX: CGFloat,
-        minY: CGFloat,
-        width: CGFloat,
-        height: CGFloat,
-        cornerRadius: CGFloat,
-        isVisible: Bool
-    ) {
-        let w = max(0, width)
-        let h = max(0, height)
-        let rect = CGRect(x: midX - w * 0.5, y: minY, width: w, height: h)
-        let clampedCorner = min(max(0, cornerRadius), min(w, h) * 0.5)
-        let effectiveVisible = isVisible && w > 1 && h > 1
-
-        if rect == lastRect,
-           abs(clampedCorner - lastCornerRadius) < 0.05,
-           effectiveVisible == lastVisible {
-            return
-        }
-        lastRect = rect
-        lastCornerRadius = clampedCorner
-        lastVisible = effectiveVisible
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        shadowLayer.isHidden = !effectiveVisible
-        if effectiveVisible {
-            shadowLayer.frame = rect
-            shadowLayer.cornerRadius = clampedCorner
-            shadowLayer.shadowPath = CGPath(
-                roundedRect: CGRect(origin: .zero, size: rect.size),
-                cornerWidth: clampedCorner,
-                cornerHeight: clampedCorner,
-                transform: nil
-            )
-        }
-        CATransaction.commit()
-    }
-}
-
-/// Pure-GPU `CAShapeLayer` `#000000` notch collar for `IslandObsidianSurface`.
-/// Replaces SwiftUI `NotchIslandShape.fill(Color.black)` (which allocates and submits an `RBLayer`
-/// Metal texture on every 120 Hz morph tick) with a direct `CAShapeLayer.path` vector update.
-/// Not `@MainActor`-isolated to satisfy Swift 6.2 `SE-0470` (`Animatable` conformance).
-struct IslandNotchCollarAnimatableView: View, Animatable {
-    var shape: NotchIslandShape
-
-    nonisolated var animatableData: NotchIslandShape.AnimatableData {
-        get { shape.animatableData }
-        set { shape.animatableData = newValue }
-    }
-
-    var body: some View {
-        IslandNotchCollarRepresentable(shape: shape)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .transaction { $0.animation = nil }
-    }
-}
-
-private struct IslandNotchCollarRepresentable: NSViewRepresentable {
-    let shape: NotchIslandShape
-
-    func makeNSView(context: Context) -> IslandNotchCollarNSView {
-        let view = IslandNotchCollarNSView()
-        view.update(shape: shape)
-        return view
-    }
-
-    func updateNSView(_ nsView: IslandNotchCollarNSView, context: Context) {
-        nsView.update(shape: shape)
-    }
-}
-
-@MainActor
-private final class IslandNotchCollarNSView: NSView {
-    private let collarLayer = CAShapeLayer()
-    private var lastShape: NotchIslandShape?
-    private var lastBounds: CGRect = .zero
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        collarLayer.fillColor = NSColor.black.cgColor
-        collarLayer.strokeColor = nil
-        layer?.addSublayer(collarLayer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func layout() {
-        super.layout()
-        guard let shape = lastShape, !bounds.isEmpty, lastBounds != bounds else { return }
-        lastBounds = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        collarLayer.frame = bounds
-        collarLayer.path = shape.path(in: bounds).cgPath
-        CATransaction.commit()
-    }
-
-    func update(shape: NotchIslandShape) {
-        if lastShape == shape && lastBounds == bounds { return }
-        lastShape = shape
-        lastBounds = bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        collarLayer.frame = bounds
-        collarLayer.path = shape.path(in: bounds).cgPath
-        CATransaction.commit()
-    }
-}
-
-/// Fixed-frame pure-GPU `CALayer` + `CAGradientLayer` body glaze host for `IslandObsidianSurface`.
-/// Keeps its `NSView` fixed at full canvas size and updates `CALayer` geometry directly inside
-/// `CATransaction.setDisableActions(true)`, eliminating 120 Hz SwiftUI `.frame()` layout passes
-/// (`NSWindow._layoutViewTree`) and `RBLayer` clip mask reallocations.
-/// Not `@MainActor`-isolated to satisfy Swift 6.2 `SE-0470` (`Animatable` conformance).
-struct IslandGPUBodyGlazeAnimatableView: View, Animatable {
-    let midX: CGFloat
-    var minY: CGFloat
-    var width: CGFloat
-    var height: CGFloat
-    var cornerRadius: CGFloat
-    var sheenOpacity: CGFloat
-    let collarHoldHeight: CGFloat
-    let minimumBlackHoldFraction: CGFloat
-    let glazeTopColor: Color
-    let glazeMidColor: Color
-    let glazeBottomColor: Color
-    let sheenBottomColor: Color
-    let sheenMidColor: Color
-    let celadonBorderColor: Color?
-    let fallbackRimColor: Color?
-    let fallbackRimWidth: CGFloat
-
-    nonisolated var animatableData: AnimatablePair<
-        AnimatablePair<CGFloat, CGFloat>,
-        AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat>
-    > {
-        get {
-            AnimatablePair(
-                AnimatablePair(width, height),
-                AnimatablePair(AnimatablePair(minY, cornerRadius), sheenOpacity)
-            )
-        }
-        set {
-            width = newValue.first.first
-            height = newValue.first.second
-            minY = newValue.second.first.first
-            cornerRadius = newValue.second.first.second
-            sheenOpacity = newValue.second.second
-        }
-    }
-
-    var body: some View {
-        IslandGPUBodyGlazeRepresentable(
-            midX: midX,
-            minY: minY,
-            width: width,
-            height: height,
-            cornerRadius: cornerRadius,
-            sheenOpacity: sheenOpacity,
-            collarHoldHeight: collarHoldHeight,
-            minimumBlackHoldFraction: minimumBlackHoldFraction,
-            glazeTopColor: glazeTopColor,
-            glazeMidColor: glazeMidColor,
-            glazeBottomColor: glazeBottomColor,
-            sheenBottomColor: sheenBottomColor,
-            sheenMidColor: sheenMidColor,
-            celadonBorderColor: celadonBorderColor,
-            fallbackRimColor: fallbackRimColor,
-            fallbackRimWidth: fallbackRimWidth
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .allowsHitTesting(false)
-        .transaction { $0.animation = nil }
-    }
-}
-
-private struct IslandGPUBodyGlazeRepresentable: NSViewRepresentable {
-    let midX: CGFloat
-    let minY: CGFloat
-    let width: CGFloat
-    let height: CGFloat
-    let cornerRadius: CGFloat
-    let sheenOpacity: CGFloat
-    let collarHoldHeight: CGFloat
-    let minimumBlackHoldFraction: CGFloat
-    let glazeTopColor: Color
-    let glazeMidColor: Color
-    let glazeBottomColor: Color
-    let sheenBottomColor: Color
-    let sheenMidColor: Color
-    let celadonBorderColor: Color?
-    let fallbackRimColor: Color?
-    let fallbackRimWidth: CGFloat
-
-    func makeNSView(context: Context) -> IslandGPUBodyGlazeNSView {
-        let view = IslandGPUBodyGlazeNSView()
-        view.update(
-            midX: midX,
-            minY: minY,
-            width: width,
-            height: height,
-            cornerRadius: cornerRadius,
-            sheenOpacity: sheenOpacity,
-            collarHoldHeight: collarHoldHeight,
-            minimumBlackHoldFraction: minimumBlackHoldFraction,
-            glazeTopColor: glazeTopColor,
-            glazeMidColor: glazeMidColor,
-            glazeBottomColor: glazeBottomColor,
-            sheenBottomColor: sheenBottomColor,
-            sheenMidColor: sheenMidColor,
-            celadonBorderColor: celadonBorderColor,
-            fallbackRimColor: fallbackRimColor,
-            fallbackRimWidth: fallbackRimWidth
-        )
-        return view
-    }
-
-    func updateNSView(_ nsView: IslandGPUBodyGlazeNSView, context: Context) {
-        nsView.update(
-            midX: midX,
-            minY: minY,
-            width: width,
-            height: height,
-            cornerRadius: cornerRadius,
-            sheenOpacity: sheenOpacity,
-            collarHoldHeight: collarHoldHeight,
-            minimumBlackHoldFraction: minimumBlackHoldFraction,
-            glazeTopColor: glazeTopColor,
-            glazeMidColor: glazeMidColor,
-            glazeBottomColor: glazeBottomColor,
-            sheenBottomColor: sheenBottomColor,
-            sheenMidColor: sheenMidColor,
-            celadonBorderColor: celadonBorderColor,
-            fallbackRimColor: fallbackRimColor,
-            fallbackRimWidth: fallbackRimWidth
-        )
-    }
-}
-
-@MainActor
-private final class IslandGPUBodyGlazeNSView: NSView {
-    private let bodyLayer = CAGradientLayer()
-    private let sheenLayer = CAGradientLayer()
-    private let celadonBorderLayer = CALayer()
-    private let rimBorderLayer = CALayer()
-
-    private var lastRect: CGRect = .zero
-    private var lastCornerRadius: CGFloat = -1
-    private var lastSheenOpacity: CGFloat = -1
-    private var lastCollarHoldHeight: CGFloat = -1
-    private var lastMinBlackHold: CGFloat = -1
-    private var lastGlazeTopColor: Color?
-    private var lastGlazeMidColor: Color?
-    private var lastGlazeBottomColor: Color?
-    private var lastSheenBottomColor: Color?
-    private var lastSheenMidColor: Color?
-    private var lastCeladonBorderColor: Color?
-    private var lastFallbackRimColor: Color?
-    private var lastFallbackRimWidth: CGFloat = -1
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.masksToBounds = false
-
-        // `self.layer` is already top-down flipped (`isFlipped == true`), so `bodyLayer` inherits top-down
-        // coordinates (`contentsAreFlipped() == true`, `y = 0` top -> `y = 1` bottom) without double-flipping.
-        bodyLayer.masksToBounds = true
-        bodyLayer.cornerCurve = .continuous
-        bodyLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
-        bodyLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-        bodyLayer.locations = [0.0, 0.14, 0.56, 1.0]
-
-        sheenLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        sheenLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        sheenLayer.locations = [0.0, 0.5, 1.0]
-        bodyLayer.addSublayer(sheenLayer)
-
-        celadonBorderLayer.cornerCurve = .continuous
-        celadonBorderLayer.borderWidth = 3.0
-        celadonBorderLayer.isHidden = true
-        bodyLayer.addSublayer(celadonBorderLayer)
-
-        rimBorderLayer.cornerCurve = .continuous
-        rimBorderLayer.isHidden = true
-        bodyLayer.addSublayer(rimBorderLayer)
-
-        layer?.addSublayer(bodyLayer)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    func update(
-        midX: CGFloat,
-        minY: CGFloat,
-        width: CGFloat,
-        height: CGFloat,
-        cornerRadius: CGFloat,
-        sheenOpacity: CGFloat,
-        collarHoldHeight: CGFloat,
-        minimumBlackHoldFraction: CGFloat,
-        glazeTopColor: Color,
-        glazeMidColor: Color,
-        glazeBottomColor: Color,
-        sheenBottomColor: Color,
-        sheenMidColor: Color,
-        celadonBorderColor: Color?,
-        fallbackRimColor: Color?,
-        fallbackRimWidth: CGFloat
-    ) {
-        let w = max(0, width)
-        let h = max(0, height)
-        let rect = CGRect(x: midX - w * 0.5, y: minY, width: w, height: h)
-        let clampedCorner = min(max(0, cornerRadius), min(w, h) * 0.5)
-        let clampedOpacity = min(1, max(0, sheenOpacity))
-
-        let geomChanged = rect != lastRect
-            || abs(clampedCorner - lastCornerRadius) >= 0.05
-            || abs(collarHoldHeight - lastCollarHoldHeight) >= 0.2
-            || abs(minimumBlackHoldFraction - lastMinBlackHold) >= 0.005
-        let opacityChanged = abs(clampedOpacity - lastSheenOpacity) >= 0.005
-        let colorsChanged = glazeTopColor != lastGlazeTopColor
-            || glazeMidColor != lastGlazeMidColor
-            || glazeBottomColor != lastGlazeBottomColor
-            || sheenBottomColor != lastSheenBottomColor
-            || sheenMidColor != lastSheenMidColor
-            || celadonBorderColor != lastCeladonBorderColor
-            || fallbackRimColor != lastFallbackRimColor
-            || abs(fallbackRimWidth - lastFallbackRimWidth) >= 0.01
-
-        guard geomChanged || opacityChanged || colorsChanged else { return }
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-
-        if colorsChanged {
-            lastGlazeTopColor = glazeTopColor
-            lastGlazeMidColor = glazeMidColor
-            lastGlazeBottomColor = glazeBottomColor
-            lastSheenBottomColor = sheenBottomColor
-            lastSheenMidColor = sheenMidColor
-            lastCeladonBorderColor = celadonBorderColor
-            lastFallbackRimColor = fallbackRimColor
-            lastFallbackRimWidth = fallbackRimWidth
-
-            let topCG = NSColor(glazeTopColor).usingColorSpace(.sRGB)?.cgColor ?? NSColor.black.cgColor
-            let midCG = NSColor(glazeMidColor).usingColorSpace(.sRGB)?.cgColor ?? NSColor.black.cgColor
-            let botCG = NSColor(glazeBottomColor).usingColorSpace(.sRGB)?.cgColor ?? NSColor.black.cgColor
-            bodyLayer.colors = [topCG, topCG, midCG, botCG]
-
-            let sheenBotCG = NSColor(sheenBottomColor).usingColorSpace(.sRGB)?.cgColor ?? NSColor.clear.cgColor
-            let sheenMidCG = NSColor(sheenMidColor).usingColorSpace(.sRGB)?.cgColor ?? NSColor.clear.cgColor
-            sheenLayer.colors = [sheenBotCG, sheenMidCG, NSColor.clear.cgColor]
-
-            if let celadonBorderColor {
-                celadonBorderLayer.borderColor = NSColor(celadonBorderColor).usingColorSpace(.sRGB)?.cgColor
-            } else {
-                celadonBorderLayer.borderColor = nil
-            }
-
-            if let fallbackRimColor {
-                rimBorderLayer.borderColor = NSColor(fallbackRimColor).usingColorSpace(.sRGB)?.cgColor
-                rimBorderLayer.borderWidth = fallbackRimWidth
-            } else {
-                rimBorderLayer.borderColor = nil
-            }
-        }
-
-        if geomChanged {
-            lastRect = rect
-            lastCornerRadius = clampedCorner
-            lastCollarHoldHeight = collarHoldHeight
-            lastMinBlackHold = minimumBlackHoldFraction
-            bodyLayer.isHidden = w < 0.5 || h < 0.5
-            bodyLayer.frame = rect
-            bodyLayer.cornerRadius = clampedCorner
-
-            let collarFraction = h > 1
-                ? min(0.44, max(minimumBlackHoldFraction, collarHoldHeight / h))
-                : 0.0
-            let midFraction = min(0.78, max(collarFraction + 0.22, 0.56))
-            bodyLayer.locations = [
-                NSNumber(value: 0.0),
-                NSNumber(value: Double(collarFraction)),
-                NSNumber(value: Double(midFraction)),
-                NSNumber(value: 1.0)
-            ]
-
-            let localBounds = CGRect(origin: .zero, size: rect.size)
-            let sheenHeight = h * 0.5
-            sheenLayer.frame = CGRect(x: 0, y: h - sheenHeight, width: w, height: sheenHeight)
-            celadonBorderLayer.frame = localBounds
-            celadonBorderLayer.cornerRadius = clampedCorner
-            rimBorderLayer.frame = localBounds
-            rimBorderLayer.cornerRadius = clampedCorner
-        }
-
-        if opacityChanged || colorsChanged {
-            lastSheenOpacity = clampedOpacity
-            let opacityFloat = Float(clampedOpacity)
-            sheenLayer.isHidden = opacityFloat <= 0.002
-            sheenLayer.opacity = opacityFloat
-            let showCeladon = celadonBorderColor != nil && opacityFloat > 0.002
-            celadonBorderLayer.isHidden = !showCeladon
-            celadonBorderLayer.opacity = opacityFloat
-            let showRim = fallbackRimColor != nil && opacityFloat > 0.002
-            rimBorderLayer.isHidden = !showRim
-            rimBorderLayer.opacity = opacityFloat
-        }
-
-        CATransaction.commit()
-    }
-}
-

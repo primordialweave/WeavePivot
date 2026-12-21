@@ -294,6 +294,7 @@ struct ShortcutsSettingsView: View {
         case BuiltInPluginID.quickNote: return controller.text("quicknote.plugin.title")
         case BuiltInPluginID.calendar: return controller.text("calendar.plugin.title")
         case BuiltInPluginID.menuBar: return controller.text("plugin.menubar.title")
+        case BuiltInPluginID.translate: return controller.text("plugin.translate.title")
         default: return ownerID
         }
     }

@@ -281,7 +281,7 @@ extension IslandStageTests {
         host.refreshActiveIslandWidgetSnapshots()
         let calBusySize = waitAlignedPlugin(
             "cal-busy", widgetID: calDesc.id, revision: 2,
-            expectWidth: { $0 > calEmptySize.width + 10 && $0 < hubWidth },
+            expectWidth: { $0 > calEmptySize.width + 10 && abs($0 - hubWidth) > 4 },
             expectBodyHeight: { $0 > calEmptySize.height + 5 }
         )
 
@@ -352,7 +352,7 @@ extension IslandStageTests {
             expectBodyHeight: { $0 > mediaIdleSize.height + 10 }
         )
 
-        // Catches the 650-pt over-proposal regression where a long title stays on 1 line and fails to expand height.
+        // State 01 playback capsule keeps fixed horological height regardless of long titles (single-line truncation, zero vertical jolt).
         snapshots.map[mediaDesc.id] = JadeDeclarativeViewSnapshot(
             title: "清音", subtitle: nil, iconName: "music",
             nodes: [.mediaDeck(id: "med", model: mediaTwoLine)], revision: 3
@@ -361,9 +361,10 @@ extension IslandStageTests {
         let mediaTwoLineSize = waitAlignedPlugin(
             "media-2line", widgetID: mediaDesc.id, revision: 3,
             expectWidth: { $0 < hubWidth },
-            expectBodyHeight: { $0 > mediaOneLineSize.height + 5 }
+            expectBodyHeight: { abs($0 - mediaOneLineSize.height) <= 1.0 }
         )
 
+        // State 02 mechanical shutter morph keeps identical capsule height to State 01 (in-place horizontal morph, zero vertical jump).
         snapshots.map[mediaDesc.id] = JadeDeclarativeViewSnapshot(
             title: "清音", subtitle: nil, iconName: "music",
             nodes: [.mediaDeck(id: "med", model: mediaLyrics)], revision: 4
@@ -372,7 +373,7 @@ extension IslandStageTests {
         _ = waitAlignedPlugin(
             "media-lyrics", widgetID: mediaDesc.id, revision: 4,
             expectWidth: { $0 < hubWidth },
-            expectBodyHeight: { $0 > mediaTwoLineSize.height + 10 }
+            expectBodyHeight: { abs($0 - mediaTwoLineSize.height) <= 1.0 }
         )
 
         snapshots.map[mediaDesc.id] = JadeDeclarativeViewSnapshot(

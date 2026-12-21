@@ -234,6 +234,86 @@ final class DeskTransferTests: XCTestCase {
         await repository.close()
     }
 
+    func testDeskTaskVisibilityFiltersNonExportTasksAutoDismissesCompletedAndRetainsFailedUntilDismissed() async throws {
+        let repository = try SQLiteAssetRepository(mode: .memoryOnly, blobStore: ManagedBlobStore(mode: .memoryOnly))
+        let engine = TaskEngine()
+        let store = DeskStore(repository: repository, taskEngine: engine)
+        store.completedTaskAutoDismissDuration = 0.08
+        store.observeTasks()
+        defer { store.stopObservingTasks() }
+
+        // 1. Unrelated TaskEngine tasks (OCR / Flow / Toolbox) must never leak into Desk.
+        let ocrID = await engine.run(TaskSubmission(kind: "capture.ocr", inputAssetIDs: [], isCancellable: true)) { _, _ in [] }
+        let flowID = await engine.run(TaskSubmission(kind: "flow.preset.bundleArchiveZip", inputAssetIDs: [], isCancellable: true)) { _, _ in [] }
+        await engine.awaitCompletion(id: ocrID)
+        await engine.awaitCompletion(id: flowID)
+
+        // 2. A Desk export task appears and auto-dismisses after succeeding.
+        let exportID = await engine.run(TaskSubmission(kind: DeskStore.deskExportTaskKind, inputAssetIDs: [], isCancellable: true)) { _, report in
+            await report(1.0)
+            return []
+        }
+        await engine.awaitCompletion(id: exportID)
+
+        let sawExport = await waitUntil(timeout: .seconds(1)) {
+            store.tasks.contains { $0.id == exportID }
+        }
+        XCTAssertTrue(sawExport)
+        XCTAssertEqual(store.tasks.map(\.id), [exportID], "Desk must filter out non-desk.export TaskEngine records")
+
+        let autoDismissed = await waitUntil(timeout: .seconds(1.5)) {
+            !store.visibleTaskRecords.contains { $0.id == exportID }
+        }
+        XCTAssertTrue(autoDismissed, "Completed desk.export row should auto-dismiss after completedTaskAutoDismissDuration")
+
+        // 3. A failed Desk export task stays visible until explicitly dismissed.
+        struct ExportFailure: LocalizedError {
+            var errorDescription: String? { "Disk full" }
+        }
+        let failedID = await engine.run(TaskSubmission(kind: DeskStore.deskExportTaskKind, inputAssetIDs: [], isCancellable: true)) { _, _ in
+            throw ExportFailure()
+        }
+        await engine.awaitCompletion(id: failedID)
+
+        let sawFailure = await waitUntil(timeout: .seconds(1)) {
+            store.visibleTaskRecords.contains { $0.id == failedID && $0.state == .failed }
+        }
+        XCTAssertTrue(sawFailure)
+
+        try await Task.sleep(for: .milliseconds(140))
+        XCTAssertTrue(
+            store.visibleTaskRecords.contains { $0.id == failedID },
+            "Failed desk.export task must stay visible until user dismisses it"
+        )
+
+        store.dismissTask(id: failedID)
+        XCTAssertFalse(store.visibleTaskRecords.contains { $0.id == failedID })
+
+        // 4. Re-observing after an old completed export has aged past the window does not resurface it.
+        let freshStore = DeskStore(repository: repository, taskEngine: engine)
+        freshStore.completedTaskAutoDismissDuration = 0.05
+        freshStore.observeTasks()
+        defer { freshStore.stopObservingTasks() }
+
+        let syncedFresh = await waitUntil(timeout: .seconds(1)) {
+            freshStore.tasks.contains { $0.id == failedID }
+        }
+        XCTAssertTrue(syncedFresh)
+        XCTAssertFalse(freshStore.visibleTaskRecords.contains { $0.id == exportID })
+        XCTAssertTrue(freshStore.visibleTaskRecords.contains { $0.id == failedID })
+
+        await repository.close()
+    }
+
+    private func waitUntil(timeout: Duration, condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return condition()
+    }
+
     private func provider(_ type: UTType, data: Data) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { completion in

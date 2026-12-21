@@ -1128,6 +1128,7 @@ extension PluginContractsAndSettingsTests {
             "WeaveMediaControlPlugin",
             "WeaveMenuBarPlugin",
             "WeaveQuickNotePlugin",
+            "WeaveTranslatePlugin",
             "WeaveZhiweiPlugin",
         ]
         let canonicalSPMProducts = [
@@ -1154,6 +1155,7 @@ extension PluginContractsAndSettingsTests {
             ("WeaveMediaControlPlugin", "WeavePivot/Plugins/MediaControlPlugin"),
             ("WeaveMenuBarPlugin", "WeavePivot/Plugins/MenuBarPlugin"),
             ("WeaveQuickNotePlugin", "WeavePivot/Plugins/QuickNotePlugin"),
+            ("WeaveTranslatePlugin", "WeavePivot/Plugins/TranslatePlugin"),
             ("WeaveZhiweiPlugin", "WeavePivot/Plugins/ZhiweiPlugin"),
         ]
         let spmPathPrefixes = canonicalSPMTargetDirs.map { $0.1 + "/" }

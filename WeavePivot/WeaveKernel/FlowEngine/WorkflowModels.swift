@@ -98,6 +98,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
     case splitTee
     case ocrExtract
     case cleanText
+    case translateText
     case onDeviceAI
     case convertImage
     case captureSmartRedact
@@ -133,6 +134,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         case .splitTee: "flow.step.kind.splitTee"
         case .ocrExtract: "flow.step.kind.ocrExtract"
         case .cleanText: "flow.step.kind.cleanText"
+        case .translateText: "flow.step.kind.translateText"
         case .onDeviceAI: "flow.step.kind.onDeviceAI"
         case .convertImage: "flow.step.kind.convertImage"
         case .captureSmartRedact: "flow.step.kind.captureSmartRedact"
@@ -150,7 +152,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
     public var category: FlowOperatorCategory {
         switch self {
         case .filterItems, .conditionalBranch, .splitTee, .renamePattern, .deliverOutput: .automation
-        case .ocrExtract, .cleanText, .onDeviceAI: .textClean
+        case .ocrExtract, .cleanText, .translateText, .onDeviceAI: .textClean
         case .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages: .imageMedia
         case .captureExportPDF, .bundleZip: .document
         case .pluginStep, .externalTool: .plugin
@@ -164,6 +166,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         case .splitTee: "flowFork"
         case .ocrExtract: "ocr"
         case .cleanText: "textClean"
+        case .translateText: "translateText"
         case .onDeviceAI: "aiSpark"
         case .convertImage: "convert"
         case .captureSmartRedact: "mosaic"
@@ -185,6 +188,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         case .splitTee: "split tee fork parallel dual broadcast fenliu duolu bingxing 分流 多路 并行 双路"
         case .ocrExtract: "ocr vision text recognize shizi 识字 提取文字"
         case .cleanText: "clean text line wrap trim qingxi wenben 清洗 换行"
+        case .translateText: "translate bilingual offline language fanyi yiwen 翻译 译文 双语 语言"
         case .onDeviceAI: "ai intelligence summarize extract json csv tag rename redact llm offline 端侧 智能 摘要 提取 脱敏 命名"
         case .convertImage: "convert image png jpeg heic resize zhuanhuan tupian 图片转换 压缩"
         case .captureSmartRedact: "redact mosaic privacy mask tuomin damai 脱敏 打码 马赛克"
@@ -203,7 +207,7 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .ocrExtract, .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages, .captureExportPDF:
             [.image]
-        case .cleanText, .onDeviceAI:
+        case .cleanText, .translateText, .onDeviceAI:
             [.text]
         case .filterItems, .conditionalBranch, .splitTee, .renamePattern, .bundleZip, .deliverOutput, .externalTool, .pluginStep:
             Set(AssetKind.allCases)
@@ -254,6 +258,8 @@ public enum WorkflowStepTemplate: String, CaseIterable, Sendable, Identifiable {
             .ocrExtract(languages: [.zhHans, .enUS], cleanLineWraps: true)
         case .cleanText:
             .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)
+        case .translateText:
+            .translateText(sourceLanguage: "auto", targetLanguage: "auto", outputMode: .translatedOnly)
         case .onDeviceAI:
             .onDeviceAI(task: .summarize, instruction: "", outputFormat: .json)
         case .convertImage:
@@ -381,6 +387,7 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
     case splitTee(primarySteps: [WorkflowStep], secondarySteps: [WorkflowStep])
     case ocrExtract(languages: [OCRLanguageOption], cleanLineWraps: Bool)
     case cleanText(mergeLineWraps: Bool, trimWhitespace: Bool, collapseBlankLines: Bool)
+    case translateText(sourceLanguage: String, targetLanguage: String, outputMode: OfflineTranslationOutputMode, engineID: TranslationEngineID? = nil)
     case onDeviceAI(task: FlowAITaskKind, instruction: String, outputFormat: FlowAIStructuredFormat)
     case convertImage(format: ImageOutputFormat, compressionQuality: Double, maxPixelDimension: Int?, stripMetadata: Bool)
     case captureSmartRedact(styleRaw: String, includeFaces: Bool)
@@ -400,6 +407,7 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
         case .splitTee: .splitTee
         case .ocrExtract: .ocrExtract
         case .cleanText: .cleanText
+        case .translateText: .translateText
         case .onDeviceAI: .onDeviceAI
         case .convertImage: .convertImage
         case .captureSmartRedact: .captureSmartRedact
@@ -421,7 +429,7 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
     public var requiredInputKind: AssetKind? {
         switch self {
         case .ocrExtract, .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages, .captureExportPDF: .image
-        case .cleanText, .onDeviceAI: .text
+        case .cleanText, .translateText, .onDeviceAI: .text
         case .filterItems, .conditionalBranch, .splitTee, .renamePattern, .bundleZip, .deliverOutput, .externalTool, .pluginStep: nil
         }
     }
@@ -430,7 +438,7 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
         switch self {
         case .ocrExtract, .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages, .captureExportPDF:
             return [.image]
-        case .cleanText, .onDeviceAI:
+        case .cleanText, .translateText, .onDeviceAI:
             return [.text]
         case .filterItems(let allowedKinds, _, _, _):
             return allowedKinds.isEmpty ? Set(AssetKind.allCases) : allowedKinds
@@ -499,7 +507,7 @@ public enum WorkflowStepKind: Codable, Sendable, Equatable {
             let sOut = sEnabled.isEmpty ? [] : Self.outputKinds(for: sEnabled, given: inputKinds, pluginSteps: pluginSteps)
             let merged = pOut.union(sOut)
             return merged.isEmpty ? inputKinds : merged
-        case .ocrExtract, .cleanText, .onDeviceAI, .externalTool:
+        case .ocrExtract, .cleanText, .translateText, .onDeviceAI, .externalTool:
             return [.text]
         case .convertImage, .captureSmartRedact, .captureGalleryFrame, .captureStitchImages:
             return [.image]
@@ -1056,6 +1064,7 @@ public struct SerialWorkflowDefinition: Codable, Sendable, Equatable, Identifiab
 
 public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable {
     case ocrCleanCopy = "recipe.ocrCleanCopy"
+    case ocrTranslateCopy = "recipe.ocrTranslateCopy"
     case ocrExtractStructuredJSON = "recipe.ocrExtractStructuredJSON"
     case captureRedactFrame = "recipe.captureRedactFrame"
     case screenshotSplitOCRAndFrame = "recipe.screenshotSplitOCRAndFrame"
@@ -1070,6 +1079,7 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
     public var titleKey: String {
         switch self {
         case .ocrCleanCopy: "flow.recipe.ocrCleanCopy.title"
+        case .ocrTranslateCopy: "flow.recipe.ocrTranslateCopy.title"
         case .ocrExtractStructuredJSON: "flow.recipe.ocrExtractJSON.title"
         case .captureRedactFrame: "flow.recipe.captureRedactFrame.title"
         case .screenshotSplitOCRAndFrame: "flow.recipe.screenshotSplitOCRAndFrame.title"
@@ -1084,6 +1094,7 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
     public var iconName: String {
         switch self {
         case .ocrCleanCopy: "ocr"
+        case .ocrTranslateCopy: "translateText"
         case .ocrExtractStructuredJSON: "aiSpark"
         case .captureRedactFrame: "galleryFrame"
         case .screenshotSplitOCRAndFrame: "flowFork"
@@ -1097,7 +1108,7 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
 
     public var acceptedKinds: Set<AssetKind> {
         switch self {
-        case .ocrCleanCopy, .ocrExtractStructuredJSON, .captureRedactFrame, .screenshotSplitOCRAndFrame, .smartImageSizeRoute, .exifScrubCompressZip, .imageResizeHEIC: [.image]
+        case .ocrCleanCopy, .ocrTranslateCopy, .ocrExtractStructuredJSON, .captureRedactFrame, .screenshotSplitOCRAndFrame, .smartImageSizeRoute, .exifScrubCompressZip, .imageResizeHEIC: [.image]
         case .logRedactCopy: [.text]
         case .renameSafeZip: Set(AssetKind.allCases)
         }
@@ -1112,6 +1123,18 @@ public enum FlowRecipeID: String, CaseIterable, Codable, Sendable, Identifiable 
                 steps: [
                     WorkflowStep(timeoutSeconds: t, kind: .ocrExtract(languages: [.zhHans, .zhHant, .enUS], cleanLineWraps: true)),
                     WorkflowStep(timeoutSeconds: min(t, 15), kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)),
+                    WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: true, exportDirectoryPath: nil))
+                ],
+                iconName: iconName,
+                recipeID: rawValue
+            )
+        case .ocrTranslateCopy:
+            return SerialWorkflowDefinition(
+                name: name,
+                steps: [
+                    WorkflowStep(timeoutSeconds: t, kind: .ocrExtract(languages: [.zhHans, .zhHant, .enUS, .jaJP], cleanLineWraps: true)),
+                    WorkflowStep(timeoutSeconds: min(t, 15), kind: .cleanText(mergeLineWraps: true, trimWhitespace: true, collapseBlankLines: true)),
+                    WorkflowStep(timeoutSeconds: max(t, 30), kind: .translateText(sourceLanguage: "auto", targetLanguage: "auto", outputMode: .translatedOnly)),
                     WorkflowStep(timeoutSeconds: min(t, 15), kind: .deliverOutput(copyTextToPasteboard: true, saveToDesk: true, exportDirectoryPath: nil))
                 ],
                 iconName: iconName,

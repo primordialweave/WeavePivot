@@ -928,6 +928,20 @@ extension IslandStageHost {
         return ordered
     }
 
+    /// Dedicated plugin compartments displayed in the expanded Island top bar:
+    /// pinned compartments (`activePluginCompartmentDescriptors`) plus any registered
+    /// compartment-capable plugin opened on demand via shortcut, quick command, or Deep Link.
+    var displayedPluginCompartmentDescriptors: [IslandWidgetDescriptor] {
+        var result = activePluginCompartmentDescriptors
+        if let activeID = context.activePluginCompartmentID,
+           !result.contains(where: { $0.id == activeID }),
+           let desc = descriptor(forWidgetID: activeID),
+           desc.placement.allowsDedicatedCompartment {
+            result.append(desc)
+        }
+        return result
+    }
+
     /// Deterministic Bento grid layout for currently enabled Hub widgets, bounded to the active screen's elastic ceiling.
     var hubBentoSolution: IslandBentoGridSolution {
         bentoDeckSolution.gridSolution
@@ -951,16 +965,42 @@ extension IslandStageHost {
     }
 
     /// Resolved V4.2 `4 × 2` Bento Smart Stack deck solution bounded to the active display's elastic ceiling.
+    /// Passes `islandPreferences.sizePreset` and available vertical height so `1 × 1` cells remain strictly 1:1 square.
     var bentoDeckSolution: IslandBentoDeckSolution {
-        let screenMaxWidth: Double = {
+        let resolvedScreenTop: IslandScreenTop? = {
             if let screenTopOverride {
-                return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screenTopOverride.screenFrame.width * 0.56)))
+                return screenTopOverride
             }
             if let screen = activeScreen() {
-                return Double(min(IslandLayoutEngine.maxElasticBodyWidth, floor(screen.frame.width * 0.56)))
+                let screenID = (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+                return IslandScreenTop(
+                    displayID: screenID,
+                    screenFrame: screen.frame,
+                    visibleFrame: screen.visibleFrame,
+                    safeAreaTop: screen.safeAreaInsets.top,
+                    auxLeft: screen.auxiliaryTopLeftArea,
+                    auxRight: screen.auxiliaryTopRightArea,
+                    backingScale: screen.backingScaleFactor
+                )
             }
-            return Double(IslandLayoutEngine.maxElasticBodyWidth)
+            return nil
         }()
+
+        let screenMaxWidth: Double
+        let screenMaxGridHeight: Double?
+        if let screenTop = resolvedScreenTop, screenTop.isUsable {
+            screenMaxWidth = Double(IslandLayoutEngine.maxElasticWidth(for: screenTop))
+            let maxBelowNeck = IslandLayoutEngine.maxElasticBelowNeckHeight(for: screenTop)
+            let fusionMode: IslandFusionMode = screenTop.usableNotchGap != nil ? .notchFused : .detachedCapsule
+            let chrome = IslandExpandedContentMetrics.chromeHeight(for: fusionMode)
+                + IslandExpandedContentMetrics.bentoTopGutter
+                + IslandExpandedContentMetrics.bentoBottomGutter
+            screenMaxGridHeight = Double(max(180, maxBelowNeck - chrome))
+        } else {
+            screenMaxWidth = Double(IslandLayoutEngine.maxElasticBodyWidth)
+            screenMaxGridHeight = nil
+        }
+
         let systemIDs = Set(IslandSystemWidgetID.allCases.map(\.rawValue))
         let availableIDs: Set<String>? = registeredIslandWidgets.isEmpty
             ? nil
@@ -968,7 +1008,9 @@ extension IslandStageHost {
         return IslandBentoDeckReducer.solve(
             slots: effectiveBentoSlots,
             availableWidgetIDs: availableIDs,
-            maxCanvasWidth: screenMaxWidth
+            maxCanvasWidth: screenMaxWidth,
+            sizePreset: islandPreferences.sizePreset,
+            maxGridHeight: screenMaxGridHeight
         )
     }
 }

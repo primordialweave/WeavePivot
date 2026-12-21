@@ -150,7 +150,7 @@ public enum JadePinnedPayload {
 
     var controlButtonCount: Int {
         switch self {
-        case .image, .text: 4
+        case .image, .text: 5
         case .diffComparison: 5
         }
     }
@@ -158,11 +158,17 @@ public enum JadePinnedPayload {
 
 @MainActor
 @Observable
-private final class JadePinnedViewModel {
+final class JadePinnedViewModel {
     var payload: JadePinnedPayload
     var isClickThrough = false
     var isPointerOverControlStrip = false
     var isLiveTextEnabled = false
+    var isTranslationEnabled = false
+    var isTranslating = false
+    var selectedEngineID: TranslationEngineID = TranslationServiceRegistry.shared.activePrimaryEngineID
+    var translatedBlocks: [TranslatedImageTextBlock] = []
+    var translatedBodyText: String? = nil
+    var translationPairLabel: String? = nil
     var foldedEdge: JadePinEdgeDock? = nil
     var pickedColorToast: String? = nil
     var diffMode: CaptureDiffComparisonMode = .curtainSplit
@@ -202,6 +208,9 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
     private let onClose: @MainActor () -> Void
     private let onRequestAnnotate: (@MainActor (NSImage) -> Void)?
     private let onColorPicked: (@MainActor (String) -> Void)?
+    private let onCopyText: (@MainActor (String) -> Void)?
+    private let translationService: any OfflineTranslationProviding
+    private let imageBlockDetector: @Sendable (CGImage) async -> [ImageOCRTextBlock]
     private let isTextPayload: Bool
     private let controlButtonCount: Int
     private let viewModel: JadePinnedViewModel
@@ -211,9 +220,23 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
     private var globalPassThroughMonitor: Any?
     private var localPassThroughMonitor: Any?
     private var activePromiseDelegate: JadePinFilePromiseDelegate?
+    private var translationTask: Task<Void, Never>?
+    private var toastClearTask: Task<Void, Never>?
 
     var clickThroughEnabled: Bool { viewModel.isClickThrough }
     var isFoldedToEdge: Bool { viewModel.foldedEdge != nil }
+    var isTranslationActive: Bool { viewModel.isTranslationEnabled }
+    var activeTranslationEngineID: TranslationEngineID { viewModel.selectedEngineID }
+    private var activeControlButtonCount: Int {
+        controlButtonCount + (viewModel.isTranslationEnabled ? 1 : 0)
+    }
+    var activeTranslatedBlockCount: Int { viewModel.translatedBlocks.count }
+    var activeDisplayedText: String? {
+        if case .text(_, let body, _) = viewModel.payload {
+            return (viewModel.isTranslationEnabled ? viewModel.translatedBodyText : nil) ?? body
+        }
+        return nil
+    }
     var currentZoomScale: CGFloat { zoomScale }
     var currentImage: NSImage? {
         if case .image(let img) = viewModel.payload { return img }
@@ -244,15 +267,21 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
         payload: JadePinnedPayload,
         localize: @escaping (String) -> String = { $0 },
         filenameTemplateProvider: @escaping @MainActor () -> String = { CaptureFilenameFormatter.defaultTemplate },
+        translationService: any OfflineTranslationProviding = TranslationServiceRegistry.shared.current,
+        imageBlockDetector: @escaping @Sendable (CGImage) async -> [ImageOCRTextBlock] = { await ImageBlockTranslationEngine.detectTextBlocks(in: $0) },
         onRequestAnnotate: (@MainActor (NSImage) -> Void)? = nil,
         onColorPicked: (@MainActor (String) -> Void)? = nil,
+        onCopyText: (@MainActor (String) -> Void)? = nil,
         onClose: @escaping @MainActor () -> Void
     ) {
         self.localize = localize
         self.filenameTemplateProvider = filenameTemplateProvider
+        self.translationService = translationService
+        self.imageBlockDetector = imageBlockDetector
         self.onClose = onClose
         self.onRequestAnnotate = onRequestAnnotate
         self.onColorPicked = onColorPicked
+        self.onCopyText = onCopyText
         self.isTextPayload = payload.isText
         self.controlButtonCount = payload.controlButtonCount
         self.viewModel = JadePinnedViewModel(payload: payload)
@@ -299,7 +328,29 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
                 model: viewModel,
                 localize: localize,
                 onToggleLiveText: { [weak self] in
-                    self?.viewModel.isLiveTextEnabled.toggle()
+                    guard let self else { return }
+                    let next = !self.viewModel.isLiveTextEnabled
+                    self.viewModel.isLiveTextEnabled = next
+                    if next {
+                        self.viewModel.isTranslationEnabled = false
+                    }
+                },
+                onToggleTranslate: { [weak self] in
+                    self?.toggleTranslation()
+                },
+                onSelectTranslationEngine: { [weak self] engine in
+                    self?.selectTranslationEngine(engine)
+                },
+                onCopyTranslatedBlock: { [weak self] text in
+                    guard let self else { return }
+                    if let onCopyText = self.onCopyText {
+                        onCopyText(text)
+                    } else if let onColorPicked = self.onColorPicked {
+                        onColorPicked(text)
+                    } else {
+                        CaptureCoordinator.defaultTextPasteboardWrite(text)
+                    }
+                    self.showTransientToast(self.localize("plugin.translation.copied"))
                 },
                 onToggleFold: { [weak self] in
                     self?.toggleEdgeFold()
@@ -316,6 +367,10 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
     }
 
     isolated deinit {
+        translationTask?.cancel()
+        translationTask = nil
+        toastClearTask?.cancel()
+        toastClearTask = nil
         removePassThroughEscapeMonitors()
     }
 
@@ -344,7 +399,153 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
 
     /// Replaces the displayed image in place (e.g. after `Space` inline annotation commit).
     func updatePinnedImage(_ image: NSImage) {
+        translationTask?.cancel()
+        translationTask = nil
+        viewModel.isTranslating = false
+        viewModel.isTranslationEnabled = false
+        viewModel.translatedBlocks = []
+        viewModel.translationPairLabel = nil
         viewModel.payload = .image(image)
+    }
+
+    /// Toggles strictly on-device bilingual translation for image (in-place block overlay) or text pins (`P1`, `ADR-006`).
+    func toggleTranslation() {
+        if viewModel.isTranslationEnabled {
+            viewModel.isTranslationEnabled = false
+            return
+        }
+        runTranslation(engine: viewModel.selectedEngineID, forceRetranslate: false)
+    }
+
+    func selectTranslationEngine(_ engine: TranslationEngineID) {
+        viewModel.selectedEngineID = engine
+        runTranslation(engine: engine, forceRetranslate: true)
+    }
+
+    private func runTranslation(engine: TranslationEngineID, forceRetranslate: Bool) {
+        switch viewModel.payload {
+        case .image(let nsImage):
+            if !forceRetranslate && !viewModel.translatedBlocks.isEmpty {
+                viewModel.isLiveTextEnabled = false
+                viewModel.isTranslationEnabled = true
+                return
+            }
+            guard !viewModel.isTranslating,
+                  let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                return
+            }
+            let cachedOCRBlocks: [ImageOCRTextBlock] = forceRetranslate
+                ? viewModel.translatedBlocks.map {
+                    ImageOCRTextBlock(
+                        id: $0.id,
+                        text: $0.sourceText,
+                        normalizedRect: $0.normalizedRect,
+                        backgroundRGBA: $0.backgroundRGBA,
+                        isDarkBackground: $0.isDarkBackground
+                    )
+                }
+                : []
+            viewModel.isTranslating = true
+            let service = translationService
+            let detector = imageBlockDetector
+            let preferredTarget = OfflineTranslationPreferences.preferredTargetCode
+            translationTask?.cancel()
+            translationTask = Task { @MainActor [weak self] in
+                let outcome: ImageBlockTranslationOutcome
+                if !cachedOCRBlocks.isEmpty {
+                    outcome = await ImageBlockTranslationEngine.translateBlocks(
+                        cachedOCRBlocks,
+                        sourceCode: nil,
+                        targetCode: preferredTarget,
+                        engineOverride: engine,
+                        service: service
+                    )
+                } else {
+                    outcome = await ImageBlockTranslationEngine.translateImage(
+                        cgImage,
+                        sourceCode: nil,
+                        targetCode: preferredTarget,
+                        engineOverride: engine,
+                        blockDetector: detector,
+                        service: service
+                    )
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.viewModel.isTranslating = false
+                self.translationTask = nil
+                switch outcome {
+                case .translated(let blocks, let src, let dst):
+                    self.viewModel.translatedBlocks = blocks
+                    self.viewModel.translationPairLabel = OfflineTranslationFormatter.pairDisplayLabel(
+                        source: src,
+                        target: dst,
+                        localize: self.localize
+                    )
+                    self.viewModel.isLiveTextEnabled = false
+                    self.viewModel.isTranslationEnabled = true
+                case .noTextDetected:
+                    self.showTransientToast(self.localize("capture.vision.empty"))
+                case .languagePackNotInstalled:
+                    self.showTransientToast(self.localize("capture.vision.translation.packMissing"))
+                case .unsupportedLanguagePair:
+                    self.showTransientToast(self.localize("capture.vision.translation.unsupported"))
+                case .failed(let msg):
+                    self.showTransientToast(msg.isEmpty ? self.localize("capture.vision.translation.failed") : msg)
+                }
+            }
+
+        case .text(_, let bodyText, _):
+            if !forceRetranslate && viewModel.translatedBodyText != nil {
+                viewModel.isTranslationEnabled = true
+                return
+            }
+            guard !viewModel.isTranslating else { return }
+            viewModel.isTranslating = true
+            let service = translationService
+            let preferredTarget = OfflineTranslationPreferences.preferredTargetCode
+            translationTask?.cancel()
+            translationTask = Task { @MainActor [weak self] in
+                let outcome = await service.translateWithEngine(
+                    bodyText,
+                    sourceCode: nil,
+                    targetCode: preferredTarget,
+                    outputMode: .translatedOnly,
+                    engineOverride: engine
+                )
+                guard let self, !Task.isCancelled else { return }
+                self.viewModel.isTranslating = false
+                self.translationTask = nil
+                switch outcome {
+                case .translated(let translated, let src, let dst):
+                    self.viewModel.translatedBodyText = translated
+                    self.viewModel.translationPairLabel = OfflineTranslationFormatter.pairDisplayLabel(
+                        source: src,
+                        target: dst,
+                        localize: self.localize
+                    )
+                    self.viewModel.isTranslationEnabled = true
+                case .languagePackNotInstalled:
+                    self.showTransientToast(self.localize("capture.vision.translation.packMissing"))
+                case .unsupportedLanguagePair:
+                    self.showTransientToast(self.localize("capture.vision.translation.unsupported"))
+                case .failed(let msg):
+                    self.showTransientToast(msg.isEmpty ? self.localize("capture.vision.translation.failed") : msg)
+                }
+            }
+
+        case .diffComparison:
+            break
+        }
+    }
+
+    private func showTransientToast(_ message: String) {
+        viewModel.pickedColorToast = message
+        toastClearTask?.cancel()
+        toastClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.8))
+            guard let self, !Task.isCancelled, self.viewModel.pickedColorToast == message else { return }
+            self.viewModel.pickedColorToast = nil
+        }
     }
 
     func toggleEdgeFold(edge explicitEdge: JadePinEdgeDock? = nil) {
@@ -405,7 +606,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
         let overControls = JadePinInteractionGeometry.isPointInControlStrip(
             screenPoint: screenPoint,
             windowFrame: frame,
-            buttonCount: controlButtonCount
+            buttonCount: activeControlButtonCount
         )
         if viewModel.isPointerOverControlStrip != overControls {
             viewModel.isPointerOverControlStrip = overControls
@@ -488,7 +689,7 @@ final class JadePinnedWindow: NSPanel, NSDraggingSource {
                     atWindowPoint: event.locationInWindow,
                     windowSize: frame.size,
                     isTextPayload: isTextPayload || viewModel.payload.isDiffComparison,
-                    buttonCount: controlButtonCount
+                    buttonCount: activeControlButtonCount
                 )
                 if shouldDrag {
                     JadeTooltipPresenter.shared.hideImmediate()
@@ -630,7 +831,12 @@ public final class JadePinOverlayManager {
     private var annotationPrepTask: Task<Void, Never>?
     public var onHeldAssetIDsChanged: (@MainActor (Set<UUID>) -> Void)?
     public var onColorPicked: (@MainActor (String) -> Void)?
+    public var onCopyTranslatedText: (@MainActor (String) -> Void)?
     public var onRequestAnnotate: (@MainActor (UUID, NSImage) -> Void)?
+    public var translationService: any OfflineTranslationProviding = RoutedTranslationService()
+    public var imageBlockDetector: @Sendable (CGImage) async -> [ImageOCRTextBlock] = {
+        await ImageBlockTranslationEngine.detectTextBlocks(in: $0)
+    }
 
     public init(localize: @escaping (String) -> String = { $0 }) {
         self.localize = localize
@@ -654,6 +860,29 @@ public final class JadePinOverlayManager {
 
     public func isHeld(_ assetID: UUID) -> Bool {
         windowsByAssetID[assetID] != nil
+    }
+
+    /// Toggles strictly on-device bilingual translation on an active pinned image or text reference (`P1`).
+    public func toggleTranslation(for assetID: UUID) {
+        guard !isMistShielded else { return }
+        windowsByAssetID[assetID]?.toggleTranslation()
+    }
+
+    public func selectTranslationEngine(_ engine: TranslationEngineID, for assetID: UUID) {
+        guard !isMistShielded else { return }
+        windowsByAssetID[assetID]?.selectTranslationEngine(engine)
+    }
+
+    public func isTranslationActive(for assetID: UUID) -> Bool {
+        windowsByAssetID[assetID]?.isTranslationActive ?? false
+    }
+
+    public func activeTranslatedBlockCount(for assetID: UUID) -> Int {
+        windowsByAssetID[assetID]?.activeTranslatedBlockCount ?? 0
+    }
+
+    public func activeDisplayedText(for assetID: UUID) -> String? {
+        windowsByAssetID[assetID]?.activeDisplayedText
     }
 
     /// Reads the live zoom, opacity, and unfolded frame for an active pinned window (`O-01`).
@@ -689,6 +918,8 @@ public final class JadePinOverlayManager {
         let window = JadePinnedWindow(
             payload: payload,
             localize: localize,
+            translationService: translationService,
+            imageBlockDetector: imageBlockDetector,
             onRequestAnnotate: { [weak self] image in
                 guard let self else { return }
                 if let handler = self.onRequestAnnotate {
@@ -705,6 +936,7 @@ public final class JadePinOverlayManager {
                     CaptureCoordinator.defaultTextPasteboardWrite(hex)
                 }
             },
+            onCopyText: onCopyTranslatedText,
             onClose: { [weak self] in
                 self?.unpin(assetID: assetID)
             }
@@ -858,7 +1090,7 @@ public final class JadePinOverlayManager {
 }
 
 /// VisionKit Live Text image overlay enabling native text selection, link clicking, and QR interaction on pinned screenshots (`CAP-P2-04`).
-private struct JadePinLiveTextImageView: NSViewRepresentable {
+struct JadePinLiveTextImageView: NSViewRepresentable {
     let image: NSImage
     let liveTextEnabled: Bool
 
@@ -872,7 +1104,7 @@ private struct JadePinLiveTextImageView: NSViewRepresentable {
 }
 
 @MainActor
-private final class JadePinLiveTextContainerView: NSView {
+final class JadePinLiveTextContainerView: NSView {
     private let imageView = NSImageView()
     private let overlayView = ImageAnalysisOverlayView()
     private var currentImage: NSImage
@@ -940,297 +1172,3 @@ private final class JadePinLiveTextContainerView: NSView {
     }
 }
 
-private struct JadePinnedContentView: View {
-    let model: JadePinnedViewModel
-    let localize: (String) -> String
-    let onToggleLiveText: @MainActor () -> Void
-    let onToggleFold: @MainActor () -> Void
-    let onToggleClickThrough: @MainActor () -> Void
-    let onClose: @MainActor () -> Void
-
-    @State private var isHovering = false
-    @State private var copied = false
-    @State private var isExportingDiffGIF = false
-
-    private var showsControls: Bool {
-        isHovering || model.isClickThrough || model.isPointerOverControlStrip || model.isLiveTextEnabled
-    }
-
-    var body: some View {
-        if model.foldedEdge != nil {
-            // Unobtrusive 8-10pt Celadon Jade screen-edge micro-tab (`CAP-P2-04`, `F-04`)
-            Button(action: onToggleFold) {
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [JadePalette.gemTop, JadePalette.gemBottom],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(.white.opacity(0.65), lineWidth: 0.8)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(localize("capture.pin.a11y.unfold"))
-        } else {
-            ZStack(alignment: .topTrailing) {
-                Group {
-                    switch model.payload {
-                    case .image(let image):
-                        JadePinLiveTextImageView(image: image, liveTextEnabled: model.isLiveTextEnabled)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(JadePalette.milky)
-
-                    case .diffComparison(let beforeImage, let afterImage, _):
-                        diffComparisonCanvas(before: beforeImage, after: afterImage)
-
-                    case .text(let title, let bodyText, _):
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(title)
-                                .font(JadeTypography.cardTitleProminent)
-                                .foregroundStyle(JadePalette.ink)
-                                .lineLimit(1)
-                                .padding(.trailing, 108)
-                            JadeDivider(opacity: 0.16)
-                            JadeScrollViewport {
-                                Text(bodyText)
-                                    .font(JadeTypography.code)
-                                    .foregroundStyle(JadePalette.ink)
-                                    .textSelection(.enabled)
-                                    .lineSpacing(4)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(JadePalette.milky.opacity(0.96))
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: JadeRadius.md, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: JadeRadius.md, style: .continuous)
-                        .strokeBorder(
-                            JadePalette.jade.opacity(model.isClickThrough ? 0.42 : 0.68),
-                            style: model.isClickThrough
-                                ? StrokeStyle(lineWidth: 1.5, dash: [6, 4])
-                                : StrokeStyle(lineWidth: 1.5)
-                        )
-                )
-
-                if let colorToast = model.pickedColorToast {
-                    VStack {
-                        Spacer()
-                        Text(colorToast)
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.black.opacity(0.78)))
-                            .padding(.bottom, 10)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .allowsHitTesting(false)
-                }
-
-                if showsControls {
-                    HStack(spacing: 6) {
-                        if case .text(_, let bodyText, let onCopy) = model.payload {
-                            controlButton(
-                                icon: copied ? .check : .copy,
-                                active: copied,
-                                tooltip: copied ? localize("capture.pin.a11y.copied") : localize("capture.pin.a11y.copy")
-                            ) {
-                                onCopy(bodyText)
-                                copied = true
-                            }
-                        } else if case .diffComparison(_, _, let onExportGIF) = model.payload {
-                            controlButton(
-                                icon: model.diffMode == .curtainSplit ? .overlayLayers : .layoutSplit,
-                                active: model.diffMode == .opacityBlend,
-                                tooltip: model.diffMode == .curtainSplit
-                                    ? localize("capture.pin.a11y.blendOverlay")
-                                    : localize("capture.pin.a11y.diffCurtain")
-                            ) {
-                                model.diffMode = model.diffMode == .curtainSplit ? .opacityBlend : .curtainSplit
-                            }
-                            controlButton(
-                                icon: .export,
-                                active: isExportingDiffGIF,
-                                tooltip: localize("capture.pin.a11y.exportDiffGIF")
-                            ) {
-                                guard !isExportingDiffGIF else { return }
-                                isExportingDiffGIF = true
-                                Task { @MainActor in
-                                    let succeeded = await onExportGIF(.curtainWipe)
-                                    isExportingDiffGIF = false
-                                    guard succeeded else { return }
-                                    model.pickedColorToast = "GIF"
-                                    try? await Task.sleep(for: .seconds(1.2))
-                                    if model.pickedColorToast == "GIF" {
-                                        model.pickedColorToast = nil
-                                    }
-                                }
-                            }
-                        } else if ImageAnalyzer.isSupported {
-                            controlButton(
-                                icon: .ocr,
-                                active: model.isLiveTextEnabled,
-                                tooltip: localize("capture.pin.a11y.liveText")
-                            ) {
-                                onToggleLiveText()
-                            }
-                        }
-
-                        controlButton(
-                            icon: .dockToEdge,
-                            active: false,
-                            tooltip: localize("capture.pin.a11y.foldToEdge")
-                        ) {
-                            onToggleFold()
-                        }
-
-                        controlButton(
-                            icon: .clickThrough,
-                            active: model.isClickThrough,
-                            tooltip: model.isClickThrough
-                                ? localize("capture.pin.a11y.unlockClickThrough")
-                                : localize("capture.pin.a11y.lockClickThrough")
-                        ) {
-                            onToggleClickThrough()
-                        }
-
-                        controlButton(
-                            icon: .xmark,
-                            active: false,
-                            tooltip: localize("capture.pin.a11y.close")
-                        ) {
-                            onClose()
-                        }
-                    }
-                    .padding(8)
-                    .opacity(model.isClickThrough && !model.isPointerOverControlStrip ? 0.52 : 1.0)
-                }
-            }
-            .onHover { isHovering = $0 }
-            .task(id: copied) {
-                guard copied else { return }
-                try? await Task.sleep(for: .seconds(0.9))
-                copied = false
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func diffComparisonCanvas(before: NSImage, after: NSImage) -> some View {
-        GeometryReader { geo in
-            let w = max(1, geo.size.width)
-            let h = max(1, geo.size.height)
-            let splitX = w * CaptureDiffCurtainEngine.clampedSplit(model.diffSplitFraction)
-
-            ZStack(alignment: .bottom) {
-                ZStack {
-                    Image(nsImage: before)
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(width: w, height: h)
-
-                    switch model.diffMode {
-                    case .curtainSplit:
-                        Image(nsImage: after)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: w, height: h)
-                            .mask(
-                                HStack(spacing: 0) {
-                                    Color.clear.frame(width: splitX)
-                                    Color.white.frame(maxWidth: .infinity)
-                                }
-                            )
-
-                        // Celadon Jade vertical divider & interactive grip capsule
-                        ZStack {
-                            Rectangle()
-                                .fill(.white.opacity(0.76))
-                                .frame(width: 4, height: h)
-                            Rectangle()
-                                .fill(JadePalette.jade)
-                                .frame(width: 2, height: h)
-                            Capsule()
-                                .fill(JadePalette.deep.opacity(0.92))
-                                .overlay(Capsule().strokeBorder(.white.opacity(0.85), lineWidth: 1))
-                                .frame(width: 14, height: 36)
-                        }
-                        .position(x: splitX, y: h * 0.5)
-                        .allowsHitTesting(false)
-
-                    case .opacityBlend:
-                        Image(nsImage: after)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: w, height: h)
-                            .opacity(model.diffBlendOpacity)
-                    }
-                }
-                .contentShape(Rectangle())
-                .jadeCursor(.resizeHorizontal, isActive: model.diffMode == .curtainSplit && !model.isClickThrough)
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            guard model.diffMode == .curtainSplit else { return }
-                            model.diffSplitFraction = min(0.96, max(0.04, value.location.x / w))
-                        }
-                )
-
-                if model.diffMode == .opacityBlend {
-                    JadeSlider(
-                        label: localize("capture.pin.opacity"),
-                        value: Binding(
-                            get: { model.diffBlendOpacity * 100.0 },
-                            set: { model.diffBlendOpacity = $0 / 100.0 }
-                        ),
-                        range: 0...100,
-                        step: 5,
-                        display: "\(Int((model.diffBlendOpacity * 100).rounded()))%",
-                        readoutWidth: 42
-                    )
-                    .frame(width: min(210, max(130, w - 32)))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color.black.opacity(0.62)))
-                    .padding(.bottom, 10)
-                }
-            }
-            .frame(width: w, height: h)
-            .background(JadePalette.milky)
-        }
-    }
-
-    private func controlButton(
-        icon: JadeIconName,
-        active: Bool,
-        tooltip: String,
-        action: @escaping @MainActor () -> Void
-    ) -> some View {
-        Button(action: action) {
-            JadeIcon(
-                name: icon,
-                size: 12.5,
-                style: .engraved,
-                monochromeColor: .white
-            )
-            .frame(width: 24, height: 24)
-            .background(
-                (active ? JadePalette.jade : JadePalette.deep).opacity(0.84),
-                in: Circle()
-            )
-            .overlay(Circle().strokeBorder(.white.opacity(0.30), lineWidth: 0.7))
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.92))
-        .accessibilityLabel(tooltip)
-        .jadeTooltip(tooltip, icon: icon)
-    }
-}

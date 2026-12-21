@@ -1,20 +1,28 @@
-// 晴岚 · Qinglan Weather (`com.primordialweave.sample.weather`, v2.0.0)
+// 万象 · Wanxiang (`com.primordialweave.sample.weather`, v2.0.0)
 // Official full-capability reference plugin for WeavePivot's JavaScriptCore sandbox (`ADR-022`, `ADR-025`, `ADR-026`).
 //
-// Demonstrates every first-class WeavePivot plugin contribution in one cohesive bundle:
-//   1. Adaptive 4-size Bento + Dedicated Compartment animated `weatherDeck` widgets (1×1, 2×1, 1×2, 2×2, compartment)
-//   2. Dormant Island Live Wing (`islandLiveWingSnapshot`) + active `weave.submitWing` / `weave.withdrawWings`
-//   3. Standalone macOS Menu Bar Icon (`icon-template.pdf` + `supportsMenuBarPin`) with live popover & command menu
-//   4. Clean Hub Observatory Studio (`renderHubView` / `handleHubAction`) with custom cities & explicit CoreLocation lookup
-//   5. Host-managed periodic auto-refresh (`onScheduledRefresh`) strictly governed by ADR-026 opt-in networking
-//   6. Offline Toolbox Micro-Tool (`renderToolboxTool` / `handleToolboxAction`) for Feels-Like & °C/°F/K conversion
-//   7. Two Weave Flow pipeline steps (`weather.fetchSummary`, `weather.formatWeatherCard`)
-//   8. Weave Desk context action (`weather.desk.extractCity`) & Golden Weft asset transform (`weather.transform.appendForecast`)
-//   9. Island drag-and-drop receiver (`handleIslandDrop`), Quick Commands, Global Shortcut, Workspace Search (`⌘K`), Deep Links
-//  10. Private Storage Audit (`weave.storageWrite`), Diagnostics (`diagnosticMetrics`), Settings (`onSettingChanged`)
-//  11. Zero-Trust Network & Keychain Sandbox: strictly offline until user enables network; raw `api_key` never enters JS.
+// Core invariants:
+//   - Offline-first (`ADR-026`): zero outbound network calls in `activate()` or `render*()`.
+//   - Auto-fetch on city switch: when outbound network is opted-in, switching cities via widget,
+//     compartment, Hub, Settings, search, Desk, drop, or deep link fetches live weather automatically.
+//   - Canonical Celsius cache: live & forecast values are cached in °C and formatted dynamically for °C/°F.
+//   - Zero noisy toasts: deck status, city highlight, live readings, and wing badges communicate state directly.
 
+const WIDGET_ID = "com.primordialweave.sample.weather.card";
+const WING_ID = "com.primordialweave.sample.weather.wing";
 const PRESET_CITY_KEYS = ["shanghai", "hangzhou", "beijing", "tokyo", "sanfrancisco", "london"];
+const READINGS_CACHE_PATH = "readings-cache.json";
+const LIVE_CACHE_TTL_MS = 180000;
+const MAX_CACHED_READINGS = 24;
+
+const PRESET_SUGGESTION_META = {
+  shanghai:     { name: "上海", subtitle: "上海 · Shanghai", aliases: ["shanghai", "sh", "上海", "沪"] },
+  hangzhou:     { name: "杭州", subtitle: "浙江 · Hangzhou", aliases: ["hangzhou", "hz", "杭州", "西湖", "浙"] },
+  beijing:      { name: "北京", subtitle: "北京 · Beijing", aliases: ["beijing", "bj", "北京", "京"] },
+  tokyo:        { name: "东京", subtitle: "日本 · Tokyo", aliases: ["tokyo", "dongjing", "dj", "东京", "東京"] },
+  sanfrancisco: { name: "旧金山", subtitle: "美国 · San Francisco", aliases: ["san francisco", "sanfrancisco", "sf", "jiujinshan", "jjs", "旧金山"] },
+  london:       { name: "伦敦", subtitle: "英国 · London", aliases: ["london", "lundun", "ld", "伦敦"] }
+};
 
 const SCENE_ORDER = [
   "clearDay",
@@ -150,51 +158,169 @@ const PRESET_CITIES = {
   }
 };
 
-// Offline gazetteer for instant custom city resolution even before networking is enabled.
-const CITY_GAZETTEER = [
-  { key: "shenzhen", label: "深圳", aliases: ["shenzhen", "深圳", "深"], lat: 22.5431, lon: 114.0579, baseTempC: 26.2, condition: "partlyCloudy" },
-  { key: "guangzhou", label: "广州", aliases: ["guangzhou", "广州", "穗", "canton"], lat: 23.1291, lon: 113.2644, baseTempC: 25.8, condition: "partlyCloudy" },
-  { key: "chengdu", label: "成都", aliases: ["chengdu", "成都", "蓉"], lat: 30.5728, lon: 104.0668, baseTempC: 18.6, condition: "cloudy" },
-  { key: "chongqing", label: "重庆", aliases: ["chongqing", "重庆", "渝"], lat: 29.4316, lon: 106.9123, baseTempC: 20.4, condition: "fog" },
-  { key: "nanjing", label: "南京", aliases: ["nanjing", "南京", "宁"], lat: 32.0603, lon: 118.7969, baseTempC: 20.5, condition: "clearDay" },
-  { key: "suzhou", label: "苏州", aliases: ["suzhou", "苏州", "姑苏"], lat: 31.2989, lon: 120.5853, baseTempC: 21.4, condition: "partlyCloudy" },
-  { key: "wuhan", label: "武汉", aliases: ["wuhan", "武汉", "汉"], lat: 30.5928, lon: 114.3055, baseTempC: 21.2, condition: "clearDay" },
-  { key: "xian", label: "西安", aliases: ["xian", "xi'an", "西安", "长安"], lat: 34.3416, lon: 108.9398, baseTempC: 17.8, condition: "clearDay" },
-  { key: "xiamen", label: "厦门", aliases: ["xiamen", "厦门", "鹭岛"], lat: 24.4798, lon: 118.0894, baseTempC: 24.1, condition: "clearDay" },
-  { key: "qingdao", label: "青岛", aliases: ["qingdao", "青岛"], lat: 36.0671, lon: 120.3826, baseTempC: 16.5, condition: "partlyCloudy" },
-  { key: "changsha", label: "长沙", aliases: ["changsha", "长沙"], lat: 28.2282, lon: 112.9388, baseTempC: 21.6, condition: "rain" },
-  { key: "zhengzhou", label: "郑州", aliases: ["zhengzhou", "郑州"], lat: 34.7466, lon: 113.6253, baseTempC: 18.9, condition: "clearDay" },
-  { key: "tianjin", label: "天津", aliases: ["tianjin", "天津"], lat: 39.3434, lon: 117.3616, baseTempC: 16.8, condition: "partlyCloudy" },
-  { key: "kunming", label: "昆明", aliases: ["kunming", "昆明", "春城"], lat: 24.8801, lon: 102.8329, baseTempC: 19.5, condition: "clearDay" },
-  { key: "harbin", label: "哈尔滨", aliases: ["harbin", "哈尔滨", "冰城"], lat: 45.8038, lon: 126.5349, baseTempC: -2.4, condition: "snow" },
-  { key: "shenyang", label: "沈阳", aliases: ["shenyang", "沈阳"], lat: 41.8057, lon: 123.4315, baseTempC: 8.2, condition: "partlyCloudy" },
-  { key: "dalian", label: "大连", aliases: ["dalian", "大连"], lat: 38.9140, lon: 121.6147, baseTempC: 13.4, condition: "clearDay" },
-  { key: "fuzhou", label: "福州", aliases: ["fuzhou", "福州"], lat: 26.0745, lon: 119.2965, baseTempC: 23.4, condition: "partlyCloudy" },
-  { key: "hefei", label: "合肥", aliases: ["hefei", "合肥"], lat: 31.8206, lon: 117.2272, baseTempC: 20.1, condition: "partlyCloudy" },
-  { key: "jinan", label: "济南", aliases: ["jinan", "济南", "泉城"], lat: 36.6512, lon: 117.1201, baseTempC: 18.2, condition: "clearDay" },
-  { key: "ningbo", label: "宁波", aliases: ["ningbo", "宁波"], lat: 29.8683, lon: 121.5440, baseTempC: 21.0, condition: "partlyCloudy" },
-  { key: "wuxi", label: "无锡", aliases: ["wuxi", "无锡"], lat: 31.4912, lon: 120.3119, baseTempC: 21.2, condition: "clearDay" },
-  { key: "guiyang", label: "贵阳", aliases: ["guiyang", "贵阳"], lat: 26.6470, lon: 106.6302, baseTempC: 16.4, condition: "rain" },
-  { key: "haikou", label: "海口", aliases: ["haikou", "海口"], lat: 20.0440, lon: 110.1999, baseTempC: 27.6, condition: "partlyCloudy" },
-  { key: "sanya", label: "三亚", aliases: ["sanya", "三亚"], lat: 18.2528, lon: 109.5119, baseTempC: 28.8, condition: "clearDay" },
-  { key: "lhasa", label: "拉萨", aliases: ["lhasa", "拉萨"], lat: 29.6500, lon: 91.1000, baseTempC: 11.2, condition: "clearDay" },
-  { key: "urumqi", label: "乌鲁木齐", aliases: ["urumqi", "乌鲁木齐"], lat: 43.8256, lon: 87.6168, baseTempC: 6.5, condition: "snow" },
-  { key: "taipei", label: "台北", aliases: ["taipei", "台北", "臺北"], lat: 25.0330, lon: 121.5654, baseTempC: 24.5, condition: "rain" },
-  { key: "hongkong", label: "香港", aliases: ["hong kong", "hongkong", "hk", "香港"], lat: 22.3193, lon: 114.1694, baseTempC: 25.4, condition: "partlyCloudy" },
-  { key: "macao", label: "澳门", aliases: ["macao", "macau", "澳门", "澳門"], lat: 22.1987, lon: 113.5439, baseTempC: 25.2, condition: "partlyCloudy" },
-  { key: "singapore", label: "Singapore", aliases: ["singapore", "新加坡", "狮城"], lat: 1.3521, lon: 103.8198, baseTempC: 29.4, condition: "thunderstorm" },
-  { key: "seoul", label: "Seoul", aliases: ["seoul", "首尔", "서울"], lat: 37.5665, lon: 126.9780, baseTempC: 15.2, condition: "clearDay" },
-  { key: "osaka", label: "Osaka", aliases: ["osaka", "大阪"], lat: 34.6937, lon: 135.5023, baseTempC: 19.0, condition: "partlyCloudy" },
-  { key: "kyoto", label: "Kyoto", aliases: ["kyoto", "京都"], lat: 35.0116, lon: 135.7681, baseTempC: 17.6, condition: "fog" },
-  { key: "sydney", label: "Sydney", aliases: ["sydney", "悉尼"], lat: -33.8688, lon: 151.2093, baseTempC: 21.8, condition: "clearDay" },
-  { key: "newyork", label: "New York", aliases: ["new york", "newyork", "nyc", "纽约"], lat: 40.7128, lon: -74.0060, baseTempC: 14.8, condition: "partlyCloudy" },
-  { key: "losangeles", label: "Los Angeles", aliases: ["los angeles", "losangeles", "la", "洛杉矶"], lat: 34.0522, lon: -118.2437, baseTempC: 22.0, condition: "clearDay" },
-  { key: "seattle", label: "Seattle", aliases: ["seattle", "西雅图"], lat: 47.6062, lon: -122.3321, baseTempC: 11.8, condition: "rain" },
-  { key: "paris", label: "Paris", aliases: ["paris", "巴黎"], lat: 48.8566, lon: 2.3522, baseTempC: 14.2, condition: "partlyCloudy" },
-  { key: "berlin", label: "Berlin", aliases: ["berlin", "柏林"], lat: 52.5200, lon: 13.4050, baseTempC: 12.6, condition: "cloudy" },
-  { key: "zurich", label: "Zurich", aliases: ["zurich", "苏黎世"], lat: 47.3769, lon: 8.5417, baseTempC: 9.4, condition: "snow" },
-  { key: "vancouver", label: "Vancouver", aliases: ["vancouver", "温哥华"], lat: 49.2827, lon: -123.1207, baseTempC: 11.5, condition: "rain" }
+// Expanded offline bilingual gazetteer (~145 Chinese & global cities) for 0 ms local autocomplete
+// and offline city addition even before outbound networking is enabled.
+// Tuple: [key, label, subtitle, aliasesSpaceSeparated, lat, lon, baseTempC, condition]
+const RAW_GAZETTEER_ROWS = [
+  // 中国一线、新一线、直辖市与港澳台
+  ["shenzhen", "深圳", "广东 · Shenzhen", "shenzhen sz 深圳 深", 22.5431, 114.0579, 26.2, "partlyCloudy"],
+  ["guangzhou", "广州", "广东 · Guangzhou", "guangzhou gz canton 广州 穗", 23.1291, 113.2644, 25.8, "partlyCloudy"],
+  ["chengdu", "成都", "四川 · Chengdu", "chengdu cd 成都 蓉", 30.5728, 104.0668, 18.6, "cloudy"],
+  ["chongqing", "重庆", "重庆 · Chongqing", "chongqing cq 重庆 渝", 29.4316, 106.9123, 20.4, "fog"],
+  ["nanjing", "南京", "江苏 · Nanjing", "nanjing nj 南京 宁", 32.0603, 118.7969, 20.5, "clearDay"],
+  ["suzhou", "苏州", "江苏 · Suzhou", "suzhou sz 苏州 姑苏", 31.2989, 120.5853, 21.4, "partlyCloudy"],
+  ["wuhan", "武汉", "湖北 · Wuhan", "wuhan wh 武汉 汉", 30.5928, 114.3055, 21.2, "clearDay"],
+  ["xian", "西安", "陕西 · Xi'an", "xian xi'an xa 西安 长安", 34.3416, 108.9398, 17.8, "clearDay"],
+  ["xiamen", "厦门", "福建 · Xiamen", "xiamen xm 厦门 鹭岛", 24.4798, 118.0894, 24.1, "clearDay"],
+  ["qingdao", "青岛", "山东 · Qingdao", "qingdao qd 青岛", 36.0671, 120.3826, 16.5, "partlyCloudy"],
+  ["changsha", "长沙", "湖南 · Changsha", "changsha cs 长沙", 28.2282, 112.9388, 21.6, "rain"],
+  ["zhengzhou", "郑州", "河南 · Zhengzhou", "zhengzhou zz 郑州", 34.7466, 113.6253, 18.9, "clearDay"],
+  ["tianjin", "天津", "天津 · Tianjin", "tianjin tj 天津 津", 39.3434, 117.3616, 16.8, "partlyCloudy"],
+  ["kunming", "昆明", "云南 · Kunming", "kunming km 昆明 春城", 24.8801, 102.8329, 19.5, "clearDay"],
+  ["harbin", "哈尔滨", "黑龙江 · Harbin", "harbin haerbin heb 哈尔滨 冰城", 45.8038, 126.5349, -2.4, "snow"],
+  ["shenyang", "沈阳", "辽宁 · Shenyang", "shenyang sy 沈阳", 41.8057, 123.4315, 8.2, "partlyCloudy"],
+  ["dalian", "大连", "辽宁 · Dalian", "dalian dl 大连", 38.9140, 121.6147, 13.4, "clearDay"],
+  ["fuzhou", "福州", "福建 · Fuzhou", "fuzhou fz 福州", 26.0745, 119.2965, 23.4, "partlyCloudy"],
+  ["hefei", "合肥", "安徽 · Hefei", "hefei hf 合肥", 31.8206, 117.2272, 20.1, "partlyCloudy"],
+  ["jinan", "济南", "山东 · Jinan", "jinan jn 济南 泉城", 36.6512, 117.1201, 18.2, "clearDay"],
+  ["ningbo", "宁波", "浙江 · Ningbo", "ningbo nb 宁波", 29.8683, 121.5440, 21.0, "partlyCloudy"],
+  ["wuxi", "无锡", "江苏 · Wuxi", "wuxi wx 无锡", 31.4912, 120.3119, 21.2, "clearDay"],
+  ["guiyang", "贵阳", "贵州 · Guiyang", "guiyang gy 贵阳", 26.6470, 106.6302, 16.4, "rain"],
+  ["haikou", "海口", "海南 · Haikou", "haikou hk 海口", 20.0440, 110.1999, 27.6, "partlyCloudy"],
+  ["sanya", "三亚", "海南 · Sanya", "sanya sy 三亚", 18.2528, 109.5119, 28.8, "clearDay"],
+  ["lhasa", "拉萨", "西藏 · Lhasa", "lhasa lasa ls 拉萨", 29.6500, 91.1000, 11.2, "clearDay"],
+  ["urumqi", "乌鲁木齐", "新疆 · Urumqi", "urumqi wulumuqi wlmq 乌鲁木齐", 43.8256, 87.6168, 6.5, "snow"],
+  ["taipei", "台北", "台湾 · Taipei", "taipei taibei tb 台北 臺北", 25.0330, 121.5654, 24.5, "rain"],
+  ["kaohsiung", "高雄", "台湾 · Kaohsiung", "kaohsiung gaoxiong gx 高雄", 22.6273, 120.3014, 26.8, "clearDay"],
+  ["taichung", "台中", "台湾 · Taichung", "taichung taizhong tz 台中 臺中", 24.1477, 120.6736, 25.2, "partlyCloudy"],
+  ["hongkong", "香港", "中国香港 · Hong Kong", "hongkong xianggang xg hk 香港", 22.3193, 114.1694, 25.4, "partlyCloudy"],
+  ["macao", "澳门", "中国澳门 · Macao", "macao macau aomen am 澳门 澳門", 22.1987, 113.5439, 25.2, "partlyCloudy"],
+  // 京津冀与华北
+  ["shijiazhuang", "石家庄", "河北 · Shijiazhuang", "shijiazhuang sjz 石家庄", 38.0428, 114.5149, 15.6, "clearDay"],
+  ["langfang", "廊坊", "河北 · Langfang", "langfang lf 廊坊 廊坊市", 39.5380, 116.6838, 15.8, "clearDay"],
+  ["tangshan", "唐山", "河北 · Tangshan", "tangshan ts 唐山", 39.6309, 118.1802, 14.9, "partlyCloudy"],
+  ["baoding", "保定", "河北 · Baoding", "baoding bd 保定", 38.8739, 115.4646, 15.5, "clearDay"],
+  ["qinhuangdao", "秦皇岛", "河北 · Qinhuangdao", "qinhuangdao qhd 秦皇岛", 39.9354, 119.6005, 13.8, "partlyCloudy"],
+  ["handan", "邯郸", "河北 · Handan", "handan hd 邯郸", 36.6256, 114.5390, 16.9, "clearDay"],
+  ["cangzhou", "沧州", "河北 · Cangzhou", "cangzhou cz 沧州", 38.3045, 116.8388, 15.7, "clearDay"],
+  ["taiyuan", "太原", "山西 · Taiyuan", "taiyuan ty 太原", 37.8706, 112.5489, 13.2, "clearDay"],
+  ["hohhot", "呼和浩特", "内蒙古 · Hohhot", "hohhot huhehaote hhht 呼和浩特", 40.8426, 111.7492, 9.8, "clearDay"],
+  // 长三角（苏浙皖）
+  ["changzhou", "常州", "江苏 · Changzhou", "changzhou cz 常州", 31.8112, 119.9741, 20.8, "partlyCloudy"],
+  ["nantong", "南通", "江苏 · Nantong", "nantong nt 南通", 31.9802, 120.8943, 20.4, "partlyCloudy"],
+  ["yangzhou", "扬州", "江苏 · Yangzhou", "yangzhou yz 扬州", 32.3942, 119.4129, 20.2, "clearDay"],
+  ["xuzhou", "徐州", "江苏 · Xuzhou", "xuzhou xz 徐州", 34.2058, 117.2841, 18.4, "clearDay"],
+  ["zhenjiang", "镇江", "江苏 · Zhenjiang", "zhenjiang zj 镇江", 32.1878, 119.4258, 20.3, "partlyCloudy"],
+  ["wenzhou", "温州", "浙江 · Wenzhou", "wenzhou wz 温州", 27.9938, 120.6994, 22.4, "partlyCloudy"],
+  ["jiaxing", "嘉兴", "浙江 · Jiaxing", "jiaxing jx 嘉兴", 30.7468, 120.7555, 21.1, "partlyCloudy"],
+  ["shaoxing", "绍兴", "浙江 · Shaoxing", "shaoxing sx 绍兴", 30.0303, 120.5802, 20.9, "fog"],
+  ["jinhua", "金华", "浙江 · Jinhua", "jinhua jh 金华", 29.0791, 119.6474, 21.3, "clearDay"],
+  ["taizhou_zj", "台州", "浙江 · Taizhou", "taizhou tz 台州", 28.6564, 121.4208, 21.8, "partlyCloudy"],
+  ["huzhou", "湖州", "浙江 · Huzhou", "huzhou hz 湖州", 30.8943, 120.0868, 20.6, "fog"],
+  ["wuhu", "芜湖", "安徽 · Wuhu", "wuhu wh 芜湖", 31.3529, 118.4329, 20.5, "partlyCloudy"],
+  ["nanchang", "南昌", "江西 · Nanchang", "nanchang nc 南昌", 28.6829, 115.8582, 21.5, "partlyCloudy"],
+  // 珠三角与东南
+  ["dongguan", "东莞", "广东 · Dongguan", "dongguan dg 东莞", 23.0207, 113.7518, 26.0, "partlyCloudy"],
+  ["foshan", "佛山", "广东 · Foshan", "foshan fs 佛山", 23.0215, 113.1214, 25.9, "partlyCloudy"],
+  ["zhuhai", "珠海", "广东 · Zhuhai", "zhuhai zh 珠海", 22.2710, 113.5767, 25.6, "clearDay"],
+  ["huizhou", "惠州", "广东 · Huizhou", "huizhou hz 惠州", 23.1118, 114.4162, 25.4, "partlyCloudy"],
+  ["zhongshan", "中山", "广东 · Zhongshan", "zhongshan zs 中山", 22.5176, 113.3928, 25.7, "partlyCloudy"],
+  ["shantou", "汕头", "广东 · Shantou", "shantou st 汕头", 23.3541, 116.6820, 24.8, "clearDay"],
+  ["quanzhou", "泉州", "福建 · Quanzhou", "quanzhou qz 泉州", 24.8741, 118.6757, 23.9, "clearDay"],
+  ["nanning", "南宁", "广西 · Nanning", "nanning nn 南宁", 22.8170, 108.3665, 25.2, "partlyCloudy"],
+  ["guilin", "桂林", "广西 · Guilin", "guilin gl 桂林", 25.2736, 110.2902, 21.4, "fog"],
+  // 齐鲁、华中、西南、西北与东北
+  ["yantai", "烟台", "山东 · Yantai", "yantai yt 烟台", 37.4638, 121.4479, 15.8, "clearDay"],
+  ["weifang", "潍坊", "山东 · Weifang", "weifang wf 潍坊", 36.7067, 119.1618, 17.1, "clearDay"],
+  ["weihai", "威海", "山东 · Weihai", "weihai wh 威海", 37.5131, 122.1204, 15.2, "clearDay"],
+  ["linyi", "临沂", "山东 · Linyi", "linyi ly 临沂", 35.1047, 118.3564, 17.8, "clearDay"],
+  ["luoyang", "洛阳", "河南 · Luoyang", "luoyang ly 洛阳", 34.6197, 112.4540, 18.2, "clearDay"],
+  ["yichang", "宜昌", "湖北 · Yichang", "yichang yc 宜昌", 30.6919, 111.2865, 20.6, "cloudy"],
+  ["dali", "大理", "云南 · Dali", "dali dl 大理", 25.6065, 100.2676, 17.8, "clearDay"],
+  ["lijiang", "丽江", "云南 · Lijiang", "lijiang lj 丽江", 26.8550, 100.2278, 15.4, "clearDay"],
+  ["changchun", "长春", "吉林 · Changchun", "changchun cc 长春", 43.8171, 125.3235, 4.6, "partlyCloudy"],
+  ["lanzhou", "兰州", "甘肃 · Lanzhou", "lanzhou lz 兰州", 36.0611, 103.8343, 13.5, "clearDay"],
+  ["xining", "西宁", "青海 · Xining", "xining xn 西宁", 36.6171, 101.7782, 10.2, "clearDay"],
+  ["yinchuan", "银川", "宁夏 · Yinchuan", "yinchuan yc 银川", 38.4872, 106.2309, 12.6, "clearDay"],
+  // 东亚与东南亚
+  ["singapore", "Singapore", "新加坡 · Singapore", "singapore xinjiapo xjp 新加坡 狮城", 1.3521, 103.8198, 29.4, "thunderstorm"],
+  ["seoul", "Seoul", "韩国 · 首尔", "seoul shouer se 首尔 서울", 37.5665, 126.9780, 15.2, "clearDay"],
+  ["busan", "Busan", "韩国 · 釜山", "busan fushan fs 釜山", 35.1796, 129.0756, 16.8, "partlyCloudy"],
+  ["osaka", "Osaka", "日本 · 大阪", "osaka daban db 大阪", 34.6937, 135.5023, 19.0, "partlyCloudy"],
+  ["kyoto", "Kyoto", "日本 · 京都", "kyoto jingdu jd 京都", 35.0116, 135.7681, 17.6, "fog"],
+  ["sapporo", "Sapporo", "日本 · 札幌", "sapporo zhahuang zh 札幌", 43.0618, 141.3545, 7.2, "snow"],
+  ["fukuoka", "Fukuoka", "日本 · 福冈", "fukuoka fugang fg 福冈", 33.5902, 130.4017, 19.4, "clearDay"],
+  ["bangkok", "Bangkok", "泰国 · 曼谷", "bangkok mangu mg 曼谷", 13.7563, 100.5018, 31.2, "partlyCloudy"],
+  ["kualalumpur", "Kuala Lumpur", "马来西亚 · 吉隆坡", "kualalumpur kl jilongpo jlp 吉隆坡", 3.1390, 101.6869, 29.8, "thunderstorm"],
+  ["jakarta", "Jakarta", "印尼 · 雅加达", "jakarta yajiada yjd 雅加达", -6.2088, 106.8456, 30.2, "partlyCloudy"],
+  ["manila", "Manila", "菲律宾 · 马尼拉", "manila manila mnl 马尼拉", 14.5995, 120.9842, 30.4, "partlyCloudy"],
+  ["hochiminh", "Ho Chi Minh City", "越南 · 胡志明市", "hochiminh saigon huzhiming hzm 胡志明市 西贡", 10.8231, 106.6297, 30.6, "partlyCloudy"],
+  ["hanoi", "Hanoi", "越南 · 河内", "hanoi henei hn 河内", 21.0278, 105.8342, 25.4, "cloudy"],
+  ["mumbai", "Mumbai", "印度 · 孟买", "mumbai mengmai mm 孟买", 19.0760, 72.8777, 29.5, "partlyCloudy"],
+  ["newdelhi", "New Delhi", "印度 · 新德里", "newdelhi delhi xindeli xdl 新德里 德里", 28.6139, 77.2090, 27.2, "clearDay"],
+  ["bengaluru", "Bengaluru", "印度 · 班加罗尔", "bengaluru bangalore banjialuoer 班加罗尔", 12.9716, 77.5946, 25.8, "partlyCloudy"],
+  ["dubai", "Dubai", "阿联酋 · 迪拜", "dubai dibai db 迪拜", 25.2048, 55.2708, 32.0, "clearDay"],
+  ["istanbul", "Istanbul", "土耳其 · 伊斯坦布尔", "istanbul yisitanbuer 伊斯坦布尔", 41.0082, 28.9784, 17.5, "partlyCloudy"],
+  // 大洋洲
+  ["sydney", "Sydney", "澳大利亚 · 悉尼", "sydney xini xn 悉尼", -33.8688, 151.2093, 21.8, "clearDay"],
+  ["melbourne", "Melbourne", "澳大利亚 · 墨尔本", "melbourne moerben meb 墨尔本", -37.8136, 144.9631, 18.4, "partlyCloudy"],
+  ["auckland", "Auckland", "新西兰 · 奥克兰", "auckland aokelan akl 奥克兰", -36.8509, 174.7645, 18.8, "partlyCloudy"],
+  // 欧洲
+  ["paris", "Paris", "法国 · 巴黎", "paris bali bl 巴黎", 48.8566, 2.3522, 14.2, "partlyCloudy"],
+  ["berlin", "Berlin", "德国 · 柏林", "berlin bolin bl 柏林", 52.5200, 13.4050, 12.6, "cloudy"],
+  ["munich", "Munich", "德国 · 慕尼黑", "munich munihei mnh 慕尼黑", 48.1351, 11.5820, 11.4, "partlyCloudy"],
+  ["frankfurt", "Frankfurt", "德国 · 法兰克福", "frankfurt falankefu 法兰克福", 50.1109, 8.6821, 13.2, "cloudy"],
+  ["zurich", "Zurich", "瑞士 · 苏黎世", "zurich sulishi sls 苏黎世", 47.3769, 8.5417, 9.4, "snow"],
+  ["geneva", "Geneva", "瑞士 · 日内瓦", "geneva rineiwa rnw 日内瓦", 46.2044, 6.1432, 10.8, "partlyCloudy"],
+  ["amsterdam", "Amsterdam", "荷兰 · 阿姆斯特丹", "amsterdam amusitedan 阿姆斯特丹", 52.3676, 4.9041, 12.2, "rain"],
+  ["madrid", "Madrid", "西班牙 · 马德里", "madrid madeli mdl 马德里", 40.4168, -3.7038, 18.6, "clearDay"],
+  ["barcelona", "Barcelona", "西班牙 · 巴塞罗那", "barcelona basailuona 巴塞罗那", 41.3874, 2.1686, 19.4, "clearDay"],
+  ["rome", "Rome", "意大利 · 罗马", "rome luoma lm 罗马", 41.9028, 12.4964, 18.8, "clearDay"],
+  ["milan", "Milan", "意大利 · 米兰", "milan milan ml 米兰", 45.4642, 9.1900, 15.6, "partlyCloudy"],
+  ["vienna", "Vienna", "奥地利 · 维也纳", "vienna weiyena wyn 维也纳", 48.2082, 16.3738, 13.4, "partlyCloudy"],
+  ["prague", "Prague", "捷克 · 布拉格", "prague bulage blg 布拉格", 50.0755, 14.4378, 12.0, "cloudy"],
+  ["stockholm", "Stockholm", "瑞典 · 斯德哥尔摩", "stockholm sidegeermo 斯德哥尔摩", 59.3293, 18.0686, 8.2, "partlyCloudy"],
+  ["oslo", "Oslo", "挪威 · 奥斯陆", "oslo aosilu asl 奥斯陆", 59.9139, 10.7522, 7.6, "cloudy"],
+  ["copenhagen", "Copenhagen", "丹麦 · 哥本哈根", "copenhagen gebenhagen 哥本哈根", 55.6761, 12.5683, 10.4, "partlyCloudy"],
+  ["helsinki", "Helsinki", "芬兰 · 赫尔辛基", "helsinki heerxinji 赫尔辛基", 60.1699, 24.9384, 6.8, "snow"],
+  ["dublin", "Dublin", "爱尔兰 · 都柏林", "dublin dubolin dbl 都柏林", 53.3498, -6.2603, 11.6, "rain"],
+  ["lisbon", "Lisbon", "葡萄牙 · 里斯本", "lisbon lisiben lsb 里斯本", 38.7223, -9.1393, 19.2, "clearDay"],
+  ["athens", "Athens", "希腊 · 雅典", "athens yadian yd 雅典", 37.9838, 23.7275, 21.4, "clearDay"],
+  ["moscow", "Moscow", "俄罗斯 · 莫斯科", "moscow mosike msk 莫斯科", 55.7558, 37.6173, 5.2, "cloudy"],
+  // 美洲与非洲
+  ["newyork", "New York", "美国 · 纽约", "newyork nyc niuyue ny 纽约", 40.7128, -74.0060, 14.8, "partlyCloudy"],
+  ["losangeles", "Los Angeles", "美国 · 洛杉矶", "losangeles la luoshanji lsj 洛杉矶", 34.0522, -118.2437, 22.0, "clearDay"],
+  ["seattle", "Seattle", "美国 · 西雅图", "seattle xiyatu xyt 西雅图", 47.6062, -122.3321, 11.8, "rain"],
+  ["chicago", "Chicago", "美国 · 芝加哥", "chicago zhijiage zjg 芝加哥", 41.8781, -87.6298, 12.4, "cloudy"],
+  ["boston", "Boston", "美国 · 波士顿", "boston boshidun bsd 波士顿", 42.3601, -71.0589, 13.0, "partlyCloudy"],
+  ["austin", "Austin", "美国 · 奥斯汀", "austin aositing ast 奥斯汀", 30.2672, -97.7431, 24.6, "clearDay"],
+  ["miami", "Miami", "美国 · 迈阿密", "miami maiami mam 迈阿密", 25.7617, -80.1918, 27.4, "partlyCloudy"],
+  ["washington", "Washington, D.C.", "美国 · 华盛顿", "washington dc huashengdun hsd 华盛顿", 38.9072, -77.0369, 16.2, "partlyCloudy"],
+  ["toronto", "Toronto", "加拿大 · 多伦多", "toronto duolunduo dld 多伦多", 43.6532, -79.3832, 11.2, "partlyCloudy"],
+  ["vancouver", "Vancouver", "加拿大 · 温哥华", "vancouver wengehua wgh 温哥华", 49.2827, -123.1207, 11.5, "rain"],
+  ["montreal", "Montreal", "加拿大 · 蒙特利尔", "montreal mengtelier 蒙特利尔", 45.5017, -73.5673, 9.8, "cloudy"],
+  ["mexicocity", "Mexico City", "墨西哥 · 墨西哥城", "mexicocity moxigecheng 墨西哥城", 19.4326, -99.1332, 19.8, "partlyCloudy"],
+  ["saopaulo", "São Paulo", "巴西 · 圣保罗", "saopaulo shengbaoluo 圣保罗", -23.5505, -46.6333, 22.8, "partlyCloudy"],
+  ["cairo", "Cairo", "埃及 · 开罗", "cairo kailuo kl 开罗", 30.0444, 31.2357, 26.8, "clearDay"],
+  ["capetown", "Cape Town", "南非 · 开普敦", "capetown kaipudun kpd 开普敦", -33.9249, 18.4241, 19.6, "clearDay"]
 ];
+
+const CITY_GAZETTEER = RAW_GAZETTEER_ROWS.map(function (row) {
+  const aliasList = String(row[3] || "").toLowerCase().split(/\s+/).filter(Boolean);
+  const labelLower = String(row[1]).toLowerCase();
+  if (aliasList.indexOf(labelLower) === -1) aliasList.unshift(labelLower);
+  if (aliasList.indexOf(row[0]) === -1) aliasList.unshift(row[0]);
+  return {
+    key: row[0],
+    label: row[1],
+    subtitle: row[2],
+    aliases: aliasList,
+    lat: row[4],
+    lon: row[5],
+    baseTempC: row[6],
+    condition: row[7]
+  };
+});
 
 const SCENE_META = {
   clearDay:     { label: "Clear",         key: "weather.scene.clearDay",     deltaC: 0,     precip: 0,  solar: 0.62 },
@@ -214,7 +340,57 @@ let scenePreviewIndex = -1;
 let fetchCount = 0;
 let revision = 1;
 let lastCachedAuditPath = null;
+let pendingDeferredActionID = null;
 let toolboxState = { tempC: "22.5", windKmh: "11.2", humidity: "58" };
+
+function isReadingFresh(reading) {
+  if (!reading || typeof reading.fetchedAtMs !== "number" || !isFinite(reading.fetchedAtMs)) {
+    return false;
+  }
+  return (Date.now() - reading.fetchedAtMs) < LIVE_CACHE_TTL_MS;
+}
+
+function loadReadingsCache() {
+  if (typeof weave.storageRead !== "function") return;
+  try {
+    const raw = weave.storageRead(READINGS_CACHE_PATH);
+    if (!raw || typeof raw !== "string") return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+    const keys = Object.keys(parsed);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const item = parsed[key];
+      if (item && typeof item === "object" && typeof item.tempC === "number" && isFinite(item.tempC)) {
+        lastReadingsByCity[key] = item;
+      }
+    }
+  } catch (_) {
+    // Ignore corrupt or legacy cache files
+  }
+}
+
+function saveReadingsCache() {
+  if (typeof weave.storageWrite !== "function") return;
+  try {
+    const entries = Object.keys(lastReadingsByCity)
+      .map(function (k) { return { key: k, reading: lastReadingsByCity[k] }; })
+      .filter(function (entry) { return entry.reading && typeof entry.reading.tempC === "number"; })
+      .sort(function (a, b) {
+        return (b.reading.fetchedAtMs || 0) - (a.reading.fetchedAtMs || 0);
+      })
+      .slice(0, MAX_CACHED_READINGS);
+    const out = {};
+    for (let i = 0; i < entries.length; i++) {
+      out[entries[i].key] = entries[i].reading;
+    }
+    weave.storageWrite(READINGS_CACHE_PATH, JSON.stringify(out));
+  } catch (_) {
+    // Best-effort local cache persistence
+  }
+}
+
+// MARK: - City Registry & Persistence
 
 function normalizeCustomCityEntry(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -286,7 +462,6 @@ function allCityList() {
   const custom = loadCustomCities();
   const result = [];
   const seen = {};
-  // Located city appears first so the user sees their live position immediately.
   for (let i = 0; i < custom.length; i++) {
     if (custom[i].isLocated && !seen[custom[i].key]) {
       result.push(custom[i]);
@@ -320,6 +495,8 @@ function findCityByKey(key) {
   return null;
 }
 
+// MARK: - Settings Accessors & Unit Formatting
+
 function currentCityKey() {
   const raw = String(weave.settingGet("city") || "shanghai").toLowerCase();
   return findCityByKey(raw) ? raw : "shanghai";
@@ -333,22 +510,74 @@ function currentUnits() {
   return weave.settingGet("units") === "fahrenheit" ? "fahrenheit" : "celsius";
 }
 
+function isWingBadgeEnabled() {
+  return weave.settingGet("showWingBadge") !== false;
+}
+
 function unitSymbol() {
   return currentUnits() === "fahrenheit" ? "°F" : "°C";
 }
 
-function convertTempFromC(celsius) {
+function convertTemp(celsius) {
   return currentUnits() === "fahrenheit" ? (celsius * 9) / 5 + 32 : celsius;
 }
 
 function formatTemp(celsius, decimals) {
-  const value = convertTempFromC(celsius);
   const d = typeof decimals === "number" ? decimals : 1;
-  return value.toFixed(d) + unitSymbol();
+  return convertTemp(celsius).toFixed(d) + unitSymbol();
 }
 
 function formatCompactTemp(celsius) {
-  return Math.round(convertTempFromC(celsius)) + "°";
+  return Math.round(convertTemp(celsius)) + "°";
+}
+
+function formatReadingTemperature(reading) {
+  if (!reading) return "--";
+  if (reading.customTempText) return reading.customTempText;
+  return formatTemp(reading.tempC, 1);
+}
+
+function persistedSceneOverride() {
+  const setting = String(weave.settingGet("sceneOverride") || "auto");
+  if (setting && setting !== "auto" && SCENE_META[setting]) {
+    return setting;
+  }
+  return null;
+}
+
+function activeSceneOverride() {
+  if (scenePreviewIndex >= 0 && scenePreviewIndex < SCENE_ORDER.length) {
+    return SCENE_ORDER[scenePreviewIndex];
+  }
+  return persistedSceneOverride();
+}
+
+// MARK: - WMO Weather Codes & Solar Progress
+
+function weatherCodeToCondition(code, isDay) {
+  const day = isDay !== 0;
+  if (code === 0) return day ? "clearDay" : "clearNight";
+  if (code === 1 || code === 2) return day ? "partlyCloudy" : "clearNight";
+  if (code === 3) return "cloudy";
+  if (code === 45 || code === 48) return "fog";
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "rain";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
+  if (code >= 95) return "thunderstorm";
+  return day ? "partlyCloudy" : "clearNight";
+}
+
+function describeWeatherCode(code) {
+  if (code === 0) return "Clear";
+  if (code === 1 || code === 2) return "Partly Cloudy";
+  if (code === 3) return "Cloudy";
+  if (code === 45 || code === 48) return "Fog";
+  if (code >= 51 && code <= 57) return "Drizzle";
+  if (code >= 61 && code <= 67) return "Rain";
+  if (code >= 71 && code <= 77) return "Snow";
+  if (code >= 80 && code <= 82) return "Showers";
+  if (code >= 85 && code <= 86) return "Snow Showers";
+  if (code >= 95) return "Thunderstorm";
+  return "Clear";
 }
 
 function formatNowTime() {
@@ -358,73 +587,72 @@ function formatNowTime() {
   return hh + ":" + mm;
 }
 
-function weatherCodeToCondition(code, isDay) {
-  if (code === 0) return isDay === 0 ? "clearNight" : "clearDay";
-  if (code === 1 || code === 2) return "partlyCloudy";
-  if (code === 3) return "cloudy";
-  if (code === 45 || code === 48) return "fog";
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "rain";
-  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "snow";
-  if (code >= 95) return "thunderstorm";
-  return "partlyCloudy";
+function parseClockMinutes(isoOrClock) {
+  if (typeof isoOrClock !== "string") return null;
+  const match = isoOrClock.match(/(\d{2}):(\d{2})/);
+  if (!match) return null;
+  const h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  if (isNaN(h) || isNaN(m)) return null;
+  return h * 60 + m;
 }
 
-function describeWeatherCode(code) {
-  if (code === 0) return "Clear";
-  if (code === 1 || code === 2 || code === 3) return "Partly Cloudy";
-  if (code === 45 || code === 48) return "Fog";
-  if (code >= 51 && code <= 67) return "Rain";
-  if (code >= 71 && code <= 77) return "Snow";
-  if (code >= 80 && code <= 82) return "Showers";
-  if (code >= 95) return "Thunderstorm";
-  return "Code " + String(code);
+function extractClockLabel(isoOrClock, fallback) {
+  if (typeof isoOrClock !== "string") return fallback;
+  const match = isoOrClock.match(/(\d{2}:\d{2})/);
+  return match ? match[1] : fallback;
 }
 
-function activeSceneOverride() {
-  if (scenePreviewIndex >= 0 && scenePreviewIndex < SCENE_ORDER.length) {
-    return SCENE_ORDER[scenePreviewIndex];
+function computeSolarProgress(currentIso, sunriseIso, sunsetIso, fallback) {
+  const curMin = parseClockMinutes(currentIso);
+  const riseMin = parseClockMinutes(sunriseIso);
+  const setMin = parseClockMinutes(sunsetIso);
+  if (curMin === null || riseMin === null || setMin === null || setMin <= riseMin) {
+    return fallback;
   }
-  const settingScene = String(weave.settingGet("sceneOverride") || "auto");
-  return SCENE_META[settingScene] ? settingScene : null;
+  if (curMin <= riseMin) return 0.04;
+  if (curMin >= setMin) return 0.96;
+  return Math.max(0.05, Math.min(0.95, (curMin - riseMin) / (setMin - riseMin)));
 }
+
+// MARK: - Forecast Formatting (Dynamic °C / °F)
 
 function buildSynthesizedForecast(city, anchorTempC, anchorCondition) {
-  const hourlyConditions = [
-    anchorCondition,
-    anchorCondition,
-    anchorCondition === "rain" ? "cloudy" : "partlyCloudy",
-    anchorCondition === "clearDay" ? "partlyCloudy" : anchorCondition,
-    "cloudy",
-    "clearNight"
+  const meta = SCENE_META[anchorCondition] || SCENE_META.clearDay;
+  const hourOffsets = [
+    { label: "Now", delta: 0, cond: anchorCondition, precip: meta.precip },
+    { label: "+1h", delta: 0.6, cond: anchorCondition, precip: meta.precip },
+    { label: "+2h", delta: 1.2, cond: anchorCondition === "clearDay" ? "partlyCloudy" : anchorCondition, precip: Math.max(0, meta.precip - 5) },
+    { label: "+3h", delta: 0.8, cond: anchorCondition, precip: meta.precip },
+    { label: "+4h", delta: -0.6, cond: anchorCondition === "clearDay" ? "clearNight" : anchorCondition, precip: Math.max(0, meta.precip - 10) },
+    { label: "+5h", delta: -1.8, cond: "clearNight", precip: 0 }
   ];
-  const hourlyOffsets = [0, 1.4, 2.2, 1.1, -1.3, -3.2];
-  const hourLabels = ["Now", "14h", "16h", "18h", "20h", "22h"];
-  const basePrecip = SCENE_META[anchorCondition] ? SCENE_META[anchorCondition].precip : 10;
 
-  const hourly = hourLabels.map(function (label, idx) {
-    const cond = hourlyConditions[idx];
-    const p = Math.max(0, Math.min(100, basePrecip + (idx % 2 === 0 ? 0 : -10)));
+  const hourly = hourOffsets.map(function (h, idx) {
     return {
       id: city.key + ".h." + idx,
-      timeLabel: label,
-      temperatureLabel: formatCompactTemp(anchorTempC + hourlyOffsets[idx]),
-      condition: cond,
-      precipChance: p >= 20 ? p : null
+      timeLabel: h.label,
+      temperatureLabel: formatCompactTemp(anchorTempC + h.delta),
+      condition: h.cond,
+      precipChance: h.precip >= 20 ? h.precip : null
     };
   });
 
   const dayNames = ["Today", "Tue", "Wed", "Thu", "Fri"];
   const dayDeltas = [
-    { lo: -5, hi: 3.5, cond: anchorCondition },
-    { lo: -4, hi: 4.5, cond: "partlyCloudy" },
-    { lo: -6, hi: 2.0, cond: "rain" },
-    { lo: -5, hi: 4.0, cond: "clearDay" },
-    { lo: -3, hi: 5.5, cond: "clearDay" }
+    { lo: -4.5, hi: 3.5, cond: anchorCondition },
+    { lo: -3.5, hi: 4.0, cond: "partlyCloudy" },
+    { lo: -5.0, hi: 2.0, cond: "rain" },
+    { lo: -4.0, hi: 3.0, cond: "cloudy" },
+    { lo: -3.0, hi: 5.0, cond: "clearDay" }
   ];
-  const allLows = dayDeltas.map(function (d) { return anchorTempC + d.lo; });
-  const allHighs = dayDeltas.map(function (d) { return anchorTempC + d.hi; });
-  const minWeek = Math.min.apply(null, allLows);
-  const maxWeek = Math.max.apply(null, allHighs);
+
+  let minWeek = Infinity;
+  let maxWeek = -Infinity;
+  for (let i = 0; i < dayDeltas.length; i++) {
+    minWeek = Math.min(minWeek, anchorTempC + dayDeltas[i].lo);
+    maxWeek = Math.max(maxWeek, anchorTempC + dayDeltas[i].hi);
+  }
   const span = Math.max(4, maxWeek - minWeek);
 
   const daily = dayNames.map(function (day, idx) {
@@ -446,6 +674,55 @@ function buildSynthesizedForecast(city, anchorTempC, anchorCondition) {
   return { hourly: hourly, daily: daily };
 }
 
+function formatCachedLiveForecast(reading, city) {
+  const fallback = buildSynthesizedForecast(city, reading.tempC, reading.condition);
+
+  let hourly = fallback.hourly;
+  if (Array.isArray(reading.hourlyPoints) && reading.hourlyPoints.length >= 4) {
+    hourly = reading.hourlyPoints.map(function (pt) {
+      return {
+        id: pt.id,
+        timeLabel: pt.timeLabel,
+        temperatureLabel: formatCompactTemp(pt.tempC),
+        condition: pt.condition,
+        precipChance: pt.precipChance
+      };
+    });
+  }
+
+  let daily = fallback.daily;
+  if (Array.isArray(reading.dailyPoints) && reading.dailyPoints.length >= 3) {
+    const validDaily = reading.dailyPoints.filter(function (pt) {
+      return pt && typeof pt.minC === "number" && isFinite(pt.minC) && typeof pt.maxC === "number" && isFinite(pt.maxC);
+    });
+    if (validDaily.length >= 3) {
+      let minW = Infinity;
+      let maxW = -Infinity;
+      for (let i = 0; i < validDaily.length; i++) {
+        minW = Math.min(minW, validDaily[i].minC);
+        maxW = Math.max(maxW, validDaily[i].maxC);
+      }
+      const span = Math.max(4, maxW - minW);
+      daily = validDaily.map(function (pt) {
+        return {
+          id: pt.id,
+          dayLabel: pt.dayLabel,
+          condition: pt.condition,
+          lowLabel: formatCompactTemp(pt.minC),
+          highLabel: formatCompactTemp(pt.maxC),
+          lowFraction: Math.max(0, Math.min(0.88, (pt.minC - minW) / span)),
+          highFraction: Math.max(0.12, Math.min(1.0, (pt.maxC - minW) / span)),
+          precipChance: pt.precipChance
+        };
+      });
+    }
+  }
+
+  return { hourly: hourly, daily: daily };
+}
+
+// MARK: - Live Weather Parsing & Fetch (`ADR-026`)
+
 function buildLiveReadingFromResponse(city, res, customEndpoint) {
   let parsed = null;
   try {
@@ -461,24 +738,19 @@ function buildLiveReadingFromResponse(city, res, customEndpoint) {
       parsed && typeof parsed.summary === "string"
         ? parsed.summary
         : String(res.body || "").slice(0, 80) || "OK";
-    const tempVal =
-      parsed && typeof parsed.temperature === "number"
-        ? parsed.temperature
-        : city.baseTempC;
+    const hasNumericTemp = parsed && typeof parsed.temperature === "number";
+    const tempC = hasNumericTemp ? parsed.temperature : city.baseTempC;
     const cond =
       parsed && typeof parsed.condition === "string" && SCENE_META[parsed.condition]
         ? parsed.condition
         : city.condition;
-    const forecast = buildSynthesizedForecast(city, tempVal, cond);
+    const httpStatus = res.status != null ? res.status : (res.statusCode != null ? res.statusCode : 200);
     return {
       cityKey: city.key,
       source: res.finalHost || "custom",
       title: city.label,
-      tempC: tempVal,
-      temperatureText:
-        parsed && typeof parsed.temperature === "number"
-          ? tempVal.toFixed(1) + unitSymbol()
-          : "HTTP " + String(res.statusCode),
+      tempC: tempC,
+      customTempText: hasNumericTemp ? null : "HTTP " + String(httpStatus),
       condition: cond,
       conditionText: customSummary,
       highC: city.highC,
@@ -491,31 +763,25 @@ function buildLiveReadingFromResponse(city, res, customEndpoint) {
       sunrise: city.sunrise,
       sunset: city.sunset,
       solarProgress: city.solarProgress,
-      hourly: forecast.hourly,
-      daily: forecast.daily,
+      hourlyPoints: null,
+      dailyPoints: null,
       detailText: customSummary,
       updatedTime: updatedTime,
+      fetchedAtMs: Date.now(),
       isCustom: true
     };
   }
 
   const current = (parsed && parsed.current) || {};
-  const rawTemp = typeof current.temperature_2m === "number" ? current.temperature_2m : city.baseTempC;
-  const units = currentUnits();
-  const tempC = units === "fahrenheit" ? ((rawTemp - 32) * 5) / 9 : rawTemp;
+  const tempC = typeof current.temperature_2m === "number" ? current.temperature_2m : city.baseTempC;
   const wind = typeof current.wind_speed_10m === "number" ? current.wind_speed_10m : city.windKmh;
   const humidity = typeof current.relative_humidity_2m === "number" ? Math.round(current.relative_humidity_2m) : city.humidity;
-  const rawFeels = typeof current.apparent_temperature === "number" ? current.apparent_temperature : rawTemp;
-  const feelsC = units === "fahrenheit" ? ((rawFeels - 32) * 5) / 9 : rawFeels;
+  const feelsC = typeof current.apparent_temperature === "number" ? current.apparent_temperature : tempC;
   const code = typeof current.weather_code === "number" ? current.weather_code : 0;
   const condEnum = weatherCodeToCondition(code, current.is_day);
   const condText = typeof current.weather_code === "number" ? describeWeatherCode(code) : "Clear";
-  const temperatureText =
-    typeof current.temperature_2m === "number" ? rawTemp.toFixed(1) + unitSymbol() : "--";
 
-  const synth = buildSynthesizedForecast(city, tempC, condEnum);
-
-  let hourly = synth.hourly;
+  let hourlyPoints = null;
   if (parsed && parsed.hourly && Array.isArray(parsed.hourly.time) && Array.isArray(parsed.hourly.temperature_2m)) {
     const hTimes = parsed.hourly.time;
     const hTemps = parsed.hourly.temperature_2m;
@@ -529,43 +795,60 @@ function buildLiveReadingFromResponse(city, res, customEndpoint) {
       picked.push({
         id: city.key + ".live.h." + i,
         timeLabel: i === 0 ? "Now" : (hh ? hh + "h" : "+" + i + "h"),
-        temperatureLabel: Math.round(t) + "°",
+        tempC: t,
         condition: weatherCodeToCondition(typeof hCodes[i] === "number" ? hCodes[i] : code, 1),
         precipChance: typeof hProbs[i] === "number" && hProbs[i] >= 15 ? Math.round(hProbs[i]) : null
       });
     }
-    if (picked.length >= 4) hourly = picked;
+    if (picked.length >= 4) hourlyPoints = picked;
   }
 
-  let daily = synth.daily;
+  let dailyPoints = null;
   let highC = city.highC;
   let lowC = city.lowC;
+  let sunrise = city.sunrise;
+  let sunset = city.sunset;
+  let uvIndex = city.uvIndex;
+  let solarProgress = city.solarProgress;
+
   if (parsed && parsed.daily && Array.isArray(parsed.daily.time) && Array.isArray(parsed.daily.temperature_2m_max)) {
     const dTimes = parsed.daily.time;
     const dMax = parsed.daily.temperature_2m_max;
     const dMin = parsed.daily.temperature_2m_min || [];
     const dCodes = parsed.daily.weather_code || [];
+    const dSunrise = parsed.daily.sunrise || [];
+    const dSunset = parsed.daily.sunset || [];
+    const dUV = parsed.daily.uv_index_max || [];
+
+    if (dSunrise.length > 0) sunrise = extractClockLabel(dSunrise[0], city.sunrise);
+    if (dSunset.length > 0) sunset = extractClockLabel(dSunset[0], city.sunset);
+    if (dUV.length > 0 && typeof dUV[0] === "number" && isFinite(dUV[0])) {
+      uvIndex = Math.max(0, Math.round(dUV[0]));
+    }
+    if (dSunrise.length > 0 && dSunset.length > 0) {
+      solarProgress = computeSolarProgress(current.time || formatNowTime(), dSunrise[0], dSunset[0], city.solarProgress);
+    }
+
     const count = Math.min(5, dTimes.length, dMax.length, dMin.length);
     if (count >= 3) {
-      const sliceMin = dMin.slice(0, count);
-      const sliceMax = dMax.slice(0, count);
-      const minW = Math.min.apply(null, sliceMin);
-      const maxW = Math.max.apply(null, sliceMax);
-      const span = Math.max(4, maxW - minW);
-      highC = units === "fahrenheit" ? ((sliceMax[0] - 32) * 5) / 9 : sliceMax[0];
-      lowC = units === "fahrenheit" ? ((sliceMin[0] - 32) * 5) / 9 : sliceMin[0];
-      daily = [];
+      if (typeof dMax[0] === "number" && isFinite(dMax[0])) highC = dMax[0];
+      if (typeof dMin[0] === "number" && isFinite(dMin[0])) lowC = dMin[0];
+      const parsedDaily = [];
       for (let i = 0; i < count; i++) {
-        daily.push({
+        if (typeof dMin[i] !== "number" || !isFinite(dMin[i]) || typeof dMax[i] !== "number" || !isFinite(dMax[i])) {
+          continue;
+        }
+        parsedDaily.push({
           id: city.key + ".live.d." + i,
           dayLabel: i === 0 ? "Today" : String(dTimes[i]).slice(5),
           condition: weatherCodeToCondition(typeof dCodes[i] === "number" ? dCodes[i] : code, 1),
-          lowLabel: Math.round(sliceMin[i]) + "°",
-          highLabel: Math.round(sliceMax[i]) + "°",
-          lowFraction: Math.max(0, Math.min(0.88, (sliceMin[i] - minW) / span)),
-          highFraction: Math.max(0.12, Math.min(1.0, (sliceMax[i] - minW) / span)),
+          minC: dMin[i],
+          maxC: dMax[i],
           precipChance: null
         });
+      }
+      if (parsedDaily.length >= 3) {
+        dailyPoints = parsedDaily;
       }
     }
   }
@@ -575,7 +858,7 @@ function buildLiveReadingFromResponse(city, res, customEndpoint) {
     source: res.finalHost || "open-meteo",
     title: city.label,
     tempC: tempC,
-    temperatureText: temperatureText,
+    customTempText: null,
     condition: condEnum,
     conditionText: condText,
     highC: highC,
@@ -583,28 +866,29 @@ function buildLiveReadingFromResponse(city, res, customEndpoint) {
     feelsC: feelsC,
     windKmh: wind,
     humidity: humidity,
-    uvIndex: city.uvIndex,
+    uvIndex: uvIndex,
     aqi: city.aqi,
-    sunrise: city.sunrise,
-    sunset: city.sunset,
-    solarProgress: city.solarProgress,
-    hourly: hourly,
-    daily: daily,
+    sunrise: sunrise,
+    sunset: sunset,
+    solarProgress: solarProgress,
+    hourlyPoints: hourlyPoints,
+    dailyPoints: dailyPoints,
     detailText: "Wind " + wind.toFixed(1) + " km/h",
     updatedTime: updatedTime,
+    fetchedAtMs: Date.now(),
     isCustom: false
   };
 }
 
 function syncIslandWing(reading, city) {
-  const showWing = weave.settingGet("showWingBadge");
-  if (showWing === false) {
+  if (!isWingBadgeEnabled()) {
     weave.withdrawWings();
     return;
   }
-  const tempText = reading ? reading.temperatureText : formatTemp(city.baseTempC, 1);
+  const active = city || currentCity();
+  const tempText = reading ? formatReadingTemperature(reading) : formatTemp(active.baseTempC, 1);
   weave.submitWing(
-    "com.primordialweave.sample.weather.wing",
+    WING_ID,
     "right",
     12,
     tempText,
@@ -616,7 +900,7 @@ function persistReadingAudit(reading) {
   const path = "latest-reading.json";
   const payload = JSON.stringify({
     city: reading.cityKey,
-    temperature: reading.temperatureText,
+    temperature: formatReadingTemperature(reading),
     condition: reading.conditionText,
     updatedTime: reading.updatedTime,
     revision: revision
@@ -625,9 +909,8 @@ function persistReadingAudit(reading) {
   lastCachedAuditPath = path;
 }
 
-function fetchWeatherNow() {
-  const city = currentCity();
-  const units = currentUnits();
+function fetchWeatherNow(explicitCity) {
+  const city = explicitCity || currentCity();
   const customEndpoint = String(weave.settingGet("customEndpoint") || "").trim();
 
   let url;
@@ -639,6 +922,7 @@ function fetchWeatherNow() {
       headers["Authorization"] = "Bearer {{secret:api_key}}";
     }
   } else {
+    // Always request canonical Celsius with local timezone so cached readings reformat cleanly on °C ↔ °F toggle.
     url =
       "https://api.open-meteo.com/v1/forecast?latitude=" +
       city.lat +
@@ -646,9 +930,8 @@ function fetchWeatherNow() {
       city.lon +
       "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,wind_speed_10m" +
       "&hourly=temperature_2m,weather_code,precipitation_probability&forecast_hours=6" +
-      "&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=5" +
-      "&temperature_unit=" +
-      units;
+      "&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max&forecast_days=5" +
+      "&temperature_unit=celsius&timezone=auto";
   }
 
   fetchCount += 1;
@@ -664,7 +947,7 @@ function fetchWeatherNow() {
   if (!res || !res.ok) {
     lastErrorCode = (res && res.code) || "transportFailed";
     lastErrorMessage = (res && res.error) || "Network request blocked or failed.";
-    weave.log("warning", "qinglan weather fetch blocked/failed: " + lastErrorCode);
+    weave.log("warning", "wanxiang weather fetch blocked/failed: " + lastErrorCode);
     return { ok: false, code: lastErrorCode, error: lastErrorMessage };
   }
 
@@ -672,10 +955,13 @@ function fetchWeatherNow() {
   lastErrorMessage = null;
   const reading = buildLiveReadingFromResponse(city, res, customEndpoint);
   lastReadingsByCity[city.key] = reading;
+  saveReadingsCache();
   persistReadingAudit(reading);
   syncIslandWing(reading, city);
   return { ok: true, reading: reading };
 }
+
+// MARK: - Custom Cities & Location
 
 function makeCustomKey(label, lat, lon) {
   const ascii = String(label || "")
@@ -708,11 +994,30 @@ function matchGazetteer(query) {
       if (entry.aliases[j] === q) return { gazetteer: entry };
     }
   }
+  const isAsciiQuery = /^[a-z0-9\s\-'.]+$/.test(q);
   for (let i = 0; i < CITY_GAZETTEER.length; i++) {
     const entry = CITY_GAZETTEER[i];
     for (let j = 0; j < entry.aliases.length; j++) {
-      if (entry.aliases[j].indexOf(q) !== -1 || q.indexOf(entry.aliases[j]) !== -1) {
-        return { gazetteer: entry };
+      const alias = entry.aliases[j];
+      if (!alias) continue;
+      const isAsciiAlias = /^[a-z0-9\s\-'.]+$/.test(alias);
+      if (isAsciiQuery && isAsciiAlias) {
+        if (q.length >= 3 && alias.indexOf(q) === 0) {
+          return { gazetteer: entry };
+        }
+        if (alias.length >= 4) {
+          const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (new RegExp("(^|\\b)" + escaped + "(\\b|$)").test(q)) {
+            return { gazetteer: entry };
+          }
+        }
+      } else if (!isAsciiQuery && !isAsciiAlias) {
+        if (q.length >= 2 && alias.indexOf(q) !== -1) {
+          return { gazetteer: entry };
+        }
+        if (alias.length >= 2 && q.indexOf(alias) !== -1) {
+          return { gazetteer: entry };
+        }
       }
     }
   }
@@ -732,7 +1037,8 @@ function parseCoordinateInput(raw) {
   return { label: name, lat: lat, lon: lon };
 }
 
-function upsertCustomCity(candidate) {
+function upsertCustomCity(candidate, options) {
+  const opts = typeof options === "boolean" ? { autoFetch: options } : (options || {});
   const list = loadCustomCities();
   const entry = normalizeCustomCityEntry(candidate);
   if (!entry) return null;
@@ -746,11 +1052,16 @@ function upsertCustomCity(candidate) {
     next.push(entry);
   }
   saveCustomCities(next);
-  selectCity(entry.key);
+  selectCity(entry.key, {
+    autoFetch: opts.autoFetch !== false,
+    deferFetch: Boolean(opts.deferFetch)
+  });
   return entry;
 }
 
-function addCustomCityFromInput(rawInput) {
+function addCustomCityFromInput(rawInput, options) {
+  const opts = options || {};
+  const deferFetch = Boolean(opts.deferFetch);
   const trimmed = String(rawInput || "").trim();
   if (!trimmed) {
     return { ok: false, message: "Enter a city name or coordinates" };
@@ -768,16 +1079,14 @@ function addCustomCityFromInput(rawInput) {
       lon: coords.lon,
       baseTempC: 20.0,
       condition: "partlyCloudy"
-    });
-    if (weave.isNetworkEnabled()) fetchWeatherNow();
+    }, { autoFetch: true, deferFetch: deferFetch });
     return { ok: true, city: added };
   }
 
-  // 2. Preset or offline 42-city gazetteer match
+  // 2. Preset or offline bilingual gazetteer match
   const localMatch = matchGazetteer(trimmed);
   if (localMatch && localMatch.preset) {
-    selectCity(localMatch.preset.key);
-    if (weave.isNetworkEnabled()) fetchWeatherNow();
+    selectCity(localMatch.preset.key, { autoFetch: true, deferFetch: deferFetch });
     return { ok: true, city: localMatch.preset };
   }
   if (localMatch && localMatch.gazetteer) {
@@ -790,8 +1099,7 @@ function addCustomCityFromInput(rawInput) {
       lon: g.lon,
       baseTempC: g.baseTempC,
       condition: g.condition
-    });
-    if (weave.isNetworkEnabled()) fetchWeatherNow();
+    }, { autoFetch: true, deferFetch: deferFetch });
     return { ok: true, city: added };
   }
 
@@ -822,8 +1130,7 @@ function addCustomCityFromInput(rawInput) {
             lon: hit.longitude,
             baseTempC: 20.0,
             condition: "partlyCloudy"
-          });
-          fetchWeatherNow();
+          }, { autoFetch: true, deferFetch: deferFetch });
           return { ok: true, city: added };
         }
       } catch (_) {
@@ -836,11 +1143,12 @@ function addCustomCityFromInput(rawInput) {
     ok: false,
     message: weave.isNetworkEnabled()
       ? "City not found — try Name lat,lon"
-      : "City not in offline list — enable Auto Fetch or enter lat,lon"
+      : "City not in offline list — enable network or enter lat,lon"
   };
 }
 
-function removeCurrentCustomCity() {
+function removeCurrentCustomCity(options) {
+  const opts = options || {};
   const city = currentCity();
   if (!city || !city.isCustom) return false;
   const list = loadCustomCities().filter(function (item) {
@@ -848,11 +1156,13 @@ function removeCurrentCustomCity() {
   });
   saveCustomCities(list);
   delete lastReadingsByCity[city.key];
-  selectCity("shanghai");
+  saveReadingsCache();
+  selectCity("shanghai", { autoFetch: true, deferFetch: Boolean(opts.deferFetch) });
   return true;
 }
 
-function locateCurrentCity() {
+function locateCurrentCity(options) {
+  const opts = options || {};
   if (typeof weave.requestCurrentLocation !== "function") {
     return { ok: false, code: "unavailable", error: "Location service unavailable" };
   }
@@ -877,15 +1187,46 @@ function locateCurrentCity() {
     baseTempC: baseline ? baseline.baseTempC : 20.0,
     condition: baseline ? baseline.condition : "partlyCloudy",
     isLocated: true
-  });
+  }, { autoFetch: true, deferFetch: Boolean(opts.deferFetch) });
 
-  if (weave.isNetworkEnabled()) {
-    fetchWeatherNow();
-  }
   return { ok: true, city: located };
 }
 
-// Build a complete, coherent `JadeWeatherDeckModel` for any layout (`compact1x1`, `wide2x1`, `tall1x2`, `canvas2x2`, `compartment`).
+function buildCitySuggestions(allCities) {
+  const addedKeys = {};
+  for (let i = 0; i < allCities.length; i++) {
+    addedKeys[allCities[i].key] = true;
+  }
+  const suggestions = [];
+  for (let i = 0; i < PRESET_CITY_KEYS.length; i++) {
+    const key = PRESET_CITY_KEYS[i];
+    const preset = PRESET_CITIES[key];
+    const meta = PRESET_SUGGESTION_META[key];
+    suggestions.push({
+      id: key,
+      name: meta ? meta.name : preset.label,
+      subtitle: meta ? meta.subtitle : null,
+      query: key,
+      aliases: meta ? meta.aliases : preset.aliases,
+      isAdded: Boolean(addedKeys[key])
+    });
+  }
+  for (let i = 0; i < CITY_GAZETTEER.length; i++) {
+    const entry = CITY_GAZETTEER[i];
+    suggestions.push({
+      id: entry.key,
+      name: entry.label,
+      subtitle: entry.subtitle || null,
+      query: entry.key,
+      aliases: entry.aliases,
+      isAdded: Boolean(addedKeys[entry.key])
+    });
+  }
+  return suggestions;
+}
+
+// MARK: - Declarative UI Builders (Swift `Codable` Exact Schema)
+
 function buildWeatherDeckModel(layout, options) {
   const opts = options || {};
   const isPreview = opts.mode === "preview";
@@ -906,7 +1247,7 @@ function buildWeatherDeckModel(layout, options) {
   }
   const temperatureLabel = isPreview
     ? "22.5°C"
-    : (live && live.isCustom ? live.temperatureText : (live ? live.temperatureText : formatTemp(tempC, 1)));
+    : (live ? formatReadingTemperature(live) : formatTemp(tempC, 1));
 
   const conditionLabel = isPreview
     ? "Clear"
@@ -921,7 +1262,7 @@ function buildWeatherDeckModel(layout, options) {
   const aqi = live ? live.aqi : city.aqi;
 
   const forecast = live && !overrideCond
-    ? { hourly: live.hourly, daily: live.daily }
+    ? formatCachedLiveForecast(live, city)
     : buildSynthesizedForecast(city, tempC, condition);
 
   let status = "offline";
@@ -994,9 +1335,9 @@ function buildWeatherDeckModel(layout, options) {
     highLowLabel: "H:" + formatCompactTemp(highC) + " L:" + formatCompactTemp(lowC),
     statusBadge: statusBadge,
     updatedLabel: live ? live.updatedTime : null,
-    solarProgress: overrideCond ? sceneMeta.solar : city.solarProgress,
-    sunriseLabel: city.sunrise,
-    sunsetLabel: city.sunset,
+    solarProgress: overrideCond ? sceneMeta.solar : (live ? live.solarProgress : city.solarProgress),
+    sunriseLabel: live ? live.sunrise : city.sunrise,
+    sunsetLabel: live ? live.sunset : city.sunset,
     hourly: forecast.hourly,
     daily: forecast.daily,
     metrics: metrics,
@@ -1006,6 +1347,11 @@ function buildWeatherDeckModel(layout, options) {
     cycleSceneActionID: "weather.cycleScene",
     toggleUnitActionID: "weather.toggleUnit",
     locateActionID: "weather.locate",
+    addCityActionID: layout === "compartment" ? "weather.addCustomCity" : null,
+    addCityFieldID: layout === "compartment" ? "cityQuery" : null,
+    addCityPlaceholder: layout === "compartment" ? "weather.city.inputPlaceholder" : null,
+    removeCityActionID: layout === "compartment" && city.isCustom ? "weather.removeCurrentCity" : null,
+    citySuggestions: layout === "compartment" ? buildCitySuggestions(allCities) : [],
     showsCardFrame: Boolean(opts.showsCardFrame || layout === "compartment")
   };
 }
@@ -1014,67 +1360,20 @@ function buildHubSnapshot() {
   const city = currentCity();
   const live = lastReadingsByCity[city.key];
   const deckModel = buildWeatherDeckModel("compartment", { showsCardFrame: true });
-
-  const cityControls = [
-    {
-      textInput: {
-        id: "weather.hub.cityInput",
-        fieldID: "cityQuery",
-        label: null,
-        placeholder: "weather.city.inputPlaceholder",
-        value: "",
-        monospaced: false
-      }
-    },
-    {
-      actionButton: {
-        id: "weather.hub.btn.addCity",
-        title: "weather.action.addCity",
-        iconName: "plus",
-        actionID: "weather.addCustomCity",
-        emphasis: "primary"
-      }
-    },
-    {
-      actionButton: {
-        id: "weather.hub.btn.locate",
-        title: "weather.action.locate",
-        iconName: "locationPin",
-        actionID: "weather.locate",
-        emphasis: "soft"
-      }
-    }
-  ];
-
-  if (city.isCustom) {
-    cityControls.push({
-      actionButton: {
-        id: "weather.hub.btn.removeCity",
-        title: "weather.action.removeCity",
-        iconName: "trash",
-        actionID: "weather.removeCurrentCity",
-        emphasis: "subtle"
-      }
-    });
-  }
+  const deferred = pendingDeferredActionID;
+  pendingDeferredActionID = null;
 
   return {
     title: "weather.title",
-    subtitle: live ? live.temperatureText : city.label,
+    subtitle: live ? formatReadingTemperature(live) : city.label,
     iconName: "sunHorizon",
     revision: revision,
+    deferredActionID: deferred,
     nodes: [
       {
         weatherDeck: {
           id: "weather.hub.observatory",
           model: deckModel
-        }
-      },
-      {
-        hstack: {
-          id: "weather.hub.cityBar",
-          spacing: 8,
-          children: cityControls
         }
       }
     ]
@@ -1082,6 +1381,7 @@ function buildHubSnapshot() {
 }
 
 function buildIslandWidgetSnapshot(size, isCompartment, mode) {
+  const isPreview = mode === "preview";
   const layout = isCompartment
     ? "compartment"
     : size === "small1x1"
@@ -1097,12 +1397,17 @@ function buildIslandWidgetSnapshot(size, isCompartment, mode) {
     showsCardFrame: isCompartment
   });
   const city = currentCity();
+  const deferred = isPreview ? null : pendingDeferredActionID;
+  if (!isPreview) {
+    pendingDeferredActionID = null;
+  }
 
   return {
     title: "weather.title",
     subtitle: model.temperatureLabel + " · " + city.label,
     iconName: "sunHorizon",
     revision: revision,
+    deferredActionID: deferred,
     nodes: [
       {
         weatherDeck: {
@@ -1124,8 +1429,7 @@ function buildComfortToolboxSnapshot(fieldValues) {
   const tC = parseFloat(tempRaw);
   const wKmh = parseFloat(windRaw);
   const rh = parseFloat(humRaw);
-  const validT = !isNaN(tC);
-  const t = validT ? tC : 22.5;
+  const t = !isNaN(tC) ? tC : 22.5;
   const w = !isNaN(wKmh) ? Math.max(0, wKmh) : 11.2;
   const h = !isNaN(rh) ? Math.max(0, Math.min(100, rh)) : 58;
 
@@ -1206,17 +1510,37 @@ function buildComfortToolboxSnapshot(fieldValues) {
   };
 }
 
-function selectCity(key) {
+// MARK: - Interactive Actions (Zero Toasts, Instant Switch + Async Deferred Fetch)
+
+function selectCity(key, options) {
+  const opts = options || {};
   const found = findCityByKey(key);
   if (!found) return false;
-  weave.settingSet("city", found.key);
+  if (!opts.fromSettingChange) {
+    weave.settingSet("city", found.key);
+  }
   scenePreviewIndex = -1;
+  lastErrorCode = null;
+  lastErrorMessage = null;
   revision += 1;
+  if (opts.autoFetch !== false && weave.isNetworkEnabled()) {
+    if (opts.deferFetch) {
+      pendingDeferredActionID = isReadingFresh(lastReadingsByCity[found.key])
+        ? null
+        : "weather.fetchCurrentAsync";
+    } else {
+      pendingDeferredActionID = null;
+      fetchWeatherNow(found);
+    }
+  } else {
+    pendingDeferredActionID = null;
+  }
   syncIslandWing(lastReadingsByCity[found.key], found);
   return true;
 }
 
-function cycleNextCity() {
+function cycleNextCity(options) {
+  const opts = options || {};
   const list = allCityList();
   const activeKey = currentCityKey();
   let idx = 0;
@@ -1227,20 +1551,38 @@ function cycleNextCity() {
     }
   }
   const nextCity = list[(idx + 1) % list.length];
-  selectCity(nextCity.key);
+  selectCity(nextCity.key, { autoFetch: true, deferFetch: Boolean(opts.deferFetch) });
   return nextCity;
 }
 
 function cycleSkyScene() {
-  scenePreviewIndex = (scenePreviewIndex + 1) % SCENE_ORDER.length;
+  const current = activeSceneOverride();
+  const baseIdx = current ? SCENE_ORDER.indexOf(current) : -1;
+  const nextIdx = baseIdx + 1;
+  if (nextIdx >= SCENE_ORDER.length) {
+    // Wrap cleanly back to Auto live scene
+    scenePreviewIndex = -1;
+    if (persistedSceneOverride() !== null) {
+      weave.settingSet("sceneOverride", "auto");
+    }
+    revision += 1;
+    return "auto";
+  }
+  const nextScene = SCENE_ORDER[nextIdx];
+  scenePreviewIndex = nextIdx;
+  if (persistedSceneOverride() !== null) {
+    weave.settingSet("sceneOverride", nextScene);
+  }
   revision += 1;
-  return SCENE_ORDER[scenePreviewIndex];
+  return nextScene;
 }
 
 function toggleUnits() {
   const next = currentUnits() === "fahrenheit" ? "celsius" : "fahrenheit";
   weave.settingSet("units", next);
   revision += 1;
+  const city = currentCity();
+  syncIslandWing(lastReadingsByCity[city.key], city);
   return next;
 }
 
@@ -1258,73 +1600,62 @@ function matchCityFromText(rawText) {
   return null;
 }
 
-function dispatchSharedAction(actionID, fieldValues) {
-  if (actionID === "weather.refresh") {
-    const outcome = fetchWeatherNow();
-    if (outcome.ok) {
-      weave.toast(outcome.reading.title + " · " + outcome.reading.temperatureText, "success");
-    } else {
-      weave.toast("Weather blocked: " + outcome.code, "warning");
+function dispatchSharedAction(actionID, fieldValues, options) {
+  const opts = options || {};
+  const deferFetch = Boolean(opts.deferFetch);
+
+  if (actionID === "weather.fetchCurrentAsync") {
+    pendingDeferredActionID = null;
+    if (weave.isNetworkEnabled() && !isReadingFresh(lastReadingsByCity[currentCity().key])) {
+      fetchWeatherNow();
     }
     return true;
   }
+  if (actionID === "weather.refresh") {
+    pendingDeferredActionID = null;
+    fetchWeatherNow();
+    return true;
+  }
   if (actionID === "weather.locate") {
-    const outcome = locateCurrentCity();
-    if (outcome.ok && outcome.city) {
-      weave.toast("Qinglan · " + outcome.city.label, "success");
-    } else {
-      weave.toast("Location unavailable: " + outcome.code, "warning");
-    }
+    locateCurrentCity({ deferFetch: deferFetch });
     return true;
   }
   if (actionID === "weather.addCustomCity") {
     const query = fieldValues && fieldValues.cityQuery !== undefined ? String(fieldValues.cityQuery) : "";
-    const outcome = addCustomCityFromInput(query);
-    if (outcome.ok && outcome.city) {
-      weave.toast("Qinglan · " + outcome.city.label, "success");
-    } else {
-      weave.toast(outcome.message || "Unable to add city", "warning");
-    }
+    addCustomCityFromInput(query, { deferFetch: deferFetch });
     return true;
   }
   if (actionID === "weather.removeCurrentCity") {
-    if (removeCurrentCustomCity()) {
-      weave.toast("Qinglan · City removed", "info");
-    }
+    removeCurrentCustomCity({ deferFetch: deferFetch });
     return true;
   }
   if (actionID === "weather.cycleScene") {
-    const nextScene = cycleSkyScene();
-    weave.toast("Qinglan · " + (SCENE_META[nextScene] ? SCENE_META[nextScene].label : nextScene), "info");
+    cycleSkyScene();
     return true;
   }
   if (actionID === "weather.nextCity") {
-    const nextCity = cycleNextCity();
-    weave.toast("Qinglan · " + nextCity.label, "info");
+    cycleNextCity({ deferFetch: deferFetch });
     return true;
   }
   if (actionID === "weather.toggleUnit") {
-    const nextUnit = toggleUnits();
-    weave.toast("Qinglan · " + (nextUnit === "fahrenheit" ? "°F" : "°C"), "info");
+    toggleUnits();
     return true;
   }
   if (actionID && actionID.indexOf("weather.selectCity.") === 0) {
     const cityKey = actionID.slice("weather.selectCity.".length);
-    if (selectCity(cityKey)) {
-      const selected = findCityByKey(cityKey);
-      if (selected) weave.toast("Qinglan · " + selected.label, "info");
-      return true;
-    }
+    return selectCity(cityKey, { autoFetch: true, deferFetch: deferFetch });
   }
   return false;
 }
 
 // MARK: - Plugin Entry Export
 
-module.exports = {
+const plugin = {
   activate: function () {
     // ADR-026: strictly zero outbound network calls during activation.
-    weave.log("info", "qinglan weather (v2.0.0) activated offline");
+    // Restores only local cached live readings so Hub and Island open with fresh readings immediately.
+    loadReadingsCache();
+    weave.log("info", "wanxiang weather (v2.0.0) activated offline");
   },
 
   deactivate: function () {
@@ -1333,8 +1664,18 @@ module.exports = {
 
   onSettingChanged: function (key, value) {
     revision += 1;
+    if (key === "city") {
+      selectCity(String(value || "shanghai"), { fromSettingChange: true, autoFetch: true, deferFetch: false });
+      return;
+    }
+    if (key === "units") {
+      const city = currentCity();
+      syncIslandWing(lastReadingsByCity[city.key], city);
+      return;
+    }
     if (key === "sceneOverride") {
       scenePreviewIndex = -1;
+      return;
     }
     if (key === "showWingBadge") {
       if (value === false) {
@@ -1343,6 +1684,14 @@ module.exports = {
         const city = currentCity();
         syncIslandWing(lastReadingsByCity[city.key], city);
       }
+      return;
+    }
+    if (key === "customEndpoint") {
+      lastReadingsByCity = {};
+      saveReadingsCache();
+      lastErrorCode = null;
+      lastErrorMessage = null;
+      return;
     }
   },
 
@@ -1364,7 +1713,7 @@ module.exports = {
   },
 
   handleHubAction: function (actionID, fieldValues) {
-    dispatchSharedAction(actionID, fieldValues || {});
+    dispatchSharedAction(actionID, fieldValues || {}, { deferFetch: true });
     return buildHubSnapshot();
   },
 
@@ -1375,19 +1724,22 @@ module.exports = {
   },
 
   handleIslandWidgetAction: function (actionID, widgetID, size, isCompartment, fieldValues) {
-    dispatchSharedAction(actionID, fieldValues || {});
+    dispatchSharedAction(actionID, fieldValues || {}, { deferFetch: true });
     return buildIslandWidgetSnapshot(size, Boolean(isCompartment), "live");
   },
 
-  // Dormant Island Live Wing
+  // Dormant Island Live Wing (honors `showWingBadge` toggle)
   islandLiveWingSnapshot: function (widgetID) {
+    if (!isWingBadgeEnabled()) {
+      return null;
+    }
     const city = currentCity();
     const live = lastReadingsByCity[city.key];
     return {
       widgetID: widgetID,
       iconName: "sunHorizon",
       leftLabel: city.label,
-      rightLabel: live ? live.temperatureText : formatTemp(city.baseTempC, 1),
+      rightLabel: live ? formatReadingTemperature(live) : formatTemp(city.baseTempC, 1),
       badgeCount: null,
       priority: 12
     };
@@ -1408,7 +1760,7 @@ module.exports = {
     if (stepID === "weather.fetchSummary") {
       const outcome = fetchWeatherNow();
       const summary = outcome.ok
-        ? outcome.reading.title + ": " + outcome.reading.temperatureText + " (" + outcome.reading.conditionText + ")"
+        ? outcome.reading.title + ": " + formatReadingTemperature(outcome.reading) + " (" + outcome.reading.conditionText + ")"
         : "Weather unavailable (" + outcome.code + ")";
       return [
         {
@@ -1423,12 +1775,12 @@ module.exports = {
     if (stepID === "weather.formatWeatherCard") {
       const city = currentCity();
       const live = lastReadingsByCity[city.key];
-      const temp = live ? live.temperatureText : formatTemp(city.baseTempC, 1);
+      const temp = live ? formatReadingTemperature(live) : formatTemp(city.baseTempC, 1);
       const cond = live ? live.conditionText : (SCENE_META[city.condition] ? SCENE_META[city.condition].label : "Clear");
       const wind = (live ? live.windKmh : city.windKmh).toFixed(1) + " km/h";
       const note = inputs && inputs[0] && inputs[0].text ? "\n\n" + inputs[0].text : "";
       const card =
-        "### Qinglan · " + city.label + "\n" +
+        "### Wanxiang · " + city.label + "\n" +
         "- Temperature: " + temp + " (" + cond + ")\n" +
         "- Wind: " + wind + " · Humidity: " + (live ? live.humidity : city.humidity) + "%" +
         note;
@@ -1436,7 +1788,7 @@ module.exports = {
         {
           kind: "text",
           text: card,
-          stem: "qinglan-weather-card",
+          stem: "wanxiang-weather-card",
           fileExtension: "md"
         }
       ];
@@ -1451,10 +1803,7 @@ module.exports = {
     const combined = (assets || []).map(function (a) { return a.text || ""; }).join(" ");
     const matched = matchCityFromText(combined);
     if (matched) {
-      selectCity(matched.key);
-      weave.toast("Qinglan → " + matched.label, "success");
-    } else {
-      weave.toast("Qinglan: no city matched", "info");
+      selectCity(matched.key, { autoFetch: true });
     }
   },
 
@@ -1463,7 +1812,7 @@ module.exports = {
     if (transformID !== "weather.transform.appendForecast") return text;
     const city = currentCity();
     const live = lastReadingsByCity[city.key];
-    const temp = live ? live.temperatureText : formatTemp(city.baseTempC, 1);
+    const temp = live ? formatReadingTemperature(live) : formatTemp(city.baseTempC, 1);
     const cond = live ? live.conditionText : (SCENE_META[city.condition] ? SCENE_META[city.condition].label : "Clear");
     const stamp = "[" + city.label + " · " + temp + " " + cond + "]";
     const trimmed = String(text || "").trim();
@@ -1475,10 +1824,10 @@ module.exports = {
     const joined = (fileNames || []).join(" ");
     const matched = matchCityFromText(joined);
     if (matched) {
-      selectCity(matched.key);
-      return "Qinglan switched to " + matched.label;
+      selectCity(matched.key, { autoFetch: true });
+      return "Wanxiang switched to " + matched.label;
     }
-    return "Qinglan inspected " + String((fileNames || []).length) + " item(s)";
+    return "Wanxiang inspected " + String((fileNames || []).length) + " item(s)";
   },
 
   // Quick Commands & Global Shortcut
@@ -1507,11 +1856,11 @@ module.exports = {
       return { controlID: controlID, isActive: false, isEnabled: false, isMistRedacted: true };
     }
     if (controlID === "weather.cc.refresh") {
-      const city = activeCity();
+      const city = currentCity();
       const live = lastReadingsByCity[city.key];
       return {
         controlID: controlID,
-        subtitle: live ? live.temperatureText : city.label,
+        subtitle: live ? formatReadingTemperature(live) : city.label,
         isActive: false,
         isEnabled: true
       };
@@ -1535,12 +1884,8 @@ module.exports = {
     }
     if (controlID === "weather.cc.card" && action && action.type === "declarativeEvent") {
       const widgetSize = size === "card2x2" ? "small1x1" : "wide2x1";
-      const updated = plugin.handleIslandWidgetAction(
-        { surfaceID: action.surfaceID || WIDGET_ID, actionID: action.actionID, fieldValues: action.fieldValues || {} },
-        WIDGET_ID,
-        widgetSize,
-        false
-      );
+      dispatchSharedAction(action.actionID, action.fieldValues || {}, { deferFetch: false });
+      const updated = buildIslandWidgetSnapshot(widgetSize, false, "live");
       return {
         controlID: controlID,
         isActive: true,
@@ -1566,9 +1911,9 @@ module.exports = {
           id: "city:" + city.key,
           pluginID: weave.pluginID,
           title: city.label,
-          subtitle: live ? live.temperatureText + " · " + live.conditionText : formatTemp(city.baseTempC, 1),
+          subtitle: live ? formatReadingTemperature(live) + " · " + live.conditionText : formatTemp(city.baseTempC, 1),
           iconName: city.isLocated ? "locationPin" : "sunHorizon",
-          categoryLabel: "Qinglan",
+          categoryLabel: "Wanxiang",
           score: city.key === currentCityKey() ? 1.0 : 0.85
         });
       }
@@ -1582,9 +1927,9 @@ module.exports = {
           id: "scene:" + key,
           pluginID: weave.pluginID,
           title: meta.label,
-          subtitle: "Sky Animation Scene",
+          subtitle: "Sky Scene",
           iconName: "sparkles",
-          categoryLabel: "Qinglan",
+          categoryLabel: "Wanxiang",
           score: 0.78
         });
       }
@@ -1597,17 +1942,13 @@ module.exports = {
     const raw = String(resultID || "");
     if (raw.indexOf("city:") === 0) {
       const key = raw.slice(5);
-      if (selectCity(key)) {
-        const selected = findCityByKey(key);
-        if (selected) weave.toast("Qinglan · " + selected.label, "info");
-      }
+      selectCity(key, { autoFetch: true });
     } else if (raw.indexOf("scene:") === 0) {
       const key = raw.slice(6);
       const idx = SCENE_ORDER.indexOf(key);
       if (idx >= 0) {
         scenePreviewIndex = idx;
         revision += 1;
-        weave.toast("Qinglan · " + SCENE_META[key].label, "info");
       }
     }
   },
@@ -1620,7 +1961,7 @@ module.exports = {
       return {
         succeeded: outcome.ok,
         message: outcome.ok
-          ? outcome.reading.title + ": " + outcome.reading.temperatureText
+          ? outcome.reading.title + ": " + formatReadingTemperature(outcome.reading)
           : outcome.code
       };
     }
@@ -1633,7 +1974,7 @@ module.exports = {
     }
     if (action === "city") {
       const name = String(p.name || p.city || "").trim();
-      if (selectCity(name.toLowerCase())) {
+      if (selectCity(name.toLowerCase(), { autoFetch: true })) {
         const selected = findCityByKey(name.toLowerCase());
         return { succeeded: true, message: "City switched to " + (selected ? selected.label : name) };
       }
@@ -1663,6 +2004,7 @@ module.exports = {
       city: currentCityKey(),
       customCityCount: String(loadCustomCities().length),
       units: currentUnits(),
+      showWingBadge: String(isWingBadgeEnabled()),
       networkEnabled: String(weave.isNetworkEnabled()),
       autoRefreshEnabled: String(weave.settingGet("autoRefreshEnabled") === true),
       refreshIntervalMinutes: String(weave.settingGet("refreshIntervalMinutes") || "30"),
@@ -1674,3 +2016,5 @@ module.exports = {
     };
   }
 };
+
+module.exports = plugin;

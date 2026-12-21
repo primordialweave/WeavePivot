@@ -282,6 +282,9 @@ extension ApplicationController {
                 isCompartment: isCompartment
             )
         }
+        islandHost.onPluginWidgetMutated = { [weak self] _ in
+            self?.pluginSettingsRevision &+= 1
+        }
         islandHost.onHandleTransientPulseAction = { [weak self] pulse, action in
             guard let self else { return }
             let widgetID = pulse.widgetID ?? pulse.pluginID

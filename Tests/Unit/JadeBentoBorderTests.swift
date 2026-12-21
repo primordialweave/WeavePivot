@@ -142,8 +142,8 @@ final class JadeBentoBorderTests: XCTestCase {
             "Expected seamless top-black gradient transition immediately below safeAreaTop with zero hard cut line"
         )
         XCTAssertGreaterThan(obsidianLowerPixel.blueComponent, obsidianLowerPixel.redComponent + 0.02, "Expected obsidianGlass lower body to lean clean cool sapphire-slate (zero green cast)")
-        XCTAssertGreaterThan(gildedLowerPixel.redComponent, gildedLowerPixel.blueComponent + 0.04, "Expected celadonLustre lower body to lean warm obsidian-amber gold (zero green cast)")
-        XCTAssertGreaterThan(gildedLowerPixel.redComponent, gildedLowerPixel.greenComponent, "Expected celadonLustre lower body to stay warm amber rather than muddy green")
+        XCTAssertGreaterThan(gildedLowerPixel.greenComponent, gildedLowerPixel.redComponent + 0.04, "Expected celadonLustre lower body to lean luminous celadon jade distinct from obsidianGlass")
+        XCTAssertGreaterThan(gildedLowerPixel.greenComponent, gildedLowerPixel.blueComponent, "Expected celadonLustre lower body to retain celadon green balance over sapphire blue")
         XCTAssertLessThan(pureMidPixel.redComponent + pureMidPixel.greenComponent + pureMidPixel.blueComponent, 0.05, "Expected pureObsidian stealth body to stay near-black through mid-height")
 
         // Bottom center lip (`x = 240 pt -> px = 480`, `y = 237...240 pt -> py = 474...481`) shows fine gold.

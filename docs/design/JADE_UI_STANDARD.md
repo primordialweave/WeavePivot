@@ -116,6 +116,7 @@ flowchart TB
 | **悬停提示 Tooltip** | `.help("...")` | **`.jadeTooltip("...")`** / **`JadeHelpPopover`** | 禁用系统默认迟缓黄/灰 `.help()` 气泡 |
 | **状态/提示横幅与轻提示** | 手写 `RoundedRectangle` 告警条 | **`JadeActionBanner`**（支持带按钮或纯提示无按钮）、**`JadeToastPresenter.shared.show(...)`**、**`JadeTransientNotice`** | 数据库降级、权限提醒等持久条一律用 `JadeActionBanner` |
 | **标签 / 计数 / 状态徽标** | 手写 `Capsule()` + `Text` | **`JadeTagPill`** / **`JadeBadge`** / **`JadeStatusPill`** / **`StatusBadge`** / **`WeaveKeycapBadge`** | 状态必须「图标 + 文字」双编码，不可仅靠颜色 |
+| **小圆点 / 状态灯 / 指示珠** | 裸 `Circle().fill(...).frame(width: ..., height: ...)` | **`JadeBead`**（`WeavePivot/DesignSystem/Jade/JadeBead.swift`） | 支持 `JadeMaterial` / 环境主题色 / 任意语义 `Color`、`4–28+ pt` 尺寸与 `.static` / `.breathing`（GPU 隔离呼吸动效，自动适配 `Reduce Motion` 与 `Reduce Transparency`）；`JadeColorSwatch` 与 `JadeStatusPill` 均基于 `JadeBead` 构建 |
 | **弹窗 / 确认框 / 浮层** | `.alert(...)` / `.confirmationDialog(...)` / 原生 `.popover(...)` | **`JadeAlertDialog`**（非破坏性提示）、**`ConfirmSheet`**（破坏性确认）、**`JadeSheetContainer`** / **`JadeEditSheet`** / **`JadeQuickPreviewSheet`**、**`.jadePopover(...)`** | 破坏性清理必须使用 `ConfirmSheet` 并默认安全聚焦「取消」且明示保护外部原件 |
 | **空状态 / 权限引导 / 键值详情** | 手写占位 `VStack` | **`EmptyStateView`** / **`PermissionExplainer`** / **`JadeDetailRow`** | 空状态仅可在此层按规范叠加低对比度东方留白纹理 |
 

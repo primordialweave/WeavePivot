@@ -1604,6 +1604,219 @@ extension JadeIconScene {
                 .fill(g.circle(18.1, cy + 1.5, 1.15), role: .cinnabarSeal)
             ])
 
+        // MARK: Dedicated Translation Engine Icons (`ADR-040`, `JUI-15`)
+
+        case .engineAppleLocal:
+            // 青玉端核芯片 · On-device carved celadon jade silicon processor die with 4-side pins & neural core
+            let center = JadeIconGeo.center
+            let settle = g.springSettle(t)
+            let pinOut = g.lerp(0.0, 0.85, settle)
+            let pins = Path { p in
+                for offset: CGFloat in [-3.0, 3.0] {
+                    p.move(to: CGPoint(x: center.x + offset, y: 4.5))
+                    p.addLine(to: CGPoint(x: center.x + offset, y: 2.0 - pinOut))
+                    p.move(to: CGPoint(x: center.x + offset, y: 20.5))
+                    p.addLine(to: CGPoint(x: center.x + offset, y: 23.0 + pinOut))
+                    p.move(to: CGPoint(x: 7.5, y: center.y + offset))
+                    p.addLine(to: CGPoint(x: 5.0 - pinOut, y: center.y + offset))
+                    p.move(to: CGPoint(x: 23.5, y: center.y + offset))
+                    p.addLine(to: CGPoint(x: 26.0 + pinOut, y: center.y + offset))
+                }
+            }
+            let packageBody = g.rect(7.3, 4.3, 16.4, 16.4, r: kr)
+            let substrate = g.rect(9.5, 6.5, 12.0, 12.0, r: cr)
+            let dieScale = g.lerp(1.0, 1.07, settle)
+            let frontDie = g.scaleAt(g.rect(10.5, 7.5, 10.0, 10.0, r: 1.7), dieScale, pivot: center)
+            let coreDiamond = g.scaleAt(
+                g.poly([
+                    (center.x, center.y - 2.9),
+                    (center.x + 2.9, center.y),
+                    (center.x, center.y + 2.9),
+                    (center.x - 2.9, center.y)
+                ], r: 0.55),
+                dieScale,
+                pivot: center
+            )
+            let coreBead = g.circle(center.x, center.y, g.lerp(1.25, 1.55, settle))
+            return JadeIconScene(layers: [
+                .stroke(pins, width: 1.9, role: .deepMark),
+                .backJade(packageBody, bandHeight: 16.4),
+                .ivory(substrate),
+                .frontGlass(frontDie, shadow: true),
+                .stroke(coreDiamond, width: 1.65, role: .deepMark),
+                .fill(coreBead, role: .cinnabarSeal)
+            ])
+
+        case .engineGoogle:
+            // 晴蓝玉环译徽 · Clear blue-water jade circular medallion with bold upright G ring & orbiting jewel bead
+            let center = JadeIconGeo.center
+            let settle = g.springSettle(t)
+            let bezelRot = g.lerp(0.0, 42.0, settle)
+            let glyphScale = g.lerp(1.0, 1.07, settle)
+            let medallion = g.circle(center.x, center.y, 11.0)
+            let innerLens = g.circle(center.x, center.y, 8.45)
+            let rawBezelArcs = Path { p in
+                p.addArc(
+                    center: center,
+                    radius: 9.75,
+                    startAngle: .degrees(-66),
+                    endAngle: .degrees(-18),
+                    clockwise: false
+                )
+                p.move(to: CGPoint(
+                    x: center.x + 9.75 * CGFloat(cos(114.0 * .pi / 180.0)),
+                    y: center.y + 9.75 * CGFloat(sin(114.0 * .pi / 180.0))
+                ))
+                p.addArc(
+                    center: center,
+                    radius: 9.75,
+                    startAngle: .degrees(114),
+                    endAngle: .degrees(162),
+                    clockwise: false
+                )
+            }
+            let bezelArcs = g.transformed(rawBezelArcs, rotateDeg: bezelRot, pivot: center)
+            let glyphR: CGFloat = 5.0
+            let rawG = Path { p in
+                p.addArc(
+                    center: center,
+                    radius: glyphR,
+                    startAngle: .degrees(-44),
+                    endAngle: .degrees(0),
+                    clockwise: true
+                )
+                p.move(to: CGPoint(x: center.x - 0.1, y: center.y))
+                p.addLine(to: CGPoint(x: center.x + glyphR, y: center.y))
+            }
+            let scaledG = g.scaleAt(rawG, glyphScale, pivot: center)
+            let jewelDeg = g.lerp(-34.0, -16.0, settle)
+            let jewelAngle = jewelDeg * .pi / 180.0
+            let jewel = g.circle(
+                center.x + 5.4 * CGFloat(cos(jewelAngle)),
+                center.y + 5.4 * CGFloat(sin(jewelAngle)),
+                g.lerp(1.3, 1.5, settle)
+            )
+            return JadeIconScene(layers: [
+                .backJade(medallion),
+                .stroke(bezelArcs, width: 1.5, role: .whiteMark, opacity: 0.68),
+                .frontGlass(innerLens, shadow: true),
+                .stroke(scaledG, width: 2.45, role: .deepMark),
+                .fill(jewel, role: .cinnabarSeal)
+            ])
+
+        case .engineMicrosoft:
+            // 四格玉棂窗 · Four-pane Song-style jade lattice window breathing cleanly apart on hover
+            let center = JadeIconGeo.center
+            let settle = g.springSettle(t)
+            let halfGap = g.lerp(1.15, 1.65, settle)
+            let pane: CGFloat = 8.6
+            let pr: CGFloat = 1.85
+            let leftX = center.x - halfGap - pane
+            let rightX = center.x + halfGap
+            let topY = center.y - halfGap - pane
+            let bottomY = center.y + halfGap
+
+            let tl = g.rect(leftX, topY, pane, pane, r: pr)
+            let tr = g.rect(rightX, topY, pane, pane, r: pr)
+            let bl = g.rect(leftX, bottomY, pane, pane, r: pr)
+            let br = g.rect(rightX, bottomY, pane, pane, r: pr)
+            let tlGlint = g.rect(leftX + 2.5, topY + 2.5, 3.6, 3.6, r: 0.9)
+            let brGlint = g.rect(rightX + 2.5, bottomY + 2.5, 3.6, 3.6, r: 0.9)
+            let pivotSeal = g.circle(center.x, center.y, g.lerp(1.0, 1.45, settle))
+            return JadeIconScene(layers: [
+                .backJade(tl),
+                .backJade(br),
+                .ivory(tlGlint, opacity: 0.78),
+                .fill(brGlint, role: .whiteMark, opacity: 0.72),
+                .frontGlass(tr, shadow: true),
+                .frontGlass(bl, shadow: true),
+                .fill(pivotSeal, role: .cinnabarSeal)
+            ])
+
+        case .engineOpenAI:
+            // 六瓣盘长智玉 · Six-petal lavender-jade neural rosette spiraling around a hexagonal core
+            let center = JadeIconGeo.center
+            let settle = g.springSettle(t)
+            let rot = g.lerp(0.0, 30.0, settle)
+            let rosette = g.transformed(
+                g.plumBiDisc(cx: center.x, cy: center.y, petals: 6, rOut: 10.9, rIn: 8.8),
+                rotateDeg: rot * 0.5,
+                pivot: center
+            )
+            let innerDisc = g.circle(center.x, center.y, 7.65)
+
+            let innerR = g.lerp(2.7, 3.1, settle)
+            let hexPoints: [(CGFloat, CGFloat)] = (0..<6).map { idx in
+                let a = (Double(idx) * 60.0 - 90.0) * .pi / 180.0
+                return (center.x + innerR * CGFloat(cos(a)), center.y + innerR * CGFloat(sin(a)))
+            }
+            let hexCore = g.transformed(g.poly(hexPoints, r: 0.45), rotateDeg: rot, pivot: center)
+
+            let rawSpiral = Path { p in
+                for idx in 0..<6 {
+                    let a0 = (Double(idx) * 60.0 - 90.0) * .pi / 180.0
+                    let a1 = (Double(idx) * 60.0 - 38.0) * .pi / 180.0
+                    let start = CGPoint(
+                        x: center.x + innerR * CGFloat(cos(a0)),
+                        y: center.y + innerR * CGFloat(sin(a0))
+                    )
+                    let end = CGPoint(
+                        x: center.x + 6.75 * CGFloat(cos(a1)),
+                        y: center.y + 6.75 * CGFloat(sin(a1))
+                    )
+                    let ctrl = CGPoint(
+                        x: center.x + 5.35 * CGFloat(cos(a0 + 0.35)),
+                        y: center.y + 5.35 * CGFloat(sin(a0 + 0.35))
+                    )
+                    p.move(to: start)
+                    p.addQuadCurve(to: end, control: ctrl)
+                }
+            }
+            let turnedSpiral = g.transformed(rawSpiral, rotateDeg: rot, pivot: center)
+            let coreBead = g.circle(center.x, center.y, 1.25)
+            return JadeIconScene(layers: [
+                .backJade(rosette),
+                .frontGlass(innerDisc, shadow: true),
+                .stroke(turnedSpiral, width: 1.85, role: .deepMark),
+                .ivory(hexCore),
+                .fill(coreBead, role: .cinnabarSeal)
+            ])
+
+        case .engineCustomHTTP:
+            // 金玉双环通桥 · Amber-honey jade API webhook gateway with symmetric rest brackets & gliding data bead
+            let center = JadeIconGeo.center
+            let settle = g.springSettle(t)
+            let spread = g.lerp(0.0, 1.0, settle)
+            let packetX = g.lerp(center.x, 18.2, settle)
+
+            let backPlaque = g.rect(4.2, 3.2, 22.6, 18.6, r: kr)
+            let channelBed = g.rect(6.4, 5.4, 18.2, 14.2, r: cr)
+            let bridgeGlass = g.rect(5.4, 8.2, 20.2, 8.6, r: 4.3)
+            let leftBracket = g.polyline([
+                (11.1 - spread, 9.8),
+                (8.3 - spread, center.y),
+                (11.1 - spread, 15.2)
+            ])
+            let rightBracket = g.polyline([
+                (19.9 + spread, 9.8),
+                (22.7 + spread, center.y),
+                (19.9 + spread, 15.2)
+            ])
+            let wire = g.polyline([
+                (11.8 - spread * 0.35, center.y),
+                (19.2 + spread * 0.35, center.y)
+            ])
+            let packet = g.circle(packetX, center.y, 1.7)
+            return JadeIconScene(layers: [
+                .backJade(backPlaque, bandHeight: 17.2),
+                .ivory(channelBed),
+                .frontGlass(bridgeGlass, shadow: true),
+                .stroke(wire, width: 1.55, role: .softLine),
+                .stroke(leftBracket, width: 2.05, role: .deepMark),
+                .stroke(rightBracket, width: 2.05, role: .deepMark),
+                .fill(packet, role: .cinnabarSeal)
+            ])
+
         // MARK: Category F — Screenshot Editor Annotation Tools (16)
 
         case .cursor:

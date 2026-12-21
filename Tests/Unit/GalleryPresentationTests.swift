@@ -37,6 +37,29 @@ final class GalleryPresentationTests: XCTestCase {
         XCTAssertEqual(requests, 1)
     }
 
+    func testTaskProgressRowShowsDismissOnlyForTerminalStatesWhenProvided() throws {
+        var dismissed = 0
+        let dismiss: @MainActor () -> Void = { dismissed += 1 }
+
+        let running = TaskProgressDisplayModel(id: UUID(), title: "Export", state: .running, progress: 0.4)
+        let runningWindow = host(TaskProgressRow(
+            model: running, statusText: "Running", cancelTitle: "Cancel", retryTitle: "Retry",
+            cancelAction: nil, retryAction: nil, dismissTitle: "Dismiss", dismissAction: dismiss
+        ))
+        defer { runningWindow.orderOut(nil) }
+        XCTAssertNil(actions(in: try XCTUnwrap(runningWindow.contentView)).first { label($0) == "Dismiss" })
+
+        let succeeded = TaskProgressDisplayModel(id: UUID(), title: "Export", state: .succeeded, progress: 1.0)
+        let succeededWindow = host(TaskProgressRow(
+            model: succeeded, statusText: "Completed", cancelTitle: "Cancel", retryTitle: "Retry",
+            cancelAction: nil, retryAction: nil, dismissTitle: "Dismiss", dismissAction: dismiss
+        ))
+        defer { succeededWindow.orderOut(nil) }
+        let dismissButton = try XCTUnwrap(actions(in: try XCTUnwrap(succeededWindow.contentView)).first { label($0) == "Dismiss" })
+        _ = dismissButton.accessibilityPerformPress?()
+        XCTAssertEqual(dismissed, 1)
+    }
+
     func testConfirmationKeepsCancelAndCommitIndependent() throws {
         var commits = 0
         var cancellations = 0

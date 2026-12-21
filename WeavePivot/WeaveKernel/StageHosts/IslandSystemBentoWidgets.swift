@@ -5,24 +5,11 @@ import WeaveKernelCore
 import WeavePluginKit
 import WeaveServices
 
-// MARK: - Shared Obsidian-Gold System Widget Micro-Tokens & Reusable Primitives
+// MARK: - Shared Horological System Widget Optics & Reusable Primitives (`Horology/` SSOT)
 
 enum SystemBentoOptics {
     static let celadonGlow = JadeObsidianPalette.emeraldGlow
     static let amberGlow = JadeObsidianPalette.amberGlow
-    static let hairline = ObsidianGoldPalette.champagne.opacity(0.14)
-    static let subtleRowFill = Color.white.opacity(0.032)
-    static let subtleRowStroke = ObsidianGoldPalette.champagne.opacity(0.08)
-    static let hoverRowStroke = ObsidianGoldPalette.champagne.opacity(0.24)
-
-    static func accentColor(for kind: AssetKind) -> Color {
-        switch kind {
-        case .text: ObsidianGoldPalette.champagne
-        case .link: celadonGlow
-        case .image: amberGlow
-        case .file: ObsidianGoldPalette.burnished
-        }
-    }
 
     static func iconName(for kind: AssetKind) -> JadeIconName {
         switch kind {
@@ -32,9 +19,26 @@ enum SystemBentoOptics {
         case .text: .text
         }
     }
+
+    static func jewelTone(for kind: AssetKind) -> JadeInstrumentJewelTone {
+        switch kind {
+        case .link: .emerald
+        case .image: .amber
+        case .file, .text: .emerald
+        }
+    }
+
+    static func kindAccentColor(for kind: AssetKind, palette: JadeInstrumentPalette) -> Color {
+        switch kind {
+        case .text: palette.goldLight
+        case .link: palette.emeraldHighlight
+        case .image: palette.amberHighlight
+        case .file: palette.goldMid
+        }
+    }
 }
 
-/// Sculpted obsidian-gold medallion hosting a kind glyph or image thumbnail with subtle inner luminance.
+/// Machined CNC brass-rimmed medallion hosting a kind glyph or image thumbnail inside a recessed collet.
 struct SystemKindMedallion: View {
     let kind: AssetKind
     let thumbnail: NSImage?
@@ -43,10 +47,11 @@ struct SystemKindMedallion: View {
     let boxSize: CGFloat
     let iconSize: CGFloat
     let cornerRadius: CGFloat
+    let palette: JadeInstrumentPalette
 
     var body: some View {
-        let accent = isCopied ? ObsidianGoldPalette.champagne : SystemBentoOptics.accentColor(for: kind)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let accent = isCopied ? palette.emeraldHighlight : SystemBentoOptics.kindAccentColor(for: kind, palette: palette)
 
         if let thumbnail, !isCopied {
             Image(nsImage: thumbnail)
@@ -56,59 +61,60 @@ struct SystemKindMedallion: View {
                 .clipShape(shape)
                 .overlay(
                     shape.strokeBorder(
-                        ObsidianGoldPalette.champagne.opacity(isHovered ? 0.42 : 0.22),
-                        lineWidth: 0.65
+                        isHovered ? palette.goldCream.opacity(0.85) : palette.goldMid.opacity(0.45),
+                        lineWidth: 0.78
                     )
                 )
         } else {
-            JadeIcon(
-                name: isCopied ? .checkCircle : SystemBentoOptics.iconName(for: kind),
-                size: iconSize,
-                style: .duoJade,
-                material: .obsidianGold,
-                active: isCopied || isHovered
-            )
+            ZStack {
+                shape
+                    .fill(
+                        LinearGradient(
+                            colors: isCopied
+                                ? [palette.emeraldMid.opacity(0.28), palette.wellTop]
+                                : [palette.raisedCardTop, palette.wellTop],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                JadeIcon(
+                    name: isCopied ? .checkCircle : SystemBentoOptics.iconName(for: kind),
+                    size: iconSize,
+                    style: .engraved,
+                    monochromeColor: isCopied ? palette.emeraldHighlight : (isHovered ? palette.goldCream : accent)
+                )
+            }
             .frame(width: boxSize, height: boxSize)
-            .background(
-                LinearGradient(
-                    colors: [
-                        accent.opacity(isCopied || isHovered ? 0.22 : 0.14),
-                        accent.opacity(isCopied || isHovered ? 0.09 : 0.05)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                in: shape
-            )
             .overlay(
                 shape.strokeBorder(
-                    accent.opacity(isCopied || isHovered ? 0.36 : 0.18),
-                    lineWidth: 0.6
+                    isCopied
+                        ? palette.emeraldMid.opacity(0.75)
+                        : (isHovered ? palette.goldCream.opacity(0.72) : palette.goldMid.opacity(0.38)),
+                    lineWidth: 0.72
                 )
             )
         }
     }
 }
 
-/// Shared obsidian recessed surface for interactive list rows inside `.inset` system widgets.
+/// Shared recessed obsidian horological channel for interactive list rows inside system widgets.
 struct SystemInteractiveRowBackground: View {
     let isCopied: Bool
     let isHovered: Bool
     let radius: CGFloat
+    let palette: JadeInstrumentPalette
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if isCopied {
-            JadeSelectionLozenge(radius: radius, material: .obsidianGold)
-        } else {
-            shape
-                .fill(isHovered ? ObsidianGoldPalette.warmWashHover : SystemBentoOptics.subtleRowFill)
-                .overlay(
-                    shape.strokeBorder(
-                        isHovered ? SystemBentoOptics.hoverRowStroke : SystemBentoOptics.subtleRowStroke,
-                        lineWidth: 0.6
-                    )
-                )
+        ZStack {
+            JadeInstrumentRecessedWell(shape: shape, palette: palette, overhangHeight: 3.0)
+            if isCopied {
+                shape.fill(palette.emeraldMid.opacity(0.16))
+                shape.strokeBorder(palette.emeraldMid.opacity(0.72), lineWidth: 0.88)
+            } else if isHovered {
+                shape.fill(palette.goldMid.opacity(0.08))
+                shape.strokeBorder(palette.goldLight.opacity(0.55), lineWidth: 0.78)
+            }
         }
     }
 }
@@ -153,9 +159,10 @@ enum IslandSystemWidgetLayoutMetrics {
     }
 }
 
-// MARK: - 1. 剪贴灵匣 (`builtin.system.clipboard`) — `1×1 / 2×1 / 1×2 / 2×2`
+// MARK: - 1. 剪贴灵匣 (`builtin.system.clipboard`) — Full-Bleed Obsidian Gold Horological Vault
 
 struct IslandSystemClipboardBentoTile: View {
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -166,6 +173,10 @@ struct IslandSystemClipboardBentoTile: View {
     @State private var copiedItemID: String?
     @State private var hoveredItemID: String?
     @State private var isHeaderHovered = false
+
+    private var palette: JadeInstrumentPalette {
+        .obsidianGold(islandSurfaceStyle: islandSurfaceStyle, reduceTransparency: reduceTransparency)
+    }
 
     private var maxItems: Int {
         IslandSystemWidgetLayoutMetrics.clipboardItemLimit(for: slotSize)
@@ -212,54 +223,97 @@ struct IslandSystemClipboardBentoTile: View {
     }
 
     var body: some View {
-        Group {
-            if displayItems.isEmpty {
-                emptyState
+        let p = palette
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+
+            if isRedacted {
+                JadeInstrumentMistShutter(
+                    palette: p,
+                    cornerRadius: 20,
+                    caption: host.text("island.action.mist")
+                )
+                .frame(width: w, height: h)
             } else {
-                switch slotSize {
-                case .small1x1:
-                    if let first = displayItems.first {
-                        smallFocusLayout(for: first)
+                let usesChamferCrown = (slotSize == .canvas2x2 || slotSize == .tall1x2) && !displayItems.isEmpty
+                ZStack(alignment: .topTrailing) {
+                    JadeInstrumentObsidianShell(
+                        palette: p,
+                        cornerRadius: 20,
+                        chamferTopRight: usesChamferCrown ? 18 : 0,
+                        showsCornerScrews: true,
+                        grainSeed: 0x636C_6970_0101
+                    )
+
+                    if usesChamferCrown {
+                        JadeInstrumentKnurledWheel(
+                            width: 15,
+                            height: 6.5,
+                            pattern: .verticalRibs,
+                            showsStemCollar: true,
+                            palette: p,
+                            tooltip: host.text("island.action.clipboard")
+                        ) {
+                            host.triggerShortcut(.showClipboard)
+                        }
+                        .rotationEffect(.degrees(45))
+                        .offset(x: -2.0, y: 3.4)
+                        .zIndex(3)
                     }
-                case .wide2x1:
-                    wideTwoRowLayout
-                case .tall1x2:
-                    tallHistoryLayout
-                case .canvas2x2:
-                    canvasSpotlightLayout
+
+                    Group {
+                        if displayItems.isEmpty {
+                            emptyVaultChamber(palette: p, compact: h < 120)
+                        } else {
+                            switch slotSize {
+                            case .small1x1:
+                                if let first = displayItems.first {
+                                    smallFocusLayout(for: first, palette: p, height: h)
+                                }
+                            case .wide2x1:
+                                wideDialAndDualSlipsLayout(palette: p, height: h)
+                            case .tall1x2:
+                                tallHistoryLayout(palette: p)
+                            case .canvas2x2:
+                                canvasSpotlightLayout(palette: p, compactH: h < 220)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, w < 120 ? 8 : 11)
+                    .padding(.vertical, h < 120 ? 8 : 10)
+                    .frame(width: w, height: h, alignment: .topLeading)
                 }
+                .frame(width: w, height: h)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityLabel(host.text("island.v4.widget.clipboard"))
     }
 
-    // MARK: Empty
+    // MARK: Empty Chamber
 
-    private var emptyState: some View {
+    private func emptyVaultChamber(palette p: JadeInstrumentPalette, compact: Bool) -> some View {
         Button {
             host.triggerShortcut(.showClipboard)
         } label: {
             VStack(spacing: 6) {
                 Spacer(minLength: 0)
                 ZStack {
-                    if !reduceTransparency {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [ObsidianGoldPalette.goldWash, .clear],
-                                    center: .center,
-                                    startRadius: 2,
-                                    endRadius: 20
-                                )
-                            )
-                            .frame(width: 38, height: 38)
-                    }
-                    JadeIcon(name: .goldenWeft, size: 19, style: .duoJade, material: .obsidianGold)
+                    JadeInstrumentBezelRing(
+                        palette: p,
+                        diameter: compact ? 42 : 50,
+                        tickCount: 36
+                    )
+                    JadeIcon(
+                        name: .clipboard,
+                        size: compact ? 15 : 18,
+                        style: .engraved,
+                        monochromeColor: p.goldLight
+                    )
                 }
                 Text(host.text("island.action.clipboard"))
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(ObsidianGoldPalette.secondaryText)
+                    .font(.system(size: 10.2, weight: .semibold, design: .rounded))
+                    .foregroundStyle(p.secondaryInk)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -270,81 +324,83 @@ struct IslandSystemClipboardBentoTile: View {
         .focusEffectDisabled()
     }
 
-    // MARK: 1×1 Direct Focus (`124 × 80`)
+    // MARK: 1×1 Pocket Clipboard Seal
 
-    private func smallFocusLayout(for item: IslandShelfItem) -> some View {
+    private func smallFocusLayout(for item: IslandShelfItem, palette p: JadeInstrumentPalette, height: CGFloat) -> some View {
         let isCopied = copiedItemID == item.id
         let isHovered = hoveredItemID == item.id
         let thumb = thumbnail(for: item)
+        let slipShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         return Button {
             triggerCopy(item)
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: height < 120 ? 4 : 6) {
                 HStack(spacing: 5) {
                     SystemKindMedallion(
                         kind: item.kind,
                         thumbnail: nil,
                         isCopied: isCopied,
                         isHovered: isHovered,
-                        boxSize: 20,
-                        iconSize: 11.5,
-                        cornerRadius: 6
+                        boxSize: 21,
+                        iconSize: 11,
+                        cornerRadius: 6,
+                        palette: p
                     )
+
                     if item.isPinned && !isCopied {
-                        JadeIcon(name: .pin, size: 9.5, style: .engraved, monochromeColor: ObsidianGoldPalette.champagne.opacity(0.78))
+                        JadeInstrumentJewel(tone: .amber, palette: p, diameter: 5.5, lit: true, colletRing: true)
+                    } else if isCopied {
+                        JadeInstrumentJewel(tone: .emerald, palette: p, diameter: 5.5, lit: true, colletRing: true)
                     }
-                    Spacer(minLength: 4)
+
+                    Spacer(minLength: 2)
+
                     if effectiveCount > 0 {
                         Text("\(effectiveCount)")
-                            .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(ObsidianGoldPalette.champagne.opacity(0.92))
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(p.goldCream)
                             .contentTransition(.numericText())
+                            .padding(.horizontal, 6)
+                            .frame(height: 17)
+                            .background {
+                                JadeInstrumentRecessedWell(shape: Capsule(style: .continuous), palette: p, overhangHeight: 2.2)
+                            }
+                            .overlay(Capsule(style: .continuous).strokeBorder(p.goldMid.opacity(0.45), lineWidth: 0.6))
                     }
                 }
 
-                HStack(alignment: .center, spacing: 7) {
+                // Recessed latest-clip obsidian slip
+                HStack(alignment: .center, spacing: 6) {
                     if let thumb {
                         SystemKindMedallion(
                             kind: item.kind,
                             thumbnail: thumb,
                             isCopied: isCopied,
                             isHovered: isHovered,
-                            boxSize: 32,
-                            iconSize: 14,
-                            cornerRadius: 6.5
+                            boxSize: 28,
+                            iconSize: 13,
+                            cornerRadius: 6,
+                            palette: p
                         )
                     }
 
                     Text(displayTitle(for: item))
-                        .font(.system(size: 11.5, weight: isCopied ? .semibold : .medium))
-                        .foregroundStyle(
-                            isCopied
-                                ? ObsidianGoldPalette.champagne
-                                : ObsidianGoldPalette.primaryText.opacity(isHovered ? 0.99 : 0.92)
-                        )
-                        .lineLimit(2)
+                        .font(.system(size: height < 120 ? 10.2 : 11.0, weight: isCopied ? .semibold : .medium))
+                        .foregroundStyle(isCopied ? p.emeraldHighlight : p.goldCream.opacity(isHovered ? 1.0 : 0.92))
+                        .lineLimit(height < 120 ? 2 : 3)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-
-                Spacer(minLength: 0)
-            }
-            .padding(5)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background {
-                if isCopied {
-                    JadeSelectionLozenge(radius: 10, material: .obsidianGold)
-                } else if isHovered {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(ObsidianGoldPalette.warmWash)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(SystemBentoOptics.hoverRowStroke, lineWidth: 0.6)
-                        )
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background {
+                    SystemInteractiveRowBackground(isCopied: isCopied, isHovered: isHovered, radius: 10, palette: p)
                 }
+                .contentShape(slipShape)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .buttonStyle(JadePressableStyle(scale: 0.96))
         .focusEffectDisabled()
@@ -355,39 +411,83 @@ struct IslandSystemClipboardBentoTile: View {
         }
     }
 
-    // MARK: 2×1 Dual-Row Fast Copy Strip (`282 × 80`)
+    // MARK: 2×1 Escapement Count Dial + Dual Silk-Ruled Slips
 
-    private var wideTwoRowLayout: some View {
-        VStack(spacing: 6) {
-            ForEach(displayItems) { item in
-                clipboardRow(
-                    item,
-                    compact: false,
-                    showThumbnail: true,
-                    maxRowHeight: .infinity
+    private func wideDialAndDualSlipsLayout(palette p: JadeInstrumentPalette, height: CGFloat) -> some View {
+        let dialD = max(44, min(64, height - 28))
+        return HStack(spacing: 9) {
+            // Left CNC 48-tick Clipboard Count Dial (tap opens Weft/Clipboard)
+            Button {
+                host.triggerShortcut(.showClipboard)
+            } label: {
+                ZStack {
+                    JadeInstrumentBezelRing(
+                        palette: p,
+                        diameter: dialD,
+                        tickCount: 48,
+                        coronaTone: copiedItemID != nil ? .emerald : nil,
+                        showOuterCoronaSpace: copiedItemID != nil
+                    )
+                    VStack(spacing: 1) {
+                        JadeIcon(
+                            name: .clipboard,
+                            size: max(9, dialD * 0.19),
+                            style: .engraved,
+                            monochromeColor: p.goldLight
+                        )
+                        Text("\(effectiveCount)")
+                            .font(.system(size: max(11, dialD * 0.25), weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(p.goldCream)
+                            .contentTransition(.numericText())
+                    }
+                }
+                .frame(width: dialD, height: dialD)
+            }
+            .buttonStyle(JadePressableStyle(scale: 0.95))
+            .focusEffectDisabled()
+            .jadeTooltip(host.text("island.action.clipboard"))
+
+            // Vertical brushed-gold meridian bridge
+            Rectangle()
+                .fill(
+                    LinearGradient(
+                        colors: [p.goldDeep.opacity(0.32), p.goldLight.opacity(0.85), p.goldDeep.opacity(0.32)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 )
-            }
-            if displayItems.count < 2 {
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
+                .frame(width: 1.2)
+                .padding(.vertical, 3)
 
-    // MARK: 1×2 Vertical History Stack (`124 × 190`)
-
-    private var tallHistoryLayout: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            clipboardHeaderButton
-            JadeDivider()
-            VStack(spacing: 3.5) {
+            // Right: Dual recessed obsidian slips
+            VStack(spacing: 5.5) {
                 ForEach(displayItems) { item in
                     clipboardRow(
                         item,
-                        compact: true,
-                        showThumbnail: false,
+                        palette: p,
+                        compact: height < 120,
+                        showThumbnail: true,
                         maxRowHeight: .infinity
                     )
+                }
+                if displayItems.count < 2 {
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    // MARK: 1×2 Vertical History Rack
+
+    private func tallHistoryLayout(palette p: JadeInstrumentPalette) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            clipboardHeaderButton(palette: p, reserveCrownSpace: true)
+            Rectangle().fill(p.silkRule).frame(height: 0.7)
+            VStack(spacing: 4) {
+                ForEach(displayItems) { item in
+                    clipboardRow(item, palette: p, compact: true, showThumbnail: false, maxRowHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -395,26 +495,27 @@ struct IslandSystemClipboardBentoTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    // MARK: 2×2 Spotlight + Recent List (`282 × 190`)
+    // MARK: 2×2 Master Clipboard Vault Console
 
-    private var canvasSpotlightLayout: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            clipboardHeaderButton
+    private func canvasSpotlightLayout(palette p: JadeInstrumentPalette, compactH: Bool) -> some View {
+        VStack(alignment: .leading, spacing: compactH ? 4.5 : 6) {
+            clipboardHeaderButton(palette: p, reserveCrownSpace: true)
 
             if let lead = displayItems.first {
-                spotlightHeroCard(for: lead)
+                spotlightHeroCard(for: lead, palette: p, compactH: compactH)
             }
 
             if displayItems.count > 1 {
-                JadeDivider()
+                Rectangle().fill(p.silkRule).frame(height: 0.7)
 
-                VStack(spacing: 4) {
+                VStack(spacing: 4.5) {
                     ForEach(Array(displayItems.dropFirst().prefix(3))) { item in
                         clipboardRow(
                             item,
+                            palette: p,
                             compact: true,
                             showThumbnail: false,
-                            maxRowHeight: 30
+                            maxRowHeight: compactH ? 28 : 34
                         )
                     }
                 }
@@ -426,31 +527,37 @@ struct IslandSystemClipboardBentoTile: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var clipboardHeaderButton: some View {
+    private func clipboardHeaderButton(palette p: JadeInstrumentPalette, reserveCrownSpace: Bool) -> some View {
         Button {
             host.triggerShortcut(.showClipboard)
         } label: {
             HStack(spacing: 6) {
-                JadeIcon(
-                    name: .clipboard,
-                    size: 12.5,
-                    style: .duoJade,
-                    material: .obsidianGold,
-                    active: isHeaderHovered
-                )
+                ZStack {
+                    Circle()
+                        .fill(p.brushedGoldVertical)
+                        .frame(width: 17, height: 17)
+                        .overlay(Circle().strokeBorder(p.goldCream.opacity(0.82), lineWidth: 0.55))
+                    JadeIcon(name: .clipboard, size: 9, style: .engraved, monochromeColor: p.goldBronzeShadow)
+                }
                 Text(host.text("island.v4.widget.clipboard"))
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(ObsidianGoldPalette.primaryText.opacity(isHeaderHovered ? 0.99 : 0.86))
+                    .font(.system(size: 10.6, weight: .bold, design: .rounded))
+                    .foregroundStyle(isHeaderHovered ? p.goldCream : p.primaryInk)
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if effectiveCount > 0 {
                     Text("\(effectiveCount)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(ObsidianGoldPalette.champagne.opacity(0.92))
+                        .font(.system(size: 10.2, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(p.goldLight)
                         .contentTransition(.numericText())
+                        .padding(.horizontal, 6)
+                        .frame(height: 16)
+                        .background {
+                            JadeInstrumentRecessedWell(shape: Capsule(style: .continuous), palette: p, overhangHeight: 2.0)
+                        }
                 }
             }
-            .frame(height: 18)
+            .padding(.trailing, reserveCrownSpace ? 18 : 0)
+            .frame(height: 19)
             .contentShape(Rectangle())
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
@@ -462,7 +569,7 @@ struct IslandSystemClipboardBentoTile: View {
         }
     }
 
-    private func spotlightHeroCard(for item: IslandShelfItem) -> some View {
+    private func spotlightHeroCard(for item: IslandShelfItem, palette p: JadeInstrumentPalette, compactH: Bool) -> some View {
         let isCopied = copiedItemID == item.id
         let isHovered = hoveredItemID == item.id
         let thumb = thumbnail(for: item)
@@ -484,50 +591,39 @@ struct IslandSystemClipboardBentoTile: View {
                     isCopied: isCopied,
                     isHovered: isHovered,
                     boxSize: thumb != nil ? 34 : 30,
-                    iconSize: 15,
-                    cornerRadius: 7.5
+                    iconSize: 14,
+                    cornerRadius: 7.5,
+                    palette: p
                 )
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayTitle(for: item))
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(isCopied ? ObsidianGoldPalette.champagne : ObsidianGoldPalette.primaryText)
+                        .font(.system(size: 11.4, weight: .semibold))
+                        .foregroundStyle(isCopied ? p.emeraldHighlight : p.goldCream)
                         .lineLimit(excerpt == nil ? 2 : 1)
 
                     if let excerpt {
                         Text(excerpt)
-                            .font(.system(size: 10, weight: .regular))
-                            .foregroundStyle(ObsidianGoldPalette.secondaryText)
+                            .font(.system(size: 9.6, weight: .regular))
+                            .foregroundStyle(p.secondaryInk)
                             .lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if isCopied || isHovered {
-                    JadeIcon(
-                        name: isCopied ? .checkCircle : .copy,
-                        size: 12.5,
-                        style: .duoJade,
-                        material: .obsidianGold,
-                        active: true
-                    )
+                if isCopied {
+                    JadeInstrumentJewel(tone: .emerald, palette: p, diameter: 6.5, lit: true, colletRing: true)
+                } else if isHovered {
+                    JadeIcon(name: .copy, size: 11.5, style: .engraved, monochromeColor: p.goldCream)
                 }
             }
             .padding(.horizontal, 9)
-            .frame(height: 48)
+            .frame(height: compactH ? 42 : 50)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                if isCopied {
-                    JadeSelectionLozenge(radius: 10, material: .obsidianGold)
-                }
+                SystemInteractiveRowBackground(isCopied: isCopied, isHovered: isHovered, radius: 10.5, palette: p)
             }
-            .jadeSurface(
-                .inset,
-                radius: 10,
-                selected: isCopied,
-                hovered: isHovered
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 10.5, style: .continuous))
         }
         .buttonStyle(JadePressableStyle(scale: 0.97))
         .focusEffectDisabled()
@@ -540,6 +636,7 @@ struct IslandSystemClipboardBentoTile: View {
 
     private func clipboardRow(
         _ item: IslandShelfItem,
+        palette p: JadeInstrumentPalette,
         compact: Bool,
         showThumbnail: Bool,
         maxRowHeight: CGFloat
@@ -551,46 +648,40 @@ struct IslandSystemClipboardBentoTile: View {
         return Button {
             triggerCopy(item)
         } label: {
-            HStack(spacing: compact ? 6.5 : 8) {
+            HStack(spacing: compact ? 6 : 7.5) {
                 SystemKindMedallion(
                     kind: item.kind,
                     thumbnail: thumb,
                     isCopied: isCopied,
                     isHovered: isHovered,
                     boxSize: compact ? 18 : 22,
-                    iconSize: compact ? 10.5 : 12.5,
-                    cornerRadius: compact ? 5 : 6
+                    iconSize: compact ? 10 : 12,
+                    cornerRadius: compact ? 5 : 6,
+                    palette: p
                 )
 
                 Text(displayTitle(for: item))
-                    .font(.system(size: compact ? 11 : 11.5, weight: isCopied ? .semibold : .medium))
-                    .foregroundStyle(
-                        isCopied
-                            ? ObsidianGoldPalette.champagne
-                            : ObsidianGoldPalette.primaryText.opacity(isHovered ? 0.99 : 0.91)
-                    )
+                    .font(.system(size: compact ? 10.4 : 11.0, weight: isCopied ? .semibold : .medium))
+                    .foregroundStyle(isCopied ? p.emeraldHighlight : (isHovered ? p.goldCream : p.primaryInk))
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
 
-                if isCopied || isHovered {
-                    JadeIcon(
-                        name: isCopied ? .checkCircle : .copy,
-                        size: compact ? 10.5 : 11.5,
-                        style: .duoJade,
-                        material: .obsidianGold,
-                        active: true
-                    )
+                if isCopied {
+                    JadeInstrumentJewel(tone: .emerald, palette: p, diameter: 5.5, lit: true, colletRing: true)
+                } else if isHovered {
+                    JadeIcon(name: .copy, size: compact ? 9.5 : 10.5, style: .engraved, monochromeColor: p.goldLight)
                 }
             }
-            .padding(.horizontal, compact ? 6.5 : 8)
-            .frame(minHeight: compact ? 22 : 30, maxHeight: maxRowHeight)
+            .padding(.horizontal, compact ? 6 : 7.5)
+            .frame(minHeight: compact ? 22 : 28, maxHeight: maxRowHeight)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
                 SystemInteractiveRowBackground(
                     isCopied: isCopied,
                     isHovered: isHovered,
-                    radius: compact ? 8 : 9.5
+                    radius: compact ? 8 : 9.5,
+                    palette: p
                 )
             }
             .contentShape(RoundedRectangle(cornerRadius: compact ? 8 : 9.5, style: .continuous))
@@ -620,31 +711,36 @@ struct IslandSystemClipboardBentoTile: View {
     }
 }
 
-// MARK: - 2. 瞬截控制簇 (`builtin.system.captureCluster`) — `1×1 / 2×1 / 1×2 / 2×2`
+// MARK: - 2. 捕光瞬截 (`builtin.system.captureCluster`) — Full-Bleed Obsidian Gold Quad-Shutter Instrument
 
 struct IslandSystemCaptureClusterTile: View {
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @Bindable var host: IslandStageHost
     let slotSize: IslandWidgetSize
+
+    private var palette: JadeInstrumentPalette {
+        .obsidianGold(islandSurfaceStyle: islandSurfaceStyle, reduceTransparency: reduceTransparency)
+    }
 
     private struct CapturePadItem: Identifiable {
         let id: String
         let icon: JadeIconName
         let title: String
         let shortcutHint: String?
-        let accentColor: Color
-        let activeMaterial: JadeMaterial?
+        let activeJewelTone: JadeInstrumentJewelTone?
         let action: @MainActor () -> Void
     }
 
-    private var padItems: [CapturePadItem] {
+    private func padItems() -> [CapturePadItem] {
         [
             CapturePadItem(
                 id: "capture.region",
                 icon: .capture,
                 title: host.text("island.action.capture"),
                 shortcutHint: host.shortcutHint(for: .captureRegion),
-                accentColor: ObsidianGoldPalette.champagne,
-                activeMaterial: nil
+                activeJewelTone: nil
             ) {
                 host.executeQuickAction(.captureRegion)
             },
@@ -653,8 +749,7 @@ struct IslandSystemCaptureClusterTile: View {
                 icon: .scrollCapture,
                 title: host.text("capture.scroll.short"),
                 shortcutHint: host.shortcutHint(for: .captureScrolling),
-                accentColor: SystemBentoOptics.celadonGlow,
-                activeMaterial: nil
+                activeJewelTone: nil
             ) {
                 host.executeQuickAction(.captureScroll)
             },
@@ -663,8 +758,7 @@ struct IslandSystemCaptureClusterTile: View {
                 icon: .screenRecord,
                 title: host.text("capture.record.startShort"),
                 shortcutHint: host.shortcutHint(for: .captureQuickRecord),
-                accentColor: ObsidianGoldPalette.cinnabar,
-                activeMaterial: host.isScreenRecordingActive ? .cinnabarRed : nil
+                activeJewelTone: host.isScreenRecordingActive ? .cinnabar : nil
             ) {
                 host.executeQuickAction(.captureQuickRecord)
             },
@@ -673,8 +767,7 @@ struct IslandSystemCaptureClusterTile: View {
                 icon: .mistVeil,
                 title: host.text("island.action.mist"),
                 shortcutHint: host.shortcutHint(for: .toggleMist),
-                accentColor: SystemBentoOptics.amberGlow,
-                activeMaterial: host.mistEnabled ? .obsidianGold : nil
+                activeJewelTone: host.mistEnabled ? .emerald : nil
             ) {
                 host.executeQuickAction(.toggleMist)
             }
@@ -682,40 +775,60 @@ struct IslandSystemCaptureClusterTile: View {
     }
 
     var body: some View {
-        let items = padItems
-        Group {
-            switch slotSize {
-            case .small1x1:
-                twoByTwoMatrix(items: items, style: .iconOnly, spacing: 6)
-            case .wide2x1:
-                twoByTwoMatrix(items: items, style: .wideCompact, spacing: 6)
-            case .tall1x2:
-                VStack(spacing: 6) {
-                    ForEach(items) { item in
-                        CaptureInsetPadButton(item: item, style: .tallStrip)
+        let p = palette
+        let items = padItems()
+
+        GeometryReader { proxy in
+            let w = proxy.size.width
+            let h = proxy.size.height
+            let insetPad: CGFloat = min(w, h) < 120 ? 8 : 11
+
+            ZStack {
+                JadeInstrumentObsidianShell(
+                    palette: p,
+                    cornerRadius: 20,
+                    showsCornerScrews: true,
+                    grainSeed: 0x6361_7074_0202
+                )
+
+                Group {
+                    switch slotSize {
+                    case .small1x1:
+                        twoByTwoMatrix(items: items, style: .iconOnly, spacing: 6, palette: p)
+                    case .wide2x1:
+                        twoByTwoMatrix(items: items, style: .wideCompact, spacing: 6, palette: p)
+                    case .tall1x2:
+                        VStack(spacing: 6) {
+                            ForEach(items) { item in
+                                CaptureHorologyPadButton(item: item, style: .tallStrip, palette: p)
+                            }
+                        }
+                    case .canvas2x2:
+                        twoByTwoMatrix(items: items, style: .heroDeck, spacing: 7.5, palette: p)
                     }
                 }
-            case .canvas2x2:
-                twoByTwoMatrix(items: items, style: .heroDeck, spacing: 7)
+                .padding(insetPad)
+                .frame(width: w, height: h)
             }
+            .frame(width: w, height: h)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityLabel(host.text("island.v4.widget.captureCluster"))
     }
 
     private func twoByTwoMatrix(
         items: [CapturePadItem],
         style: CapturePadStyle,
-        spacing: CGFloat
+        spacing: CGFloat,
+        palette: JadeInstrumentPalette
     ) -> some View {
         VStack(spacing: spacing) {
             HStack(spacing: spacing) {
-                CaptureInsetPadButton(item: items[0], style: style)
-                CaptureInsetPadButton(item: items[1], style: style)
+                CaptureHorologyPadButton(item: items[0], style: style, palette: palette)
+                CaptureHorologyPadButton(item: items[1], style: style, palette: palette)
             }
             HStack(spacing: spacing) {
-                CaptureInsetPadButton(item: items[2], style: style)
-                CaptureInsetPadButton(item: items[3], style: style)
+                CaptureHorologyPadButton(item: items[2], style: style, palette: palette)
+                CaptureHorologyPadButton(item: items[3], style: style, palette: palette)
             }
         }
     }
@@ -727,153 +840,165 @@ struct IslandSystemCaptureClusterTile: View {
         case heroDeck
     }
 
-    private struct CaptureInsetPadButton: View {
+    private struct CaptureHorologyPadButton: View {
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
-        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
         let item: CapturePadItem
         let style: CapturePadStyle
+        let palette: JadeInstrumentPalette
 
         @State private var isHovered = false
 
         var body: some View {
-            let isActive = item.activeMaterial != nil
-            let isCinnabar = item.activeMaterial == .cinnabarRed
-            let effectiveMaterial = item.activeMaterial ?? .obsidianGold
-            let accentTint = isCinnabar ? ObsidianGoldPalette.cinnabar : item.accentColor
-            let padRadius: CGFloat = style == .heroDeck ? 11.5 : 9.5
+            let activeTone = item.activeJewelTone
+            let isActive = activeTone != nil
+            let padRadius: CGFloat = style == .heroDeck ? 12 : 9.5
+            let padShape = RoundedRectangle(cornerRadius: padRadius, style: .continuous)
+            let activeColors = activeTone.map { palette.jewelColors(for: $0) }
 
-            Button(action: item.action) {
+            Button {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                item.action()
+            } label: {
                 Group {
                     switch style {
                     case .iconOnly:
                         ZStack(alignment: .topTrailing) {
                             ZStack {
-                                if !reduceTransparency && (isHovered || isActive) {
-                                    Circle()
-                                        .fill(
-                                            RadialGradient(
-                                                colors: [accentTint.opacity(isActive ? 0.24 : 0.16), .clear],
-                                                center: .center,
-                                                startRadius: 2,
-                                                endRadius: 16
-                                            )
+                                Circle()
+                                    .fill(
+                                        RadialGradient(
+                                            colors: isActive
+                                                ? [(activeColors?.mid ?? palette.goldMid).opacity(0.28), palette.wellTop]
+                                                : [palette.raisedCardTop, palette.wellTop],
+                                            center: UnitPoint(x: 0.35, y: 0.30),
+                                            startRadius: 1,
+                                            endRadius: 18
                                         )
-                                        .frame(width: 28, height: 28)
-                                }
+                                    )
+                                    .frame(width: 30, height: 30)
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            isActive
+                                                ? (activeColors?.highlight ?? palette.goldCream).opacity(0.85)
+                                                : (isHovered ? palette.goldCream.opacity(0.85) : palette.goldMid.opacity(0.48)),
+                                            lineWidth: 0.85
+                                        )
+                                    )
+
                                 JadeIcon(
                                     name: item.icon,
-                                    size: 18.5,
-                                    style: .duoJade,
-                                    material: effectiveMaterial,
-                                    active: isActive || isHovered
+                                    size: 14.5,
+                                    style: .engraved,
+                                    monochromeColor: isActive
+                                        ? (activeColors?.highlight ?? palette.goldCream)
+                                        : (isHovered ? palette.goldCream : palette.goldLight)
                                 )
                                 .scaleEffect(isHovered && !reduceMotion ? 1.07 : 1.0)
                             }
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                            if isActive {
-                                Circle()
-                                    .fill(accentTint)
-                                    .frame(width: 5, height: 5)
+                            if let tone = activeTone {
+                                JadeInstrumentJewel(tone: tone, palette: palette, diameter: 5.2, lit: true, colletRing: true)
                                     .padding(5)
                             }
                         }
 
                     case .wideCompact, .tallStrip:
-                        HStack(spacing: style == .tallStrip ? 8 : 7) {
-                            JadeIcon(
-                                name: item.icon,
-                                size: style == .tallStrip ? 14 : 13,
-                                style: .duoJade,
-                                material: effectiveMaterial,
-                                active: isActive || isHovered
-                            )
-                            .scaleEffect(isHovered && !reduceMotion ? 1.06 : 1.0)
-                            .frame(width: style == .tallStrip ? 24 : 22, height: style == .tallStrip ? 24 : 22)
-                            .background(
-                                LinearGradient(
-                                    colors: [
-                                        accentTint.opacity(isActive || isHovered ? 0.22 : 0.13),
-                                        accentTint.opacity(0.05)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                    .strokeBorder(accentTint.opacity(isActive || isHovered ? 0.36 : 0.18), lineWidth: 0.55)
-                            )
+                        HStack(spacing: style == .tallStrip ? 8 : 6.5) {
+                            ZStack {
+                                Circle()
+                                    .fill(palette.raisedCardTop)
+                                    .frame(width: style == .tallStrip ? 24 : 22, height: style == .tallStrip ? 24 : 22)
+                                    .overlay(
+                                        Circle().strokeBorder(
+                                            isActive
+                                                ? (activeColors?.highlight ?? palette.goldCream).opacity(0.82)
+                                                : palette.goldMid.opacity(0.48),
+                                            lineWidth: 0.78
+                                        )
+                                    )
+                                JadeIcon(
+                                    name: item.icon,
+                                    size: style == .tallStrip ? 12 : 11,
+                                    style: .engraved,
+                                    monochromeColor: isActive
+                                        ? (activeColors?.highlight ?? palette.goldCream)
+                                        : (isHovered ? palette.goldCream : palette.goldLight)
+                                )
+                            }
 
                             Text(item.title)
-                                .font(.system(size: 11.5, weight: .semibold))
+                                .font(.system(size: 10.6, weight: .semibold, design: .rounded))
                                 .foregroundStyle(
                                     isActive
-                                        ? (isCinnabar ? ObsidianGoldPalette.cinnabar : ObsidianGoldPalette.champagne)
-                                        : ObsidianGoldPalette.primaryText.opacity(isHovered ? 0.99 : 0.91)
+                                        ? (activeColors?.highlight ?? palette.goldCream)
+                                        : (isHovered ? palette.goldCream : pInk)
                                 )
                                 .lineLimit(1)
 
                             Spacer(minLength: 2)
 
-                            if isActive {
-                                Circle()
-                                    .fill(accentTint)
-                                    .frame(width: 5.5, height: 5.5)
+                            if let tone = activeTone {
+                                JadeInstrumentJewel(tone: tone, palette: palette, diameter: 5.6, lit: true, colletRing: true)
                             }
                         }
-                        .padding(.horizontal, style == .tallStrip ? 8 : 7.5)
+                        .padding(.horizontal, style == .tallStrip ? 8 : 7)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     case .heroDeck:
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .top) {
-                                JadeIcon(
-                                    name: item.icon,
-                                    size: 19,
-                                    style: .duoJade,
-                                    material: effectiveMaterial,
-                                    active: isActive || isHovered
-                                )
-                                .scaleEffect(isHovered && !reduceMotion ? 1.07 : 1.0)
-                                .frame(width: 32, height: 32)
-                                .background(
-                                    LinearGradient(
-                                        colors: [
-                                            accentTint.opacity(isActive || isHovered ? 0.24 : 0.14),
-                                            accentTint.opacity(0.05)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    ),
-                                    in: RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
-                                        .strokeBorder(accentTint.opacity(isActive || isHovered ? 0.38 : 0.20), lineWidth: 0.6)
-                                )
+                                ZStack {
+                                    Circle()
+                                        .fill(
+                                            RadialGradient(
+                                                colors: isActive
+                                                    ? [(activeColors?.mid ?? palette.goldMid).opacity(0.28), palette.wellTop]
+                                                    : [palette.raisedCardTop, palette.wellTop],
+                                                center: UnitPoint(x: 0.35, y: 0.30),
+                                                startRadius: 1,
+                                                endRadius: 20
+                                            )
+                                        )
+                                        .frame(width: 34, height: 34)
+                                        .overlay(
+                                            Circle().strokeBorder(
+                                                isActive
+                                                    ? (activeColors?.highlight ?? palette.goldCream).opacity(0.88)
+                                                    : (isHovered ? palette.goldCream.opacity(0.85) : palette.goldMid.opacity(0.55)),
+                                                lineWidth: 0.9
+                                            )
+                                        )
+
+                                    JadeIcon(
+                                        name: item.icon,
+                                        size: 16,
+                                        style: .engraved,
+                                        monochromeColor: isActive
+                                            ? (activeColors?.highlight ?? palette.goldCream)
+                                            : (isHovered ? palette.goldCream : palette.goldLight)
+                                    )
+                                    .scaleEffect(isHovered && !reduceMotion ? 1.07 : 1.0)
+                                }
 
                                 Spacer(minLength: 4)
 
-                                if isActive {
-                                    Circle()
-                                        .fill(accentTint)
-                                        .frame(width: 6, height: 6)
+                                if let tone = activeTone {
+                                    JadeInstrumentJewel(tone: tone, palette: palette, diameter: 6.5, lit: true, colletRing: true)
                                         .padding(.top, 4)
                                 } else if let hint = item.shortcutHint, !hint.isEmpty {
                                     Text(hint)
-                                        .font(.system(size: 9, weight: .medium, design: .rounded).monospacedDigit())
-                                        .foregroundStyle(ObsidianGoldPalette.secondaryText.opacity(0.88))
+                                        .font(.system(size: 8.6, weight: .semibold, design: .rounded).monospacedDigit())
+                                        .foregroundStyle(palette.warmGoldInk)
                                         .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
+                                        .fixedSize()
                                         .padding(.horizontal, 5.5)
-                                        .frame(height: 17)
-                                        .background(Color.white.opacity(0.045), in: Capsule(style: .circular))
+                                        .frame(height: 16)
+                                        .background(palette.wellTop, in: Capsule(style: .continuous))
                                         .overlay(
-                                            Capsule(style: .circular)
-                                                .strokeBorder(ObsidianGoldPalette.champagne.opacity(0.12), lineWidth: 0.5)
+                                            Capsule(style: .continuous)
+                                                .strokeBorder(palette.goldMid.opacity(0.42), lineWidth: 0.55)
                                         )
                                 }
                             }
@@ -881,37 +1006,31 @@ struct IslandSystemCaptureClusterTile: View {
                             Spacer(minLength: 2)
 
                             Text(item.title)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11.4, weight: .semibold, design: .rounded))
                                 .foregroundStyle(
                                     isActive
-                                        ? (isCinnabar ? ObsidianGoldPalette.cinnabar : ObsidianGoldPalette.champagne)
-                                        : ObsidianGoldPalette.primaryText.opacity(isHovered ? 0.99 : 0.92)
+                                        ? (activeColors?.highlight ?? palette.goldCream)
+                                        : (isHovered ? palette.goldCream : pInk)
                                 )
                                 .lineLimit(1)
                         }
-                        .padding(9.5)
+                        .padding(9)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
                 }
                 .background {
-                    if isActive && !isCinnabar {
-                        JadeSelectionLozenge(radius: padRadius, material: .obsidianGold)
-                    } else if isCinnabar {
-                        RoundedRectangle(cornerRadius: padRadius, style: .continuous)
-                            .fill(ObsidianGoldPalette.cinnabar.opacity(0.18))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: padRadius, style: .continuous)
-                                    .strokeBorder(ObsidianGoldPalette.cinnabar.opacity(0.55), lineWidth: 0.9)
-                            )
+                    ZStack {
+                        JadeInstrumentRecessedWell(shape: padShape, palette: palette, overhangHeight: 3.5)
+                        if let activeColors {
+                            padShape.fill(activeColors.mid.opacity(0.14))
+                            padShape.strokeBorder(activeColors.mid.opacity(0.75), lineWidth: 0.95)
+                        } else if isHovered {
+                            padShape.fill(palette.goldMid.opacity(0.08))
+                            padShape.strokeBorder(palette.goldLight.opacity(0.62), lineWidth: 0.82)
+                        }
                     }
                 }
-                .jadeSurface(
-                    .inset,
-                    radius: padRadius,
-                    selected: isActive,
-                    hovered: isHovered
-                )
-                .contentShape(RoundedRectangle(cornerRadius: padRadius, style: .continuous))
+                .contentShape(padShape)
             }
             .buttonStyle(JadePressableStyle(scale: 0.94))
             .focusEffectDisabled()
@@ -922,6 +1041,10 @@ struct IslandSystemCaptureClusterTile: View {
             }
             .jadeTooltip(item.title, icon: item.icon)
             .accessibilityLabel(item.title)
+        }
+
+        private var pInk: Color {
+            palette.primaryInk.opacity(0.92)
         }
     }
 }

@@ -316,6 +316,11 @@ extension IslandStageHost {
                 return 468
             }
             return model.items.count <= 1 ? 496 : 584
+        case .translateDeck(_, let model):
+            if model.status == .mistRedacted {
+                return 468
+            }
+            return 576
         default:
             return nil
         }

@@ -954,8 +954,8 @@ private struct IslandPersonaPreviewCard: View {
                                     .frame(width: 22, height: 3)
                                 Spacer(minLength: 2)
                                 HStack(spacing: 2) {
-                                    Circle().fill(warmGold.opacity(0.90)).frame(width: 4, height: 4)
-                                    Circle().fill(Color.white.opacity(0.32)).frame(width: 4, height: 4)
+                                    JadeBead(color: warmGold.opacity(0.90), size: 4, elevation: 0.45)
+                                    JadeBead(color: Color.white.opacity(0.32), size: 4, elevation: 0.3)
                                 }
                             }
                             .padding(.horizontal, 10)

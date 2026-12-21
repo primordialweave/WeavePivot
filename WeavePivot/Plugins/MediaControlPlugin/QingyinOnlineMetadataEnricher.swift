@@ -278,6 +278,7 @@ public actor QingyinOnlineMetadataEnricher {
     private var negativeArtworkCooldown: [String: Date] = [:]
     private var activeTaskKey: String?
     private var activeTaskIsUserInitiated = false
+    private var activeTaskToken: UInt64 = 0
     private var activeTask: Task<Void, Never>?
 
     public init(nowProvider: @escaping @Sendable () -> Date = { Date() }) {
@@ -301,6 +302,7 @@ public actor QingyinOnlineMetadataEnricher {
         activeTask = nil
         activeTaskKey = nil
         activeTaskIsUserInitiated = false
+        activeTaskToken &+= 1
         networkBroker = nil
         dataDirectory = nil
         onEnriched = nil
@@ -311,8 +313,17 @@ public actor QingyinOnlineMetadataEnricher {
         activeTask = nil
         activeTaskKey = nil
         activeTaskIsUserInitiated = false
+        activeTaskToken &+= 1
         negativeLyricsCooldown.removeAll()
         negativeArtworkCooldown.removeAll()
+    }
+
+    /// Returns whether the user has explicitly authorized `lrclib.net` online lyrics lookup (`ADR-026` / `ADR-031`).
+    public func isOnlineLyricsAuthorized() async -> Bool {
+        guard !isMistEnabled(), let broker = networkBroker else { return false }
+        guard await broker.isNetworkEnabled() else { return false }
+        let approved = await broker.approvedHosts()
+        return approved.contains(QingyinOnlineNetworkPolicy.lrclibHost)
     }
 
     /// Merges any already-cached online cover art / synced lyrics into `snapshot` with zero network I/O.
@@ -355,8 +366,11 @@ public actor QingyinOnlineMetadataEnricher {
         let cached = cacheByKey[query.cacheKey]
         let now = nowProvider()
 
+        let hasCompatibleCachedLyrics = cached.map {
+            $0.hasLyrics && Self.areCachedLyricsDurationCompatible(snapshotDuration: snapshot.duration, metadata: $0)
+        } ?? false
         let shouldFetchLyrics = canFetchLyrics
-            && !(cached?.hasLyrics ?? false)
+            && !hasCompatibleCachedLyrics
             && !isInCooldown(negativeLyricsCooldown[query.cacheKey], now: now)
         let shouldFetchArtwork = canFetchArtwork
             && !(cached?.hasArtwork ?? false)
@@ -369,6 +383,8 @@ public actor QingyinOnlineMetadataEnricher {
             return
         }
         activeTask?.cancel()
+        activeTaskToken &+= 1
+        let taskToken = activeTaskToken
         activeTaskKey = query.cacheKey
         activeTaskIsUserInitiated = isUserInitiated
 
@@ -381,7 +397,7 @@ public actor QingyinOnlineMetadataEnricher {
                 fetchArtwork: shouldFetchArtwork,
                 isUserInitiated: isUserInitiated
             )
-            await self.finishActiveTask(for: query.cacheKey, didUpdate: updated)
+            await self.finishActiveTask(for: query.cacheKey, token: taskToken, didUpdate: updated)
         }
     }
 
@@ -426,7 +442,8 @@ public actor QingyinOnlineMetadataEnricher {
         return await applyCachedEnrichment(to: snapshot)
     }
 
-    private func finishActiveTask(for key: String, didUpdate: Bool) {
+    private func finishActiveTask(for key: String, token: UInt64, didUpdate: Bool) {
+        guard activeTaskToken == token else { return }
         if activeTaskKey == key {
             activeTaskKey = nil
             activeTaskIsUserInitiated = false
@@ -504,7 +521,7 @@ public actor QingyinOnlineMetadataEnricher {
             case .found(let result) where !result.lyrics.isEmpty:
                 entry.lyrics = Array(result.lyrics.prefix(Self.maxLyricLines))
                 if let dur = result.durationSeconds, dur.isFinite, dur > 0 {
-                    entry.durationSeconds = entry.durationSeconds ?? dur
+                    entry.durationSeconds = dur
                 }
                 negativeLyricsCooldown.removeValue(forKey: query.cacheKey)
                 didChange = true
@@ -551,7 +568,11 @@ public actor QingyinOnlineMetadataEnricher {
         broker: any PluginNetworkBroker,
         isUserInitiated: Bool
     ) async -> FetchOutcome<LyricsFetchResult> {
+        var exactFallback: (score: Int, result: LyricsFetchResult)?
+
         // 1. Exact lookup when artist is known.
+        // Only short-circuit when the exact match provides synced lyrics within acceptable duration tolerance;
+        // otherwise retain it as a fallback and query `/api/search` for a duration-matched synced version.
         if !query.artist.isEmpty, let getURL = buildLRCLIBGetURL(query: query) {
             do {
                 let response = try await broker.send(
@@ -569,17 +590,28 @@ public actor QingyinOnlineMetadataEnricher {
                 if response.statusCode == 200,
                    let record = try? JSONDecoder().decode(LrcLibRecord.self, from: response.body),
                    let parsed = parseLyrics(from: record), !parsed.isEmpty {
-                    return .found(LyricsFetchResult(lyrics: parsed, durationSeconds: record.duration))
+                    let result = LyricsFetchResult(lyrics: parsed, durationSeconds: record.duration)
+                    let hasSynced = parsed.contains(where: { $0.time != nil })
+                    let durationDelta = Self.durationDelta(wanted: query.durationSeconds, actual: record.duration)
+                    let isDurationTight = durationDelta.map { $0 <= 10 } ?? true
+                    if hasSynced && isDurationTight {
+                        return .found(result)
+                    }
+                    if !(hasSynced && (durationDelta ?? 0) > 35) {
+                        exactFallback = (Self.scoreLRCLIBCandidate(record: record, entries: parsed, query: query), result)
+                    }
                 }
             } catch {
                 if isPolicyBlock(error) { return .blockedByPolicy }
             }
         }
 
-        guard !Task.isCancelled else { return .notFound }
+        guard !Task.isCancelled else { return exactFallback.map { .found($0.result) } ?? .notFound }
 
-        // 2. Fallback search lookup (supports artist-less browser titles & alternate spellings).
-        guard let searchURL = buildLRCLIBSearchURL(query: query) else { return .notFound }
+        // 2. Fallback search lookup (supports artist-less browser titles, alternate spellings, and synced upgrades).
+        guard let searchURL = buildLRCLIBSearchURL(query: query) else {
+            return exactFallback.map { .found($0.result) } ?? .notFound
+        }
         let response: PluginHTTPResponse
         do {
             response = try await broker.send(
@@ -595,46 +627,73 @@ public actor QingyinOnlineMetadataEnricher {
                 )
             )
         } catch {
+            if let fallback = exactFallback { return .found(fallback.result) }
             return isPolicyBlock(error) ? .blockedByPolicy : .notFound
         }
         guard response.statusCode == 200,
               let records = try? JSONDecoder().decode([LrcLibRecord].self, from: response.body),
               !records.isEmpty else {
-            return .notFound
+            return exactFallback.map { .found($0.result) } ?? .notFound
         }
 
-        let ranked = records
+        var ranked: [(score: Int, result: LyricsFetchResult)] = records
             .filter { $0.instrumental != true }
             .compactMap { record -> (score: Int, result: LyricsFetchResult)? in
                 guard let entries = parseLyrics(from: record), !entries.isEmpty else { return nil }
-                var score = 0
-                if let synced = record.syncedLyrics, !synced.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    score += 100
+                let hasSynced = entries.contains(where: { $0.time != nil })
+                if hasSynced,
+                   let delta = Self.durationDelta(wanted: query.durationSeconds, actual: record.duration),
+                   delta > 35 {
+                    // Reject wildly different cuts/live edits whose synced timestamps would drift badly.
+                    return nil
                 }
-                if let recTitle = record.trackName?.lowercased() {
-                    let target = query.title.lowercased()
-                    if recTitle == target { score += 50 }
-                    else if recTitle.contains(target) || target.contains(recTitle) { score += 25 }
-                }
-                if !query.artist.isEmpty, let recArtist = record.artistName?.lowercased() {
-                    let targetArtist = query.artist.lowercased()
-                    if recArtist == targetArtist { score += 40 }
-                    else if recArtist.contains(targetArtist) || targetArtist.contains(recArtist) { score += 20 }
-                }
-                if let wanted = query.durationSeconds, let actual = record.duration {
-                    let delta = abs(Double(wanted) - actual)
-                    if delta <= 3 { score += 30 }
-                    else if delta <= 8 { score += 15 }
-                    else if delta > 25 { score -= 25 }
-                }
+                let score = Self.scoreLRCLIBCandidate(record: record, entries: entries, query: query)
                 return (score, LyricsFetchResult(lyrics: entries, durationSeconds: record.duration))
             }
-            .sorted { $0.score > $1.score }
+
+        if let exactFallback {
+            ranked.append(exactFallback)
+        }
+        ranked.sort { $0.score > $1.score }
 
         if let best = ranked.first?.result {
             return .found(best)
         }
         return .notFound
+    }
+
+    private static func durationDelta(wanted: Int?, actual: Double?) -> Double? {
+        guard let wanted, wanted > 0, let actual, actual.isFinite, actual > 0 else { return nil }
+        return abs(Double(wanted) - actual)
+    }
+
+    private static func scoreLRCLIBCandidate(
+        record: LrcLibRecord,
+        entries: [JadeMediaDeckLyricEntry],
+        query: QingyinMetadataQuery
+    ) -> Int {
+        var score = 0
+        if entries.contains(where: { $0.time != nil }) {
+            score += 100
+        }
+        if let recTitle = record.trackName?.lowercased() {
+            let target = query.title.lowercased()
+            if recTitle == target { score += 50 }
+            else if recTitle.contains(target) || target.contains(recTitle) { score += 25 }
+        }
+        if !query.artist.isEmpty, let recArtist = record.artistName?.lowercased() {
+            let targetArtist = query.artist.lowercased()
+            if recArtist == targetArtist { score += 40 }
+            else if recArtist.contains(targetArtist) || targetArtist.contains(recArtist) { score += 20 }
+        }
+        if let delta = durationDelta(wanted: query.durationSeconds, actual: record.duration) {
+            if delta <= 2 { score += 55 }
+            else if delta <= 5 { score += 35 }
+            else if delta <= 10 { score += 15 }
+            else if delta <= 20 { score -= 30 }
+            else { score -= 120 }
+        }
+        return score
     }
 
     private static func buildLRCLIBGetURL(query: QingyinMetadataQuery) -> URL? {
@@ -829,12 +888,26 @@ public actor QingyinOnlineMetadataEnricher {
         return snapshot.isAppIconFallback
     }
 
+    private static func areCachedLyricsDurationCompatible(
+        snapshotDuration: Double?,
+        metadata: QingyinCachedOnlineMetadata
+    ) -> Bool {
+        guard metadata.lyrics.contains(where: { $0.time != nil }),
+              let snapDur = snapshotDuration, snapDur.isFinite, snapDur > 0,
+              let cachedDur = metadata.durationSeconds, cachedDur.isFinite, cachedDur > 0 else {
+            return true
+        }
+        return abs(snapDur - cachedDur) <= 15
+    }
+
     private static func merge(
         snapshot: MediaPlaybackSnapshot,
         metadata: QingyinCachedOnlineMetadata
     ) -> MediaPlaybackSnapshot {
         let replaceArtwork = snapshotNeedsArtwork(snapshot) && metadata.hasArtwork
-        let replaceLyrics = snapshot.lyrics.isEmpty && metadata.hasLyrics
+        let replaceLyrics = snapshot.lyrics.isEmpty
+            && metadata.hasLyrics
+            && areCachedLyricsDurationCompatible(snapshotDuration: snapshot.duration, metadata: metadata)
         let replaceDuration = (snapshot.duration ?? 0) <= 0 && metadata.hasDuration
         guard replaceArtwork || replaceLyrics || replaceDuration else { return snapshot }
 

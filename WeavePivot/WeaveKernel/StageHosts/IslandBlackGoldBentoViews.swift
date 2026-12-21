@@ -98,20 +98,33 @@ struct WukongGoldenVisorCollarPill: View {
 // MARK: - V4.2 Modular Draggable `4 × 2` Bento & Smart Stack Deck (`ADR-030`)
 
 /// Isolated leaf observing `motion.galleryDrag` so hovering a dragged gallery widget over the Bento deck
-/// draws a warm champagne drop highlight without invalidating individual widgets.
+/// draws an appearance-linked drop highlight without invalidating individual widgets.
 private struct IslandBentoDeckGalleryDropHighlight: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @Bindable var motion: IslandMotionTransientState
 
     var body: some View {
+        let palette = JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency,
+            islandSurfaceStyle: islandSurfaceStyle
+        )
         if let drag = motion.galleryDrag, drag.isOverIslandDropZone, drag.hoveredTargetSlotID == nil {
-            RoundedRectangle(cornerRadius: 17, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(
-                    ObsidianGoldPalette.champagne.opacity(0.72),
+                    palette.accent.opacity(0.72),
                     style: StrokeStyle(lineWidth: 1.4, dash: [6, 4])
                 )
                 .background(
-                    RoundedRectangle(cornerRadius: 17, style: .continuous)
-                        .fill(ObsidianGoldPalette.champagne.opacity(0.05))
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(palette.accent.opacity(0.05))
                 )
                 .allowsHitTesting(false)
         }
@@ -123,6 +136,7 @@ private struct IslandBentoSlotGalleryDropOverlay: View {
     @Bindable var motion: IslandMotionTransientState
     let slotID: String
     let cornerRadius: CGFloat
+    let accentColor: Color
 
     var body: some View {
         if let drag = motion.galleryDrag,
@@ -132,16 +146,16 @@ private struct IslandBentoSlotGalleryDropOverlay: View {
             switch intent {
             case .stackMerge:
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(ObsidianGoldPalette.champagne, lineWidth: 1.6)
+                    .strokeBorder(accentColor, lineWidth: 1.6)
                     .background(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(ObsidianGoldPalette.champagne.opacity(0.08))
+                            .fill(accentColor.opacity(0.08))
                     )
                     .allowsHitTesting(false)
             case .reorderBefore:
                 HStack(spacing: 0) {
                     Capsule(style: .circular)
-                        .fill(ObsidianGoldPalette.champagne)
+                        .fill(accentColor)
                         .frame(width: 3)
                         .padding(.vertical, 8)
                         .offset(x: -5)
@@ -152,7 +166,7 @@ private struct IslandBentoSlotGalleryDropOverlay: View {
                 HStack(spacing: 0) {
                     Spacer(minLength: 0)
                     Capsule(style: .circular)
-                        .fill(ObsidianGoldPalette.champagne)
+                        .fill(accentColor)
                         .frame(width: 3)
                         .padding(.vertical, 8)
                         .offset(x: 5)
@@ -214,6 +228,8 @@ struct IslandBlackGoldBentoDeckView: View {
 
     var body: some View {
         let deck = host.bentoDeckSolution
+        let unitCell = CGFloat(deck.gridSolution.unitCellSize)
+        let cellSpacing = CGFloat(deck.gridSolution.cellSpacing)
         VStack(spacing: 10) {
             if deck.isEmpty {
                 emptyBentoPlaceholder
@@ -222,13 +238,10 @@ struct IslandBlackGoldBentoDeckView: View {
                     placedSlots: deck.placedSlots,
                     columns: deck.gridSolution.columnBudget,
                     rows: max(1, deck.gridSolution.usedRows),
-                    unitRowHeight: CGFloat(IslandBentoGridSolver.unitCellHeight),
-                    colSpacing: CGFloat(IslandBentoGridSolver.columnSpacing),
-                    rowSpacing: CGFloat(IslandBentoGridSolver.rowSpacing)
+                    unitCellSize: unitCell,
+                    spacing: cellSpacing
                 ) {
                     ForEach(Array(deck.placedSlots.enumerated()), id: \.element.id) { slotIndex, placed in
-                        let cardHeight = CGFloat(placed.rowSpan) * CGFloat(IslandBentoGridSolver.unitCellHeight)
-                            + CGFloat(max(0, placed.rowSpan - 1)) * CGFloat(IslandBentoGridSolver.rowSpacing)
                         let isDraggingThis = draggingSlotID == placed.id
                         let isStackTarget = stackMergeTargetSlotID == placed.id
                         let jiggleSeed = placed.id.unicodeScalars.reduce(0) { ($0 &* 31) &+ Int($1.value) }
@@ -238,7 +251,6 @@ struct IslandBlackGoldBentoDeckView: View {
                             host: host,
                             motion: host.motion,
                             placed: placed,
-                            cardHeight: cardHeight,
                             optics: optics,
                             reduceMotion: reduceMotion,
                             isDraggingThis: isDraggingThis,
@@ -462,13 +474,22 @@ private struct IslandBlackGold2DBentoLayout: Layout {
     let placedSlots: [IslandBentoPlacedSlot]
     let columns: Int
     let rows: Int
-    let unitRowHeight: CGFloat
-    let colSpacing: CGFloat
-    let rowSpacing: CGFloat
+    let unitCellSize: CGFloat
+    let spacing: CGFloat
+
+    private func resolvedCellSize(forWidth width: CGFloat) -> CGFloat {
+        let safeCols = max(1, columns)
+        let maxCellFromWidth = max(1, (width - spacing * CGFloat(safeCols - 1)) / CGFloat(safeCols))
+        return min(unitCellSize, maxCellFromWidth)
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 616
-        let height = CGFloat(max(1, rows)) * unitRowHeight + CGFloat(max(0, rows - 1)) * rowSpacing
+        let safeCols = max(1, columns)
+        let safeRows = max(1, rows)
+        let naturalWidth = CGFloat(safeCols) * unitCellSize + CGFloat(safeCols - 1) * spacing
+        let width = proposal.width ?? naturalWidth
+        let cell = resolvedCellSize(forWidth: width)
+        let height = CGFloat(safeRows) * cell + CGFloat(safeRows - 1) * spacing
         return CGSize(width: width, height: height)
     }
 
@@ -493,14 +514,16 @@ private struct IslandBlackGold2DBentoLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let safeCols = max(1, columns)
-        let unitWidth = max(1, (bounds.width - colSpacing * CGFloat(safeCols - 1)) / CGFloat(safeCols))
+        let cell = resolvedCellSize(forWidth: bounds.width)
+        let totalGridWidth = CGFloat(safeCols) * cell + CGFloat(safeCols - 1) * spacing
+        let startX = bounds.minX + max(0, (bounds.width - totalGridWidth) * 0.5)
         for (index, subview) in subviews.enumerated() {
             guard index < placedSlots.count else { continue }
             let item = placedSlots[index]
-            let x = bounds.minX + CGFloat(item.column) * (unitWidth + colSpacing)
-            let y = bounds.minY + CGFloat(item.row) * (unitRowHeight + rowSpacing)
-            let w = CGFloat(item.columnSpan) * unitWidth + CGFloat(max(0, item.columnSpan - 1)) * colSpacing
-            let h = CGFloat(item.rowSpan) * unitRowHeight + CGFloat(max(0, item.rowSpan - 1)) * rowSpacing
+            let x = startX + CGFloat(item.column) * (cell + spacing)
+            let y = bounds.minY + CGFloat(item.row) * (cell + spacing)
+            let w = CGFloat(item.columnSpan) * cell + CGFloat(max(0, item.columnSpan - 1)) * spacing
+            let h = CGFloat(item.rowSpan) * cell + CGFloat(max(0, item.rowSpan - 1)) * spacing
             subview.place(
                 at: CGPoint(x: x, y: y),
                 anchor: .topLeading,
@@ -510,13 +533,183 @@ private struct IslandBlackGold2DBentoLayout: Layout {
     }
 }
 
-// MARK: - Gold-Rimmed Bento Card + Smart Stack 3D Flip + Floating Edit Badges
+// MARK: - Concentric Smoked-Crystal Bento Vitrines (`墨玉天枢 · 20pt 同心圆角烟晶器皿`)
+
+/// Deterministic concentric geometry & optical tokens for rounded Island Bento vitrines across all three
+/// Island base personas (`obsidianGlass` / `pureObsidian` / `celadonLustre`).
+/// Outer Island shell bottom radius (`32 pt`) − horizontal deck inset (`12 pt`) = `20 pt` exact concentricity.
+public struct IslandVitrineSurfaceProfile: Equatable, Sendable {
+    public static let concentricCardRadius: CGFloat = 20
+    public static let outerShellRadius: CGFloat = 32
+    public static let deckHorizontalInset: CGFloat = 12
+
+    public let topFillAlpha: Double
+    public let bottomFillAlpha: Double
+    public let topRimAlpha: Double
+    public let bottomRimAlpha: Double
+    public let rimWidth: CGFloat
+
+    public static func resolve(
+        surfaceStyle: IslandSurfaceStyle,
+        isHovered: Bool,
+        isEditing: Bool,
+        reduceTransparency: Bool
+    ) -> IslandVitrineSurfaceProfile {
+        if reduceTransparency {
+            return IslandVitrineSurfaceProfile(
+                topFillAlpha: 1.0,
+                bottomFillAlpha: 1.0,
+                topRimAlpha: isHovered ? 0.52 : 0.34,
+                bottomRimAlpha: isHovered ? 0.34 : 0.20,
+                rimWidth: 0.9
+            )
+        }
+        switch surfaceStyle {
+        case .obsidianGlass:
+            let top = isEditing ? 0.62 : (isHovered ? 0.62 : 0.52)
+            let bottom = isEditing ? 0.50 : (isHovered ? 0.48 : 0.38)
+            return IslandVitrineSurfaceProfile(
+                topFillAlpha: top,
+                bottomFillAlpha: bottom,
+                topRimAlpha: isHovered ? 0.24 : 0.145,
+                bottomRimAlpha: isHovered ? 0.12 : 0.055,
+                rimWidth: 0.75
+            )
+        case .pureObsidian:
+            return IslandVitrineSurfaceProfile(
+                topFillAlpha: isHovered ? 0.96 : 0.92,
+                bottomFillAlpha: isHovered ? 0.94 : 0.88,
+                topRimAlpha: isHovered ? 0.14 : 0.085,
+                bottomRimAlpha: isHovered ? 0.07 : 0.035,
+                rimWidth: 0.68
+            )
+        case .celadonLustre:
+            let top = isEditing ? 0.64 : (isHovered ? 0.60 : 0.50)
+            let bottom = isEditing ? 0.48 : (isHovered ? 0.44 : 0.36)
+            return IslandVitrineSurfaceProfile(
+                topFillAlpha: top,
+                bottomFillAlpha: bottom,
+                topRimAlpha: isHovered ? 0.34 : 0.22,
+                bottomRimAlpha: isHovered ? 0.16 : 0.085,
+                rimWidth: 0.82
+            )
+        }
+    }
+}
+
+/// Shared 20pt concentric smoked-crystal rounded vitrine surface used by mounted Island Bento slots,
+/// below-Island gallery preview cards, and floating drag ghosts for 1:1 visual parity.
+struct IslandSmokedVitrineFill: View {
+    let surfaceStyle: IslandSurfaceStyle
+    let palette: JadeDeckPalette
+    let cornerRadius: CGFloat
+    let isHovered: Bool
+    let isEditing: Bool
+    let isSelected: Bool
+    let reduceTransparency: Bool
+
+    var body: some View {
+        let profile = IslandVitrineSurfaceProfile.resolve(
+            surfaceStyle: surfaceStyle,
+            isHovered: isHovered,
+            isEditing: isEditing,
+            reduceTransparency: reduceTransparency
+        )
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        ZStack {
+            if reduceTransparency {
+                shape.fill(isHovered ? ObsidianGoldPalette.tileHover : palette.tileFill)
+            } else {
+                switch surfaceStyle {
+                case .obsidianGlass:
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.045, green: 0.052, blue: 0.062).opacity(profile.topFillAlpha),
+                                Color(red: 0.062, green: 0.074, blue: 0.088).opacity(profile.bottomFillAlpha)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                case .pureObsidian:
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.074, green: 0.078, blue: 0.084).opacity(profile.topFillAlpha),
+                                Color(red: 0.058, green: 0.061, blue: 0.067).opacity(profile.bottomFillAlpha)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                case .celadonLustre:
+                    shape.fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.058, green: 0.132, blue: 0.118).opacity(profile.topFillAlpha),
+                                Color(red: 0.042, green: 0.095, blue: 0.088).opacity(profile.bottomFillAlpha)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                }
+
+                // Whisper top-left specular bevel catch-light
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            (surfaceStyle == .celadonLustre ? palette.accent : Color.white)
+                                .opacity(isHovered ? 0.055 : 0.028),
+                            Color.clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .center
+                    )
+                )
+            }
+        }
+        .overlay {
+            if !isEditing {
+                let topStroke: Color = if isSelected {
+                    palette.accent.opacity(0.46)
+                } else if surfaceStyle == .celadonLustre {
+                    palette.accent.opacity(profile.topRimAlpha)
+                } else {
+                    Color.white.opacity(profile.topRimAlpha)
+                }
+                let bottomStroke: Color = isSelected
+                    ? palette.burnishedAccent.opacity(0.24)
+                    : palette.accent.opacity(profile.bottomRimAlpha)
+
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [topStroke, Color.white.opacity(profile.bottomRimAlpha * 0.65), bottomStroke],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: isSelected ? 0.95 : profile.rimWidth
+                )
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Concentric Smoked-Crystal Bento Slot + Smart Stack 3D Flip + Floating Edit Badges
 
 private struct IslandBlackGoldBentoSlotCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @Bindable var host: IslandStageHost
     let motion: IslandMotionTransientState
     let placed: IslandBentoPlacedSlot
-    let cardHeight: CGFloat
     let optics: IslandAccentOptics
     let reduceMotion: Bool
     let isDraggingThis: Bool
@@ -525,6 +718,16 @@ private struct IslandBlackGoldBentoSlotCard: View {
     let onDragEnded: () -> Void
 
     @State private var isHovered = false
+
+    private var palette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency,
+            islandSurfaceStyle: islandSurfaceStyle
+        )
+    }
 
     private var slot: IslandBentoSlotConfig { placed.slot }
 
@@ -539,63 +742,91 @@ private struct IslandBlackGoldBentoSlotCard: View {
 
     private var supportsResize: Bool {
         guard let desc = host.anyBentoDescriptor(forWidgetID: placed.activeWidgetID) else { return true }
-        return desc.supportedSizes.count > 1
+        return desc.interactiveSupportedSizes.count > 1
     }
 
     var body: some View {
+        let p = palette
         let flipDirection = host.bentoStackFlipDirection[slot.id] ?? 1
         let flipRev = host.bentoStackFlipRevision[slot.id] ?? 0
-        let cardRadius: CGFloat = 14
+        let cardRadius: CGFloat = IslandVitrineSurfaceProfile.concentricCardRadius
         let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
+        let isEditingSurface = host.isBentoEditing || isDraggingThis || isStackMergeTarget
+
+        let isFullBleedHorologicalCard: Bool = {
+            if IslandSystemWidgetID(rawValue: placed.activeWidgetID) != nil {
+                return true
+            }
+            guard let snapshot = host.widgetSnapshot(
+                widgetID: placed.activeWidgetID,
+                size: slot.size,
+                mode: .live,
+                isCompartment: false
+            ), snapshot.nodes.count == 1 else {
+                return false
+            }
+            switch snapshot.nodes[0] {
+            case .mediaDeck, .noteDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .menuBarDeck, .flowDeck, .translateDeck:
+                return true
+            default:
+                return false
+            }
+        }()
 
         ZStack(alignment: .topLeading) {
-            // Shared L4 inset across all widget footprints (Smart Stack slots communicate depth via
-            // trailing `smartStackDots` without a protruding dark bottom bar so all columns align cleanly).
-            // During edit mode, disable inner widget hit-testing so pressing anywhere on the card
-            // immediately initiates direct drag-to-reorder / Smart Stack merge without button interception.
-            ZStack(alignment: .trailing) {
-                activeWidgetBody
-                    .id("\(slot.id)::\(placed.activeWidgetID)::\(flipRev)")
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity
-                                    .combined(with: .scale(scale: 0.94))
-                                    .combined(with: .offset(y: flipDirection > 0 ? 10 : -10)),
-                                removal: .opacity
-                                    .combined(with: .scale(scale: 0.95))
-                                    .combined(with: .offset(y: flipDirection > 0 ? -10 : 10))
+            // 20pt concentric smoked-crystal rounded vitrine linked to Island base persona.
+            // Anchor geometry on `Color.clear` so `IslandBlackGold2DBentoLayout`'s exact proposed `(w, h)`
+            // cell size is strictly respected and no widget's intrinsic min-width can ever widen a `1:1` tile.
+            Color.clear
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .overlay {
+                    ZStack(alignment: .trailing) {
+                        activeWidgetBody
+                            .id("\(slot.id)::\(placed.activeWidgetID)::\(flipRev)")
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .asymmetric(
+                                        insertion: .opacity
+                                            .combined(with: .scale(scale: 0.94))
+                                            .combined(with: .offset(y: flipDirection > 0 ? 10 : -10)),
+                                        removal: .opacity
+                                            .combined(with: .scale(scale: 0.95))
+                                            .combined(with: .offset(y: flipDirection > 0 ? -10 : 10))
+                                    )
                             )
-                    )
-                    .padding(.leading, 12)
-                    .padding(.trailing, slot.isSmartStack ? 19 : 12)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: cardHeight, maxHeight: cardHeight, alignment: .topLeading)
-                    .allowsHitTesting(!host.isBentoEditing)
+                            .padding(.leading, isFullBleedHorologicalCard ? 0 : 11)
+                            .padding(.trailing, isFullBleedHorologicalCard ? (slot.isSmartStack ? 12 : 0) : (slot.isSmartStack ? 18 : 11))
+                            .padding(.vertical, isFullBleedHorologicalCard ? 0 : 10)
+                            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                            .allowsHitTesting(!host.isBentoEditing)
 
-                // iPhone Smart Stack vertical champagne-gold index pills on trailing edge
-                if slot.isSmartStack {
-                    smartStackDots
-                        .padding(.trailing, 5)
-                        .allowsHitTesting(!host.isBentoEditing)
+                        // iPhone Smart Stack vertical appearance-linked index pills on trailing edge
+                        if slot.isSmartStack {
+                            smartStackDots(palette: p)
+                                .padding(.trailing, 4)
+                                .allowsHitTesting(!host.isBentoEditing)
+                        }
+                    }
                 }
-            }
-            .clipShape(cardShape)
-            .jadeSurface(
-                .inset,
-                radius: cardRadius,
-                selected: isStackMergeTarget,
-                hovered: isHovered || isDraggingThis,
-                filigree: false,
-                allowsCompactFiligree: false
-            )
+                .background {
+                    IslandSmokedVitrineFill(
+                        surfaceStyle: islandSurfaceStyle,
+                        palette: p,
+                        cornerRadius: cardRadius,
+                        isHovered: isHovered || isDraggingThis,
+                        isEditing: isEditingSurface,
+                        isSelected: false,
+                        reduceTransparency: reduceTransparency
+                    )
+                }
+                .clipShape(cardShape)
             .overlay {
                 if isStackMergeTarget {
-                    cardShape.strokeBorder(ObsidianGoldPalette.champagne, lineWidth: 1.5)
+                    cardShape.strokeBorder(p.accent, lineWidth: 1.5)
                 } else if host.isBentoEditing {
                     cardShape.strokeBorder(
-                        ObsidianGoldPalette.burnished.opacity(isDraggingThis ? 0.85 : 0.34),
+                        p.burnishedAccent.opacity(isDraggingThis ? 0.88 : 0.44),
                         style: StrokeStyle(lineWidth: 0.95, dash: isDraggingThis ? [] : [4, 3])
                     )
                 }
@@ -605,7 +836,8 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     IslandBentoSlotGalleryDropOverlay(
                         motion: motion,
                         slotID: slot.id,
-                        cornerRadius: cardRadius
+                        cornerRadius: cardRadius,
+                        accentColor: p.accent
                     )
                 }
             }
@@ -620,7 +852,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
 
             // Floating corner customization badges sit above the drag surface so `-` and resize taps never compete with drag.
             if host.isBentoEditing {
-                floatingEditBadges
+                floatingEditBadges(palette: p)
             }
         }
         .onHover { hovering in
@@ -638,7 +870,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
         )
     }
 
-    private var smartStackDots: some View {
+    private func smartStackDots(palette: JadeDeckPalette) -> some View {
         VStack(spacing: 4) {
             ForEach(Array(slot.stackWidgetIDs.enumerated()), id: \.offset) { idx, _ in
                 let isCurrent = idx == slot.activeStackIndex
@@ -650,7 +882,7 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     }
                 } label: {
                     Capsule(style: .circular)
-                        .fill(isCurrent ? ObsidianGoldPalette.champagne : ObsidianGoldPalette.warmWashHover)
+                        .fill(isCurrent ? palette.accent : palette.subtleCellStroke)
                         .frame(width: 4, height: isCurrent ? 11 : 4)
                         .frame(width: 10, height: 12)
                         .contentShape(Rectangle())
@@ -662,16 +894,16 @@ private struct IslandBlackGoldBentoSlotCard: View {
         }
     }
 
-    private var floatingEditBadges: some View {
+    private func floatingEditBadges(palette: JadeDeckPalette) -> some View {
         ZStack {
             HStack {
                 Button {
                     host.removeBentoSlotOrActiveWidget(slotID: slot.id)
                 } label: {
-                    JadeIcon(name: .minus, size: 9, style: .engraved, monochromeColor: ObsidianGoldPalette.cinnabar)
+                    JadeIcon(name: .minus, size: 9, style: .engraved, monochromeColor: palette.cinnabar)
                         .frame(width: 18, height: 18)
                         .background(ObsidianGoldPalette.badgeObsidian, in: Circle())
-                        .overlay(Circle().strokeBorder(ObsidianGoldPalette.cinnabar.opacity(0.55), lineWidth: 0.8))
+                        .overlay(Circle().strokeBorder(palette.cinnabar.opacity(0.55), lineWidth: 0.8))
                 }
                 .buttonStyle(JadePressableStyle(scale: 0.92))
                 .focusEffectDisabled()
@@ -686,13 +918,13 @@ private struct IslandBlackGoldBentoSlotCard: View {
                     } label: {
                         Text(sizeLabel)
                             .font(.system(size: 9.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(ObsidianGoldPalette.champagne)
+                            .foregroundStyle(palette.accent)
                             .padding(.horizontal, 6)
                             .frame(height: 17)
                             .background(ObsidianGoldPalette.badgeObsidian, in: Capsule(style: .circular))
                             .overlay(
                                 Capsule(style: .circular)
-                                    .strokeBorder(ObsidianGoldPalette.burnished.opacity(0.50), lineWidth: 0.8)
+                                    .strokeBorder(palette.burnishedAccent.opacity(0.50), lineWidth: 0.8)
                             )
                     }
                     .buttonStyle(JadePressableStyle(scale: 0.92))
@@ -793,7 +1025,7 @@ private struct IslandPluginBentoTileBody: View {
                 return false
             }
             switch nodes[0] {
-            case .mediaDeck, .noteDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .flowDeck:
+            case .mediaDeck, .noteDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .flowDeck, .translateDeck:
                 return true
             default:
                 return false

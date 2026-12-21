@@ -201,7 +201,7 @@ struct IslandWingStatusView: View {
                         if item.sparks > 0 {
                             HStack(spacing: 2) {
                                 ForEach(0..<item.sparks, id: \.self) { _ in
-                                    Circle().fill(optics.crown).frame(width: 4, height: 4)
+                                    JadeBead(color: optics.crown, size: 4, elevation: 0.5)
                                 }
                             }
                         } else {
@@ -271,9 +271,11 @@ struct IslandWingStatusView: View {
         } else if item.icon == .cameraLens || item.icon == .microphone || item.icon == .microphoneMuted {
             let tag = item.value ?? item.detail ?? ""
             HStack(spacing: 3.5) {
-                Circle()
-                    .fill(tint)
-                    .frame(width: 5, height: 5)
+                JadeBead(
+                    color: tint,
+                    size: 5,
+                    motion: item.icon == .microphoneMuted ? .static : .breathing
+                )
                 if !tag.isEmpty {
                     Text(tag)
                         .font(.system(size: 11, weight: .semibold))

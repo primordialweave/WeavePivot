@@ -78,6 +78,11 @@ private actor JSCScriptSandboxActor {
     }
 
     func updateCachedSetting(key: String, value: PluginSettingValue?) async {
+        await acquireCallSlot()
+        defer {
+            currentCallUserInitiated = false
+            releaseCallSlot()
+        }
         if let value {
             settingsCache[key] = value
         } else {
@@ -91,10 +96,12 @@ private actor JSCScriptSandboxActor {
         guard let payload = WeaveBoundaryDiagnostics.run(
             domain: .jsc,
             operation: "runtime.encodeSettingPayload",
-            { try Self.jsonData(["key": key, "valueJSON": valueJSON]) }
+            { try Self.jsonData(["key": key, "valueJSON": valueJSON, "userInitiated": true]) }
         ) else { return }
+        let timeoutSeconds: TimeInterval = activeContext?.hasCapability(.networkOutbound) == true ? 18 : 5
+        currentCallUserInitiated = true
         do {
-            _ = try await worker.request(command: "settingChanged", payload: payload, timeoutSeconds: 2)
+            _ = try await worker.request(command: "settingChanged", payload: payload, timeoutSeconds: timeoutSeconds)
         } catch {
             WeaveBoundaryDiagnostics.record(error, domain: .jsc, operation: "runtime.notifySettingChanged")
             await worker.terminate()
@@ -190,7 +197,7 @@ private actor JSCScriptSandboxActor {
         let previous = eventChainTask
         eventChainTask = Task { [weak self] in
             await previous?.value
-            await Self.handle(event: event, pluginID: pluginID, services: services)
+            await self?.handle(event: event, pluginID: pluginID, services: services)
             await self?.finishWorkerEvent()
         }
     }
@@ -442,7 +449,7 @@ private actor JSCScriptSandboxActor {
         }
     }
 
-    private static func handle(
+    private func handle(
         event: JSCWorkerEvent,
         pluginID: String,
         services: PluginContextServices?
@@ -469,7 +476,12 @@ private actor JSCScriptSandboxActor {
             await services?.wings?.withdrawAllClaims()
         case "settingSet":
             guard let key = event.key else { return }
-            let value = pluginSettingValue(from: event.valueJSON)
+            let value = Self.pluginSettingValue(from: event.valueJSON)
+            if let value {
+                settingsCache[key] = value
+            } else {
+                settingsCache.removeValue(forKey: key)
+            }
             await WeaveBoundaryDiagnostics.runAsync(domain: .jsc, operation: "event.setSetting") {
                 try await services?.settings?.setValue(value, forKey: key)
             }

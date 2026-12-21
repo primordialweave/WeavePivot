@@ -828,6 +828,7 @@ public struct FlowHubView: View {
         case .splitTee: .flowFork
         case .ocrExtract: .ocr
         case .cleanText: .textClean
+        case .translateText: .translateText
         case .onDeviceAI: .aiSpark
         case .convertImage: .convert
         case .captureSmartRedact: .mosaic
@@ -865,6 +866,19 @@ public struct FlowHubView: View {
             return langs.isEmpty ? nil : langs.map(\.displayName).joined(separator: " · ")
         case .cleanText:
             return nil
+        case .translateText(let sourceLanguage, let targetLanguage, let outputMode, let engineID):
+            let autoLabel = localize("flow.translate.auto")
+            let preferZH = OfflineTranslationFormatter.prefersChineseUI(localize: localize)
+            let src = OfflineTranslationFormatter.localizedLanguageName(for: sourceLanguage, preferChinese: preferZH, autoLabel: autoLabel)
+            let dst = OfflineTranslationFormatter.localizedLanguageName(for: targetLanguage, preferChinese: preferZH, autoLabel: autoLabel)
+            var parts = ["\(src) → \(dst)"]
+            if let engineID {
+                parts.append(localize(engineID.displayNameKey))
+            }
+            if outputMode == .bilingual {
+                parts.append(localize(outputMode.localizationKey))
+            }
+            return parts.joined(separator: " · ")
         case .onDeviceAI(let task, _, let format):
             let title = localize(task.localizationKey)
             return task == .extractStructured ? "\(title) · \(format.displayTitle)" : title

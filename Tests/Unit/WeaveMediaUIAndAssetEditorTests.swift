@@ -18,6 +18,7 @@ import XCTest
 @testable import WeaveMenuBarPlugin
 @testable import WeaveZhiweiPlugin
 @testable import WeaveQuickNotePlugin
+@testable import WeaveTranslatePlugin
 
 @MainActor
 final class WeaveMediaUIAndAssetEditorTests: XCTestCase {
@@ -268,7 +269,7 @@ final class WeaveMediaUIAndAssetEditorTests: XCTestCase {
     // MARK: - 3. Migrated WeaveMediaUI & WeaveKernelCore Contract Parity
 
     func testMigratedWeaveMediaUIAndWeaveKernelCoreContractsPreserveBehavior() throws {
-        // BuiltInPluginID covers all 10 canonical IDs uniquely.
+        // BuiltInPluginID covers all 11 canonical IDs uniquely.
         let allIDs = [
             BuiltInPluginID.desk,
             BuiltInPluginID.clipboard,
@@ -279,10 +280,11 @@ final class WeaveMediaUIAndAssetEditorTests: XCTestCase {
             BuiltInPluginID.calendar,
             BuiltInPluginID.mediaControl,
             BuiltInPluginID.menuBar,
-            BuiltInPluginID.zhiwei
+            BuiltInPluginID.zhiwei,
+            BuiltInPluginID.translate
         ]
-        XCTAssertEqual(allIDs.count, 10)
-        XCTAssertEqual(Set(allIDs).count, 10)
+        XCTAssertEqual(allIDs.count, 11)
+        XCTAssertEqual(Set(allIDs).count, 11)
         XCTAssertEqual(allIDs, ApplicationController.builtInPluginIDs)
         XCTAssertEqual(BuiltInPluginID.desk, DeskPlugin.pluginID)
         XCTAssertEqual(BuiltInPluginID.clipboard, ClipboardPlugin.pluginID)
@@ -294,6 +296,7 @@ final class WeaveMediaUIAndAssetEditorTests: XCTestCase {
         XCTAssertEqual(BuiltInPluginID.mediaControl, MediaControlPlugin.pluginID)
         XCTAssertEqual(BuiltInPluginID.menuBar, WeaveMenuBarPlugin.pluginID)
         XCTAssertEqual(BuiltInPluginID.zhiwei, WeaveZhiweiPlugin.pluginID)
+        XCTAssertEqual(BuiltInPluginID.translate, WeaveTranslatePlugin.pluginID)
 
         // WeftArtifactClassifier parity in WeaveMediaUI.
         let codeAsset = WeaveAsset(
@@ -382,14 +385,15 @@ final class WeaveMediaUIAndAssetEditorTests: XCTestCase {
         defer { controller.cleanUp() }
 
         let ids = controller.effectivePluginSnapshots.map(\.id)
-        XCTAssertEqual(ids.count, 10)
-        XCTAssertEqual(Set(ids).count, 10)
+        XCTAssertEqual(ids.count, 11)
+        XCTAssertEqual(Set(ids).count, 11)
         XCTAssertEqual(ids, ApplicationController.builtInPluginIDs)
         XCTAssertTrue(ids.contains(BuiltInPluginID.quickNote))
         XCTAssertTrue(ids.contains(BuiltInPluginID.calendar))
         XCTAssertTrue(ids.contains(BuiltInPluginID.mediaControl))
         XCTAssertTrue(ids.contains(BuiltInPluginID.menuBar))
         XCTAssertTrue(ids.contains(BuiltInPluginID.zhiwei))
+        XCTAssertTrue(ids.contains(BuiltInPluginID.translate))
 
         await controller.cleanUpAsync()
     }

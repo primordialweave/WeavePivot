@@ -15,7 +15,7 @@
 2. `docs/product/PRODUCT_VISION.md`
 3. `docs/product/FEATURE_MATRIX.md`
 4. `docs/product/PRD.md`
-5. `docs/design/DESIGN_SYSTEM.md`、`docs/design/JADE_UI_STANDARD.md` 与 `docs/design/MOTION_STANDARD.md`（青玉组件、五层表面层级、控件限宽与动效/渲染性能强制标准）
+5. `docs/design/DESIGN_SYSTEM.md`、`docs/design/JADE_UI_STANDARD.md`、`docs/design/HOROLOGY_INSTRUMENT_STANDARD.md` 与 `docs/design/MOTION_STANDARD.md`（青玉组件、器物统一底座、五层表面层级、控件限宽与动效/渲染性能强制标准）
 6. `docs/design/INTERACTION_SPEC.md`
 7. `docs/design/WEAVE_ISLAND_SPEC.md`
 8. `docs/engineering/ARCHITECTURE.md`、`docs/engineering/SWIFT_BACKEND_STANDARD.md`、`docs/engineering/TESTING_AND_L10N_STANDARD.md`、`CHANGELOG.md` 与 `HANDOFF.MD`
@@ -31,18 +31,18 @@
 - **原文件非破坏性保护**：严格区分织枢自有受管缓存与外部用户文件引用；任何删除、移除或一键清空操作**绝不删除或损坏用户的外部原始文件**。
 - **绝对工程诚实**：严禁内置密钥、严禁伪造测试结果、严禁用 AI 生成概念图冒充真实运行截图、严禁在无 macOS/Xcode 实机验证时宣称原生编译或硬件验证已通过。
 - **最小依赖与零静默后台**：未经书面论证与隐私评估并写入 `DECISIONS.md`，严禁引入第三方依赖、外部联网服务、常驻后台守护进程、开机自启项或遥测 SDK。
-- **模块化与多语言无障碍**：优先编写零 UI 依赖的纯状态机与协议化服务，杜绝臃肿单体视图；所有界面文案通过 `WeavePivot/Resources/*.xcstrings`（10 份分域 String Catalog）支持简中与英文；生产界面图标统一采用原生液态青玉动态图标体系（`JadeIconName` / `JadeIcon` / `JadeGlyph`，共 242 枚，见 `JUI-07` 与 `JUI-15`；旧 `WeaveIcons.swift` 仅保留冻结的 AppKit 菜单/画廊兼容边界）。
+- **模块化与多语言无障碍**：优先编写零 UI 依赖的纯状态机与协议化服务，杜绝臃肿单体视图；所有界面文案通过 `WeavePivot/Resources/*.xcstrings`（分域 String Catalog）支持简中与英文；生产界面图标统一采用原生液态青玉动态图标体系（`JadeIconName` / `JadeIcon` / `JadeGlyph`，见 `JUI-07` 与 `JUI-15`；旧 `WeaveIcons.swift` 仅保留冻结的 AppKit `NSMenu` 图标桥接，严禁在 SwiftUI 中回潮任何已删除的旧 `Weave*` 兼容层）。
 
 ---
 
 ## 4. 视觉与交互保真纪律（UX & Liquid Glass Fidelity）
 - 早期立项综合概念图（已于 2026-11-29 自工作树归档至 Git 历史）中的旧参数早已作废，严禁沿用任何已被 V2.0/V3 修正的旧参数（如严禁用 `#27E684` 荧光绿，默认区域截图热键为 `⇧⌘6` 而非系统占用的 `⇧⌘5`）。
 - **Liquid Glass 分层铁律（ADR-015）**：`glassEffect` / `GlassEffectContainer` / `NSGlassEffectView` 仅用于悬浮导航栏、筛选胶囊、批量操作浮岛与瞬态展开面板；织岛贴合物理刘海的静默态必须保持 `#000000` 纯光学黑，密集素材卡片画布保持清晰实底（禁止玻璃叠玻璃）；无刘海屏幕必须提供顶部胶囊降级。
-- **全栈工程标准自动化门禁（49 条机检规则：15 UI + 12 BKD + 12 MOT + 2 TST + 4 L10N + 3 PRJ + 1 SEC）**：
-  - **UI 与表面层级（`docs/design/JADE_UI_STANDARD.md`）**：业务视图严禁回退系统原生 `Divider()` / `ProgressView()` / `DisclosureGroup` / `Picker` / `Slider` / `.alert` / `.help` / `Image(systemName:)` / 无 `.jadeSwitch`/`.jadeCheckbox` 的 `Toggle`；严格遵守 `L0 物理刘海 → L1 .floatingGlass → L2 .shell(20–22, 推荐 21) → L3 .card(15–18) → L4 .inset(9–15)` 嵌套规则；宽容器内 `JadeDropdown` 与 `JadeSegmentedControl` 必须显式限宽；业务分隔线一律使用默认玉雕 `.filigree` `JadeDivider()`。
+- **全栈工程标准自动化门禁（53 条机检规则：15 UI + 12 BKD + 12 MOT + 4 HOR + 2 TST + 4 L10N + 3 PRJ + 1 SEC）**：
+  - **双轨唯一正统组件体系与器物门禁（`docs/design/JADE_UI_STANDARD.md` & `docs/design/HOROLOGY_INSTRUMENT_STANDARD.md`）**：全项目仅允许存在两套正统 UI 体系——**`Jade*`（主应用/Hub/设置）**与 **`Horology/` `JadeInstrument*`（织岛/独立舱/控制中心/菜单栏下拉）**；业务视图严禁回退系统原生 `Divider()` / `ProgressView()` / `DisclosureGroup` / `Picker` / `Slider` / `.alert` / `.help` / `Image(systemName:)` / 无 `.jadeSwitch`/`.jadeCheckbox` 的 `Toggle`；严格遵守 `L0 物理刘海 → L1 .floatingGlass → L2 .shell(20–22, 推荐 21) → L3 .card(15–18) → L4 .inset(9–15)` 嵌套规则；宽容器内 `JadeDropdown` 与 `JadeSegmentedControl` 必须显式限宽；业务分隔线一律使用默认玉雕 `.filigree` `JadeDivider()`；所有织岛小组件、独立舱、控制中心与菜单栏下拉必须复用 `WeavePivot/DesignSystem/Horology/`（`JadeInstrumentPalette`、`JadeInstrumentObsidianShell`、`JadeInstrumentCeladonShell` 等唯一真理源），由 `HOR-01..04` 强制锁死：严禁私自复制局部底壳/螺栓（`HOR-01`）、严禁在器物渐变中使用 `.clear` 终点（`HOR-02`）、严禁在控制中心/器物中使用旧 `.muttonFatWhite` 羊脂白（`HOR-03`）、严禁回潮已删除的旧 `Weave*` 兼容层类型（`HOR-04`），且控制中心全部 `1×1` 控件强制统一为 `64 × 64 pt` 纯圆形无文字器物。
   - **缺图必生铁律（`JUI-15`）**：任何新工具、操作按钮或功能入口若 `JadeIconName` 中缺少语义准确匹配的图标，**必须通过项目技能 `.agents/skills/jade-icons` 设计生成新的专属液态青玉动态图标并跑过 `python3 scripts/wp.py icons`（即 `verify_jade_icons.py`）与 `sync_jade_catalog.py --check` 图鉴与居中验收**；严禁随手借用语义无关的已有图标凑数，也严禁在同一工具栏/功能枚举中重复复用同一图标。
   - **内核/动效/测试/双语/工程同步（`SWIFT_BACKEND_STANDARD.md` / `MOTION_STANDARD.md` / `TESTING_AND_L10N_STANDARD.md` / `docs/architecture/05-module-boundaries.md`）**：`WeavePluginKit` 与非 `StageHosts` 内核零 UI 导入、`Package.swift` 16 模块单向 DAG（6 核心层 + 10 物理隔离内置插件，另含 3 个 ObjC Helper Target）与 Xcode 16+ 同步目录/本地 SwiftPM 链接及 `WeavePivot/Helpers/*/*.m` 归属同步（`PRJ-01`、`WeaveJSCWorker` 0 SwiftPM 依赖）、`App/` 8 文件组合根外严禁直连 `Plugins/*`（`BKD-08`）、严禁新增跨插件耦合（`BKD-03`，编译期 + 静态双门禁）、零未审批联网/私有 API/未脱敏 `print()`、非 `View` 禁声明 `@FocusState`（`BKD-09`）、禁裸 `NSApp.`（`BKD-10`）、禁对 `String` 调 `.contains("\r")`/`.contains("\n")`（`BKD-11`）、持全局/本地事件监听/`DispatchSource`/FD 必须主类声明 `deinit`/`isolated deinit`（`BKD-12`）、SQLite `v8` 异步冷启动与 `WeaveBoundaryDiagnostics` 诊断收口、严禁 `Canvas(rendersAsynchronously: true)` / `TimelineView` / 空闲 `Timer` / 业务层 `.repeatForever`、测试禁触碰 `NSPasteboard.general`（`TST-01`）与裸 `NSWindow`/`NSPanel` `.close()`（`TST-02`）、`WeavePivot/Resources/*.xcstrings` 中英双语 100% 齐备且零悬空 key 与术语漂移（`L10N-01..04`）、源码与 `XCTestCase` 按业务域命名且 `.gitignore` 禁忽略受控治理文件（`PRJ-03`）、严禁打包第三方字体或泄漏本机路径/密钥（`PRJ-02` / `SEC-01`）。
-  - **强制验收命令**：任何代码改动交付前必须同步维护根目录中英双语 `CHANGELOG.md`（遵循 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)），并通过 `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（49 条全检，0 违规）、`python3 scripts/wp.py changelog`、`swift build && swift test`（16 模块 DAG 0 警告 + 无头 `WeaveCoreTests`）与 `xcodebuild test` 内置合规单测。
+  - **强制验收命令**：任何代码改动交付前必须同步维护根目录中英双语 `CHANGELOG.md`（遵循 [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)），并通过 `python3 scripts/check-engineering-standards.py --self-test && python3 scripts/check-engineering-standards.py`（53 条全检，0 违规）、`python3 scripts/wp.py changelog`、`swift build && swift test`（单向 DAG 0 警告 + 无头 `WeaveCoreTests`）与 `xcodebuild test` 内置合规单测。
 - 一切动效必须可打断，并完整适配系统「减少动态效果（Reduce Motion）」与「降低透明度（Reduce Transparency）」。
 
 ---

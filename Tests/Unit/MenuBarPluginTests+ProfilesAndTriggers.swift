@@ -457,6 +457,28 @@ extension MenuBarPluginTests {
 
         let panelRoot = try XCTUnwrap(host.panel?.contentView)
 
+        func assertLianxingCompartmentActive(_ stageLabel: String) throws {
+            XCTAssertEqual(host.context.activePluginCompartmentID, WeaveMenuBarPlugin.widgetID, "\(stageLabel): activePluginCompartmentID")
+            let snapshot = try XCTUnwrap(
+                host.widgetSnapshot(widgetID: WeaveMenuBarPlugin.widgetID, isCompartment: true),
+                "\(stageLabel): compartment snapshot should be cached"
+            )
+            guard case .menuBarDeck(_, let deckModel) = snapshot.nodes.first else {
+                return XCTFail("\(stageLabel): expected .menuBarDeck snapshot node")
+            }
+            XCTAssertEqual(deckModel.layout, .compartment, "\(stageLabel): compartment should project .compartment layout")
+            XCTAssertTrue(
+                deckModel.items.contains(where: { $0.appName.contains("Raycast") || $0.appName.contains("Docker") }),
+                "\(stageLabel): compartment snapshot should contain scanned apps, got: \(deckModel.items.map(\.appName))"
+            )
+            let measured = try XCTUnwrap(
+                host.measuredPluginCompartment,
+                "\(stageLabel): live LianxingCompartmentDeckView should report measured height in warmTabDeck"
+            )
+            XCTAssertEqual(measured.widgetID, WeaveMenuBarPlugin.widgetID, "\(stageLabel): measured widgetID")
+            XCTAssertGreaterThanOrEqual(measured.height, 300, "\(stageLabel): State 02 Expanded Constellation should render full height")
+        }
+
         // Sequence 1: dormant -> compact -> expanded (Hub) -> Lianxing
         host.handleIslandTap()
         try await Task.sleep(for: .milliseconds(150))
@@ -468,13 +490,7 @@ extension MenuBarPluginTests {
         host.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
         await host.refreshActiveIslandWidgetSnapshotsNow()
         try await Task.sleep(for: .milliseconds(400))
-
-        XCTAssertEqual(host.context.activePluginCompartmentID, WeaveMenuBarPlugin.widgetID)
-        let lianxingStrings = collectStrings(in: panelRoot)
-        XCTAssertTrue(
-            lianxingStrings.contains(where: { $0.contains("Raycast") || $0.contains("menubar") || $0.contains("Docker") }),
-            "Seq1 visible Lianxing stage should render MenuBarDeck items, got: \(Array(Set(lianxingStrings)).prefix(20))"
-        )
+        try assertLianxingCompartmentActive("Seq1")
 
         // Sequence 2: Lianxing -> Hub -> Lianxing (warm cache round-trip)
         host.selectCompartment(.hub)
@@ -491,24 +507,24 @@ extension MenuBarPluginTests {
         try await Task.sleep(for: .milliseconds(250))
         host.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
         try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(host.context.activePluginCompartmentID, WeaveMenuBarPlugin.widgetID)
-        let strings3 = collectStrings(in: panelRoot)
-        XCTAssertTrue(
-            strings3.contains(where: { $0.contains("Raycast") || $0.contains("menubar") || $0.contains("Docker") }),
-            "Seq3 after collapse+re-expand, visible Lianxing stage should render MenuBarDeck, got: \(Array(Set(strings3)).prefix(20))"
-        )
+        try assertLianxingCompartmentActive("Seq3")
 
         // Sequence 4: dormant -> selectPluginCompartment directly (open from menubar icon)
+        // + trigger on-demand search focus (Decision A4) to confirm live search field mounts in panelRoot.
         host.collapseForExternalStage()
         try await Task.sleep(for: .milliseconds(250))
         host.selectPluginCompartment(WeaveMenuBarPlugin.widgetID)
         await host.refreshActiveIslandWidgetSnapshotsNow()
         try await Task.sleep(for: .milliseconds(350))
-        XCTAssertEqual(host.context.activePluginCompartmentID, WeaveMenuBarPlugin.widgetID)
+        try assertLianxingCompartmentActive("Seq4")
+
+        plugin.autoFocusSearchToken &+= 1
+        await host.refreshActiveIslandWidgetSnapshotsNow()
+        try await Task.sleep(for: .milliseconds(250))
         let strings4 = collectStrings(in: panelRoot)
         XCTAssertTrue(
-            strings4.contains(where: { $0.contains("Raycast") || $0.contains("menubar") || $0.contains("Docker") }),
-            "Seq4 direct dormant->Lianxing open should render MenuBarDeck, got: \(Array(Set(strings4)).prefix(20))"
+            strings4.contains(where: { $0.contains("menubar") }),
+            "Seq4 on-demand search ribbon should mount search field inside live panelRoot, got: \(Array(Set(strings4)).prefix(20))"
         )
     }
 

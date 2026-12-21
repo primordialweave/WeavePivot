@@ -4,115 +4,6 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-/// Obsidian-celadon quick-action tile inside Weave Island (`PROTO-ISL-01` ⑤).
-/// Uses crisp translucent obsidian surfaces with `JadeIcon` & active `jadeAccentMaterial`
-/// (never light `.glassEffect` haze on top of `#0B1714`).
-public struct IslandActionTile: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.jadeAccentMaterial) private var accentMaterial
-    @State private var isHovering = false
-
-    private let title: String
-    #if DEBUG || WEAVE_DEV_UI
-    private let systemIcon: WeaveSystemIcon?
-    #endif
-    private let jadeIconOverride: JadeIconName?
-    private let shortcutHint: String?
-    private let badgeText: String?
-    private let action: @MainActor () -> Void
-
-    #if DEBUG || WEAVE_DEV_UI
-    public init(
-        title: String,
-        systemIcon: WeaveSystemIcon? = nil,
-        shortcutHint: String? = nil,
-        badgeText: String? = nil,
-        action: @escaping @MainActor () -> Void
-    ) {
-        self.title = title
-        self.systemIcon = systemIcon
-        self.jadeIconOverride = nil
-        self.shortcutHint = shortcutHint
-        self.badgeText = badgeText
-        self.action = action
-    }
-    #endif
-
-    public init(
-        title: String,
-        jadeIcon: JadeIconName,
-        shortcutHint: String? = nil,
-        badgeText: String? = nil,
-        action: @escaping @MainActor () -> Void
-    ) {
-        self.title = title
-        #if DEBUG || WEAVE_DEV_UI
-        self.systemIcon = nil
-        #endif
-        self.jadeIconOverride = jadeIcon
-        self.shortcutHint = shortcutHint
-        self.badgeText = badgeText
-        self.action = action
-    }
-
-    private var resolvedJadeIcon: JadeIconName {
-        if let jadeIconOverride { return jadeIconOverride }
-        #if DEBUG || WEAVE_DEV_UI
-        if let systemIcon { return systemIcon.jadeIcon }
-        #endif
-        return .brand
-    }
-
-    public var body: some View {
-        let optics = IslandAccentOptics.resolve(for: accentMaterial)
-        let sublabel = badgeText ?? shortcutHint
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    JadeIcon(
-                        name: resolvedJadeIcon,
-                        size: 20,
-                        style: .duoJade,
-                        material: accentMaterial,
-                        active: isHovering
-                    )
-                    .offset(y: isHovering && !reduceMotion ? -1.2 : 0)
-
-                    Spacer(minLength: 0)
-
-                    if let sublabel, !sublabel.isEmpty {
-                        Text(sublabel)
-                            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
-                            .foregroundStyle(isHovering ? optics.crown.opacity(0.94) : Color.white.opacity(0.54))
-                            .contentTransition(.numericText())
-                            .lineLimit(1)
-                    }
-                }
-
-                Text(title)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(isHovering ? 0.98 : 0.92))
-                    .lineLimit(1)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-            .jadeSurface(.card, radius: 13, hovered: isHovering)
-        }
-        .buttonStyle(JadePressableStyle(scale: 0.96))
-        .jadeTooltip(title, icon: resolvedJadeIcon, shortcut: shortcutHint)
-        .onHover { hovering in
-            if reduceMotion {
-                isHovering = hovering
-            } else {
-                withAnimation(JadeMotion.resolve(JadeMotion.hover, reduceMotion: reduceMotion)) {
-                    isHovering = hovering
-                }
-            }
-        }
-    }
-}
-
 public struct TaskProgressDisplayModel: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let title: String
@@ -178,8 +69,10 @@ public struct TaskProgressRow: View {
     private let statusText: String
     private let cancelTitle: String
     private let retryTitle: String
+    private let dismissTitle: String?
     private let onCancel: (@MainActor () -> Void)?
     private let onRetry: (@MainActor () -> Void)?
+    private let onDismiss: (@MainActor () -> Void)?
 
     public init(
         model: TaskProgressDisplayModel,
@@ -187,27 +80,34 @@ public struct TaskProgressRow: View {
         cancelTitle: String,
         retryTitle: String,
         onCancel: @escaping @MainActor () -> Void = {},
-        onRetry: @escaping @MainActor () -> Void = {}
+        onRetry: @escaping @MainActor () -> Void = {},
+        dismissTitle: String? = nil,
+        onDismiss: (@MainActor () -> Void)? = nil
     ) {
         self.model = model
         self.statusText = statusText
         self.cancelTitle = cancelTitle
         self.retryTitle = retryTitle
+        self.dismissTitle = dismissTitle
         self.onCancel = onCancel
         self.onRetry = onRetry
+        self.onDismiss = onDismiss
     }
 
     /// Actions are rendered only when the host can actually perform them.
     public init(
         model: TaskProgressDisplayModel, statusText: String, cancelTitle: String, retryTitle: String,
-        cancelAction: (@MainActor () -> Void)?, retryAction: (@MainActor () -> Void)?
+        cancelAction: (@MainActor () -> Void)?, retryAction: (@MainActor () -> Void)?,
+        dismissTitle: String? = nil, dismissAction: (@MainActor () -> Void)? = nil
     ) {
         self.model = model
         self.statusText = statusText
         self.cancelTitle = cancelTitle
         self.retryTitle = retryTitle
+        self.dismissTitle = dismissTitle
         self.onCancel = cancelAction
         self.onRetry = retryAction
+        self.onDismiss = dismissAction
     }
 
     @Environment(\.jadeAccentMaterial) private var accentMaterial
@@ -235,6 +135,16 @@ public struct TaskProgressRow: View {
                 }
 
                 StatusBadge(kind: model.badgeKind, text: statusText)
+
+                if model.state.isTerminal, let onDismiss {
+                    JadeIconButton(
+                        icon: .xmark,
+                        title: dismissTitle ?? cancelTitle,
+                        size: 24,
+                        standAlone: false,
+                        action: onDismiss
+                    )
+                }
             }
 
             if !model.state.isTerminal {

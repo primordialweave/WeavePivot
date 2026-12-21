@@ -259,6 +259,8 @@ final class IslandStageHost {
     @ObservationIgnored var onQuickUpdateIslandPreferences: (@MainActor ((inout IslandPreferences) -> Void) -> Void)?
     @ObservationIgnored var onRenderIslandWidget: (@MainActor (String, String, IslandWidgetSize, IslandWidgetRenderMode, Bool) async -> JadeDeclarativeViewSnapshot?)?
     @ObservationIgnored var onHandleIslandWidgetAction: (@MainActor (JadeDeclarativeActionEvent, String, IslandWidgetSize, Bool) async -> JadeDeclarativeViewSnapshot?)?
+    @ObservationIgnored var onPluginWidgetMutated: (@MainActor (String) -> Void)?
+    @ObservationIgnored var deferredWidgetActionTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var onHandleTransientPulseAction: (@MainActor (IslandTransientPulse, IslandTransientPulseAction) async -> Void)?
     @ObservationIgnored var onFetchIslandLiveWingSnapshots: (@MainActor () async -> [IslandWidgetLiveWingSnapshot])?
     @ObservationIgnored var localizeForPlugin: ((String, String) -> String)?

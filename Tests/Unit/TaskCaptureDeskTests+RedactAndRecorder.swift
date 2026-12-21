@@ -1060,6 +1060,113 @@ extension TaskCaptureDeskTests {
         manager.dismissAll()
     }
 
+    private final class CountingPinTranslator: OfflineTranslationProviding, @unchecked Sendable {
+        private let lock = NSLock()
+        var singleCallCount = 0
+        var batchCallCount = 0
+
+        func supportedLanguageCodes() async -> [String] { ["en", "zh-Hans"] }
+
+        func inferLanguagePair(
+            for text: String,
+            preferredTargetCode: String?,
+            systemPreferredLanguages: [String]
+        ) -> (sourceCode: String, targetCode: String) {
+            ("en", "zh-Hans")
+        }
+
+        func translateStrictlyOffline(
+            _ text: String,
+            sourceCode: String?,
+            targetCode: String?,
+            outputMode: OfflineTranslationOutputMode
+        ) async -> OfflineTranslationOutcome {
+            lock.withLock { singleCallCount += 1 }
+            return .translated(text: "译:\(text)", sourceCode: "en", targetCode: "zh-Hans")
+        }
+
+        func translateBatchStrictlyOffline(
+            _ texts: [String],
+            sourceCode: String?,
+            targetCode: String?
+        ) async -> [OfflineTranslationOutcome] {
+            lock.withLock { batchCallCount += 1 }
+            return texts.map { .translated(text: "译:\($0)", sourceCode: "en", targetCode: "zh-Hans") }
+        }
+    }
+
+    @MainActor
+    func testJadePinOverlayManagerSupportsBilingualToggleAndCacheForTextAndImagePins() async throws {
+        let translator = CountingPinTranslator()
+        let manager = JadePinOverlayManager(localize: { $0 })
+        manager.translationService = translator
+        manager.imageBlockDetector = { _ in
+            [
+                ImageOCRTextBlock(
+                    text: "Offline pin text",
+                    normalizedRect: CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.12),
+                    backgroundRGBA: WeaveRGBA(hex: 0x182022)
+                )
+            ]
+        }
+
+        // 1. Text pin bilingual toggle + cache reuse.
+        let textID = UUID()
+        manager.pin(
+            assetID: textID,
+            payload: .text(title: "Note", body: "Hello Jade Pin", onCopy: { _ in }),
+            presentWindow: false
+        )
+        XCTAssertEqual(manager.activeDisplayedText(for: textID), "Hello Jade Pin")
+        XCTAssertFalse(manager.isTranslationActive(for: textID))
+
+        manager.toggleTranslation(for: textID)
+        let deadline1 = ContinuousClock.now + .seconds(2)
+        while !manager.isTranslationActive(for: textID), ContinuousClock.now < deadline1 {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertTrue(manager.isTranslationActive(for: textID))
+        XCTAssertEqual(manager.activeDisplayedText(for: textID), "译:Hello Jade Pin")
+        XCTAssertEqual(translator.singleCallCount, 1)
+
+        // Instant toggle off & back on reuses cache with zero extra calls.
+        manager.toggleTranslation(for: textID)
+        XCTAssertFalse(manager.isTranslationActive(for: textID))
+        XCTAssertEqual(manager.activeDisplayedText(for: textID), "Hello Jade Pin")
+        manager.toggleTranslation(for: textID)
+        XCTAssertTrue(manager.isTranslationActive(for: textID))
+        XCTAssertEqual(manager.activeDisplayedText(for: textID), "译:Hello Jade Pin")
+        XCTAssertEqual(translator.singleCallCount, 1)
+
+        // 2. Image pin in-place block overlay toggle + cache reuse.
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 120, height: 80, bitsPerComponent: 8, bytesPerRow: 120 * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let cg = try XCTUnwrap(ctx.makeImage())
+        let img = NSImage(cgImage: cg, size: NSSize(width: 120, height: 80))
+        let imgID = UUID()
+        manager.pin(assetID: imgID, payload: .image(img), presentWindow: false)
+
+        manager.toggleTranslation(for: imgID)
+        let deadline2 = ContinuousClock.now + .seconds(2)
+        while !manager.isTranslationActive(for: imgID), ContinuousClock.now < deadline2 {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertTrue(manager.isTranslationActive(for: imgID))
+        XCTAssertEqual(manager.activeTranslatedBlockCount(for: imgID), 1)
+        XCTAssertEqual(translator.batchCallCount, 1)
+
+        manager.toggleTranslation(for: imgID)
+        XCTAssertFalse(manager.isTranslationActive(for: imgID))
+        manager.toggleTranslation(for: imgID)
+        XCTAssertTrue(manager.isTranslationActive(for: imgID))
+        XCTAssertEqual(translator.batchCallCount, 1)
+
+        manager.dismissAll()
+    }
+
     /// Verifies Song-Porcelain Gallery Frame's lower-right Vermilion Seal uses the optically-aligned
     /// pure-vector Han Miuzhuan `織` cinnabar seal (`汉印满白文 · 缪篆「織」字朱砂印章`) matching Song Scroll Painting.
     func testGalleryFrameHanMiuzhuanZhiSealRendersCinnabarAndIvoryIntaglioStrokes() throws {

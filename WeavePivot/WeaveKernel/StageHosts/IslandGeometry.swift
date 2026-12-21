@@ -87,7 +87,7 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
     static let activityRowSpacing: CGFloat = 6
     static let searchRowHeight: CGFloat = 32
     static let searchRowSpacing: CGFloat = 4
-    static let widgetDrawerHeight: CGFloat = 312
+    static let widgetDrawerHeight: CGFloat = 384
     static let widgetDrawerGap: CGFloat = 10
 
     static func chromeHeight(for mode: IslandFusionMode, includesSearchField: Bool = true) -> CGFloat {
@@ -136,9 +136,10 @@ public enum IslandExpandedContentMetrics: Sendable, Equatable {
             return CGFloat(solution.suggestedBodyWidth)
         case .modularBento(let solution, let hasWidgetDrawer):
             // Reserve enough right-collar width on a 185 pt hardware notch to show all built-in + plugin
-            // compartment icons alongside Hub's 2-button utility cluster (edit, settings) without clipping.
-            let base = CGFloat(solution.isEmpty ? 636.0 : max(636.0, solution.suggestedBodyWidth))
-            return hasWidgetDrawer ? max(636, base) : base
+            // compartment icons alongside Hub's 2-button utility cluster without clipping, while letting
+            // isotropic `.compact` / `.standard` / `.spacious` 1:1 square decks scale cleanly (`554 / 608 / 656 pt`).
+            let base = CGFloat(solution.isEmpty ? 608.0 : max(554.0, solution.suggestedBodyWidth))
+            return hasWidgetDrawer ? max(612, base) : base
         case .search:
             return 584
         case .activity:
@@ -700,10 +701,14 @@ public struct IslandSizeSpec: Sendable, Equatable {
             }
         case .expanded:
             let expandedWidth: CGFloat
-            if case .plugin = expandedContent {
+            if case .modularBento = expandedContent {
+                // `modularBento` already scales isotropically (both width and height) via `IslandBentoGridSolver`
+                // for `.compact` / `.standard` / `.spacious`, so never multiply by `sizePreset.widthScale` twice.
+                expandedWidth = expandedContent.targetWidth
+            } else if case .plugin = expandedContent {
                 // Dedicated plugin compartments declare and measure their required content width;
                 // never squeeze them below `targetWidth` under the `.compact` preset while still
-                // permitting `.generous` to grant extra breathing room (clamped by display limits).
+                // permitting `.spacious` to grant extra breathing room (clamped by display limits).
                 expandedWidth = max(
                     expandedContent.targetWidth,
                     scaledWidth(expandedContent.targetWidth, minWidth: 380)
@@ -715,7 +720,7 @@ public struct IslandSizeSpec: Sendable, Equatable {
                 width: expandedWidth,
                 belowNeckHeight: expandedContent.belowNeckHeight,
                 earRadius: notchEar,
-                bottomRadius: scaledRadius(28)
+                bottomRadius: scaledRadius(32)
             )
         case .error:
             return IslandSizeSpec(
@@ -1232,9 +1237,9 @@ public enum IslandLayoutEngine {
         max(maxBodyWidth, min(maxElasticBodyWidth, floor(screen.screenFrame.width * 0.52)))
     }
 
-    /// Screen-percentage-clamped elastic below-neck height ceiling (`<= min(448 pt, 42% visible height)`).
+    /// Screen-percentage-clamped elastic below-neck height ceiling (`<= min(448 pt, 44% visible height)`).
     public static func maxElasticBelowNeckHeight(for screen: IslandScreenTop) -> CGFloat {
-        max(268, min(maxElasticBodyHeight, floor(screen.visibleFrame.height * 0.42)))
+        max(268, min(maxElasticBodyHeight, floor(screen.visibleFrame.height * 0.44)))
     }
 
     public static func layout(
@@ -1306,7 +1311,7 @@ public enum IslandLayoutEngine {
         let accessoryHeight = state == .expanded ? expandedContent.belowIslandAccessoryHeight : 0
         // Keep the transparent host canvas tall enough for all elastic expanded compartments (`<= screenElasticMaxBelowNeck`)
         // across all states (mirroring `panelCanvasBodyWidth`), so `dormant ↔ compact ↔ expanded` and tall plugin
-        // compartments (e.g. 敛星 / 晴岚 / 月令) NEVER resize `IslandPanel` synchronously in AppKit's bottom-left
+        // compartments (e.g. 敛星 / 万象 / 月令) NEVER resize `IslandPanel` synchronously in AppKit's bottom-left
         // coordinate space on Frame 0 (which would jump `DormantGoldRimNSView`, `GlassEffectContainer`, Wukong, and Jingu Bang).
         // `IslandPanel` only grows further when an extra below-Island accessory drawer (`accessoryHeight > 0`) opens.
         let baselineCanvasHeight = neck + screenElasticMaxBelowNeck + canvasBleed

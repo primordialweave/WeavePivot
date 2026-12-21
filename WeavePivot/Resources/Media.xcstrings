@@ -49,6 +49,38 @@
         }
       }
     },
+    "media.action.enableOnlineLyrics": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Lyrics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开启在线歌词"
+          }
+        }
+      }
+    },
+    "media.action.fineScrub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fine Scrub"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "精密微调进度"
+          }
+        }
+      }
+    },
     "media.action.lyricsShort": {
       "localizations": {
         "en": {
@@ -305,6 +337,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "随机播放"
+          }
+        }
+      }
+    },
+    "media.lyrics.empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Lyrics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无歌词"
           }
         }
       }

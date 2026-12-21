@@ -156,7 +156,7 @@ public final class FlowPlugin: @unchecked Sendable,
             pluginID: FlowPlugin.pluginID,
             displayNameKey: "island.widget.flowQuickRuns.title",
             iconName: "flow",
-            supportedSizes: [.wide2x1, .small1x1, .tall1x2, .canvas2x2],
+            supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
             defaultSize: .wide2x1,
             placement: .both,
             supportsDormantLiveWing: false,
@@ -714,20 +714,23 @@ public final class FlowPlugin: @unchecked Sendable,
             )
         }
 
-        // Respect Mist Shield (`ADR-009`, `P1-10`): never leak custom user workflow names when masked.
+        // Respect Mist Shield (`ADR-009`, `P1-10`): never leak custom user workflow names when masked;
+        // emit `.flowDeck(status: .mistRedacted)` so the horological Jacquard Mist Shutter locks cleanly.
         if await isMistShieldCurrentlyActive() {
+            let redactedModel = JadeFlowDeckModel(
+                layout: deckLayout,
+                status: .mistRedacted,
+                title: "island.widget.flowQuickRuns.title",
+                items: [],
+                totalCount: 0,
+                openStudioActionID: "openStudio",
+                isPreviewMode: false
+            )
             return JadeDeclarativeViewSnapshot(
                 title: "island.widget.flowQuickRuns.title",
                 subtitle: nil,
                 iconName: "mistVeil",
-                nodes: [
-                    .emptyState(
-                        id: "flow.widget.mistMasked",
-                        iconName: "mistVeil",
-                        title: "island.action.mist",
-                        subtitle: nil
-                    )
-                ],
+                nodes: [.flowDeck(id: "flow.deck.\(deckLayout.rawValue).mist", model: redactedModel)],
                 revision: isCompartment ? 1000 : 1001
             )
         }
@@ -736,6 +739,10 @@ public final class FlowPlugin: @unchecked Sendable,
             items: [JadeFlowDeckItem],
             totalCount: Int,
             runningName: String?,
+            activeWorkflowID: String?,
+            activeStepIndex: Int?,
+            activeStepTotal: Int?,
+            activeStepIcons: [String]?,
             lastRunSummary: JadeFlowDeckLastRun?,
             completionCounter: Int
         ) = await MainActor.run {
@@ -788,7 +795,27 @@ public final class FlowPlugin: @unchecked Sendable,
                 )
             }
 
-            let runningName = activeRun?.state == .running ? activeRun?.workflowName : nil
+            let isRunning = activeRun?.state == .running
+            let runningName = isRunning ? activeRun?.workflowName : nil
+            let activeWorkflowID = isRunning ? activeRun?.workflowID.uuidString : nil
+            let activeWorkflowDef = isRunning
+                ? sortedWorkflows.first(where: { $0.id == activeRun?.workflowID })
+                : nil
+            let activeEnabledSteps = activeWorkflowDef?.steps.filter(\.isEnabled) ?? []
+            let activeStepTotal: Int? = isRunning
+                ? max(1, max(activeEnabledSteps.count, activeRun?.stepRecords.count ?? 0))
+                : nil
+            let activeStepIndex: Int? = {
+                guard isRunning, let activeRun, let total = activeStepTotal else { return nil }
+                if let runningStep = activeRun.stepRecords.last(where: { $0.state == .running }) {
+                    return min(max(0, runningStep.stepIndex), total - 1)
+                }
+                let completedCount = activeRun.stepRecords.filter { $0.state == .succeeded }.count
+                return min(completedCount, total - 1)
+            }()
+            let activeStepIcons: [String]? = isRunning
+                ? activeEnabledSteps.prefix(5).map { $0.kind.template.iconName }
+                : nil
             let lastRunSummary: JadeFlowDeckLastRun? = orchestrator.runHistory.first.map { latest in
                 JadeFlowDeckLastRun(
                     workflowName: latest.workflowName,
@@ -796,7 +823,17 @@ public final class FlowPlugin: @unchecked Sendable,
                     durationLabel: latest.durationSeconds > 0 ? Self.formatRunDuration(latest.durationSeconds) : nil
                 )
             }
-            return (items, sortedWorkflows.count, runningName, lastRunSummary, orchestrator.lastRunCompletionCounter)
+            return (
+                items,
+                sortedWorkflows.count,
+                runningName,
+                activeWorkflowID,
+                activeStepIndex,
+                activeStepTotal,
+                activeStepIcons,
+                lastRunSummary,
+                orchestrator.lastRunCompletionCounter
+            )
         }
 
         let items = livePayload.items
@@ -813,13 +850,19 @@ public final class FlowPlugin: @unchecked Sendable,
             runningWorkflowName: runningName,
             lastRunSummary: lastRunSummary,
             openStudioActionID: "openStudio",
-            isPreviewMode: false
+            isPreviewMode: false,
+            activeWorkflowID: livePayload.activeWorkflowID,
+            activeStepIndex: livePayload.activeStepIndex,
+            activeStepTotal: livePayload.activeStepTotal,
+            activeStepIcons: livePayload.activeStepIcons,
+            cancelRunActionID: runningName != nil ? "cancelRun" : nil
         )
 
         let revision = UInt64(
             totalCount * 31
                 + livePayload.completionCounter * 7
                 + (runningName != nil ? 3 : 0)
+                + (livePayload.activeStepIndex ?? 0) * 13
                 + (isCompartment ? 100 : 1)
         )
         return JadeDeclarativeViewSnapshot(
@@ -907,6 +950,17 @@ public final class FlowPlugin: @unchecked Sendable,
         if event.actionID == "openStudio" {
             await hostActions.openFlowStudio(nil, [])
             return nil
+        }
+        if event.actionID == "cancelRun" {
+            await orchestrator.cancelActiveRun()
+            await refreshMenuBarSnapshot()
+            return await renderIslandWidget(
+                widgetID: widgetID,
+                size: size,
+                mode: .live,
+                isCompartment: isCompartment,
+                fieldValues: [:]
+            )
         }
         if event.actionID.hasPrefix("run:"),
            let id = UUID(uuidString: String(event.actionID.dropFirst(4))) {

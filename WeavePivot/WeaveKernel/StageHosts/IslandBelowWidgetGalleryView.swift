@@ -24,11 +24,32 @@ private struct GalleryCardCanvasFramePreferenceKey: PreferenceKey {
 /// - Row 2: full-row 1:1 true-scale showcase displaying ONE `(widget, size)` card at a time at its exact Bento pixel size,
 ///   directly draggable upward onto the Island Bento grid (with click-to-mount fallback and `‹` / `›` + size switching).
 struct IslandBelowWidgetGalleryCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
+    @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @Bindable var host: IslandStageHost
     let optics: IslandAccentOptics
     let reduceMotion: Bool
 
+    private var palette: JadeDeckPalette {
+        JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency,
+            islandSurfaceStyle: islandSurfaceStyle
+        )
+    }
+
     var body: some View {
+        let p = palette
+        let shellRadius: CGFloat = 26
+        let shellShape = RoundedRectangle(cornerRadius: shellRadius, style: .continuous)
         let groups = host.islandWidgetPluginGroups
         let activeGroup = host.activeGalleryPluginGroup
         let items = host.activeGalleryShowcaseItems
@@ -36,22 +57,36 @@ struct IslandBelowWidgetGalleryCard: View {
         let activeItem = host.activeGalleryShowcaseItem
         let mountedSizes = mountedWidgetSizeMap
 
-        VStack(alignment: .leading, spacing: 8) {
-            pluginSelectorRow(groups: groups, activePluginID: activeGroup?.id)
+        VStack(alignment: .leading, spacing: 7) {
+            pluginSelectorRow(groups: groups, activePluginID: activeGroup?.id, palette: p)
             JadeDivider()
-                .opacity(0.62)
+                .opacity(0.30)
             singleSizeShowcaseRow(
                 items: items,
                 activeIndex: activeIndex,
                 activeItem: activeItem,
-                mountedSizes: mountedSizes
+                mountedSizes: mountedSizes,
+                palette: p
             )
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 13)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .jadeSurface(.shell, radius: 21)
-        .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 10)
+        .background {
+            IslandObsidianFloatingDrawerSurface(
+                cornerRadius: 26,
+                surfaceStyle: islandSurfaceStyle,
+                translucency: host.appearance.surfaceTranslucency,
+                accentColor: p.accent
+            )
+        }
+        .clipShape(shellShape)
+        .shadow(
+            color: Color.black.opacity(islandSurfaceStyle == .pureObsidian ? 0.50 : 0.34),
+            radius: 18,
+            x: 0,
+            y: 10
+        )
         .onAppear {
             if let activeGroup {
                 host.refreshGalleryPreviewSnapshots(for: activeGroup.id)
@@ -69,18 +104,13 @@ struct IslandBelowWidgetGalleryCard: View {
         return map
     }
 
-    /// Exact 1:1 real Bento tile dimensions matching `IslandBlackGold2DBentoLayout` above.
+    /// Exact 1:1 square Bento tile dimensions matching `IslandBlackGold2DBentoLayout` above.
     private func exactBentoCardSize(for size: IslandWidgetSize) -> CGSize {
-        let colSpacing = CGFloat(IslandBentoGridSolver.columnSpacing)
-        let rowSpacing = CGFloat(IslandBentoGridSolver.rowSpacing)
-        let unitHeight = CGFloat(IslandBentoGridSolver.unitCellHeight)
-        let canonicalCols = CGFloat(IslandBentoGridSolver.maxColumns)
-        let minCanonicalDeckWidth = CGFloat(IslandBentoGridSolver.unitCellWidth) * canonicalCols
-            + colSpacing * (canonicalCols - 1)
-        let liveDeckWidth = max(minCanonicalDeckWidth, host.layout.islandRect.width - 24)
-        let unitWidth = (liveDeckWidth - colSpacing * (canonicalCols - 1)) / canonicalCols
-        let width = CGFloat(size.columnSpan) * unitWidth + CGFloat(max(0, size.columnSpan - 1)) * colSpacing
-        let height = CGFloat(size.rowSpan) * unitHeight + CGFloat(max(0, size.rowSpan - 1)) * rowSpacing
+        let grid = host.bentoDeckSolution.gridSolution
+        let unit = CGFloat(grid.unitCellSize)
+        let spacing = CGFloat(grid.cellSpacing)
+        let width = CGFloat(size.columnSpan) * unit + CGFloat(max(0, size.columnSpan - 1)) * spacing
+        let height = CGFloat(size.rowSpan) * unit + CGFloat(max(0, size.rowSpan - 1)) * spacing
         return CGSize(
             width: width.rounded(.toNearestOrAwayFromZero),
             height: height.rounded(.toNearestOrAwayFromZero)
@@ -89,11 +119,12 @@ struct IslandBelowWidgetGalleryCard: View {
 
     private func pluginSelectorRow(
         groups: [IslandWidgetPluginGroup],
-        activePluginID: String?
+        activePluginID: String?,
+        palette: JadeDeckPalette
     ) -> some View {
         HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
+                HStack(spacing: 3) {
                     ForEach(groups) { group in
                         let isSelected = group.id == activePluginID
                         Button {
@@ -105,34 +136,35 @@ struct IslandBelowWidgetGalleryCard: View {
                                 host.selectGalleryPlugin(group.id)
                             }
                         } label: {
-                            HStack(spacing: 5) {
+                            HStack(spacing: 4.5) {
                                 JadeIcon(
                                     name: JadeIconName.resolve(group.iconName, fallback: .plugins),
-                                    size: 13,
+                                    size: 12.5,
                                     style: isSelected ? .duoJade : .engraved,
-                                    material: .obsidianGold,
-                                    monochromeColor: isSelected ? nil : ObsidianGoldPalette.secondaryText,
+                                    material: palette.iconAccentMaterial,
+                                    monochromeColor: isSelected ? nil : palette.secondaryInk.opacity(0.84),
                                     active: isSelected
                                 )
                                 Text(group.displayName)
-                                    .font(.system(size: 11.5, weight: isSelected ? .semibold : .medium))
+                                    .font(.system(size: 11, weight: isSelected ? .semibold : .medium))
                                     .foregroundStyle(
-                                        isSelected ? ObsidianGoldPalette.champagne : ObsidianGoldPalette.primaryText.opacity(0.80)
+                                        isSelected ? palette.accentBright : palette.secondaryInk.opacity(0.86)
                                     )
                                     .lineLimit(1)
                             }
-                            .padding(.horizontal, 10)
-                            .frame(height: 27)
+                            .padding(.horizontal, 9.5)
+                            .frame(height: 25)
                             .background {
                                 if isSelected {
-                                    JadeSelectionLozenge(radius: 13.5, material: .obsidianGold)
-                                } else {
-                                    Capsule(style: .circular)
-                                        .fill(Color.white.opacity(0.04))
+                                    Capsule(style: .continuous)
+                                        .fill(palette.accent.opacity(reduceTransparency ? 0.24 : 0.15))
                                         .overlay(
-                                            Capsule(style: .circular)
-                                                .strokeBorder(ObsidianGoldPalette.champagne.opacity(0.11), lineWidth: 0.65)
+                                            Capsule(style: .continuous)
+                                                .strokeBorder(palette.accent.opacity(0.42), lineWidth: 0.72)
                                         )
+                                } else {
+                                    Capsule(style: .continuous)
+                                        .fill(Color.white.opacity(0.025))
                                 }
                             }
                         }
@@ -141,7 +173,7 @@ struct IslandBelowWidgetGalleryCard: View {
                     }
                 }
             }
-            .frame(height: 28)
+            .frame(height: 26)
 
             Button {
                 withAnimation(IslandMotion.compartmentSwitch(
@@ -154,13 +186,13 @@ struct IslandBelowWidgetGalleryCard: View {
             } label: {
                 JadeIcon(
                     name: .revertOriginal,
-                    size: 12.5,
+                    size: 11.5,
                     style: .engraved,
-                    monochromeColor: ObsidianGoldPalette.secondaryText
+                    monochromeColor: palette.secondaryInk.opacity(0.88)
                 )
-                .frame(width: 26, height: 26)
-                .background(Color.white.opacity(0.05), in: Circle())
-                .overlay(Circle().strokeBorder(ObsidianGoldPalette.champagne.opacity(0.14), lineWidth: 0.65))
+                .frame(width: 24, height: 24)
+                .background(Color.white.opacity(0.055), in: Circle())
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65))
             }
             .buttonStyle(JadePressableStyle(scale: 0.92))
             .focusEffectDisabled()
@@ -171,13 +203,13 @@ struct IslandBelowWidgetGalleryCard: View {
                 host.setBentoEditing(false)
             } label: {
                 Text(host.text("island.v4.drawer.done"))
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(ObsidianGoldPalette.shell)
-                    .padding(.horizontal, 12)
-                    .frame(height: 26)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.onAccentGlyph)
+                    .padding(.horizontal, 11.5)
+                    .frame(height: 24)
                     .background(
                         LinearGradient(
-                            colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished],
+                            colors: [palette.accentBright, palette.burnishedAccent],
                             startPoint: .top,
                             endPoint: .bottom
                         ),
@@ -194,14 +226,18 @@ struct IslandBelowWidgetGalleryCard: View {
         items: [IslandGalleryShowcaseItem],
         activeIndex: Int,
         activeItem: IslandGalleryShowcaseItem?,
-        mountedSizes: [String: IslandWidgetSize]
+        mountedSizes: [String: IslandWidgetSize],
+        palette: JadeDeckPalette
     ) -> some View {
-        let stageHeight = CGFloat(IslandBentoGridSolver.unitCellHeight) * 2
-            + CGFloat(IslandBentoGridSolver.rowSpacing)
+        let drawerHeight = host.layout.belowAccessoryRect?.height ?? IslandExpandedContentMetrics.widgetDrawerHeight
+        let availableStageHeight = max(140, drawerHeight - 96)
 
         if let item = activeItem {
             let canStep = items.count > 1
             let exactSize = exactBentoCardSize(for: item.size)
+            let previewScale: CGFloat = exactSize.height > availableStageHeight
+                ? max(0.66, (availableStageHeight - 6) / exactSize.height)
+                : 1.0
             let pluginID = item.widget.pluginID == "builtin.system" ? nil : item.widget.pluginID
             let isMountedAtExactSize = mountedSizes[item.widget.id] == item.size
 
@@ -210,7 +246,8 @@ struct IslandBelowWidgetGalleryCard: View {
                     showcaseStepButton(
                         icon: .arrowLeft,
                         accessibilityLabel: host.text("island.v4.gallery.previousWidget"),
-                        enabled: canStep
+                        enabled: canStep,
+                        palette: palette
                     ) {
                         withAnimation(IslandMotion.compartmentSwitch(
                             reduceMotion: reduceMotion,
@@ -229,8 +266,10 @@ struct IslandBelowWidgetGalleryCard: View {
                             exactSize: exactSize,
                             isMountedAtExactSize: isMountedAtExactSize,
                             optics: optics,
+                            palette: palette,
                             reduceMotion: reduceMotion
                         )
+                        .scaleEffect(previewScale)
                         .id(item.id)
                         .transition(
                             reduceMotion
@@ -238,13 +277,13 @@ struct IslandBelowWidgetGalleryCard: View {
                                 : .opacity.combined(with: .scale(scale: 0.96))
                         )
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: stageHeight)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     showcaseStepButton(
                         icon: .arrowRight,
                         accessibilityLabel: host.text("island.v4.gallery.nextWidget"),
-                        enabled: canStep
+                        enabled: canStep,
+                        palette: palette
                     ) {
                         withAnimation(IslandMotion.compartmentSwitch(
                             reduceMotion: reduceMotion,
@@ -255,23 +294,25 @@ struct IslandBelowWidgetGalleryCard: View {
                         }
                     }
                 }
+                .frame(maxHeight: .infinity)
 
                 HStack(spacing: 8) {
                     Text(host.text(item.widget.displayNameKey, pluginID: pluginID))
                         .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(ObsidianGoldPalette.primaryText.opacity(0.88))
+                        .foregroundStyle(palette.primaryInk.opacity(0.90))
                         .lineLimit(1)
 
                     if items.count > 1 {
                         Text("\(activeIndex + 1)/\(items.count)")
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
-                            .foregroundStyle(ObsidianGoldPalette.secondaryText.opacity(0.76))
+                            .foregroundStyle(palette.secondaryInk.opacity(0.72))
                     }
 
                     Spacer(minLength: 6)
 
-                    HStack(spacing: 4) {
-                        ForEach(item.widget.supportedSizes, id: \.self) { sizeOption in
+                    // Unified recessed pill track for 1×1 / 2×1 / 2×2 selection
+                    HStack(spacing: 2) {
+                        ForEach(item.widget.interactiveSupportedSizes, id: \.self) { sizeOption in
                             let isActive = sizeOption == item.size
                             Button {
                                 withAnimation(IslandMotion.compartmentSwitch(
@@ -283,31 +324,40 @@ struct IslandBelowWidgetGalleryCard: View {
                                 }
                             } label: {
                                 Text(sizeOption.shortGridLabel)
-                                    .font(.system(size: 10, weight: isActive ? .bold : .medium).monospacedDigit())
+                                    .font(.system(size: 10, weight: isActive ? .semibold : .medium).monospacedDigit())
                                     .foregroundStyle(
-                                        isActive ? ObsidianGoldPalette.shell : ObsidianGoldPalette.secondaryText
+                                        isActive ? palette.onAccentGlyph : palette.secondaryInk.opacity(0.84)
                                     )
-                                    .padding(.horizontal, 7)
-                                    .frame(height: 20)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 19)
                                     .background(
                                         isActive
                                             ? AnyShapeStyle(
                                                 LinearGradient(
-                                                    colors: [ObsidianGoldPalette.champagne, ObsidianGoldPalette.burnished],
+                                                    colors: [palette.accentBright, palette.burnishedAccent],
                                                     startPoint: .top,
                                                     endPoint: .bottom
                                                 )
                                             )
-                                            : AnyShapeStyle(Color.white.opacity(0.06)),
+                                            : AnyShapeStyle(Color.clear),
                                         in: Capsule(style: .circular)
                                     )
                             }
-                            .buttonStyle(JadePressableStyle(scale: 0.92))
+                            .buttonStyle(JadePressableStyle(scale: 0.93))
                             .focusEffectDisabled()
                         }
                     }
+                    .padding(2)
+                    .background(
+                        Color.black.opacity(reduceTransparency ? 0.42 : 0.28),
+                        in: Capsule(style: .continuous)
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.11), lineWidth: 0.65)
+                    )
                 }
-                .frame(height: 22)
+                .frame(height: 23)
                 .padding(.horizontal, 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -320,22 +370,23 @@ struct IslandBelowWidgetGalleryCard: View {
         icon: JadeIconName,
         accessibilityLabel: String,
         enabled: Bool,
+        palette: JadeDeckPalette,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             JadeIcon(
                 name: icon,
-                size: 12,
+                size: 11.5,
                 style: .engraved,
-                monochromeColor: enabled ? ObsidianGoldPalette.champagne : ObsidianGoldPalette.secondaryText.opacity(0.35)
+                monochromeColor: enabled ? palette.primaryInk.opacity(0.86) : palette.secondaryInk.opacity(0.28)
             )
-            .frame(width: 28, height: 28)
-            .background(Color.white.opacity(enabled ? 0.06 : 0.025), in: Circle())
+            .frame(width: 26, height: 26)
+            .background(Color.white.opacity(enabled ? 0.065 : 0.02), in: Circle())
             .overlay(
                 Circle()
                     .strokeBorder(
-                        ObsidianGoldPalette.champagne.opacity(enabled ? 0.22 : 0.08),
-                        lineWidth: 0.7
+                        Color.white.opacity(enabled ? 0.14 : 0.05),
+                        lineWidth: 0.65
                     )
             )
         }
@@ -349,12 +400,16 @@ struct IslandBelowWidgetGalleryCard: View {
 /// Exact 1:1 true-scale widget card inside Row 2 supporting direct upward drag-and-drop onto the Island Bento grid
 /// as well as single-click mount/resize fallback.
 private struct IslandGalleryTrueScaleCard: View {
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     @Bindable var host: IslandStageHost
     @Bindable var motion: IslandMotionTransientState
     let item: IslandGalleryShowcaseItem
     let exactSize: CGSize
     let isMountedAtExactSize: Bool
     let optics: IslandAccentOptics
+    let palette: JadeDeckPalette
     let reduceMotion: Bool
 
     @State private var isHovered = false
@@ -368,9 +423,29 @@ private struct IslandGalleryTrueScaleCard: View {
     }
 
     var body: some View {
-        let cardRadius: CGFloat = 15
+        let cardRadius: CGFloat = IslandVitrineSurfaceProfile.concentricCardRadius
         let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
         let pluginID = item.widget.pluginID == "builtin.system" ? nil : item.widget.pluginID
+
+        let isFullBleedHorologicalCard: Bool = {
+            if IslandSystemWidgetID(rawValue: item.widget.id) != nil {
+                return true
+            }
+            guard let snapshot = host.widgetSnapshot(
+                widgetID: item.widget.id,
+                size: item.size,
+                mode: .preview,
+                isCompartment: false
+            ), snapshot.nodes.count == 1 else {
+                return false
+            }
+            switch snapshot.nodes[0] {
+            case .mediaDeck, .noteDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .menuBarDeck, .flowDeck, .translateDeck:
+                return true
+            default:
+                return false
+            }
+        }()
 
         IslandWidgetContentBody(
             host: host,
@@ -380,41 +455,43 @@ private struct IslandGalleryTrueScaleCard: View {
             optics: optics,
             reduceMotion: reduceMotion
         )
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, isFullBleedHorologicalCard ? 0 : 11)
+        .padding(.vertical, isFullBleedHorologicalCard ? 0 : 10)
         .frame(width: exactSize.width, height: exactSize.height, alignment: .topLeading)
+        .background {
+            IslandSmokedVitrineFill(
+                surfaceStyle: islandSurfaceStyle,
+                palette: palette,
+                cornerRadius: cardRadius,
+                isHovered: isHovered && !isDraggingThis,
+                isEditing: isDraggingThis,
+                isSelected: isMountedAtExactSize,
+                reduceTransparency: reduceTransparency
+            )
+        }
         .clipShape(cardShape)
         .allowsHitTesting(false)
-        .jadeSurface(
-            .inset,
-            radius: cardRadius,
-            selected: isMountedAtExactSize,
-            hovered: isHovered && !isDraggingThis,
-            allowsCompactFiligree: true
-        )
-        .overlay(
-            cardShape.strokeBorder(
-                ObsidianGoldPalette.champagne.opacity(
-                    isDraggingThis ? 0.26 : (isMountedAtExactSize ? 0.44 : (isHovered ? 0.34 : 0.14))
-                ),
-                style: isDraggingThis
-                    ? StrokeStyle(lineWidth: 1.0, dash: [5, 4])
-                    : StrokeStyle(lineWidth: isMountedAtExactSize ? 0.95 : 0.75)
-            )
-        )
+        .overlay {
+            if isDraggingThis {
+                cardShape.strokeBorder(
+                    palette.accent.opacity(0.32),
+                    style: StrokeStyle(lineWidth: 1.0, dash: [5, 4])
+                )
+            }
+        }
         .overlay(alignment: .topTrailing) {
             if !isDraggingThis {
                 JadeIcon(
                     name: isMountedAtExactSize ? .checkCircle : .plus,
-                    size: 12,
+                    size: 11.5,
                     style: isMountedAtExactSize ? .duoJade : .engraved,
-                    material: .obsidianGold,
-                    monochromeColor: isMountedAtExactSize ? nil : ObsidianGoldPalette.champagne,
+                    material: palette.iconAccentMaterial,
+                    monochromeColor: isMountedAtExactSize ? nil : palette.accentBright,
                     active: isMountedAtExactSize || isHovered
                 )
                 .frame(width: 20, height: 20)
                 .background(ObsidianGoldPalette.badgeObsidian, in: Circle())
-                .overlay(Circle().strokeBorder(ObsidianGoldPalette.champagne.opacity(0.36), lineWidth: 0.7))
+                .overlay(Circle().strokeBorder(palette.accent.opacity(0.38), lineWidth: 0.7))
                 .offset(x: 5, y: -5)
             }
         }
@@ -572,6 +649,12 @@ private struct IslandGalleryTrueScaleCard: View {
 /// Unclipped floating 1:1 ghost rendered atop `IslandAnimatedShellContainer` while dragging a widget
 /// from the below-Island gallery across the gap onto the Island Bento deck.
 struct IslandGalleryDragOverlay: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     let host: IslandStageHost
     @Bindable var motion: IslandMotionTransientState
     let optics: IslandAccentOptics
@@ -579,10 +662,37 @@ struct IslandGalleryDragOverlay: View {
 
     var body: some View {
         if let drag = motion.galleryDrag {
-            let cardRadius: CGFloat = 15
+            let palette = JadeDeckPalette.resolve(
+                surfacePalette: surfacePalette,
+                colorScheme: colorScheme,
+                accentMaterial: accentMaterial,
+                reduceTransparency: reduceTransparency,
+                islandSurfaceStyle: islandSurfaceStyle
+            )
+            let cardRadius: CGFloat = 20
             let cardShape = RoundedRectangle(cornerRadius: cardRadius, style: .continuous)
             let centerX = drag.pointerInCanvas.x + drag.grabOffset.width
             let centerY = drag.pointerInCanvas.y + drag.grabOffset.height
+
+            let isFullBleedHorologicalCard: Bool = {
+                if IslandSystemWidgetID(rawValue: drag.widgetID) != nil {
+                    return true
+                }
+                guard let snapshot = host.widgetSnapshot(
+                    widgetID: drag.widgetID,
+                    size: drag.size,
+                    mode: .preview,
+                    isCompartment: false
+                ), snapshot.nodes.count == 1 else {
+                    return false
+                }
+                switch snapshot.nodes[0] {
+                case .mediaDeck, .noteDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .menuBarDeck, .flowDeck, .translateDeck:
+                    return true
+                default:
+                    return false
+                }
+            }()
 
             IslandWidgetContentBody(
                 host: host,
@@ -592,20 +702,24 @@ struct IslandGalleryDragOverlay: View {
                 optics: optics,
                 reduceMotion: reduceMotion
             )
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, isFullBleedHorologicalCard ? 0 : 11)
+            .padding(.vertical, isFullBleedHorologicalCard ? 0 : 10)
             .frame(width: drag.cardSize.width, height: drag.cardSize.height, alignment: .topLeading)
+            .background {
+                IslandSmokedVitrineFill(
+                    surfaceStyle: islandSurfaceStyle,
+                    palette: palette,
+                    cornerRadius: cardRadius,
+                    isHovered: true,
+                    isEditing: false,
+                    isSelected: drag.isOverIslandDropZone,
+                    reduceTransparency: reduceTransparency
+                )
+            }
             .clipShape(cardShape)
-            .jadeSurface(
-                .inset,
-                radius: cardRadius,
-                selected: drag.isOverIslandDropZone,
-                hovered: true,
-                allowsCompactFiligree: true
-            )
             .overlay(
                 cardShape.strokeBorder(
-                    ObsidianGoldPalette.champagne.opacity(drag.isOverIslandDropZone ? 0.90 : 0.45),
+                    palette.accent.opacity(drag.isOverIslandDropZone ? 0.90 : 0.45),
                     lineWidth: drag.isOverIslandDropZone ? 1.4 : 0.9
                 )
             )

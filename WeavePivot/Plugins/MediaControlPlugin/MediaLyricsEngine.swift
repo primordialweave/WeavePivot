@@ -4,6 +4,29 @@ import WeavePluginKit
 /// Pure offline LRC & plain-text lyrics parser plus local lyrics file lookup (`~/Music/Lyrics/`, sidecar `.lrc`,
 /// and local read-only player caches). Zero network calls (`BKD-04`, `AGENTS.md §3`).
 public enum MediaLyricsEngine {
+    /// Multi-line lyric window centered on the currently active line.
+    public struct LyricWindow: Sendable, Equatable {
+        public let previousLines: [String]
+        public let currentLine: String?
+        public let nextLines: [String]
+        public let activeIndex: Int?
+        public let isTimed: Bool
+
+        public init(
+            previousLines: [String],
+            currentLine: String?,
+            nextLines: [String],
+            activeIndex: Int?,
+            isTimed: Bool
+        ) {
+            self.previousLines = previousLines
+            self.currentLine = currentLine
+            self.nextLines = nextLines
+            self.activeIndex = activeIndex
+            self.isTimed = isTimed
+        }
+    }
+
     /// Parses standard `[mm:ss.xx]` / `[mm:ss.xxx]` LRC documents (including multi-timestamp lines and `[offset:ms]`)
     /// or falls back to clean plain multi-line lyrics when no timestamps exist.
     public static func parse(_ rawText: String) -> [JadeMediaDeckLyricEntry] {
@@ -29,7 +52,8 @@ public enum MediaLyricsEngine {
                 let cleanBody = lyricBody.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !cleanBody.isEmpty else { continue }
                 for ts in timestamps {
-                    timedEntries.append((max(0, ts + offsetSeconds), cleanBody))
+                    // Per LRC specification, positive `[offset:ms]` shifts lyrics earlier (`ts - offset`).
+                    timedEntries.append((max(0, ts - offsetSeconds), cleanBody))
                 }
             } else {
                 plainEntries.append(trimmed)
@@ -44,37 +68,75 @@ public enum MediaLyricsEngine {
         return plainEntries.map { JadeMediaDeckLyricEntry(time: nil, text: $0) }
     }
 
-    /// Computes the `(previous, current, next)` lyric triplet for a given playback position.
-    public static func activeTriplet(
+    /// Computes a multi-line lyric window centered around `position`, supporting both timed LRC tracks
+    /// and proportional progress scrolling for untimed plain lyrics when `duration` is known.
+    public static func lyricWindow(
         in entries: [JadeMediaDeckLyricEntry],
-        at position: Double
-    ) -> (previous: String?, current: String?, next: String?) {
-        guard !entries.isEmpty else { return (nil, nil, nil) }
+        at position: Double,
+        duration: Double? = nil,
+        beforeCount: Int = 1,
+        afterCount: Int = 1
+    ) -> LyricWindow {
+        guard !entries.isEmpty else {
+            return LyricWindow(previousLines: [], currentLine: nil, nextLines: [], activeIndex: nil, isTimed: false)
+        }
+        let safeBefore = max(0, beforeCount)
+        let safeAfter = max(0, afterCount)
         let timed = entries.compactMap { entry -> (Double, String)? in
             guard let t = entry.time else { return nil }
             return (t, entry.text)
         }
 
+        let orderedTexts: [String]
+        let activeIndex: Int
+        let isTimed: Bool
+
         if timed.isEmpty {
-            let first = entries.indices.contains(0) ? entries[0].text : nil
-            let second = entries.indices.contains(1) ? entries[1].text : nil
-            return (nil, first, second)
-        }
-
-        let probe = max(0, position) + 0.15
-        var activeIndex = 0
-        for idx in timed.indices {
-            if timed[idx].0 <= probe {
-                activeIndex = idx
+            orderedTexts = entries.map(\.text)
+            isTimed = false
+            if let duration, duration.isFinite, duration > 0, orderedTexts.count > 1 {
+                let fraction = max(0, min(1, max(0, position) / duration))
+                activeIndex = min(orderedTexts.count - 1, Int(fraction * Double(orderedTexts.count)))
             } else {
-                break
+                activeIndex = 0
             }
+        } else {
+            orderedTexts = timed.map(\.1)
+            isTimed = true
+            let probe = max(0, position) + 0.08
+            var resolved = 0
+            for idx in timed.indices {
+                if timed[idx].0 <= probe {
+                    resolved = idx
+                } else {
+                    break
+                }
+            }
+            activeIndex = resolved
         }
 
-        let prev = activeIndex > 0 ? timed[activeIndex - 1].1 : nil
-        let curr = timed[activeIndex].1
-        let next = activeIndex + 1 < timed.count ? timed[activeIndex + 1].1 : nil
-        return (prev, curr, next)
+        let prevStart = max(0, activeIndex - safeBefore)
+        let previousLines = prevStart < activeIndex ? Array(orderedTexts[prevStart..<activeIndex]) : []
+        let nextStart = activeIndex + 1
+        let nextEnd = min(orderedTexts.count, nextStart + safeAfter)
+        let nextLines = nextStart < nextEnd ? Array(orderedTexts[nextStart..<nextEnd]) : []
+
+        return LyricWindow(
+            previousLines: previousLines,
+            currentLine: orderedTexts[activeIndex],
+            nextLines: nextLines,
+            activeIndex: activeIndex,
+            isTimed: isTimed
+        )
+    }
+
+    /// Computes the `(previous, current, next)` lyric triplet for a given playback position.
+    public static func activeTriplet(
+        in entries: [JadeMediaDeckLyricEntry],
+        at position: Double
+    ) -> (previous: String?, current: String?, next: String?) {
+        let window = lyricWindow(in: entries, at: position, beforeCount: 1, afterCount: 1)
+        return (window.previousLines.last, window.currentLine, window.nextLines.first)
     }
 
     /// Discovers local offline lyrics from embedded text, a sibling `.lrc` next to the audio file,

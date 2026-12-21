@@ -280,6 +280,7 @@ final class CaptureInlineToolbarPanel: NSPanel {
         onSave: @escaping @MainActor () -> Void,
         onPin: @escaping @MainActor () -> Void,
         onOCR: @escaping @MainActor () -> Void,
+        onTranslate: @escaping @MainActor () -> Void = {},
         onCancel: @escaping @MainActor () -> Void
     ) {
         self.state = state
@@ -296,6 +297,7 @@ final class CaptureInlineToolbarPanel: NSPanel {
             onSave: onSave,
             onPin: onPin,
             onOCR: onOCR,
+            onTranslate: onTranslate,
             onCancel: onCancel
         )
         let host = CaptureInlineFirstMouseHostingView(rootView: rootView)
@@ -395,6 +397,7 @@ private struct CaptureInlineToolbarView: View {
     let onSave: @MainActor () -> Void
     let onPin: @MainActor () -> Void
     let onOCR: @MainActor () -> Void
+    let onTranslate: @MainActor () -> Void
     let onCancel: @MainActor () -> Void
 
     private let palette: [UInt32] = [0xD94F3D, 0x67D0B1, 0xE6A23C, 0xFFFFFF]
@@ -564,6 +567,7 @@ private struct CaptureInlineToolbarView: View {
         HStack(spacing: 4) {
             JadeIconButton(icon: .pinOnScreen, title: localize("capture.action.pin"), size: 28, standAlone: false, action: onPin)
             JadeIconButton(icon: .ocr, title: localize("capture.action.ocr"), size: 28, standAlone: false, action: onOCR)
+            JadeIconButton(icon: .translateText, title: localize("capture.action.ocrTranslate"), size: 28, standAlone: false, action: onTranslate)
             JadeIconButton(icon: .save, title: localize("capture.action.save"), size: 28, standAlone: false, shortcut: "⌘S", action: onSave)
                 .keyboardShortcut("s", modifiers: .command)
             JadeIconButton(icon: .saveToDesk, title: localize("capture.action.collect"), size: 28, standAlone: false, action: onCollectToDesk)

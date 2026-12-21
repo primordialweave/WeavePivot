@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Canonical stable identifiers for WeavePivot's 10 built-in plugins (`ADR-016`, `ADR-022`, `ADR-033`, `ADR-034`).
+/// Canonical stable identifiers for WeavePivot's 11 built-in plugins (`ADR-016`, `ADR-022`, `ADR-033`, `ADR-034`).
 /// Declared in `WeavePluginKit` so `App/` views, Settings, Menus, and Intents can gate on
 /// plugin IDs without importing or referencing concrete `Plugins/*` types.
 public enum BuiltInPluginID {
@@ -15,6 +15,7 @@ public enum BuiltInPluginID {
     public static let mediaControl = "builtin.media"
     public static let menuBar = "builtin.menubar"
     public static let zhiwei = "builtin.zhiwei"
+    public static let translate = "builtin.translate"
 }
 
 /// Execution tier for a WeavePivot plugin (ADR-016, ADR-022, PLUGIN_ARCHITECTURE.md section 3).
@@ -168,6 +169,7 @@ public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable,
     case calendarRead
     case mediaAutomation
     case networkOutbound
+    case locationRead
 
     public var id: String { rawValue }
 
@@ -181,7 +183,8 @@ public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable,
         case .calendarRead: .calendars
         case .mediaAutomation: .automation
         case .assetStoreReadWrite, .pasteboardWrite, .localVision, .localTranslation,
-             .overlayPinWindow, .hapticsAndShader, .localProcessStatus, .networkOutbound:
+             .overlayPinWindow, .hapticsAndShader, .localProcessStatus, .networkOutbound,
+             .locationRead:
             nil
         }
     }
@@ -202,6 +205,7 @@ public enum PluginCapability: String, Codable, Sendable, Hashable, CaseIterable,
         case .calendarRead: "plugin.capability.calendarRead"
         case .mediaAutomation: "plugin.capability.mediaAutomation"
         case .networkOutbound: "plugin.capability.networkOutbound"
+        case .locationRead: "plugin.capability.locationRead"
         }
     }
 }

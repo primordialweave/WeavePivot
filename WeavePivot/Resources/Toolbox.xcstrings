@@ -2647,6 +2647,23 @@
         }
       }
     },
+    "toolbox.ocr.translate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offline Translate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离线翻译"
+          }
+        }
+      }
+    },
     "toolbox.pdf.addFiles": {
       "localizations": {
         "en": {

@@ -90,6 +90,7 @@ public final class WorkflowOrchestrator {
     @ObservationIgnored public let imageConverter: ImageConversionService
     @ObservationIgnored public let zipService: SafeZipArchiveService
     @ObservationIgnored public var onDeviceAIService: any FlowOnDeviceAIProviding = FlowOnDeviceAIService()
+    @ObservationIgnored public var translationService: any OfflineTranslationProviding = RoutedTranslationService()
     @ObservationIgnored public var captureOperatorProvider: (any CaptureFlowOperatorProviding)?
     @ObservationIgnored public var pluginStepExecutor: (
         @Sendable (String, String, [PluginFlowItem], [String: PluginSettingValue]) async throws -> [PluginFlowItem]

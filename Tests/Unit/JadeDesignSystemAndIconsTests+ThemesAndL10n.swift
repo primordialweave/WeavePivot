@@ -1162,23 +1162,25 @@ extension JadeDesignSystemAndIconsTests {
     }
 
     func testBuiltInPluginIDsSingleSourceOfTruthIncludesAllEightBuiltIns() async throws {
-        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 10)
-        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 10)
+        XCTAssertEqual(ApplicationController.builtInPluginIDs.count, 11)
+        XCTAssertEqual(Set(ApplicationController.builtInPluginIDs).count, 11)
         XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(MediaControlPlugin.pluginID))
         XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.menuBar))
         XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.zhiwei))
-        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 9)
+        XCTAssertTrue(ApplicationController.builtInPluginIDs.contains(BuiltInPluginID.translate))
+        XCTAssertEqual(ApplicationController.builtInOptionalPluginIDs.count, 10)
         XCTAssertFalse(ApplicationController.builtInOptionalPluginIDs.contains(DeskPlugin.pluginID))
         XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(MediaControlPlugin.pluginID))
         XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.menuBar))
         XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.zhiwei))
+        XCTAssertTrue(ApplicationController.builtInOptionalPluginIDs.contains(BuiltInPluginID.translate))
 
         let controller = ApplicationController(automated: true)
         controller.launch()
         defer { controller.cleanUp() }
         for _ in 0..<100 {
             await controller.refreshPluginRegistryState()
-            if controller.pluginSnapshots.count == 10 { break }
+            if controller.pluginSnapshots.count == 11 { break }
             try await Task.sleep(for: .milliseconds(20))
         }
 

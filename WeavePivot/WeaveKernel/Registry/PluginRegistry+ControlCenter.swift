@@ -135,7 +135,13 @@ extension PluginRegistry {
             }
             recordUsage(pluginID: pluginID)
 
-            // Route declarative events inside linked Island widget cards directly to the widget handler when needed.
+            // Give the Control Center contributor first refusal so built-in cards preserve
+            // `controlCenterTileSize` and JSC plugins can run their own `performControlCenterAction`
+            // hook before falling back to the linked Island widget handler.
+            if let updated = try await contributor.performControlCenterAction(action, controlID: controlID, size: size) {
+                return updated
+            }
+
             if case .declarativeEvent(let event) = action,
                descriptor.kind == .widgetCard,
                let linkedWidgetID = descriptor.linkedIslandWidgetID,
@@ -153,10 +159,6 @@ extension PluginRegistry {
                         cardSnapshot: updatedSnapshot
                     )
                 }
-            }
-
-            if let updated = try await contributor.performControlCenterAction(action, controlID: controlID, size: size) {
-                return updated
             }
             return await controlCenterState(pluginID: pluginID, controlID: controlID, size: size, mistEnabled: mistEnabled)
         }

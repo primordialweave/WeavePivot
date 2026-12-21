@@ -528,6 +528,72 @@ extension WorkflowOrchestrator {
             }
             return WorkflowStepExecutionResult(items: cleanedItems)
 
+        case .translateText(let sourceLanguage, let targetLanguage, let outputMode, let engineID):
+            if runtimeContext.mistShieldActive {
+                throw WorkflowExecutionError.mistShieldBlocked(.translateText)
+            }
+            let textItems = items.filter { $0.kind == .text }
+            guard !textItems.isEmpty else {
+                throw WorkflowExecutionError.emptyStepInputs(.translateText)
+            }
+            let service = runtimeContext.translationService
+            let srcArg: String? = (sourceLanguage.lowercased() == "auto" || sourceLanguage.isEmpty) ? nil : sourceLanguage
+            let dstArg: String? = (targetLanguage.lowercased() == "auto" || targetLanguage.isEmpty) ? nil : targetLanguage
+            let (out, skipped) = try await mapPerItemConcurrently(textItems, itemErrorPolicy: itemErrorPolicy) { item in
+                let sourceText = try item.text ?? String(decoding: item.readData(), as: UTF8.self)
+                let outcome: OfflineTranslationOutcome
+                if let router = service as? TranslationRouter {
+                    outcome = await router.translate(
+                        sourceText,
+                        sourceCode: srcArg,
+                        targetCode: dstArg,
+                        outputMode: outputMode,
+                        engineOverride: engineID
+                    )
+                } else if let routed = service as? RoutedTranslationService {
+                    outcome = await routed.translate(
+                        sourceText,
+                        sourceCode: srcArg,
+                        targetCode: dstArg,
+                        outputMode: outputMode,
+                        engineOverride: engineID
+                    )
+                } else {
+                    outcome = await service.translateStrictlyOffline(
+                        sourceText,
+                        sourceCode: srcArg,
+                        targetCode: dstArg,
+                        outputMode: outputMode
+                    )
+                }
+                switch outcome {
+                case .translated(let translated, let resolvedSource, let resolvedTarget):
+                    var meta = item.metadata
+                    meta["translationSource"] = resolvedSource
+                    meta["translationTarget"] = resolvedTarget
+                    meta["translationMode"] = outputMode.rawValue
+                    let suffix = outputMode == .bilingual ? "-bilingual" : "-translated"
+                    let utf8 = Data(translated.utf8)
+                    let spilled = tempManager.spillIfLarge(utf8, fileExtension: "txt")
+                    return [WorkflowPipelineItem(
+                        kind: .text,
+                        data: spilled.inlineData,
+                        text: translated,
+                        stem: "\(item.stem)\(suffix)",
+                        fileExtension: "txt",
+                        fileURL: spilled.fileURL,
+                        metadata: meta
+                    )]
+                case .languagePackNotInstalled(let src, let dst):
+                    throw WorkflowExecutionError.translationLanguagePackMissing(sourceCode: src, targetCode: dst)
+                case .unsupportedLanguagePair(let src, let dst):
+                    throw WorkflowExecutionError.translationFailed("Unsupported language pair (\(src) -> \(dst))")
+                case .failed(let reason):
+                    throw WorkflowExecutionError.translationFailed(reason)
+                }
+            }
+            return WorkflowStepExecutionResult(items: out, skippedItemCount: skipped)
+
         case .onDeviceAI(let task, let instruction, let outputFormat):
             if runtimeContext.mistShieldActive {
                 throw WorkflowExecutionError.mistShieldBlocked(.onDeviceAI)

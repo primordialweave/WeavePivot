@@ -136,6 +136,8 @@ private final class WorkerSession {
                let entry = context.objectForKeyedSubscript("__weavePlugin"),
                let callback = entry.objectForKeyedSubscript("onSettingChanged"),
                !callback.isUndefined {
+                isUserInitiatedInvocation = (request["userInitiated"] as? Bool) ?? true
+                defer { isUserInitiatedInvocation = false }
                 lastException = nil
                 _ = callback.call(withArguments: [key, value ?? NSNull()])
                 try throwLastExceptionIfNeeded()

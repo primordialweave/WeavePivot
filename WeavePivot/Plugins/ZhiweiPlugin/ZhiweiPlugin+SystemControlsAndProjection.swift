@@ -542,7 +542,11 @@ extension WeaveZhiweiPlugin {
         }
     }
 
-    func makeLiveSnapshot(layout: JadeLivePulseDeckLayout, isMist: Bool) -> JadeDeclarativeViewSnapshot {
+    func makeLiveSnapshot(
+        layout: JadeLivePulseDeckLayout,
+        isMist: Bool,
+        controlCenterTileSize: ControlCenterTileSize? = nil
+    ) -> JadeDeclarativeViewSnapshot {
         let state = lock.withLock {
             (config, powerState, audioState, cameraState, downloadEntries, peripheralBatteries, networkState, displayState, revision)
         }
@@ -653,6 +657,10 @@ extension WeaveZhiweiPlugin {
             Array(extraState.2.prefix(4).map(\.declarativeSession))
         }
 
+        let currentBrightness: Double? = brightnessProvider.currentSnapshot().displayBrightness
+            ?? lock.withLock { brightnessState.displayBrightness }
+        let canAdjustDisplay = cfg.brightnessEnabled && brightnessProvider.canControlDisplay
+
         let model = JadeLivePulseDeckModel(
             layout: layout,
             status: isMist ? .mistRedacted : .active,
@@ -685,7 +693,11 @@ extension WeaveZhiweiPlugin {
             focusQuietEnabled: cfg.focusQuietEnabled || lock.withLock({ systemFocusFilter.quietPulses }),
             isFocusQuietActive: (cfg.focusQuietEnabled && timer.isRunning && !timer.isBreakPhase)
                 || lock.withLock({ systemFocusFilter.quietPulses }),
-            agentSocketActive: cfg.agentHooksEnabled && agentHookProvider.isSocketListening
+            agentSocketActive: cfg.agentHooksEnabled && agentHookProvider.isSocketListening,
+            displayBrightness: currentBrightness,
+            canControlDisplayBrightness: canAdjustDisplay,
+            brightnessSetActionPrefix: ActionID.brightnessSetPrefix,
+            controlCenterTileSize: controlCenterTileSize
         )
 
         return JadeDeclarativeViewSnapshot(
@@ -780,7 +792,10 @@ extension WeaveZhiweiPlugin {
             ],
             focusQuietEnabled: true,
             isFocusQuietActive: true,
-            agentSocketActive: true
+            agentSocketActive: true,
+            displayBrightness: 0.85,
+            canControlDisplayBrightness: true,
+            brightnessSetActionPrefix: ActionID.brightnessSetPrefix
         )
         return JadeDeclarativeViewSnapshot(
             title: "zhiwei.widget.title",

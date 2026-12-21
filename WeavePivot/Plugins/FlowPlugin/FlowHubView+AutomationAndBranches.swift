@@ -687,9 +687,7 @@ extension FlowHubView {
                         .font(JadeTypography.micro.monospacedDigit())
                         .foregroundStyle(isActive ? JadePalette.deep : JadePalette.muted)
                 } else if tabIndex == 2 && isActive {
-                    Circle()
-                        .fill(JadePalette.deep)
-                        .frame(width: 5, height: 5)
+                    JadeBead(color: JadePalette.deep, size: 5)
                 }
             }
             .padding(.horizontal, 6)

@@ -15,6 +15,7 @@ import WeaveClipboardPlugin
 import WeaveDeskPlugin
 import WeaveFlowPlugin
 import WeaveMediaControlPlugin
+import WeaveTranslatePlugin
 
 /// Composition/lifecycle root connecting Shell, `PluginRegistry`, `WeaveKernel/StageHosts`, and V0.1 plugins.
 @MainActor
@@ -371,6 +372,7 @@ extension ApplicationController {
                     _ = await self.runScheduledPluginRefresh(pluginID: pluginID)
                 }
                 await self.islandHost.invalidateAndRefreshWidgetSnapshots(forPluginID: pluginID)
+                await self.islandHost.refreshIslandLiveWingsNow()
             }
         }
     }
@@ -921,6 +923,7 @@ extension ApplicationController {
         }
         captureCoordinator.autoHangToWeft = effective.captureAutoHangToWeft
         captureCoordinator.sensitiveRegexPatterns = effective.customSensitiveRegexPatterns
+        pluginSensitiveFilterBox.set(customPatterns: effective.customSensitiveRegexPatterns)
         weftHost.applySettings(effective)
         quickMenuHost.setPinboards(effective.clipboardPinboards)
         syncCaptureOutputOptions()
@@ -1172,5 +1175,76 @@ extension ApplicationController {
         selectedDynamicPluginTabID = nil
         selectedHubTab = .desk
         apply(.openHub)
+    }
+
+    // MARK: - 译枢 Multi-Engine Settings Bridge (`ADR-040`, preserves `BKD-08`)
+
+    var translateEngineConfiguration: TranslationEngineConfiguration {
+        _ = pluginSettingsRevision
+        return TranslationEngineConfiguration(
+            pluginSettings: pluginSettingsStore.record(for: BuiltInPluginID.translate).values
+        )
+    }
+
+    func updateTranslateEngineConfiguration(_ configuration: TranslationEngineConfiguration) {
+        translationRouter.updateConfiguration(configuration)
+        let values = configuration.toPluginSettingsDictionary()
+        for (key, value) in values {
+            _ = try? pluginSettingsStore.setValue(value, forKey: key, pluginID: BuiltInPluginID.translate)
+        }
+        pluginSettingsRevision &+= 1
+        Task { [weak self] in
+            guard let self else { return }
+            await self.translatePlugin.syncEngineConfiguration(configuration)
+        }
+    }
+
+    var translateDefaultTargetLanguage: String {
+        _ = pluginSettingsRevision
+        return pluginSettingsStore.value(
+            forKey: "defaultTargetLanguage",
+            pluginID: BuiltInPluginID.translate
+        )?.stringValue ?? "auto"
+    }
+
+    func setTranslateDefaultTargetLanguage(_ code: String) {
+        _ = try? pluginSettingsStore.setValue(.string(code), forKey: "defaultTargetLanguage", pluginID: BuiltInPluginID.translate)
+        OfflineTranslationPreferences.preferredTargetCode = (code == "auto") ? nil : code
+        pluginSettingsRevision &+= 1
+    }
+
+    var translateDefaultOutputMode: OfflineTranslationOutputMode {
+        _ = pluginSettingsRevision
+        let raw = pluginSettingsStore.value(
+            forKey: "defaultOutputMode",
+            pluginID: BuiltInPluginID.translate
+        )?.stringValue
+        return raw.flatMap(OfflineTranslationOutputMode.init(rawValue:)) ?? .translatedOnly
+    }
+
+    func setTranslateDefaultOutputMode(_ mode: OfflineTranslationOutputMode) {
+        _ = try? pluginSettingsStore.setValue(.string(mode.rawValue), forKey: "defaultOutputMode", pluginID: BuiltInPluginID.translate)
+        OfflineTranslationPreferences.preferredOutputMode = mode
+        pluginSettingsRevision &+= 1
+    }
+
+    var translateAutoCopyEnabled: Bool {
+        _ = pluginSettingsRevision
+        return pluginSettingsStore.value(
+            forKey: "autoCopyOnTranslate",
+            pluginID: BuiltInPluginID.translate
+        )?.boolValue ?? true
+    }
+
+    func setTranslateAutoCopyEnabled(_ enabled: Bool) {
+        _ = try? pluginSettingsStore.setValue(.bool(enabled), forKey: "autoCopyOnTranslate", pluginID: BuiltInPluginID.translate)
+        pluginSettingsRevision &+= 1
+    }
+
+    func testTranslateEngineConnection(
+        for engineID: TranslationEngineID,
+        configuration: TranslationEngineConfiguration
+    ) async -> TranslationConnectivityCheckResult {
+        await translationRouter.testConnection(for: engineID, configurationOverride: configuration)
     }
 }

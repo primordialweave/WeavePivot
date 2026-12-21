@@ -26,496 +26,6 @@ public enum JadeDeclarativeButtonEmphasis: String, Codable, Sendable, Equatable 
     case subtle
 }
 
-/// Spatial footprint for declarative media deck widgets (`ADR-025`).
-public enum JadeMediaDeckLayout: String, Codable, Sendable, Equatable {
-    case compact1x1
-    case wide2x1
-    case tall1x2
-    case canvas2x2
-    case compartment
-}
-
-/// Playback and availability status rendered by `JadeDeclarativeNode.mediaDeck`.
-public enum JadeMediaPlaybackStatus: String, Codable, Sendable, Equatable {
-    case playing
-    case paused
-    case idle
-    case permissionNeeded
-    case mistRedacted
-}
-
-/// Playback order / repeat mode cycled by `JadeDeclarativeNode.mediaDeck` (`2×2` & compartment).
-public enum JadeMediaPlaybackMode: String, Codable, Sendable, Equatable, CaseIterable {
-    case shuffle
-    case sequential
-    case repeatAll
-    case repeatOne
-
-    public var next: JadeMediaPlaybackMode {
-        switch self {
-        case .shuffle: return .sequential
-        case .sequential: return .repeatAll
-        case .repeatAll: return .repeatOne
-        case .repeatOne: return .shuffle
-        }
-    }
-
-    public var iconName: String {
-        switch self {
-        case .shuffle: return "playShuffle"
-        case .sequential: return "playSequential"
-        case .repeatAll: return "repeatAll"
-        case .repeatOne: return "repeatOne"
-        }
-    }
-
-    public var titleKey: String {
-        switch self {
-        case .shuffle: return "media.mode.shuffle"
-        case .sequential: return "media.mode.sequential"
-        case .repeatAll: return "media.mode.repeatAll"
-        case .repeatOne: return "media.mode.repeatOne"
-        }
-    }
-}
-
-/// Timestamped or unsynced lyric entry carried in a declarative media deck snapshot.
-public struct JadeMediaDeckLyricEntry: Codable, Sendable, Equatable {
-    public let time: Double?
-    public let text: String
-
-    public init(time: Double? = nil, text: String) {
-        self.time = time
-        self.text = text
-    }
-}
-
-/// Rich, pure-Foundation declarative payload for Obsidian Gold / Liquid Jade audio & music widgets.
-/// Keeps `WeavePluginKit` 100% UI-free (`BKD-01`) while allowing any native or external audio plugin
-/// to render artwork/vinyl, ambient cover aura, waveform scrubbing, and synced lyrics across all Bento sizes.
-public struct JadeMediaDeckModel: Codable, Sendable, Equatable {
-    public let layout: JadeMediaDeckLayout
-    public let status: JadeMediaPlaybackStatus
-    public let title: String
-    public let subtitle: String?
-    public let album: String?
-    public let sourceName: String?
-    public let sourceIconName: String
-    public let artworkBase64: String?
-    public let artworkAppPath: String?
-    public let ambientHex: String?
-    public let isAppIconFallback: Bool
-    public let duration: Double?
-    public let position: Double?
-    public let positionCapturedAtEpoch: Double?
-    public let supportsSeek: Bool
-    public let supportsTransport: Bool
-    public let lyrics: [JadeMediaDeckLyricEntry]
-    public let previousLyric: String?
-    public let currentLyric: String?
-    public let nextLyric: String?
-    public let showsLyricsMode: Bool
-    public let waveformSeeds: [Double]
-    public let previousActionID: String
-    public let previousActionTitle: String
-    public let previousActionIconName: String
-    public let playPauseActionID: String
-    public let playPauseActionTitle: String
-    public let playPauseActionIconName: String
-    public let nextActionID: String
-    public let nextActionTitle: String
-    public let nextActionIconName: String
-    public let seekActionID: String
-    public let toggleLyricsActionID: String
-    public let openAppActionID: String
-    public let refreshActionID: String
-    public let openSettingsActionID: String
-    public let playbackMode: JadeMediaPlaybackMode
-    public let cyclePlaybackModeActionID: String
-
-    public init(
-        layout: JadeMediaDeckLayout,
-        status: JadeMediaPlaybackStatus,
-        title: String,
-        subtitle: String? = nil,
-        album: String? = nil,
-        sourceName: String? = nil,
-        sourceIconName: String = "music",
-        artworkBase64: String? = nil,
-        artworkAppPath: String? = nil,
-        ambientHex: String? = nil,
-        isAppIconFallback: Bool = false,
-        duration: Double? = nil,
-        position: Double? = nil,
-        positionCapturedAtEpoch: Double? = nil,
-        supportsSeek: Bool = false,
-        supportsTransport: Bool = true,
-        lyrics: [JadeMediaDeckLyricEntry] = [],
-        previousLyric: String? = nil,
-        currentLyric: String? = nil,
-        nextLyric: String? = nil,
-        showsLyricsMode: Bool = false,
-        waveformSeeds: [Double] = [],
-        previousActionID: String = "media.previous",
-        previousActionTitle: String = "media.action.previous",
-        previousActionIconName: String = "skipPrevious",
-        playPauseActionID: String = "media.playPause",
-        playPauseActionTitle: String = "media.action.play",
-        playPauseActionIconName: String = "play",
-        nextActionID: String = "media.next",
-        nextActionTitle: String = "media.action.next",
-        nextActionIconName: String = "skipNext",
-        seekActionID: String = "media.seek",
-        toggleLyricsActionID: String = "media.toggleLyrics",
-        openAppActionID: String = "media.openPlayer",
-        refreshActionID: String = "media.refresh",
-        openSettingsActionID: String = "media.openSettings",
-        playbackMode: JadeMediaPlaybackMode = .shuffle,
-        cyclePlaybackModeActionID: String = "media.cyclePlaybackMode"
-    ) {
-        self.layout = layout
-        self.status = status
-        self.title = title
-        self.subtitle = subtitle
-        self.album = album
-        self.sourceName = sourceName
-        self.sourceIconName = sourceIconName
-        self.artworkBase64 = artworkBase64
-        self.artworkAppPath = artworkAppPath
-        self.ambientHex = ambientHex
-        self.isAppIconFallback = isAppIconFallback
-        self.duration = duration
-        self.position = position
-        self.positionCapturedAtEpoch = positionCapturedAtEpoch
-        self.supportsSeek = supportsSeek
-        self.supportsTransport = supportsTransport
-        self.lyrics = lyrics
-        self.previousLyric = previousLyric
-        self.currentLyric = currentLyric
-        self.nextLyric = nextLyric
-        self.showsLyricsMode = showsLyricsMode
-        self.waveformSeeds = waveformSeeds
-        self.previousActionID = previousActionID
-        self.previousActionTitle = previousActionTitle
-        self.previousActionIconName = previousActionIconName
-        self.playPauseActionID = playPauseActionID
-        self.playPauseActionTitle = playPauseActionTitle
-        self.playPauseActionIconName = playPauseActionIconName
-        self.nextActionID = nextActionID
-        self.nextActionTitle = nextActionTitle
-        self.nextActionIconName = nextActionIconName
-        self.seekActionID = seekActionID
-        self.toggleLyricsActionID = toggleLyricsActionID
-        self.openAppActionID = openAppActionID
-        self.refreshActionID = refreshActionID
-        self.openSettingsActionID = openSettingsActionID
-        self.playbackMode = playbackMode
-        self.cyclePlaybackModeActionID = cyclePlaybackModeActionID
-    }
-}
-
-/// Spatial footprint for declarative quick-note deck widgets (`玉笺`).
-public enum JadeNoteDeckLayout: String, Codable, Sendable, Equatable {
-    case compact1x1
-    case wide2x1
-    case tall1x2
-    case canvas2x2
-    case compartment
-}
-
-/// Availability and privacy status rendered by `JadeDeclarativeNode.noteDeck`.
-public enum JadeNoteDeckStatus: String, Codable, Sendable, Equatable {
-    case active
-    case empty
-    case mistRedacted
-}
-
-/// One note / checklist entry inside a declarative `JadeNoteDeckModel`.
-public struct JadeNoteDeckItem: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let text: String
-    public let tags: [String]
-    public let isDone: Bool
-    public let isPinned: Bool
-    public let relativeTime: String?
-
-    public init(
-        id: String,
-        text: String,
-        tags: [String] = [],
-        isDone: Bool = false,
-        isPinned: Bool = false,
-        relativeTime: String? = nil
-    ) {
-        self.id = id
-        self.text = text
-        self.tags = tags
-        self.isDone = isDone
-        self.isPinned = isPinned
-        self.relativeTime = relativeTime
-    }
-}
-
-/// Rich, pure-Foundation declarative payload for Obsidian Gold / Liquid Jade quick-note widgets (`玉笺`).
-/// Keeps `WeavePluginKit` 100% UI-free (`BKD-01`) while enabling tactile checklist rings, pinning, inline `#tags`,
-/// completion progress, and tailored layouts across all five Island footprints.
-public struct JadeNoteDeckModel: Codable, Sendable, Equatable {
-    public let layout: JadeNoteDeckLayout
-    public let status: JadeNoteDeckStatus
-    public let title: String
-    public let draft: String
-    public let placeholder: String
-    public let items: [JadeNoteDeckItem]
-    public let totalCount: Int
-    public let activeCount: Int
-    public let doneCount: Int
-    public let pinnedCount: Int
-    public let showCompleted: Bool
-    public let isPreviewMode: Bool
-    public let acceptedDraftID: String?
-    public let addActionID: String
-    public let toggleActionPrefix: String
-    public let pinActionPrefix: String
-    public let deleteActionPrefix: String
-    public let copyActionID: String
-    public let saveToDeskActionID: String
-    public let clearDoneActionID: String
-
-    public init(
-        layout: JadeNoteDeckLayout,
-        status: JadeNoteDeckStatus,
-        title: String,
-        draft: String = "",
-        placeholder: String = "quicknote.input.placeholder",
-        items: [JadeNoteDeckItem] = [],
-        totalCount: Int = 0,
-        activeCount: Int = 0,
-        doneCount: Int = 0,
-        pinnedCount: Int = 0,
-        showCompleted: Bool = true,
-        isPreviewMode: Bool = false,
-        acceptedDraftID: String? = nil,
-        addActionID: String = "quicknote.add",
-        toggleActionPrefix: String = "toggle:note.",
-        pinActionPrefix: String = "quicknote.pin.",
-        deleteActionPrefix: String = "quicknote.delete.",
-        copyActionID: String = "quicknote.copy",
-        saveToDeskActionID: String = "quicknote.saveToDesk",
-        clearDoneActionID: String = "quicknote.clearDone"
-    ) {
-        self.layout = layout
-        self.status = status
-        self.title = title
-        self.draft = draft
-        self.placeholder = placeholder
-        self.items = items
-        self.totalCount = totalCount
-        self.activeCount = activeCount
-        self.doneCount = doneCount
-        self.pinnedCount = pinnedCount
-        self.showCompleted = showCompleted
-        self.isPreviewMode = isPreviewMode
-        self.acceptedDraftID = acceptedDraftID
-        self.addActionID = addActionID
-        self.toggleActionPrefix = toggleActionPrefix
-        self.pinActionPrefix = pinActionPrefix
-        self.deleteActionPrefix = deleteActionPrefix
-        self.copyActionID = copyActionID
-        self.saveToDeskActionID = saveToDeskActionID
-        self.clearDoneActionID = clearDoneActionID
-    }
-}
-
-/// Runtime state of the Obsidian Gold Menu Bar deck (`敛星`, ADR-033).
-public enum JadeMenuBarDeckStatus: String, Codable, Sendable, Equatable {
-    case active
-    case needsAccessibility
-    case mistRedacted
-}
-
-/// Visual tone for the active menu-bar hiding engine indicator dot.
-public enum JadeMenuBarDeckEngineTone: String, Codable, Sendable, Equatable {
-    case jade
-    case amber
-    case muted
-}
-
-/// Visibility tier of an application managed by 敛星 (`MB-P1-01`, pure Foundation `BKD-01`).
-public enum JadeMenuBarAppTier: String, Codable, Sendable, Equatable {
-    /// Always visible in the top system menu bar and exempt from auto-hide.
-    case pinnedVisible
-    /// Collected (hidden in normal state; revealed when Temporary Reveal is active).
-    case collected
-    /// Always hidden even while Temporary Reveal is active (accessible on demand via 敛星).
-    case alwaysHidden
-}
-
-/// Visual layout mode for 敛星's Obsidian Gold deck (`MB-P3-01`, pure Foundation `BKD-01`).
-public enum JadeMenuBarDeckDisplayMode: String, Codable, Sendable, Equatable, CaseIterable {
-    /// Two-column detailed application tiles with name, tier badge, and sub-item counters.
-    case detailedList
-    /// Compact Obsidian Gold icon star-grid (7–10 native icons per row) fitting 24+ apps on first screen.
-    case compactStarGrid
-}
-
-/// View-only status filter for 敛星's Obsidian Gold deck (`MB-P3-03`, pure Foundation `BKD-01`).
-/// Filtering changes presentation only and never mutates hiding engine state.
-public enum JadeMenuBarDeckFilterMode: String, Codable, Sendable, Equatable, CaseIterable {
-    /// All known applications (running + collapsible not-running history).
-    case all
-    /// Currently running applications only.
-    case running
-    /// Applications classified into `.collected` or `.alwaysHidden`.
-    case collected
-}
-
-/// Individual status item belonging to a multi-item application (`MB-P1-04`, pure Foundation `BKD-01`).
-public struct JadeMenuBarDeckSubItem: Codable, Sendable, Equatable, Identifiable {
-    public let id: String
-    public let title: String
-    public let itemIndex: Int
-    public let isOverflowed: Bool
-
-    public init(
-        id: String,
-        title: String,
-        itemIndex: Int,
-        isOverflowed: Bool = false
-    ) {
-        self.id = id
-        self.title = title
-        self.itemIndex = itemIndex
-        self.isOverflowed = isOverflowed
-    }
-}
-
-/// Single application tile displayed inside `JadeObsidianMenuBarDeckView` (pure Foundation, `BKD-01`).
-public struct JadeMenuBarDeckAppItem: Codable, Sendable, Equatable, Identifiable {
-    public var id: String { bundleID }
-    public let bundleID: String
-    public let appName: String
-    public let appBundlePath: String?
-    public let isHidden: Bool
-    public let tier: JadeMenuBarAppTier
-    public let isFavoritePinned: Bool
-    public let isRunning: Bool
-    public let isOverflowed: Bool
-    public let itemCount: Int
-    public let primaryItemID: String?
-    public let subItems: [JadeMenuBarDeckSubItem]
-    /// Precomputed offline search tokens (lowercase pinyin full, pinyin initials, English word initials).
-    public let searchTokens: String
-
-    public init(
-        bundleID: String,
-        appName: String,
-        appBundlePath: String? = nil,
-        isHidden: Bool,
-        tier: JadeMenuBarAppTier? = nil,
-        isFavoritePinned: Bool = false,
-        isRunning: Bool,
-        isOverflowed: Bool,
-        itemCount: Int,
-        primaryItemID: String?,
-        subItems: [JadeMenuBarDeckSubItem] = [],
-        searchTokens: String = ""
-    ) {
-        let resolvedTier = tier ?? (isHidden ? .collected : .pinnedVisible)
-        self.bundleID = bundleID
-        self.appName = appName
-        self.appBundlePath = appBundlePath
-        self.isHidden = resolvedTier != .pinnedVisible
-        self.tier = resolvedTier
-        self.isFavoritePinned = isFavoritePinned
-        self.isRunning = isRunning
-        self.isOverflowed = isOverflowed
-        self.itemCount = itemCount
-        self.primaryItemID = primaryItemID
-        self.subItems = subItems
-        self.searchTokens = searchTokens
-    }
-}
-
-/// Complete declarative payload for the native Obsidian Gold 敛星 menu-bar compartment (`ADR-033`).
-public struct JadeMenuBarDeckModel: Codable, Sendable, Equatable {
-    public let status: JadeMenuBarDeckStatus
-    public let titleKey: String
-    public let engineStatusKey: String
-    public let engineTone: JadeMenuBarDeckEngineTone
-    public let installWarningKey: String?
-    public let searchQuery: String
-    public let isTemporarilyRevealed: Bool
-    public let hiddenCount: Int
-    public let totalCount: Int
-    public let items: [JadeMenuBarDeckAppItem]
-    public let scanActionID: String
-    public let toggleRevealActionID: String
-    public let requestAccessibilityActionID: String
-    public let pressActionPrefix: String
-    public let toggleHideActionPrefix: String
-    public let setTierActionPrefix: String
-    public let togglePinFavoriteActionPrefix: String
-    public let moveFavoriteUpActionPrefix: String
-    public let moveFavoriteDownActionPrefix: String
-    public let autoFocusSearchToken: UInt64
-    public let displayMode: JadeMenuBarDeckDisplayMode
-    public let uninstalledCount: Int
-    public let setDisplayModeActionPrefix: String
-    public let cleanupUninstalledActionID: String
-
-    public init(
-        status: JadeMenuBarDeckStatus,
-        titleKey: String = "plugin.menubar.widget.title",
-        engineStatusKey: String = "plugin.menubar.status.drawerOnly",
-        engineTone: JadeMenuBarDeckEngineTone = .muted,
-        installWarningKey: String? = nil,
-        searchQuery: String = "",
-        isTemporarilyRevealed: Bool = false,
-        hiddenCount: Int = 0,
-        totalCount: Int = 0,
-        items: [JadeMenuBarDeckAppItem] = [],
-        scanActionID: String = "menubar.scan",
-        toggleRevealActionID: String = "menubar.toggleReveal",
-        requestAccessibilityActionID: String = "menubar.requestAccessibility",
-        pressActionPrefix: String = "menubar.press:",
-        toggleHideActionPrefix: String = "menubar.hideApp:",
-        setTierActionPrefix: String = "menubar.setTier:",
-        togglePinFavoriteActionPrefix: String = "menubar.togglePin:",
-        moveFavoriteUpActionPrefix: String = "menubar.movePinUp:",
-        moveFavoriteDownActionPrefix: String = "menubar.movePinDown:",
-        autoFocusSearchToken: UInt64 = 0,
-        displayMode: JadeMenuBarDeckDisplayMode = .detailedList,
-        uninstalledCount: Int = 0,
-        setDisplayModeActionPrefix: String = "menubar.setDisplayMode:",
-        cleanupUninstalledActionID: String = "menubar.cleanupUninstalled"
-    ) {
-        self.status = status
-        self.titleKey = titleKey
-        self.engineStatusKey = engineStatusKey
-        self.engineTone = engineTone
-        self.installWarningKey = installWarningKey
-        self.searchQuery = searchQuery
-        self.isTemporarilyRevealed = isTemporarilyRevealed
-        self.hiddenCount = hiddenCount
-        self.totalCount = totalCount
-        self.items = items
-        self.scanActionID = scanActionID
-        self.toggleRevealActionID = toggleRevealActionID
-        self.requestAccessibilityActionID = requestAccessibilityActionID
-        self.pressActionPrefix = pressActionPrefix
-        self.toggleHideActionPrefix = toggleHideActionPrefix
-        self.setTierActionPrefix = setTierActionPrefix
-        self.togglePinFavoriteActionPrefix = togglePinFavoriteActionPrefix
-        self.moveFavoriteUpActionPrefix = moveFavoriteUpActionPrefix
-        self.moveFavoriteDownActionPrefix = moveFavoriteDownActionPrefix
-        self.autoFocusSearchToken = autoFocusSearchToken
-        self.displayMode = displayMode
-        self.uninstalledCount = uninstalledCount
-        self.setDisplayModeActionPrefix = setDisplayModeActionPrefix
-        self.cleanupUninstalledActionID = cleanupUninstalledActionID
-    }
-}
-
 /// Adaptive footprint layout for the native Obsidian Gold Calendar deck (`月令`).
 public enum JadeCalendarDeckLayout: String, Codable, Sendable, Equatable {
     case compact1x1
@@ -548,6 +58,9 @@ public struct JadeCalendarDeckEvent: Codable, Sendable, Equatable, Identifiable 
     public let isOngoing: Bool
     public let isPast: Bool
     public let progress: Double?
+    public let startEpoch: Double?
+    public let endEpoch: Double?
+    public let dayFraction: Double?
 
     public init(
         id: String,
@@ -562,7 +75,10 @@ public struct JadeCalendarDeckEvent: Codable, Sendable, Equatable, Identifiable 
         isAllDay: Bool = false,
         isOngoing: Bool = false,
         isPast: Bool = false,
-        progress: Double? = nil
+        progress: Double? = nil,
+        startEpoch: Double? = nil,
+        endEpoch: Double? = nil,
+        dayFraction: Double? = nil
     ) {
         self.id = id
         self.title = title
@@ -577,6 +93,9 @@ public struct JadeCalendarDeckEvent: Codable, Sendable, Equatable, Identifiable 
         self.isOngoing = isOngoing
         self.isPast = isPast
         self.progress = progress
+        self.startEpoch = startEpoch
+        self.endEpoch = endEpoch
+        self.dayFraction = dayFraction
     }
 }
 
@@ -647,6 +166,8 @@ public struct JadeCalendarDeckModel: Codable, Sendable, Equatable {
     public let copyMeetingLinkActionID: String
     public let copyMeetingLinkPrefix: String
     public let openCalendarAppActionID: String
+    public let controlCenterTileSize: ControlCenterTileSize?
+    public let snapshotEpoch: Double?
 
     public init(
         layout: JadeCalendarDeckLayout,
@@ -681,7 +202,9 @@ public struct JadeCalendarDeckModel: Codable, Sendable, Equatable {
         joinMeetingActionPrefix: String = "calendar.joinMeeting.",
         copyMeetingLinkActionID: String = "calendar.copyMeetingLink",
         copyMeetingLinkPrefix: String = "calendar.copyMeetingLink.",
-        openCalendarAppActionID: String = "calendar.openCalendarApp"
+        openCalendarAppActionID: String = "calendar.openCalendarApp",
+        controlCenterTileSize: ControlCenterTileSize? = nil,
+        snapshotEpoch: Double? = nil
     ) {
         self.layout = layout
         self.status = status
@@ -716,6 +239,8 @@ public struct JadeCalendarDeckModel: Codable, Sendable, Equatable {
         self.copyMeetingLinkActionID = copyMeetingLinkActionID
         self.copyMeetingLinkPrefix = copyMeetingLinkPrefix
         self.openCalendarAppActionID = openCalendarAppActionID
+        self.controlCenterTileSize = controlCenterTileSize
+        self.snapshotEpoch = snapshotEpoch
     }
 }
 
@@ -876,6 +401,46 @@ public struct JadeWeatherCityChip: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Lightweight autocomplete suggestion entry for declarative weather city search.
+public struct JadeWeatherCitySuggestion: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let name: String
+    public let subtitle: String?
+    public let query: String
+    public let aliases: [String]
+    public let isAdded: Bool
+
+    public init(
+        id: String,
+        name: String,
+        subtitle: String? = nil,
+        query: String,
+        aliases: [String] = [],
+        isAdded: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.subtitle = subtitle
+        self.query = query
+        self.aliases = aliases
+        self.isAdded = isAdded
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, subtitle, query, aliases, isAdded
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        query = try c.decodeIfPresent(String.self, forKey: .query) ?? name
+        aliases = try c.decodeIfPresent([String].self, forKey: .aliases) ?? []
+        isAdded = try c.decodeIfPresent(Bool.self, forKey: .isAdded) ?? false
+    }
+}
+
 /// Complete declarative weather observatory payload rendered natively by `JadeObsidianWeatherDeckView`.
 /// Keeps `WeavePluginKit` 100% Foundation-only while enabling GPU-composited atmospheric animations
 /// across all Island widget footprints (`1×1`, `2×1`, `1×2`, `2×2`), dedicated compartments, Hub pages,
@@ -904,6 +469,11 @@ public struct JadeWeatherDeckModel: Codable, Sendable, Equatable {
     public let cycleSceneActionID: String?
     public let toggleUnitActionID: String?
     public let locateActionID: String?
+    public let addCityActionID: String?
+    public let addCityFieldID: String?
+    public let addCityPlaceholder: String?
+    public let removeCityActionID: String?
+    public let citySuggestions: [JadeWeatherCitySuggestion]
     public let showsCardFrame: Bool
 
     public init(
@@ -930,6 +500,11 @@ public struct JadeWeatherDeckModel: Codable, Sendable, Equatable {
         cycleSceneActionID: String? = nil,
         toggleUnitActionID: String? = nil,
         locateActionID: String? = nil,
+        addCityActionID: String? = nil,
+        addCityFieldID: String? = nil,
+        addCityPlaceholder: String? = nil,
+        removeCityActionID: String? = nil,
+        citySuggestions: [JadeWeatherCitySuggestion] = [],
         showsCardFrame: Bool = false
     ) {
         self.layout = layout
@@ -955,6 +530,11 @@ public struct JadeWeatherDeckModel: Codable, Sendable, Equatable {
         self.cycleSceneActionID = cycleSceneActionID
         self.toggleUnitActionID = toggleUnitActionID
         self.locateActionID = locateActionID
+        self.addCityActionID = addCityActionID
+        self.addCityFieldID = addCityFieldID
+        self.addCityPlaceholder = addCityPlaceholder
+        self.removeCityActionID = removeCityActionID
+        self.citySuggestions = citySuggestions
         self.showsCardFrame = showsCardFrame
     }
 
@@ -964,6 +544,7 @@ public struct JadeWeatherDeckModel: Codable, Sendable, Equatable {
         case solarProgress, sunriseLabel, sunsetLabel
         case hourly, daily, metrics, cities
         case refreshActionID, nextCityActionID, cycleSceneActionID, toggleUnitActionID, locateActionID
+        case addCityActionID, addCityFieldID, addCityPlaceholder, removeCityActionID, citySuggestions
         case showsCardFrame
     }
 
@@ -992,6 +573,11 @@ public struct JadeWeatherDeckModel: Codable, Sendable, Equatable {
         cycleSceneActionID = try c.decodeIfPresent(String.self, forKey: .cycleSceneActionID)
         toggleUnitActionID = try c.decodeIfPresent(String.self, forKey: .toggleUnitActionID)
         locateActionID = try c.decodeIfPresent(String.self, forKey: .locateActionID)
+        addCityActionID = try c.decodeIfPresent(String.self, forKey: .addCityActionID)
+        addCityFieldID = try c.decodeIfPresent(String.self, forKey: .addCityFieldID)
+        addCityPlaceholder = try c.decodeIfPresent(String.self, forKey: .addCityPlaceholder)
+        removeCityActionID = try c.decodeIfPresent(String.self, forKey: .removeCityActionID)
+        citySuggestions = try c.decodeIfPresent([JadeWeatherCitySuggestion].self, forKey: .citySuggestions) ?? []
         showsCardFrame = try c.decodeIfPresent(Bool.self, forKey: .showsCardFrame) ?? false
     }
 }
@@ -1088,6 +674,14 @@ public struct JadeFlowDeckModel: Codable, Sendable, Equatable {
     public let lastRunSummary: JadeFlowDeckLastRun?
     public let openStudioActionID: String
     public let isPreviewMode: Bool
+    /// Optional active-run telemetry for horological State 02 Shuttle Transit deformation (backward-compatible).
+    public let activeWorkflowID: String?
+    public let activeStepIndex: Int?
+    public let activeStepTotal: Int?
+    public let activeStepIcons: [String]?
+    public let cancelRunActionID: String?
+    /// Explicit Control Center tile footprint (`.card2x2` / `.wide4x2`) when rendered inside ADR-039 Control Center.
+    public let controlCenterTileSize: ControlCenterTileSize?
 
     public init(
         layout: JadeFlowDeckLayout = .wide2x1,
@@ -1098,7 +692,13 @@ public struct JadeFlowDeckModel: Codable, Sendable, Equatable {
         runningWorkflowName: String? = nil,
         lastRunSummary: JadeFlowDeckLastRun? = nil,
         openStudioActionID: String = "openStudio",
-        isPreviewMode: Bool = false
+        isPreviewMode: Bool = false,
+        activeWorkflowID: String? = nil,
+        activeStepIndex: Int? = nil,
+        activeStepTotal: Int? = nil,
+        activeStepIcons: [String]? = nil,
+        cancelRunActionID: String? = nil,
+        controlCenterTileSize: ControlCenterTileSize? = nil
     ) {
         self.layout = layout
         self.status = status
@@ -1109,6 +709,154 @@ public struct JadeFlowDeckModel: Codable, Sendable, Equatable {
         self.lastRunSummary = lastRunSummary
         self.openStudioActionID = openStudioActionID
         self.isPreviewMode = isPreviewMode
+        self.activeWorkflowID = activeWorkflowID
+        self.activeStepIndex = activeStepIndex
+        self.activeStepTotal = activeStepTotal
+        self.activeStepIcons = activeStepIcons
+        self.cancelRunActionID = cancelRunActionID
+        self.controlCenterTileSize = controlCenterTileSize
+    }
+}
+
+/// Layout density for the native horological **译枢 (Yishu / Translate)** deck.
+public enum JadeTranslateDeckLayout: String, Codable, Sendable, Equatable {
+    case compact1x1
+    case wide2x1
+    case tall1x2
+    case canvas2x2
+    case compartment
+}
+
+/// Visual operational state of the native horological **译枢** deck.
+public enum JadeTranslateDeckStatus: String, Codable, Sendable, Equatable {
+    case ready
+    case translated
+    case missingLanguagePack
+    case error
+    case mistRedacted
+}
+
+/// One selectable translation engine medallion rendered inside `JadeObsidianTranslateDeckView`.
+public struct JadeTranslateDeckEngineOption: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let titleKey: String
+    public let iconName: String
+    public let actionID: String
+    public let isSelected: Bool
+
+    public init(
+        id: String,
+        titleKey: String,
+        iconName: String,
+        actionID: String,
+        isSelected: Bool = false
+    ) {
+        self.id = id
+        self.titleKey = titleKey
+        self.iconName = iconName
+        self.actionID = actionID
+        self.isSelected = isSelected
+    }
+}
+
+/// Complete declarative payload rendered natively by `JadeObsidianTranslateDeckView` (`译枢`).
+public struct JadeTranslateDeckModel: Codable, Sendable, Equatable {
+    public let layout: JadeTranslateDeckLayout
+    public let status: JadeTranslateDeckStatus
+    public let title: String
+    public let draftText: String
+    public let sourceText: String
+    public let translatedText: String
+    public let formattedOutput: String
+    public let sourceShortCode: String?
+    public let targetShortCode: String
+    public let pairDisplayLabel: String?
+    public let isBilingual: Bool
+    public let activeEngineID: String
+    public let activeEngineTitleKey: String
+    public let activeEngineIconName: String
+    public let engineOptions: [JadeTranslateDeckEngineOption]
+    public let statusMessageKey: String?
+    public let translatedCount: Int
+    public let isPreviewMode: Bool
+    public let submitDraftActionID: String
+    public let translateInputActionID: String
+    public let translateClipboardActionID: String
+    public let cycleTargetActionID: String
+    public let swapLanguagesActionID: String
+    public let cycleEngineActionID: String
+    public let toggleBilingualActionID: String
+    public let copyResultActionID: String
+    public let saveToDeskActionID: String
+    public let pinToScreenActionID: String
+    public let clearActionID: String
+    public let openLanguageSettingsActionID: String
+    public let controlCenterTileSize: ControlCenterTileSize?
+
+    public init(
+        layout: JadeTranslateDeckLayout = .wide2x1,
+        status: JadeTranslateDeckStatus = .ready,
+        title: String = "plugin.translate.widget.title",
+        draftText: String = "",
+        sourceText: String = "",
+        translatedText: String = "",
+        formattedOutput: String = "",
+        sourceShortCode: String? = nil,
+        targetShortCode: String = "Auto",
+        pairDisplayLabel: String? = nil,
+        isBilingual: Bool = false,
+        activeEngineID: String = "appleOffline",
+        activeEngineTitleKey: String = "settings.translate.engine.appleOffline",
+        activeEngineIconName: String = "engineAppleLocal",
+        engineOptions: [JadeTranslateDeckEngineOption] = [],
+        statusMessageKey: String? = nil,
+        translatedCount: Int = 0,
+        isPreviewMode: Bool = false,
+        submitDraftActionID: String = "submit:draft",
+        translateInputActionID: String = "translate.input",
+        translateClipboardActionID: String = "translate.clipboard",
+        cycleTargetActionID: String = "translate.cycleTarget",
+        swapLanguagesActionID: String = "translate.swap",
+        cycleEngineActionID: String = "translate.cycleEngine",
+        toggleBilingualActionID: String = "translate.toggleBilingual",
+        copyResultActionID: String = "translate.copy",
+        saveToDeskActionID: String = "translate.saveToDesk",
+        pinToScreenActionID: String = "translate.pin",
+        clearActionID: String = "translate.clear",
+        openLanguageSettingsActionID: String = "translate.openLanguageSettings",
+        controlCenterTileSize: ControlCenterTileSize? = nil
+    ) {
+        self.layout = layout
+        self.status = status
+        self.title = title
+        self.draftText = draftText
+        self.sourceText = sourceText
+        self.translatedText = translatedText
+        self.formattedOutput = formattedOutput
+        self.sourceShortCode = sourceShortCode
+        self.targetShortCode = targetShortCode
+        self.pairDisplayLabel = pairDisplayLabel
+        self.isBilingual = isBilingual
+        self.activeEngineID = activeEngineID
+        self.activeEngineTitleKey = activeEngineTitleKey
+        self.activeEngineIconName = activeEngineIconName
+        self.engineOptions = engineOptions
+        self.statusMessageKey = statusMessageKey
+        self.translatedCount = max(0, translatedCount)
+        self.isPreviewMode = isPreviewMode
+        self.submitDraftActionID = submitDraftActionID
+        self.translateInputActionID = translateInputActionID
+        self.translateClipboardActionID = translateClipboardActionID
+        self.cycleTargetActionID = cycleTargetActionID
+        self.swapLanguagesActionID = swapLanguagesActionID
+        self.cycleEngineActionID = cycleEngineActionID
+        self.toggleBilingualActionID = toggleBilingualActionID
+        self.copyResultActionID = copyResultActionID
+        self.saveToDeskActionID = saveToDeskActionID
+        self.pinToScreenActionID = pinToScreenActionID
+        self.clearActionID = clearActionID
+        self.openLanguageSettingsActionID = openLanguageSettingsActionID
+        self.controlCenterTileSize = controlCenterTileSize
     }
 }
 
@@ -1163,12 +911,14 @@ public indirect enum JadeDeclarativeNode: Codable, Sendable, Equatable, Identifi
     case menuBarDeck(id: String, model: JadeMenuBarDeckModel)
     /// Rich native Obsidian Gold calendar & almanac deck (`月令`).
     case calendarDeck(id: String, model: JadeCalendarDeckModel)
-    /// Rich native Obsidian Gold atmospheric weather observatory deck (`晴岚` & third-party climate plugins).
+    /// Rich native Obsidian Gold atmospheric weather observatory deck (`万象` & third-party climate plugins).
     case weatherDeck(id: String, model: JadeWeatherDeckModel)
     /// Rich native Obsidian Gold Live Activities & system pulse deck (`知微`, ADR-034).
     case livePulseDeck(id: String, model: JadeLivePulseDeckModel)
     /// Rich native Obsidian Gold serial workflow launcher deck (`织流`).
     case flowDeck(id: String, model: JadeFlowDeckModel)
+    /// Rich native Obsidian Gold × Song Celadon multi-engine translation instrument deck (`译枢`).
+    case translateDeck(id: String, model: JadeTranslateDeckModel)
 
     public var id: String {
         switch self {
@@ -1194,7 +944,8 @@ public indirect enum JadeDeclarativeNode: Codable, Sendable, Equatable, Identifi
              .calendarDeck(let id, _),
              .weatherDeck(let id, _),
              .livePulseDeck(let id, _),
-             .flowDeck(let id, _):
+             .flowDeck(let id, _),
+             .translateDeck(let id, _):
             return id
         }
     }
@@ -1207,19 +958,39 @@ public struct JadeDeclarativeViewSnapshot: Codable, Sendable, Equatable {
     public let iconName: String
     public let nodes: [JadeDeclarativeNode]
     public let revision: UInt64
+    /// Optional follow-up action ID that the host dispatches asynchronously after
+    /// presenting this snapshot so interactive switches stay instantaneous while
+    /// live network or heavy refreshes complete in the background.
+    public let deferredActionID: String?
 
     public init(
         title: String,
         subtitle: String? = nil,
         iconName: String = "plugins",
         nodes: [JadeDeclarativeNode],
-        revision: UInt64 = 1
+        revision: UInt64 = 1,
+        deferredActionID: String? = nil
     ) {
         self.title = title
         self.subtitle = subtitle
         self.iconName = iconName
         self.nodes = nodes
         self.revision = revision
+        self.deferredActionID = deferredActionID
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case title, subtitle, iconName, nodes, revision, deferredActionID
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decode(String.self, forKey: .title)
+        subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        iconName = try c.decodeIfPresent(String.self, forKey: .iconName) ?? "plugins"
+        nodes = try c.decodeIfPresent([JadeDeclarativeNode].self, forKey: .nodes) ?? []
+        revision = try c.decodeIfPresent(UInt64.self, forKey: .revision) ?? 1
+        deferredActionID = try c.decodeIfPresent(String.self, forKey: .deferredActionID)
     }
 }
 

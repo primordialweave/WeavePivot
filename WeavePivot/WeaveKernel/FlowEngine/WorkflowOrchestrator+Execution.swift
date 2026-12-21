@@ -418,7 +418,11 @@ extension WorkflowOrchestrator {
             let enabledSteps = checkpoint.workflowSnapshot.steps.filter(\.isEnabled)
             guard checkpoint.nextStepIndex < enabledSteps.count else { return [] }
             isExecutingRun = true
-            defer { isExecutingRun = false }
+            cancelRequestedDuringLoad = false
+            defer {
+                isExecutingRun = false
+                cancelRequestedDuringLoad = false
+            }
             let nextRunID = UUID()
             // Isolate retry temp directory from prior checkpoint so subsequent failures or cleanup never alias/delete live artifacts (`P2-17`).
             let isolatedTempManager = FlowTempArtifactManager(runID: nextRunID)
@@ -444,6 +448,10 @@ extension WorkflowOrchestrator {
                     )
                 }
             }.value
+            if cancelRequestedDuringLoad {
+                isolatedTempManager.cleanup()
+                return []
+            }
             let result = await executePipeline(
                 runID: nextRunID,
                 tempManager: isolatedTempManager,
@@ -531,6 +539,7 @@ extension WorkflowOrchestrator {
             safeModeActive: isSafeModeActive(),
             onDeviceAIEnabled: onDeviceAIEnabled,
             onDeviceAIService: onDeviceAIService,
+            translationService: translationService,
             externalExtensionPolicy: externalExtensionPolicy
         )
         let taskSubmission = TaskSubmission(
@@ -676,6 +685,9 @@ extension WorkflowOrchestrator {
             }
         }
         activeEngineTaskID = engineRunID
+        if cancelRequestedDuringLoad {
+            await taskEngine.cancel(id: engineRunID)
+        }
         await taskEngine.awaitCompletion(id: engineRunID)
         activeEngineTaskID = nil
 

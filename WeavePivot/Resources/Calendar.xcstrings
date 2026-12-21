@@ -154,6 +154,23 @@
         }
       }
     },
+    "calendar.action.slideToJoin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SLIDE TO JOIN"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滑动入会"
+          }
+        }
+      }
+    },
     "calendar.action.today": {
       "extractionState": "manual",
       "localizations": {

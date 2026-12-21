@@ -325,7 +325,6 @@ public struct JadeDeclarativeViewRenderer: View {
                         resolveText: resolveText,
                         onAction: onAction
                     )
-                    .padding(model.layout == .compact1x1 ? 0 : 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 )
             }
@@ -343,6 +342,19 @@ public struct JadeDeclarativeViewRenderer: View {
             )
 
         case .noteDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianNoteDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
             return AnyView(
                 JadeObsidianNoteDeckView(
                     pluginID: pluginID,
@@ -351,12 +363,25 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(embedDeckFrame ? 12 : 10)
-                .frame(maxWidth: .infinity, minHeight: embedDeckFrame ? 168 : 0, maxHeight: embedDeckFrame ? nil : .infinity)
-                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: embedDeckFrame))
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: true))
             )
 
         case .menuBarDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianMenuBarDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
             return AnyView(
                 JadeObsidianMenuBarDeckView(
                     pluginID: pluginID,
@@ -369,6 +394,19 @@ public struct JadeDeclarativeViewRenderer: View {
             )
 
         case .calendarDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianCalendarDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
             let framed = embedDeckFrame && model.layout != .compartment
             return AnyView(
                 JadeObsidianCalendarDeckView(
@@ -378,11 +416,10 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(framed ? 12 : (embedDeckFrame ? 0 : 10))
+                .padding(framed ? 12 : 0)
                 .frame(
                     maxWidth: .infinity,
-                    minHeight: embedDeckFrame ? (model.layout == .compartment ? 244 : 168) : 0,
-                    maxHeight: embedDeckFrame ? nil : .infinity
+                    minHeight: model.layout == .compartment ? 196 : 168
                 )
                 .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: framed))
             )
@@ -412,6 +449,11 @@ public struct JadeDeclarativeViewRenderer: View {
                 cycleSceneActionID: model.cycleSceneActionID,
                 toggleUnitActionID: model.toggleUnitActionID,
                 locateActionID: model.locateActionID,
+                addCityActionID: model.addCityActionID,
+                addCityFieldID: model.addCityFieldID,
+                addCityPlaceholder: model.addCityPlaceholder,
+                removeCityActionID: model.removeCityActionID,
+                citySuggestions: model.citySuggestions,
                 showsCardFrame: embedDeckFrame
             )
             return AnyView(
@@ -426,6 +468,19 @@ public struct JadeDeclarativeViewRenderer: View {
             )
 
         case .livePulseDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianLivePulseDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
             return AnyView(
                 JadeObsidianLivePulseDeckView(
                     pluginID: pluginID,
@@ -434,12 +489,25 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(embedDeckFrame ? 12 : 10)
-                .frame(maxWidth: .infinity, minHeight: embedDeckFrame ? 168 : 0, maxHeight: embedDeckFrame ? nil : .infinity)
-                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: embedDeckFrame))
+                .padding(model.layout == .compartment ? 0 : 12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: model.layout != .compartment))
             )
 
         case .flowDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianFlowDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
             return AnyView(
                 JadeObsidianFlowDeckView(
                     pluginID: pluginID,
@@ -448,9 +516,36 @@ public struct JadeDeclarativeViewRenderer: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .padding(embedDeckFrame ? 12 : 10)
-                .frame(maxWidth: .infinity, minHeight: embedDeckFrame ? 168 : 0, maxHeight: embedDeckFrame ? nil : .infinity)
-                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: embedDeckFrame))
+                .padding(model.layout == .compartment ? 0 : 12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: model.layout != .compartment))
+            )
+
+        case .translateDeck(_, let model):
+            if !embedDeckFrame {
+                return AnyView(
+                    JadeObsidianTranslateDeckView(
+                        pluginID: pluginID,
+                        surfaceID: surfaceID,
+                        model: model,
+                        compactControlCenterCard: true,
+                        resolveText: resolveText,
+                        onAction: onAction
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                )
+            }
+            return AnyView(
+                JadeObsidianTranslateDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .padding(model.layout == .compartment ? 0 : 12)
+                .frame(maxWidth: .infinity, minHeight: 168)
+                .modifier(DeckRendererSurfaceModifier(surfacePalette: surfacePalette, showsBackground: model.layout != .compartment))
             )
         }
     }
