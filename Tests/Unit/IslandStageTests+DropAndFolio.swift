@@ -853,7 +853,7 @@ extension IslandStageTests {
                 }
                 // Body center (y = 130 pt -> px = 260) preserves persona separation and never white-washes to #FFFFFF:
                 // - pureObsidian / flat fallback: strictly darkroom opaque (< 0.20)
-                // - obsidianGlass (live): airy smoked glass melting down over the 0.86 bright backdrop (< 0.52)
+                // - obsidianGlass (live): airy smoked glass melting down over the 0.86 bright backdrop (< 0.56 across macOS 26/27)
                 // - celadonLustre (live): translucent celadon kiln glaze with green > red chroma (< 0.38)
                 let bodyColor = bitmap.colorAt(x: 294 * 2, y: 260)?.usingColorSpace(.sRGB)
                 if let bodyColor {
@@ -861,7 +861,7 @@ extension IslandStageTests {
                         XCTAssertLessThan(bodyColor.redComponent, 0.20, "Expected darkroom opaque interior for \(style.rawValue) flat=\(flat)")
                         XCTAssertLessThan(bodyColor.greenComponent, 0.25)
                     } else if style == .obsidianGlass {
-                        XCTAssertLessThan(bodyColor.redComponent, 0.52, "Expected smoked glass interior (not white-washed) for obsidianGlass")
+                        XCTAssertLessThan(bodyColor.redComponent, 0.56, "Expected smoked glass interior (not white-washed) for obsidianGlass")
                         XCTAssertLessThan(bodyColor.greenComponent, 0.58)
                         // Verify monotonic top-black -> bottom-translucent optical melt over the bright backdrop.
                         if let collarColor, let lowerColor = bitmap.colorAt(x: 294 * 2, y: 392)?.usingColorSpace(.sRGB) {

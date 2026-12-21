@@ -340,6 +340,14 @@ final class IslandHostContainerView: NSView {
         hostingView.rootView = view
     }
 
+    /// Requests a SwiftUI/AppKit layout pass inside the constant-size `panelFrame` canvas when
+    /// inner island geometry (such as width-only plugin compartment resizing) changes without
+    /// resizing the hosting `NSPanel`.
+    func invalidateHostingLayout() {
+        hostingView.needsLayout = true
+        needsLayout = true
+    }
+
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

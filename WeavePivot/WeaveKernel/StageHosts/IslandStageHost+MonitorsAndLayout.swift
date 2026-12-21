@@ -366,7 +366,11 @@ extension IslandStageHost {
         if let panel, panel.frame != nextLayout.panelFrame {
             panel.setFrame(nextLayout.panelFrame, display: false)
         }
+        let previousIslandRect = panel?.activeHitCanvasRect ?? .zero
         panel?.activeHitCanvasRect = nextLayout.islandRect
+        if previousIslandRect != nextLayout.islandRect {
+            containerView?.invalidateHostingLayout()
+        }
         panel?.companionHitCanvasRect = nextLayout.externalCompanionRect ?? .zero
         panel?.satelliteHitCanvasRect = nextLayout.satelliteOrbRect(
             hasBadge: activeSatelliteBadge != nil,

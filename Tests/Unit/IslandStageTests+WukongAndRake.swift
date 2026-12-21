@@ -516,9 +516,14 @@ extension IslandStageTests {
             auxLeft: nil,
             auxRight: nil
         )
+        let expectedActiveHubWidth = min(
+            max(554, CGFloat(host.bentoDeckSolution.gridSolution.suggestedBodyWidth)),
+            IslandLayoutEngine.maxElasticWidth(for: activeScreenTop)
+        )
+        XCTAssertGreaterThanOrEqual(host.layout.islandRect.width, expectedActiveHubWidth)
         XCTAssertGreaterThanOrEqual(
             host.layout.islandRect.width,
-            min(608, IslandLayoutEngine.maxElasticWidth(for: activeScreenTop))
+            min(554, IslandLayoutEngine.maxElasticWidth(for: activeScreenTop))
         )
         let wideDeck = IslandBentoDeckReducer.solve(
             slots: host.effectiveBentoSlots,

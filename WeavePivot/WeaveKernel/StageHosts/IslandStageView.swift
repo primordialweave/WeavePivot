@@ -1193,9 +1193,24 @@ private struct IslandNonAnimatingWidthBox: Layout {
     ) -> CGSize {
         let childWidth = max(0, width)
         let boxWidth = max(0, reportedWidth ?? childWidth)
-        let resolvedHeight = proposal.height ?? subviews.first?.sizeThatFits(
-            ProposedViewSize(width: childWidth, height: nil)
-        ).height ?? 0
+        let resolvedHeight: CGFloat
+        if let proposedHeight = proposal.height {
+            // For active non-frozen slots (`reportedWidth == nil`, e.g. plugin compartments),
+            // propagate the concrete width proposal through `sizeThatFits` as well as `placeSubviews`
+            // so AppKit-backed `ScrollView` hosts resize deterministically on macOS 26 even during
+            // width-only updates where height stays constant. Frozen warm slots (`reportedWidth != nil`)
+            // intentionally skip child probing so hidden decks never reflow.
+            if reportedWidth == nil {
+                _ = subviews.first?.sizeThatFits(
+                    ProposedViewSize(width: childWidth, height: proposedHeight)
+                )
+            }
+            resolvedHeight = proposedHeight
+        } else {
+            resolvedHeight = subviews.first?.sizeThatFits(
+                ProposedViewSize(width: childWidth, height: nil)
+            ).height ?? 0
+        }
         return CGSize(width: boxWidth, height: max(0, resolvedHeight))
     }
 
