@@ -135,9 +135,11 @@ extension IslandStageTests {
             while Date() < deadline {
                 RunLoop.main.run(until: Date().addingTimeInterval(0.016))
                 host.containerView?.layoutSubtreeIfNeeded()
+                host.panel?.displayIfNeeded()
                 if predicate() { return true }
             }
             host.containerView?.layoutSubtreeIfNeeded()
+            host.panel?.displayIfNeeded()
             return predicate()
         }
 

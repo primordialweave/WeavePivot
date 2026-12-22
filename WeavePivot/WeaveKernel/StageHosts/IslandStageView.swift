@@ -321,6 +321,7 @@ struct IslandStageView: View {
             host.islandPreferences.rimPalette == .goldenWeft ? .obsidianGold : host.accentMaterial
         )
         .environment(\.jadeLanguage, host.language)
+        .environment(\.jadeReduceMotionOverride, effectiveReduceMotion)
         .preferredColorScheme(.dark)
     }
 
@@ -692,8 +693,7 @@ private struct IslandWarmCompartmentDeckContainer: View {
             if case .plugin(let widgetID) = activeKey {
                 IslandNonAnimatingWidthBox(width: containerWidth) {
                     IslandPluginCompartmentView(host: host, widgetID: widgetID, optics: optics)
-                        .frame(width: max(0, containerWidth), alignment: .topLeading)
-                        .frame(maxHeight: .infinity, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .environment(\.jadeWarmTabActivity, pluginSlotActivity)
                 }
                 .id(widgetID)
