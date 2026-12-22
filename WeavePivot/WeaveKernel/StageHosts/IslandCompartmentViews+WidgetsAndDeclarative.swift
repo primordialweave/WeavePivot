@@ -58,8 +58,11 @@ struct IslandPluginCompartmentView: View {
     @Bindable var host: IslandStageHost
     let widgetID: String
     let optics: IslandAccentOptics
+    let containerWidth: CGFloat
 
     var body: some View {
+        let resolvedWidth = max(0, containerWidth)
+        let innerWidth = max(0, resolvedWidth - 28)
         let desc = host.descriptor(forWidgetID: widgetID)
         let size = host.islandPreferences.widgetPlacements.first(where: { $0.widgetID == widgetID })?.size
             ?? desc?.defaultSize
@@ -123,8 +126,10 @@ struct IslandPluginCompartmentView: View {
                             isCompartment: true
                         )
                     }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(width: innerWidth, alignment: .topLeading)
                     .padding(.horizontal, 14)
+                    .frame(width: resolvedWidth, alignment: .topLeading)
+                    .animation(nil, value: resolvedWidth)
                     .onGeometryChange(
                         for: CGSize.self,
                         of: { $0.size }
@@ -133,6 +138,9 @@ struct IslandPluginCompartmentView: View {
                         host.updatePluginCompartmentSize(measuredSize, widgetID: widgetID)
                     }
                 }
+                .frame(width: resolvedWidth, alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .animation(nil, value: resolvedWidth)
             } else if isInsetHeaderlessDeck, let snapshot, let desc {
                 JadeScrollViewport(reservesTrailingGutter: false) {
                     IslandObsidianDeclarativeView(
@@ -151,9 +159,11 @@ struct IslandPluginCompartmentView: View {
                         )
                     }
                     .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(width: innerWidth, alignment: .topLeading)
                     .jadeSurface(.inset, radius: 15, allowsCompactFiligree: true)
                     .padding(.horizontal, 14)
+                    .frame(width: resolvedWidth, alignment: .topLeading)
+                    .animation(nil, value: resolvedWidth)
                     .onGeometryChange(
                         for: CGSize.self,
                         of: { $0.size }
@@ -161,6 +171,9 @@ struct IslandPluginCompartmentView: View {
                         host.updatePluginCompartmentSize(measuredSize, widgetID: widgetID)
                     }
                 }
+                .frame(width: resolvedWidth, alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .animation(nil, value: resolvedWidth)
             } else {
                 JadeScrollViewport(reservesTrailingGutter: false) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -201,9 +214,11 @@ struct IslandPluginCompartmentView: View {
                         }
                     }
                     .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .frame(width: innerWidth, alignment: .topLeading)
                     .jadeSurface(.card, radius: 16)
                     .padding(.horizontal, 14)
+                    .frame(width: resolvedWidth, alignment: .topLeading)
+                    .animation(nil, value: resolvedWidth)
                     .onGeometryChange(
                         for: CGSize.self,
                         of: { $0.size }
@@ -212,6 +227,9 @@ struct IslandPluginCompartmentView: View {
                         host.updatePluginCompartmentSize(measuredSize, widgetID: widgetID)
                     }
                 }
+                .frame(width: resolvedWidth, alignment: .topLeading)
+                .frame(maxHeight: .infinity, alignment: .topLeading)
+                .animation(nil, value: resolvedWidth)
             }
         }
         .background(alignment: .topLeading) {
