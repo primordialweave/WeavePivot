@@ -976,7 +976,15 @@ public struct IslandNonAnimatingCanvasBox: Layout {
         subviews: Subviews,
         cache: inout ()
     ) -> CGSize {
-        CGSize(width: max(0, canvasWidth), height: max(0, canvasHeight))
+        let resolvedWidth = max(0, contentWidth)
+        let resolvedHeight = max(0, contentHeight)
+        if resolvedWidth > 0, resolvedHeight > 0 {
+            let childProposal = ProposedViewSize(width: resolvedWidth, height: resolvedHeight)
+            for subview in subviews {
+                _ = subview.sizeThatFits(childProposal)
+            }
+        }
+        return CGSize(width: max(0, canvasWidth), height: max(0, canvasHeight))
     }
 
     public func placeSubviews(

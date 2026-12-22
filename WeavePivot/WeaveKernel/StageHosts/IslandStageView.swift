@@ -692,7 +692,8 @@ private struct IslandWarmCompartmentDeckContainer: View {
             if case .plugin(let widgetID) = activeKey {
                 IslandNonAnimatingWidthBox(width: containerWidth) {
                     IslandPluginCompartmentView(host: host, widgetID: widgetID, optics: optics)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(width: max(0, containerWidth), alignment: .topLeading)
+                        .frame(maxHeight: .infinity, alignment: .topLeading)
                         .environment(\.jadeWarmTabActivity, pluginSlotActivity)
                 }
                 .id(widgetID)
