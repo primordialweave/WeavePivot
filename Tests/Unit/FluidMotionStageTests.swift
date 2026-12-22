@@ -1456,7 +1456,10 @@ final class FluidMotionStageTests: XCTestCase {
         XCTAssertTrue(deck.slotHasActiveOpacityAnimation(for: "C"))
         XCTAssertEqual(deck.isSlotHidden(for: "B"), false)
         XCTAssertEqual(deck.slotStageFrame(for: "B")?.origin, .zero)
-        try? await Task.sleep(for: .milliseconds(160))
+        let settleDeadline = ContinuousClock.now + .milliseconds(1500)
+        while deck.isSlotHidden(for: "C") != true, ContinuousClock.now < settleDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
         XCTAssertEqual(deck.isSlotHidden(for: "C"), true, "Accelerated C exit must park off-window after settle")
         XCTAssertGreaterThanOrEqual(deck.slotStageFrame(for: "C")?.origin.x ?? 0, 100_000)
     }

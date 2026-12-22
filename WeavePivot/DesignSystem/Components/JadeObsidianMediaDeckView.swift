@@ -23,7 +23,9 @@ public struct JadeObsidianMediaDeckView: View {
     public let resolveText: (String) -> String
     public let onAction: @MainActor (JadeDeclarativeActionEvent) -> Void
 
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var envReduceMotion
+    @Environment(\.jadeReduceMotionOverride) private var reduceMotionOverride
+    var reduceMotion: Bool { envReduceMotion || reduceMotionOverride }
     @Environment(\.accessibilityReduceTransparency) var reduceTransparency
     @Environment(\.jadeWarmTabActivity) var warmTabActivity
     @Environment(\.jadeSurfacePalette) var surfacePalette

@@ -1664,19 +1664,39 @@ final class AsyncSQLiteBootstrapTests: XCTestCase {
             let activeName = Notification.Name("AsyncSQLiteBootstrapTests.ActiveApp.\(UUID().uuidString)")
             let themeName = Notification.Name("AsyncSQLiteBootstrapTests.Theme.\(UUID().uuidString)")
 
-            let continuationBox = MutableBox<CheckedContinuation<Void, Never>?>(nil)
+            actor DistributedDeliveryGate {
+                private var remaining: Int = 0
+                private var continuation: CheckedContinuation<Void, Never>?
+
+                func arm(expectedDeliveries: Int, post: @Sendable () -> Void) async {
+                    await withCheckedContinuation { cont in
+                        remaining = expectedDeliveries
+                        continuation = cont
+                        post()
+                    }
+                }
+
+                func recordDelivery() {
+                    guard remaining > 0 else { return }
+                    remaining -= 1
+                    if remaining == 0 {
+                        let cont = continuation
+                        continuation = nil
+                        cont?.resume()
+                    }
+                }
+            }
+
+            let gate = DistributedDeliveryGate()
             let t1 = NSWorkspace.shared.notificationCenter.addObserver(forName: activeName, object: nil, queue: nil) { _ in
                 activeHits.increment()
             }
             let t2 = DistributedNotificationCenter.default().addObserver(forName: themeName, object: nil, queue: nil) { _ in
                 themeHits.increment()
+                Task { await gate.recordDelivery() }
             }
             let controlThemeObserver = DistributedNotificationCenter.default().addObserver(forName: themeName, object: nil, queue: nil) { _ in
-                Task { @MainActor in
-                    let cont = await continuationBox.get()
-                    await continuationBox.set(nil)
-                    cont?.resume()
-                }
+                Task { await gate.recordDelivery() }
             }
             defer {
                 NSWorkspace.shared.notificationCenter.removeObserver(t1)
@@ -1684,12 +1704,14 @@ final class AsyncSQLiteBootstrapTests: XCTestCase {
                 DistributedNotificationCenter.default().removeObserver(controlThemeObserver)
             }
 
-            func postDistributedAndWait() async {
-                await withCheckedContinuation { continuation in
-                    Task { @MainActor in
-                        await continuationBox.set(continuation)
-                        DistributedNotificationCenter.default().post(name: themeName, object: nil)
-                    }
+            func postDistributedAndWait(expectedDeliveries: Int) async {
+                await gate.arm(expectedDeliveries: expectedDeliveries) {
+                    DistributedNotificationCenter.default().postNotificationName(
+                        themeName,
+                        object: nil,
+                        userInfo: nil,
+                        deliverImmediately: true
+                    )
                 }
             }
 
@@ -1702,7 +1724,7 @@ final class AsyncSQLiteBootstrapTests: XCTestCase {
 
                 NSWorkspace.shared.notificationCenter.post(name: activeName, object: nil)
                 XCTAssertEqual(activeHits.read(), 1)
-                await postDistributedAndWait()
+                await postDistributedAndWait(expectedDeliveries: 2)
                 XCTAssertEqual(themeHits.read(), 1)
             }
             await Task.yield()
@@ -1710,7 +1732,8 @@ final class AsyncSQLiteBootstrapTests: XCTestCase {
 
             NSWorkspace.shared.notificationCenter.post(name: activeName, object: nil)
             XCTAssertEqual(activeHits.read(), 1, "isolated deinit must remove activeAppObserver without cleanUp()")
-            await postDistributedAndWait()
+            await postDistributedAndWait(expectedDeliveries: 1)
+            await Task.yield()
             XCTAssertEqual(themeHits.read(), 1, "isolated deinit must remove systemThemeObserver without cleanUp()")
         }
     }

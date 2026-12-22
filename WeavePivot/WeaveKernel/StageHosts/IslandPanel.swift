@@ -310,6 +310,7 @@ private final class IslandFirstMouseHostingView<Content: View>: NSHostingView<Co
 final class IslandHostContainerView: NSView {
     let callbacks: IslandPanelCallbacks
     private let hostingView: IslandFirstMouseHostingView<AnyView>
+    private var pendingDeferredLayoutInvalidation = false
 
     init(rootView: AnyView, callbacks: IslandPanelCallbacks) {
         self.callbacks = callbacks
@@ -342,10 +343,25 @@ final class IslandHostContainerView: NSView {
 
     /// Requests a SwiftUI/AppKit layout pass inside the constant-size `panelFrame` canvas when
     /// inner island geometry (such as width-only plugin compartment resizing) changes without
-    /// resizing the hosting `NSPanel`.
+    /// resizing the hosting `NSPanel`. Also schedules a coalesced post-commit pass so AppKit
+    /// `NSScrollView` hosts inside `NSHostingView` commit updated frames after `@Observable`
+    /// transactions and `.onChange`/`.task` micro-updates settle on macOS 26.
     func invalidateHostingLayout() {
         hostingView.needsLayout = true
+        hostingView.needsDisplay = true
         needsLayout = true
+        needsDisplay = true
+        guard !pendingDeferredLayoutInvalidation else { return }
+        pendingDeferredLayoutInvalidation = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingDeferredLayoutInvalidation = false
+            self.hostingView.needsLayout = true
+            self.hostingView.needsDisplay = true
+            self.needsLayout = true
+            self.needsDisplay = true
+            self.hostingView.layoutSubtreeIfNeeded()
+        }
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

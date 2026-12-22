@@ -285,3 +285,9 @@ public enum IslandMotion {
         )
     }
 }
+
+public extension EnvironmentValues {
+    /// Propagates host-level reduced-motion overrides (such as `IslandStageHost.reduceMotion`)
+    /// into embedded declarative plugin decks that otherwise only observe system `accessibilityReduceMotion`.
+    @Entry var jadeReduceMotionOverride: Bool = false
+}
