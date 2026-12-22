@@ -777,15 +777,13 @@ struct PermissionCenterView: View {
     }
 
     private func footerBar(accent: JadeMaterial, scheme: ColorScheme) -> some View {
-        let dotColor = allCoreGranted
-            ? JadeMaterial.imperialEmerald.resolvedSpec(for: scheme).body
-            : accent.resolvedSpec(for: scheme).body
-
-        return HStack(spacing: 8) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
+        HStack(spacing: 8) {
+            JadeBead(
+                material: allCoreGranted ? .imperialEmerald : accent,
+                size: 7,
+                motion: allCoreGranted ? .static : .breathing
+            )
+            .accessibilityHidden(true)
 
             Text(controller.text(
                 allCoreGranted

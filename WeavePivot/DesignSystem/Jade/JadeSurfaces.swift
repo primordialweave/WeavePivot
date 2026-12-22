@@ -107,6 +107,114 @@ public enum JadeSurfacePalette: String, Sendable, Equatable {
 extension EnvironmentValues {
     /// Active surface material palette for `.jadeSurface(...)` containers (defaults to `.celadon`).
     @Entry public var jadeSurfacePalette: JadeSurfacePalette = .celadon
+    /// Active Weave Island surface persona (`obsidianGlass` / `pureObsidian` / `celadonLustre`)
+    /// propagated into Island Bento `.inset` tiles and Deck views so cards stay visually unified with the shell.
+    @Entry public var islandSurfaceStyle: IslandSurfaceStyle = .obsidianGlass
+}
+
+/// Deterministic optical tokens for `.obsidianGold` `.inset` Bento tiles driven by Island Appearance settings
+/// (`IslandSurfaceStyle` × `SurfaceTranslucencyLevel` × `jadeAccentMaterial` × accessibility fallback).
+public struct JadeObsidianInsetOptics: Sendable {
+    public let fillOpacity: Double
+    public let accentGlazeOpacity: Double
+    public let topSpecularOpacity: Double
+    public let strokeColor: Color
+    public let strokeWidth: CGFloat
+    public let ambientWashMultiplier: Double
+
+    public static func resolve(
+        surfaceStyle: IslandSurfaceStyle,
+        translucency: SurfaceTranslucencyLevel,
+        accentMaterial: JadeMaterial,
+        hovered: Bool,
+        selected: Bool,
+        flat: Bool,
+        highContrast: Bool
+    ) -> JadeObsidianInsetOptics {
+        let accentRim = accentMaterial == .obsidianGold
+            ? JadeObsidianPalette.champagne
+            : JadeObsidianPalette.accentColor(for: accentMaterial)
+
+        if flat {
+            let stroke = selected
+                ? accentRim.opacity(0.92)
+                : JadeObsidianPalette.flatOpaqueBorder.opacity(highContrast ? 0.95 : 0.78)
+            return JadeObsidianInsetOptics(
+                fillOpacity: 1.0,
+                accentGlazeOpacity: 0.0,
+                topSpecularOpacity: 0.0,
+                strokeColor: stroke,
+                strokeWidth: selected ? 1.05 : 0.95,
+                ambientWashMultiplier: 0.0
+            )
+        }
+
+        let delta: Double = switch translucency {
+        case .airy: -0.14
+        case .warm: 0.0
+        case .solid: 0.18
+        }
+
+        switch surfaceStyle {
+        case .pureObsidian:
+            let subtleDelta = delta * 0.28
+            let baseAlpha = min(0.99, max(0.88, (hovered ? 0.97 : 0.94) + subtleDelta))
+            let stroke: Color = if selected {
+                accentRim.opacity(0.82)
+            } else if hovered {
+                Color.white.opacity(0.15)
+            } else {
+                Color.white.opacity(0.08)
+            }
+            return JadeObsidianInsetOptics(
+                fillOpacity: baseAlpha,
+                accentGlazeOpacity: 0.0,
+                topSpecularOpacity: hovered ? 0.08 : 0.04,
+                strokeColor: stroke,
+                strokeWidth: selected ? 1.05 : 0.65,
+                ambientWashMultiplier: 0.40
+            )
+
+        case .celadonLustre:
+            let baseAlpha = min(0.88, max(0.38, (hovered ? 0.64 : 0.56) + delta))
+            let celadonEdge = accentMaterial == .obsidianGold
+                ? Color(red: 108.0 / 255.0, green: 214.0 / 255.0, blue: 178.0 / 255.0)
+                : accentRim
+            let stroke: Color = if selected {
+                celadonEdge.opacity(0.88)
+            } else if hovered {
+                celadonEdge.opacity(0.44)
+            } else {
+                celadonEdge.opacity(0.28)
+            }
+            return JadeObsidianInsetOptics(
+                fillOpacity: baseAlpha,
+                accentGlazeOpacity: hovered ? 0.22 : 0.16,
+                topSpecularOpacity: hovered ? 0.36 : 0.28,
+                strokeColor: stroke,
+                strokeWidth: selected ? 1.1 : 0.80,
+                ambientWashMultiplier: 1.0
+            )
+
+        case .obsidianGlass:
+            let baseAlpha = min(0.84, max(0.32, (hovered ? 0.56 : 0.48) + delta))
+            let stroke: Color = if selected {
+                accentRim.opacity(0.82)
+            } else if hovered {
+                Color(red: 0.84, green: 0.92, blue: 1.0).opacity(0.28)
+            } else {
+                Color(red: 0.80, green: 0.89, blue: 1.0).opacity(0.17)
+            }
+            return JadeObsidianInsetOptics(
+                fillOpacity: baseAlpha,
+                accentGlazeOpacity: 0.0,
+                topSpecularOpacity: hovered ? 0.32 : 0.24,
+                strokeColor: stroke,
+                strokeWidth: selected ? 1.05 : 0.75,
+                ambientWashMultiplier: 1.0
+            )
+        }
+    }
 }
 
 private struct JadeSurfaceModifier: ViewModifier {
@@ -117,6 +225,7 @@ private struct JadeSurfaceModifier: ViewModifier {
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.jadeSurfacePalette) private var surfacePalette
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
     @Environment(\.jadeIconHovered) private var envHovered
     @Environment(\.jadeAppearance) private var appearance
 
@@ -138,7 +247,9 @@ private struct JadeSurfaceModifier: ViewModifier {
         case .floatingGlass: return min(26, max(12, scaled))
         case .shell: return min(25, max(14, scaled))
         case .card: return min(22, max(8, scaled))
-        case .inset: return min(20, max(6, scaled))
+        case .inset:
+            let upper: CGFloat = surfacePalette == .obsidianGold ? 24 : 20
+            return min(upper, max(6, scaled))
         }
     }
 
@@ -365,41 +476,91 @@ private struct JadeSurfaceModifier: ViewModifier {
                 startPoint: .top,
                 endPoint: .bottom
             )
+            let insetOptics = isObsidianGold
+                ? JadeObsidianInsetOptics.resolve(
+                    surfaceStyle: islandSurfaceStyle,
+                    translucency: appearance.surfaceTranslucency,
+                    accentMaterial: accentMaterial,
+                    hovered: isHovered,
+                    selected: selected,
+                    flat: flat,
+                    highContrast: hc
+                )
+                : nil
             content
                 .background {
-                    if isObsidianGold {
-                        // Pure-GPU neutral dark-crystal fill (`CALayer.backgroundColor`):
-                        // zero green cast; subtly translucent when Reduce Transparency is off so cards
-                        // naturally inherit each Island persona's top-black seamless vertical gradient.
-                        let fill: Color = flat
-                            ? (isHovered ? JadeObsidianPalette.tileHover : JadeObsidianPalette.tile)
-                            : (isHovered ? JadeObsidianPalette.tileTranslucentHover : JadeObsidianPalette.tileTranslucent)
-                        shape.fill(fill)
+                    if isObsidianGold, let insetOptics {
+                        let accentRim = accentMaterial == .obsidianGold
+                            ? JadeObsidianPalette.champagne
+                            : JadeObsidianPalette.accentColor(for: accentMaterial)
+                        if flat {
+                            shape.fill(isHovered ? JadeObsidianPalette.tileHover : JadeObsidianPalette.tile)
+                        } else if islandSurfaceStyle == .pureObsidian {
+                            shape.fill(
+                                Color(red: 0.072, green: 0.075, blue: 0.086)
+                                    .opacity(insetOptics.fillOpacity)
+                            )
+                        } else if islandSurfaceStyle == .celadonLustre {
+                            let celadonGlaze = accentMaterial == .obsidianGold
+                                ? Color(red: 108.0 / 255.0, green: 214.0 / 255.0, blue: 178.0 / 255.0)
+                                : accentRim
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        celadonGlaze.opacity(insetOptics.accentGlazeOpacity),
+                                        Color(red: 0.055, green: 0.110, blue: 0.095).opacity(insetOptics.fillOpacity)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                            )
+                            .background(
+                                shape.fill(
+                                    Color(red: 0.058, green: 0.095, blue: 0.086)
+                                        .opacity(insetOptics.fillOpacity)
+                                )
+                            )
+                        } else {
+                            shape.fill(
+                                LinearGradient(
+                                    colors: [
+                                        Color(red: 0.092, green: 0.112, blue: 0.148).opacity(min(0.92, insetOptics.fillOpacity + 0.06)),
+                                        Color(red: 0.072, green: 0.092, blue: 0.124).opacity(insetOptics.fillOpacity)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+                        }
                     } else {
                         shape.fill(insetGradient)
                     }
                 }
                 .overlay {
                     ZStack {
-                        if isObsidianGold {
-                            // Quiet macOS 26 specular hairline (zero decorative gold border on resting cards;
-                            // gold/accent highlights only on explicit selection or focus).
-                            let accentRim = accentMaterial == .obsidianGold
-                                ? JadeObsidianPalette.champagne
-                                : JadeObsidianPalette.accentColor(for: accentMaterial)
-                            let strokeColor: Color = if selected {
-                                accentRim.opacity(flat ? 0.92 : 0.72)
-                            } else if flat {
-                                JadeObsidianPalette.flatOpaqueBorder.opacity(hc ? 0.95 : 0.78)
-                            } else if isHovered {
-                                JadeObsidianPalette.specularRimHover
-                            } else {
-                                JadeObsidianPalette.specularRim
-                            }
+                        if isObsidianGold, let insetOptics {
                             shape.strokeBorder(
-                                strokeColor,
-                                lineWidth: selected ? 1.05 : (flat ? 0.95 : 0.65)
+                                insetOptics.strokeColor,
+                                lineWidth: insetOptics.strokeWidth
                             )
+                            if !flat && insetOptics.topSpecularOpacity > 0 {
+                                let topTint = islandSurfaceStyle == .celadonLustre
+                                    ? (accentMaterial == .obsidianGold
+                                        ? Color(red: 144.0 / 255.0, green: 232.0 / 255.0, blue: 200.0 / 255.0)
+                                        : JadeObsidianPalette.accentColor(for: accentMaterial))
+                                    : Color(red: 0.88, green: 0.94, blue: 1.0)
+                                shape.strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            topTint.opacity(insetOptics.topSpecularOpacity),
+                                            .clear
+                                        ],
+                                        startPoint: .top,
+                                        endPoint: .center
+                                    ),
+                                    lineWidth: islandSurfaceStyle == .pureObsidian ? 0.55 : 0.80
+                                )
+                            }
                         } else {
                             shape.strokeBorder(
                                 LinearGradient(

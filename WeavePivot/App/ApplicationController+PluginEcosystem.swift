@@ -16,12 +16,13 @@ import WeaveFlowPlugin
 import WeaveMediaControlPlugin
 import WeaveMenuBarPlugin
 import WeaveQuickNotePlugin
+import WeaveTranslatePlugin
 import WeaveZhiweiPlugin
 
 // MARK: - Unified Plugin Ecosystem Coordination (`ADR-016`, `ADR-022`, `ADR-033`)
 
 extension ApplicationController {
-    /// Canonical single source of truth for all 10 built-in WeavePivot plugins.
+    /// Canonical single source of truth for all 11 built-in WeavePivot plugins.
     static let builtInPluginIDs: [String] = [
         DeskPlugin.pluginID,
         ClipboardPlugin.pluginID,
@@ -32,7 +33,8 @@ extension ApplicationController {
         CalendarPlugin.pluginID,
         MediaControlPlugin.pluginID,
         WeaveMenuBarPlugin.pluginID,
-        WeaveZhiweiPlugin.pluginID
+        WeaveZhiweiPlugin.pluginID,
+        WeaveTranslatePlugin.pluginID
     ]
 
     static let builtInOptionalPluginIDs: [String] = builtInPluginIDs.filter { $0 != DeskPlugin.pluginID }
@@ -60,6 +62,7 @@ extension ApplicationController {
         customWorkspaceProfiles = settingsStore.current.customWorkspaceProfiles
         activeCustomProfileID = settingsStore.current.activeCustomProfileID
         WeaveAppIntentsBridge.controller = self
+        TranslationServiceRegistry.shared.install(translationRouter)
 
         pluginSettingsStore.setExternalChangeHandler { [weak self] change in
             guard let self else { return }
@@ -218,6 +221,7 @@ extension ApplicationController {
             isEnabled: currentUserSettings.sensitiveRegexFilterEnabled,
             customPatterns: mergedPatterns
         )
+        pluginSensitiveFilterBox.set(customPatterns: mergedPatterns)
     }
 
     func refreshContextSuggestions() async {
@@ -254,7 +258,7 @@ extension ApplicationController {
         }
         let pluginCmds = await pluginRegistry.activeQuickCommandsWithOwner()
         let builtInIDs = Set(Self.builtInPluginIDs)
-        for (pid, cmd) in pluginCmds where !builtInIDs.contains(pid) {
+        for (pid, cmd) in pluginCmds where !builtInIDs.contains(pid) || pid == WeaveTranslatePlugin.pluginID {
             items.append(
                 IslandSearchItem(
                     id: "plugin.cmd.\(pid)::\(cmd.id)",
@@ -299,11 +303,17 @@ extension ApplicationController {
     }
 
     func applyPluginTransform(pluginID: String, transformID: String, asset: WeaveAsset) async -> String? {
-        guard let output = try? await pluginRegistry.applyAssetTransform(
-            pluginID: pluginID,
-            transformID: transformID,
-            asset: asset
-        ) else {
+        let output: PluginAssetTransformOutput
+        do {
+            output = try await pluginRegistry.applyAssetTransform(
+                pluginID: pluginID,
+                transformID: transformID,
+                asset: asset
+            )
+        } catch let err as OfflineTranslationTransformError {
+            JadeToastPresenter.shared.show(text(err.localizationKey), tone: .warning)
+            return nil
+        } catch {
             return nil
         }
         switch output {
@@ -372,7 +382,10 @@ extension ApplicationController {
     func openPluginSearchResult(_ result: PluginSearchResult) {
         invalidateWorkspacePluginSearch()
         Task { @MainActor [weak self] in
-            await self?.pluginRegistry.openSearchResult(result)
+            guard let self else { return }
+            await self.pluginRegistry.openSearchResult(result)
+            await self.islandHost.invalidateAndRefreshWidgetSnapshots(forPluginID: result.pluginID)
+            await self.islandHost.refreshIslandLiveWingsNow()
         }
     }
 
@@ -381,7 +394,15 @@ extension ApplicationController {
     }
 
     func handleDeclarativeHubAction(_ event: JadeDeclarativeActionEvent) async -> JadeDeclarativeViewSnapshot? {
-        await pluginRegistry.handleDeclarativeHubAction(event)
+        let snapshot = await pluginRegistry.handleDeclarativeHubAction(event)
+        // Sync Island widgets & live wings asynchronously so Hub responds immediately
+        // without blocking on off-surface widget re-rendering.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.islandHost.invalidateAndRefreshWidgetSnapshots(forPluginID: event.pluginID)
+            await self.islandHost.refreshIslandLiveWingsNow()
+        }
+        return snapshot
     }
 
     func renderToolboxPluginTool(
@@ -576,6 +597,8 @@ extension ApplicationController {
                 await self.awaitPendingPluginNetworkAuthSync()
                 _ = await self.runScheduledPluginRefresh(pluginID: pluginID)
             }
+            await self.islandHost.invalidateAndRefreshWidgetSnapshots(forPluginID: pluginID)
+            await self.islandHost.refreshIslandLiveWingsNow()
         }
     }
 
@@ -950,8 +973,16 @@ extension ApplicationController {
             guard let self else { return }
             let typeIDs = urls.compactMap { UTType(filenameExtension: $0.pathExtension)?.identifier }
             let handlers = await self.pluginRegistry.activeIslandDropHandlers(for: typeIDs)
-            // Prefer specialized drop handlers (e.g. external plugins) over built-in Desk fallback.
-            let chosenHandlerID = handlers.first(where: { $0 != DeskPlugin.pluginID }) ?? handlers.first
+            // Route to TranslatePlugin only when the user explicitly has the Translate compartment open;
+            // otherwise prefer specialized external drop handlers over built-in Desk fallback.
+            let isTranslateCompartmentOpen = self.islandHost.context.activePluginCompartmentID == WeaveTranslatePlugin.widgetID
+            let chosenHandlerID: String?
+            if isTranslateCompartmentOpen, handlers.contains(WeaveTranslatePlugin.pluginID) {
+                chosenHandlerID = WeaveTranslatePlugin.pluginID
+            } else {
+                let generalHandlers = handlers.filter { $0 != WeaveTranslatePlugin.pluginID }
+                chosenHandlerID = generalHandlers.first(where: { $0 != DeskPlugin.pluginID }) ?? generalHandlers.first
+            }
             if let handlerID = chosenHandlerID,
                let summary = try? await self.pluginRegistry.handleIslandDrop(
                    pluginID: handlerID,
@@ -1142,11 +1173,12 @@ extension ApplicationController {
         case MediaControlPlugin.pluginID: return mediaControlPlugin
         case WeaveMenuBarPlugin.pluginID: return menuBarPlugin
         case WeaveZhiweiPlugin.pluginID: return zhiweiPlugin
+        case WeaveTranslatePlugin.pluginID: return translatePlugin
         default: return nil
         }
     }
 
-    /// Single source of truth for all 10 built-in plugin snapshots, falling back before `activateCorePlugins()` runs.
+    /// Single source of truth for all 11 built-in plugin snapshots, falling back before `activateCorePlugins()` runs.
     var effectivePluginSnapshots: [PluginSnapshot] {
         if !pluginSnapshots.isEmpty {
             return pluginSnapshots
@@ -1161,7 +1193,8 @@ extension ApplicationController {
             calendarPlugin,
             mediaControlPlugin,
             menuBarPlugin,
-            zhiweiPlugin
+            zhiweiPlugin,
+            translatePlugin
         ]
         return plugins.map { plugin in
             let enabled = isPluginEnabled(plugin.manifest.id)

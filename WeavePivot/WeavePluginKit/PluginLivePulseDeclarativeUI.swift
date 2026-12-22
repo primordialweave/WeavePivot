@@ -465,6 +465,10 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
     public let agentSocketActive: Bool
     public let focusQuietToggleActionID: String
     public let refreshActionID: String
+    public let displayBrightness: Double?
+    public let canControlDisplayBrightness: Bool?
+    public let brightnessSetActionPrefix: String?
+    public let controlCenterTileSize: ControlCenterTileSize?
 
     public init(
         layout: JadeLivePulseDeckLayout,
@@ -520,7 +524,11 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
         agentFocusActionPrefix: String = "zhiwei.agent.focus:",
         agentSocketActive: Bool = false,
         focusQuietToggleActionID: String = "zhiwei.focusQuiet.toggle",
-        refreshActionID: String = "zhiwei.refresh"
+        refreshActionID: String = "zhiwei.refresh",
+        displayBrightness: Double? = nil,
+        canControlDisplayBrightness: Bool? = nil,
+        brightnessSetActionPrefix: String? = "zhiwei.brightness.set:",
+        controlCenterTileSize: ControlCenterTileSize? = nil
     ) {
         self.layout = layout
         self.status = status
@@ -576,6 +584,10 @@ public struct JadeLivePulseDeckModel: Codable, Sendable, Equatable {
         self.agentSocketActive = agentSocketActive
         self.focusQuietToggleActionID = focusQuietToggleActionID
         self.refreshActionID = refreshActionID
+        self.displayBrightness = displayBrightness
+        self.canControlDisplayBrightness = canControlDisplayBrightness
+        self.brightnessSetActionPrefix = brightnessSetActionPrefix
+        self.controlCenterTileSize = controlCenterTileSize
     }
 }
 

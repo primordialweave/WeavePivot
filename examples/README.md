@@ -4,7 +4,7 @@ This directory ships installable, zero-dependency `.weaveplugin` reference bundl
 
 ## Included Examples
 
-### `weave-weather.weaveplugin` — 晴岚 · Qinglan Weather (`v2.0.0`, Full-Stack Reference Plugin)
+### `weave-weather.weaveplugin` — 万象 · Wanxiang (`v2.0.0`, Full-Stack Reference Plugin)
 - **Tier**: `jscScript` (executes inside the out-of-process `WeaveJSCWorker`)
 - **Declared Capabilities**: `networkOutbound` (optional `localProcessStatus`)
 - **Declared Domain Allowlist**: `api.open-meteo.com` (plus optional `allowLocalhost` and `allowUserCustomEndpoints`)
@@ -16,7 +16,7 @@ This directory ships installable, zero-dependency `.weaveplugin` reference bundl
   - **Offline Toolbox Micro-Tool**: `weather.comfortCalc` (local apparent temperature + °C/°F/K conversion with zero network calls)
   - **Weave Flow, Desk, Golden Weft & Island Drop**: 2 Flow steps (`weather.fetchSummary`, `weather.formatWeatherCard`), Desk city extractor (`weather.desk.extractCity`), Golden Weft weather stamp transform (`weather.transform.appendForecast`), and `handleIslandDrop`
   - **Quick Commands, Global Shortcut, Federated Search (`⌘K`), Deep Links & Diagnostics**: `searchWorkspace`, `handleDeepLink` (`refresh`, `city`, `scene` with `mistSafeDeepLinkActions`), `weave.storageWrite` audit, and `diagnosticMetrics`
-  - **Strict `ADR-026` Zero-Trust Networking & Keychain Injection**: Default-OFF offline startup (zero outbound calls in `activate()` or `render*()`), manual per-domain opt-in in **Settings → Plugins → Qinglan Weather**, and host-side `Authorization: Bearer {{secret:api_key}}` injection (raw secrets never enter JS)
+  - **Strict `ADR-026` Zero-Trust Networking & Keychain Injection**: Default-OFF offline startup (zero outbound calls in `activate()` or `render*()`), manual per-domain opt-in in **Settings → Plugins → Wanxiang**, and host-side `Authorization: Bearer {{secret:api_key}}` injection (raw secrets never enter JS)
 
 ## Developer CLI (`scripts/weave-plugin.py`)
 

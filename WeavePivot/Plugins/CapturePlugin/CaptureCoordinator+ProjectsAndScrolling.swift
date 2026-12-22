@@ -478,6 +478,21 @@ extension CaptureCoordinator {
         return await runOCRTask(cgImage: cgImage, inputAssetIDs: [asset.id], generation: generation)
     }
 
+    @discardableResult
+    public func extractAndTranslateText(from asset: WeaveAsset) async -> UUID? {
+        let generation = lifecycleGeneration
+        guard isAvailable, !isMistActive, asset.kind == .image,
+              case .managedBlob(let blobID, let ext) = asset.payloadLocation,
+              let data = try? await repository.readManagedBlob(id: blobID, fileExtension: ext),
+              isAvailable, !isMistActive,
+              lifecycleGeneration == generation, !Task.isCancelled,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        return await runOCRAndTranslateTask(cgImage: cgImage, inputAssetIDs: [asset.id], generation: generation)
+    }
+
     public func pinLastCaptureToScreen() {
         guard isAvailable, !isMistActive, let output = lastOutput else { return }
         let image = NSImage(
@@ -622,6 +637,70 @@ extension CaptureCoordinator {
                 guard let self, self.lifecycleGeneration == generation, !self.isMistActive else { throw CancellationError() }
                 self.textPasteboardWriter(text)
                 self.onTextExtracted?(text)
+            }
+            await report(1.0)
+            return []
+        }
+    }
+
+    func runOCRAndTranslateTask(cgImage: CGImage, inputAssetIDs: [UUID], generation: UInt64) async -> UUID {
+        let recognizer = textRecognizer
+        let translator = translationService
+        let preferredTarget = OfflineTranslationPreferences.preferredTargetCode
+        return await taskEngine.run(TaskSubmission(kind: "capture.ocrTranslate", inputAssetIDs: inputAssetIDs, isCancellable: true)) { [weak self] id, report in
+            try await MainActor.run { [weak self] in
+                try Task.checkCancellation()
+                guard let self, self.lifecycleGeneration == generation, !self.isMistActive else { throw CancellationError() }
+                self.ocrTaskIDs.insert(id)
+            }
+            defer {
+                Task { @MainActor [weak self] in
+                    self?.ocrTaskIDs.remove(id)
+                }
+            }
+            await report(0.15)
+            let rawText = try await recognizer.recognizeText(in: cgImage, languages: ["zh-Hans", "zh-Hant", "en-US", "ja-JP"])
+            let cleaned = OCRTextCleaner.clean(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else {
+                await MainActor.run { [weak self] in
+                    guard let self, self.lifecycleGeneration == generation, !self.isMistActive else { return }
+                    if self.presentsOverlays, NSApp != nil {
+                        JadeToastPresenter.shared.show(self.localize("capture.vision.empty"), tone: .info)
+                    }
+                }
+                await report(1.0)
+                return []
+            }
+            await report(0.55)
+            let outcome = await translator.translateStrictlyOffline(
+                cleaned,
+                sourceCode: nil,
+                targetCode: preferredTarget,
+                outputMode: .translatedOnly
+            )
+            try await MainActor.run { [weak self] in
+                try Task.checkCancellation()
+                guard let self, self.lifecycleGeneration == generation, !self.isMistActive else { throw CancellationError() }
+                switch outcome {
+                case .translated(let translated, _, _):
+                    self.textPasteboardWriter(translated)
+                    self.onTextExtracted?(translated)
+                    if self.presentsOverlays, NSApp != nil {
+                        JadeToastPresenter.shared.show(self.localize("plugin.translation.copied"), tone: .success)
+                    }
+                case .languagePackNotInstalled:
+                    if self.presentsOverlays, NSApp != nil {
+                        JadeToastPresenter.shared.show(self.localize("capture.vision.translation.packMissing"), tone: .warning)
+                    }
+                case .unsupportedLanguagePair:
+                    if self.presentsOverlays, NSApp != nil {
+                        JadeToastPresenter.shared.show(self.localize("capture.vision.translation.unsupported"), tone: .warning)
+                    }
+                case .failed:
+                    if self.presentsOverlays, NSApp != nil {
+                        JadeToastPresenter.shared.show(self.localize("capture.vision.translation.failed"), tone: .warning)
+                    }
+                }
             }
             await report(1.0)
             return []

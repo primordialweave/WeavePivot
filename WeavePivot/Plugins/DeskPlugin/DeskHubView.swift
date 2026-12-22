@@ -34,6 +34,7 @@ public struct DeskHubView: View {
     @State var isDropTargeted = false
     @State var pendingRemovalIDs: Set<UUID>?
     @State var quickPreviewAsset: WeaveAsset?
+    @State var translationSourceText: String?
     @State var quickLookRequestGeneration: UInt64 = 0
     @State var copiedAssetID: UUID?
     @State var isStagePeeking = false
@@ -193,7 +194,10 @@ public struct DeskHubView: View {
                         .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
                 }
                 .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.activeRuleSuggestion?.id)
-                taskListSection
+                VStack(spacing: 0) {
+                    taskListSection
+                }
+                .animation(JadeMotion.resolve(JadeMotion.selection, reduceMotion: reduceMotion), value: store.visibleTaskRecords.map(\.id))
 
                 HStack(alignment: .top, spacing: JadeLayout.columnSpacing) {
                     showcaseCard
@@ -304,6 +308,7 @@ public struct DeskHubView: View {
                 newTagDraft = ""
                 showingWorksets = false
                 quickPreviewAsset = nil
+                translationSourceText = nil
                 showingBatchMenu = false
                 showingBatchFlowMenu = false
                 isDropTargeted = false
@@ -386,6 +391,32 @@ public struct DeskHubView: View {
                 localize: localize,
                 close: { showingWorksets = false }
             )
+        }
+        .jadeModal(
+            isPresented: Binding(
+                get: { translationSourceText != nil && !store.mistEnabled },
+                set: { if !$0 { translationSourceText = nil } }
+            ),
+            onDismiss: { translationSourceText = nil }
+        ) {
+            if let text = translationSourceText {
+                JadeOfflineTranslationDialog(
+                    text: text,
+                    autoTranslateOnAppear: true,
+                    localize: localize,
+                    onCopy: { translated in
+                        Task { @MainActor in
+                            if await store.copyTextToPasteboard(translated) {
+                                JadeToastPresenter.shared.show(localize("clipboard.copied"), tone: .success)
+                            }
+                        }
+                    },
+                    onSaveToDesk: { translated in
+                        await store.saveTextToDesk(translated, title: localize("capture.vision.translate")) != nil
+                    },
+                    onClose: { translationSourceText = nil }
+                )
+            }
         }
         .deskRunResults(store: store, localize: localize)
     }

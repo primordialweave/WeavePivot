@@ -736,6 +736,10 @@ extension ClipboardHubView {
                 JadeMenuEntry.item(localize("clipboard.action.edit"), icon: .pencil) {
                     beginEditing(asset, initialText: text)
                 }
+                JadeMenuEntry.item(localize("capture.vision.translate"), icon: .translateText) {
+                    guard !store.mistEnabled else { return }
+                    translationSourceText = text
+                }
                 let transforms = AssetContextDetector.applicableTransforms(for: text)
                 if !transforms.isEmpty {
                     JadeMenuEntry.submenu(

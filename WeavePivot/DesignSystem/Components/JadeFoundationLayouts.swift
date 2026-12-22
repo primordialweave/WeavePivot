@@ -56,6 +56,7 @@ public struct JadeCommandMenu: View {
     public var height: CGFloat = 34
     public var fullWidth = false
     public var iconOnly = false
+    public var useSemanticIconMaterial = false
     public var primary: (() -> Void)?
     public var entries: @MainActor () -> [JadeMenuEntry]
 
@@ -79,6 +80,7 @@ public struct JadeCommandMenu: View {
         height: CGFloat = 34,
         fullWidth: Bool = false,
         iconOnly: Bool = false,
+        useSemanticIconMaterial: Bool = false,
         primary: (() -> Void)? = nil,
         @JadeMenuBuilder entries: @escaping @MainActor () -> [JadeMenuEntry]
     ) {
@@ -89,6 +91,7 @@ public struct JadeCommandMenu: View {
         self.height = height
         self.fullWidth = fullWidth
         self.iconOnly = iconOnly
+        self.useSemanticIconMaterial = useSemanticIconMaterial
         self.primary = primary
         self.entries = entries
     }
@@ -169,14 +172,27 @@ public struct JadeCommandMenu: View {
                 toggleMenu()
             } label: {
                 if iconOnly {
-                    JadeIcon(name: icon ?? .more, size: 19, style: .duoJade, material: material, active: isHovered || isMenuOpen)
+                    JadeIcon(
+                        name: icon ?? .more,
+                        size: min(19, max(14.5, height * 0.68)),
+                        style: .duoJade,
+                        material: useSemanticIconMaterial ? nil : material,
+                        useSemanticMaterial: useSemanticIconMaterial,
+                        active: isHovered || isMenuOpen
+                    )
                         .frame(width: height, height: height)
                         .contentShape(Rectangle())
                 } else {
                     HStack(spacing: fullWidth && primary == nil ? 4.5 : 5.5) {
                         if primary == nil {
                             if let icon {
-                                JadeIcon(name: icon, size: 16.5, style: .duoJade, active: isHovered || isMenuOpen)
+                                JadeIcon(
+                                    name: icon,
+                                    size: min(16.5, max(13.5, height * 0.62)),
+                                    style: .duoJade,
+                                    useSemanticMaterial: useSemanticIconMaterial,
+                                    active: isHovered || isMenuOpen
+                                )
                             }
                             Text(title)
                                 .lineLimit(1)
@@ -188,14 +204,14 @@ public struct JadeCommandMenu: View {
                         }
                         JadeIcon(
                             name: .chevronDown,
-                            size: 11.5,
+                            size: min(11.5, max(9.5, height * 0.42)),
                             style: .engraved,
                             monochromeColor: foreground.opacity(0.86)
                         )
                         .rotationEffect(.degrees(isMenuOpen ? 180 : 0))
                         .animation(JadeMotion.resolve(JadeMotion.interactive, reduceMotion: reduceMotion), value: isMenuOpen)
                     }
-                    .padding(.horizontal, primary == nil ? (fullWidth ? 9 : 12) : 10)
+                    .padding(.horizontal, primary == nil ? (height <= 26 ? 8 : (fullWidth ? 9 : 12)) : 10)
                     .frame(maxWidth: fullWidth && primary == nil ? .infinity : nil, minHeight: height)
                     .background {
                         if isHovered || isMenuOpen {

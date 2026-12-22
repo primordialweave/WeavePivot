@@ -83,12 +83,24 @@ extension CaptureHubView {
                             image: viewportImage,
                             contentToken: token
                         ) {
-                            if let activeProject {
-                                annotationCanvas(for: activeProject)
-                            } else {
-                                Image(decorative: viewportImage, scale: 1)
-                                    .resizable()
-                                    .onDrag { deskStore.dragItemProvider(for: asset) }
+                            ZStack {
+                                if let activeProject {
+                                    annotationCanvas(for: activeProject)
+                                } else {
+                                    Image(decorative: viewportImage, scale: 1)
+                                        .resizable()
+                                        .onDrag { deskStore.dragItemProvider(for: asset) }
+                                }
+                                if showsInPlaceTranslationOverlay,
+                                   !inPlaceTranslatedBlocks.isEmpty,
+                                   !deskStore.mistEnabled {
+                                    JadeImageTranslationOverlayView(
+                                        blocks: inPlaceTranslatedBlocks
+                                    ) { block in
+                                        CaptureCoordinator.defaultTextPasteboardWrite(block.translatedText)
+                                        JadeToastPresenter.shared.show(localize("plugin.translation.copied"), tone: .success)
+                                    }
+                                }
                             }
                         }
                         .jadeContextMenu { captureContextMenuEntries(for: asset) }
@@ -121,6 +133,11 @@ extension CaptureHubView {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 VStack(spacing: 6) {
+                    if !inPlaceTranslatedBlocks.isEmpty,
+                       !previewFramedOutput,
+                       !deskStore.mistEnabled {
+                        inPlaceTranslationCanvasBar
+                    }
                     if precisionMode != nil,
                        !previewFramedOutput,
                        !deskStore.mistEnabled,
@@ -235,7 +252,9 @@ extension CaptureHubView {
             foldCutAxis: foldCutAxis,
             cropSession: cropSession,
             precisionMode: precisionMode,
-            activeRulerMeasurement: activeRulerMeasurement
+            activeRulerMeasurement: activeRulerMeasurement,
+            showsInPlaceTranslationOverlay: showsInPlaceTranslationOverlay,
+            inPlaceTranslatedBlocks: inPlaceTranslatedBlocks
         ))
     }
 
@@ -301,6 +320,44 @@ extension CaptureHubView {
               workingDocument.galleryFrame?.isEnabled == true,
               let project = loadedProject, project.assetID == selectedCapture?.id else { return nil }
         return CaptureFramedPreview(image: project.originalImage, document: workingDocument)
+    }
+
+    var inPlaceTranslationCanvasBar: some View {
+        HStack(spacing: 6) {
+            if let pair = inPlaceTranslationPair {
+                JadeTagPill(title: pair, icon: .translateText, material: .celadonJade, emphasis: .soft)
+            }
+            JadeTranslationEngineMenu(
+                selection: $selectedTranslationEngineID,
+                height: 24,
+                localize: localize
+            ) { picked in
+                retranslateActiveCapture(using: picked)
+            }
+            JadePill(
+                localize(showsInPlaceTranslationOverlay ? "capture.vision.inPlace.showOriginal" : "capture.vision.inPlace.showTranslated"),
+                icon: showsInPlaceTranslationOverlay ? .eye : .translateText,
+                emphasis: showsInPlaceTranslationOverlay ? .prominent : .soft,
+                height: 24,
+                horizontalPadding: 9
+            ) {
+                showsInPlaceTranslationOverlay.toggle()
+            }
+            JadeIconButton(icon: .copy, title: localize("capture.action.copy"), size: 24, standAlone: false) {
+                let all = inPlaceTranslatedBlocks.map(\.translatedText).joined(separator: "\n")
+                guard !all.isEmpty else { return }
+                CaptureCoordinator.defaultTextPasteboardWrite(all)
+                JadeToastPresenter.shared.show(localize("plugin.translation.copied"), tone: .success)
+            }
+            JadeIconButton(icon: .xmark, title: localize("component.action.close"), size: 24, standAlone: false) {
+                inPlaceTranslatedBlocks = []
+                inPlaceTranslationPair = nil
+                showsInPlaceTranslationOverlay = false
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .nativeJadeGlass(in: Capsule(), tint: nil, interactive: true)
     }
 
     var precisionCanvasReadoutBar: some View {
@@ -395,8 +452,7 @@ extension CaptureHubView {
             previewFramedOutput = frameDraftConfig.isEnabled
             redactCandidates = []
             visionResult = nil
-            offlineTranslationOutcome = nil
-            isTranslatingOffline = false
+            resetTranslation()
             sampledForeground = nil
             sampledBackground = nil
             activeRulerMeasurement = nil
@@ -551,25 +607,135 @@ extension CaptureHubView {
         }
     }
 
-    func runOfflineTranslation(for text: String) {
+    func runOfflineTranslation(for text: String, engineOverride: TranslationEngineID? = nil) {
         guard !isTranslatingOffline, !deskStore.mistEnabled else { return }
+        let chosenEngine = engineOverride ?? selectedTranslationEngineID
         isTranslatingOffline = true
-        translationGeneration &+= 1
-        let generation = translationGeneration
+        offlineTranslationGeneration &+= 1
+        let generation = offlineTranslationGeneration
         Task { @MainActor in
-            let outcome = await CaptureOfflineTranslationEngine.translateStrictlyOffline(text)
-            guard translationGeneration == generation, !deskStore.mistEnabled else { return }
-            isTranslatingOffline = false
+            let outcome = await CaptureOfflineTranslationEngine.translateStrictlyOffline(
+                text,
+                targetCode: OfflineTranslationPreferences.preferredTargetCode,
+                engineOverride: chosenEngine
+            )
+            if offlineTranslationGeneration == generation {
+                isTranslatingOffline = false
+            }
+            guard offlineTranslationGeneration == generation, !deskStore.mistEnabled else { return }
             offlineTranslationOutcome = outcome
         }
     }
 
+    func runInPlaceImageTranslation(
+        for image: CGImage,
+        engineOverride: TranslationEngineID? = nil,
+        forceRetranslate: Bool = false
+    ) {
+        guard !isTranslatingInPlace, !deskStore.mistEnabled else { return }
+        if !forceRetranslate && !inPlaceTranslatedBlocks.isEmpty {
+            showsInPlaceTranslationOverlay.toggle()
+            return
+        }
+        let chosenEngine = engineOverride ?? selectedTranslationEngineID
+        let cachedOCRBlocks: [ImageOCRTextBlock] = forceRetranslate
+            ? inPlaceTranslatedBlocks.map {
+                ImageOCRTextBlock(
+                    id: $0.id,
+                    text: $0.sourceText,
+                    normalizedRect: $0.normalizedRect,
+                    backgroundRGBA: $0.backgroundRGBA,
+                    isDarkBackground: $0.isDarkBackground
+                )
+            }
+            : []
+        isTranslatingInPlace = true
+        inPlaceTranslationGeneration &+= 1
+        let generation = inPlaceTranslationGeneration
+        let targetAssetID = loadedProject?.assetID
+        let cachedTransformed = matchingTransformedImage(forBaseImage: image)
+        let docSnapshot = workingDocument
+        let preferredTarget = OfflineTranslationPreferences.preferredTargetCode
+        Task { @MainActor in
+            let outcome: ImageBlockTranslationOutcome
+            if !cachedOCRBlocks.isEmpty {
+                outcome = await ImageBlockTranslationEngine.translateBlocks(
+                    cachedOCRBlocks,
+                    sourceCode: nil,
+                    targetCode: preferredTarget,
+                    engineOverride: chosenEngine
+                )
+            } else {
+                let target: CGImage
+                if let cachedTransformed {
+                    target = cachedTransformed
+                } else {
+                    target = await Task.detached(priority: .userInitiated) {
+                        docSnapshot.transformedBaseImage(from: image)
+                    }.value
+                }
+                outcome = await ImageBlockTranslationEngine.translateImage(
+                    target,
+                    sourceCode: nil,
+                    targetCode: preferredTarget,
+                    engineOverride: chosenEngine
+                )
+            }
+            if inPlaceTranslationGeneration == generation {
+                isTranslatingInPlace = false
+            }
+            guard inPlaceTranslationGeneration == generation,
+                  loadedProject?.assetID == targetAssetID,
+                  !deskStore.mistEnabled else { return }
+            switch outcome {
+            case .translated(let blocks, let src, let dst):
+                inPlaceTranslatedBlocks = blocks
+                inPlaceTranslationPair = OfflineTranslationFormatter.pairDisplayLabel(
+                    source: src,
+                    target: dst,
+                    localize: localize
+                )
+                showsInPlaceTranslationOverlay = true
+                previewFramedOutput = false
+                if let joined = outcome.combinedTranslatedText {
+                    offlineTranslationOutcome = .translated(text: joined, sourceCode: src, targetCode: dst)
+                }
+            case .noTextDetected:
+                JadeToastPresenter.shared.show(localize("capture.vision.empty"), tone: .info)
+            case .languagePackNotInstalled(let src, let dst):
+                offlineTranslationOutcome = .languagePackNotInstalled(sourceCode: src, targetCode: dst)
+                JadeToastPresenter.shared.show(localize("capture.vision.translation.packMissing"), tone: .warning)
+            case .unsupportedLanguagePair(let src, let dst):
+                offlineTranslationOutcome = .unsupportedLanguagePair(sourceCode: src, targetCode: dst)
+                JadeToastPresenter.shared.show(localize("capture.vision.translation.unsupported"), tone: .warning)
+            case .failed(let msg):
+                offlineTranslationOutcome = .failed(msg)
+                JadeToastPresenter.shared.show(msg.isEmpty ? localize("capture.vision.translation.failed") : msg, tone: .warning)
+            }
+        }
+    }
+
+    func retranslateActiveCapture(using engine: TranslationEngineID) {
+        selectedTranslationEngineID = engine
+        guard !deskStore.mistEnabled else { return }
+        if !inPlaceTranslatedBlocks.isEmpty, let image = loadedProject?.originalImage {
+            runInPlaceImageTranslation(for: image, engineOverride: engine, forceRetranslate: true)
+        } else if offlineTranslationOutcome != nil, let text = visionResult?.cleanedFullText, !text.isEmpty {
+            runOfflineTranslation(for: text, engineOverride: engine)
+        }
+    }
+
     func resetTranslation() {
-        translationGeneration &+= 1
+        offlineTranslationGeneration &+= 1
+        inPlaceTranslationGeneration &+= 1
         showingTranslationSheet = false
         translationSourceText = ""
         isTranslatingOffline = false
+        isTranslatingInPlace = false
         offlineTranslationOutcome = nil
+        inPlaceTranslatedBlocks = []
+        inPlaceTranslationPair = nil
+        showsInPlaceTranslationOverlay = false
     }
 
     @ViewBuilder
@@ -580,9 +746,35 @@ extension CaptureHubView {
         VStack(alignment: .leading, spacing: 6) {
             switch outcome {
             case .translated(let translated, let src, let dst):
-                HStack(spacing: 6) {
-                    JadeTagPill(title: "\(src) → \(dst)", material: .celadonJade, emphasis: .soft)
+                HStack(spacing: 5) {
+                    JadeTagPill(
+                        title: OfflineTranslationFormatter.pairDisplayLabel(source: src, target: dst, localize: localize),
+                        material: .celadonJade,
+                        emphasis: .soft
+                    )
                     Spacer(minLength: 0)
+                    JadeIconButton(
+                        icon: .saveToDesk,
+                        title: localize("capture.action.collect"),
+                        size: 22,
+                        standAlone: false
+                    ) {
+                        Task { @MainActor in
+                            if await deskStore.saveTextToDesk(translated, title: localize("capture.vision.translate")) != nil {
+                                JadeToastPresenter.shared.show(localize("island.result.collected"), tone: .success)
+                            }
+                        }
+                    }
+                    JadeIconButton(
+                        icon: .translateText,
+                        title: localize("capture.vision.translation.chooseLanguage"),
+                        size: 22,
+                        standAlone: false
+                    ) {
+                        guard !deskStore.mistEnabled else { return }
+                        translationSourceText = sourceText
+                        showingTranslationSheet = true
+                    }
                     JadePill(localize("capture.action.copy"), icon: .copy, emphasis: .soft, height: 22, horizontalPadding: 7) {
                         CaptureCoordinator.defaultTextPasteboardWrite(translated)
                         JadeToastPresenter.shared.show(localize("clipboard.copied"), tone: .success)
@@ -601,7 +793,11 @@ extension CaptureHubView {
                         Text(localize("capture.vision.translation.packMissing"))
                             .font(JadeTypography.caption)
                             .foregroundStyle(JadePalette.ink)
-                        JadeTagPill(title: "\(src) → \(dst)", material: .amberHoney, emphasis: .soft)
+                        JadeTagPill(
+                            title: OfflineTranslationFormatter.pairDisplayLabel(source: src, target: dst, localize: localize),
+                            material: .amberHoney,
+                            emphasis: .soft
+                        )
                     }
                 }
                 HStack(spacing: 5) {
@@ -618,7 +814,11 @@ extension CaptureHubView {
                         .font(JadeTypography.caption)
                         .foregroundStyle(JadePalette.secondaryInk)
                     Spacer(minLength: 0)
-                    JadeTagPill(title: "\(src) → \(dst)", material: .amberHoney, emphasis: .soft)
+                    JadeTagPill(
+                        title: OfflineTranslationFormatter.pairDisplayLabel(source: src, target: dst, localize: localize),
+                        material: .amberHoney,
+                        emphasis: .soft
+                    )
                 }
                 translationLanguageAction(sourceText)
 

@@ -41,6 +41,7 @@ struct CaptureQuickAccessCallbacks {
     let onSave: @MainActor (UUID) -> Void
     let onAnnotate: @MainActor (UUID) -> Void
     let onExtractText: @MainActor (UUID) -> Void
+    let onTranslateText: (@MainActor (UUID) -> Void)?
     let onPin: @MainActor (UUID) -> Void
     let onCollectToDesk: @MainActor (UUID) -> Void
     let onSendToFlow: (@MainActor (UUID) -> Void)?
@@ -52,6 +53,7 @@ struct CaptureQuickAccessCallbacks {
         onSave: @escaping @MainActor (UUID) -> Void,
         onAnnotate: @escaping @MainActor (UUID) -> Void,
         onExtractText: @escaping @MainActor (UUID) -> Void,
+        onTranslateText: (@MainActor (UUID) -> Void)? = nil,
         onPin: @escaping @MainActor (UUID) -> Void,
         onCollectToDesk: @escaping @MainActor (UUID) -> Void,
         onSendToFlow: (@MainActor (UUID) -> Void)? = nil,
@@ -62,6 +64,7 @@ struct CaptureQuickAccessCallbacks {
         self.onSave = onSave
         self.onAnnotate = onAnnotate
         self.onExtractText = onExtractText
+        self.onTranslateText = onTranslateText
         self.onPin = onPin
         self.onCollectToDesk = onCollectToDesk
         self.onSendToFlow = onSendToFlow
@@ -422,6 +425,11 @@ private struct CaptureQuickAccessCardView: View {
                         }
                         JadeIconButton(icon: .ocr, title: localize("capture.action.ocr"), size: 26, standAlone: false) {
                             callbacks.onExtractText(entry.id)
+                        }
+                        if let onTranslateText = callbacks.onTranslateText {
+                            JadeIconButton(icon: .translateText, title: localize("capture.action.ocrTranslate"), size: 26, standAlone: false) {
+                                onTranslateText(entry.id)
+                            }
                         }
                         JadeIconButton(icon: .save, title: localize("capture.action.save"), size: 26, standAlone: false) {
                             callbacks.onSave(entry.id)

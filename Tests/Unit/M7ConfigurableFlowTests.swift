@@ -1231,10 +1231,12 @@ final class M7ConfigurableFlowTests: XCTestCase {
         )
         let maskedJSON = String(decoding: try JSONEncoder().encode(masked), as: UTF8.self)
         XCTAssertFalse(maskedJSON.contains("Confidential Payroll Export"))
-        guard case .emptyState(_, _, let title, _) = masked.nodes.first else {
-            return XCTFail("Expected a redacted widget")
+        guard case .flowDeck(_, let redactedModel) = masked.nodes.first else {
+            return XCTFail("Expected a Mist-redacted flowDeck widget")
         }
-        XCTAssertEqual(title, "island.action.mist")
+        XCTAssertEqual(redactedModel.status, .mistRedacted)
+        XCTAssertTrue(redactedModel.items.isEmpty)
+        XCTAssertEqual(redactedModel.totalCount, 0)
     }
 
     @MainActor

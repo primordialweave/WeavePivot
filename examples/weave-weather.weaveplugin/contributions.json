@@ -317,16 +317,13 @@
                     }
                   },
                   "id": "refreshIntervalMinutes",
-                  "titleKey": "weather.setting.refreshInterval"
-                },
-                {
-                  "control": {
-                    "toggle": {
-                      "defaultValue": true
-                    }
-                  },
-                  "id": "showWingBadge",
-                  "titleKey": "weather.setting.showWingBadge"
+                  "titleKey": "weather.setting.refreshInterval",
+                  "visibleWhen": {
+                    "fieldID": "autoRefreshEnabled",
+                    "matchingValues": [
+                      "true"
+                    ]
+                  }
                 }
               ],
               "id": "location",
@@ -380,6 +377,15 @@
                   },
                   "id": "sceneOverride",
                   "titleKey": "weather.setting.sceneOverride"
+                },
+                {
+                  "control": {
+                    "toggle": {
+                      "defaultValue": true
+                    }
+                  },
+                  "id": "showWingBadge",
+                  "titleKey": "weather.setting.showWingBadge"
                 }
               ],
               "id": "appearance",
@@ -439,7 +445,7 @@
       "badgeKey": "weather.tool.badge",
       "iconName": "sunHorizon",
       "id": "weather.comfortCalc",
-      "keywords": "weather temperature celsius fahrenheit wind chill heat index 晴岚 体感 温度 换算",
+      "keywords": "weather temperature celsius fahrenheit wind chill heat index 万象 天象 体感 温度 换算",
       "pluginID": "com.primordialweave.sample.weather",
       "titleKey": "weather.tool.comfortCalc"
     }

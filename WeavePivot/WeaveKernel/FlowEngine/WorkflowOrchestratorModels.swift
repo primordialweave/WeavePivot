@@ -407,6 +407,8 @@ public enum WorkflowExecutionError: Error, LocalizedError, Equatable, Sendable {
     case pluginStepUnavailable(pluginID: String, stepID: String)
     case mistShieldBlocked(WorkflowStepTemplate)
     case externalExtensionBlocked(String)
+    case translationLanguagePackMissing(sourceCode: String, targetCode: String)
+    case translationFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -422,6 +424,8 @@ public enum WorkflowExecutionError: Error, LocalizedError, Equatable, Sendable {
         case .pluginStepUnavailable(let pluginID, let stepID): "Plugin step \(pluginID)/\(stepID) is unavailable."
         case .mistShieldBlocked(let template): "Step \(template.rawValue) blocked while Mist Shield is active."
         case .externalExtensionBlocked(let reason): "External extension blocked: \(reason)."
+        case .translationLanguagePackMissing(let src, let dst): "Offline translation language pack not installed (\(src) -> \(dst))."
+        case .translationFailed(let reason): "Offline translation failed: \(reason)."
         }
     }
 }
@@ -432,6 +436,7 @@ struct WorkflowStepRuntimeContext: Sendable {
     var safeModeActive: Bool
     var onDeviceAIEnabled: Bool
     var onDeviceAIService: any FlowOnDeviceAIProviding
+    var translationService: any OfflineTranslationProviding
     var externalExtensionPolicy: FlowExternalExtensionPolicy
 }
 

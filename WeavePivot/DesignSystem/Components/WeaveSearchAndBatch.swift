@@ -5,28 +5,18 @@ import WeavePluginKit
 #endif
 
 #if DEBUG || WEAVE_DEV_UI
-/// Legacy dev/gallery alias; production views use `JadeSearchDebouncer`.
-public typealias WeaveSearchDebouncer = JadeSearchDebouncer
-
-/// Prototype-aligned search capsule (`PROTO-DESK-01` / `PROTO-ISL-01`).
-/// Supports both Hub light/dark mode and crisp `darkObsidian` mode inside Weave Island (avoiding foggy light glass on `#0B1714`).
-public struct WeaveSearchField: View {
-    public enum Presentation { case standard, jade }
-
+/// Pure Jade debounced search field wrapping `JadeSearchCapsule` and `JadeSearchDebouncer`.
+public struct JadeSearchField: View {
     @Binding private var query: String
     private let placeholder: String
     private let clearAccessibilityLabel: String
     private let noResultsMessage: String?
     private let shortcutBadge: String?
-    private let darkObsidian: Bool
-    private let presentation: Presentation
     private let externalFocus: FocusState<Bool>.Binding?
     private let onDebouncedChange: @MainActor (String) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var localFocused: Bool
-    @State private var appKitFocused: Bool = false
-    @State private var debouncer = WeaveSearchDebouncer()
+    @State private var debouncer = JadeSearchDebouncer()
 
     public init(
         query: Binding<String>,
@@ -34,9 +24,7 @@ public struct WeaveSearchField: View {
         clearAccessibilityLabel: String,
         noResultsMessage: String? = nil,
         shortcutBadge: String? = nil,
-        darkObsidian: Bool = false,
         focus: FocusState<Bool>.Binding? = nil,
-        presentation: Presentation = .standard,
         onDebouncedChange: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         self._query = query
@@ -44,8 +32,6 @@ public struct WeaveSearchField: View {
         self.clearAccessibilityLabel = clearAccessibilityLabel
         self.noResultsMessage = noResultsMessage
         self.shortcutBadge = shortcutBadge
-        self.darkObsidian = darkObsidian
-        self.presentation = presentation
         self.externalFocus = focus
         self.onDebouncedChange = onDebouncedChange
     }
@@ -55,122 +41,58 @@ public struct WeaveSearchField: View {
     }
 
     private var isCurrentlyFocused: Bool {
-        (externalFocus?.wrappedValue ?? localFocused) || appKitFocused
+        externalFocus?.wrappedValue ?? localFocused
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: CGFloat(WeaveSpacing.xxs.rawValue)) {
-            if presentation == .jade {
-                JadeSearchCapsule(hasQuery: !query.isEmpty, focused: isCurrentlyFocused,
-                                  clearLabel: clearAccessibilityLabel, shortcut: shortcutBadge,
-                                  clear: { query = "" }) { editor }
-                    .contentShape(Capsule())
-                    .onTapGesture {
-                        isFocusedBinding.wrappedValue = true
+        VStack(alignment: .leading, spacing: JadeSpacing.xxs) {
+            JadeSearchCapsule(
+                hasQuery: !query.isEmpty,
+                focused: isCurrentlyFocused,
+                clearLabel: clearAccessibilityLabel,
+                shortcut: shortcutBadge,
+                clear: {
+                    query = ""
+                    debouncer.flushImmediately("", onCommit: onDebouncedChange)
+                }
+            ) {
+                TextField(placeholder, text: $query)
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.ink)
+                    .focused(isFocusedBinding)
+                    .onChange(of: query) { _, newValue in
+                        if newValue.isEmpty {
+                            debouncer.flushImmediately("", onCommit: onDebouncedChange)
+                        } else {
+                            debouncer.submit(newValue, onCommit: onDebouncedChange)
+                        }
                     }
-            } else {
-                standardCapsule
+            }
+            .contentShape(Capsule())
+            .onTapGesture {
+                isFocusedBinding.wrappedValue = true
             }
 
             if let noResultsMessage, !query.isEmpty {
                 Text(noResultsMessage)
-                    .font(WeaveTypography.caption.font)
-                    .foregroundStyle(darkObsidian ? Color.white.opacity(0.68) : JadePalette.secondaryInk)
-                    .padding(.horizontal, CGFloat(WeaveSpacing.xs.rawValue))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.secondaryInk)
+                    .padding(.horizontal, JadeSpacing.xs)
             }
         }
-    }
-
-    private var editor: some View {
-        TextField(placeholder, text: $query)
-            .textFieldStyle(.plain)
-            .focusEffectDisabled()
-            .font(presentation == .jade ? JadeTypography.caption : WeaveTypography.caption.font)
-            .foregroundStyle(presentation == .jade ? JadePalette.ink : (darkObsidian ? Color.white : JadePalette.ink))
-            .focused(isFocusedBinding)
-            .onChange(of: query) { _, newValue in
-                if newValue.isEmpty {
-                    debouncer.flushImmediately("", onCommit: onDebouncedChange)
-                } else {
-                    debouncer.submit(newValue, onCommit: onDebouncedChange)
-                }
-            }
-    }
-
-    private var standardCapsule: some View {
-        HStack(spacing: CGFloat(WeaveSpacing.xs.rawValue)) {
-            JadeIcon(
-                name: .search,
-                size: 13.5,
-                style: .engraved,
-                monochromeColor: darkObsidian
-                    ? Color.white.opacity(isCurrentlyFocused ? 0.92 : 0.62)
-                    : (isCurrentlyFocused ? JadePalette.ink : JadePalette.secondaryInk)
-            )
-
-            editor
-
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    debouncer.flushImmediately("", onCommit: onDebouncedChange)
-                } label: {
-                    JadeIcon(
-                        name: .xmark,
-                        size: 12,
-                        style: .engraved,
-                        monochromeColor: darkObsidian ? Color.white.opacity(0.75) : JadePalette.muted
-                    )
-                    .frame(width: 22, height: 22)
-                }
-                .buttonStyle(JadePressableStyle(scale: 0.94))
-                .jadeTooltip(clearAccessibilityLabel, icon: .xmark)
-                .accessibilityLabel(clearAccessibilityLabel)
-            } else if let shortcutBadge, !isCurrentlyFocused {
-                WeaveKeycapBadge(shortcutBadge, tone: darkObsidian ? .onDark : .standard)
-            }
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 30)
-        .background {
-            ZStack {
-                JadeTextFocusTracker(isFocused: $appKitFocused)
-                if darkObsidian {
-                    Capsule()
-                        .fill(Color.white.opacity(isCurrentlyFocused ? 0.11 : 0.08))
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isCurrentlyFocused ? WeaveColorToken.jadePrimary.color : Color.white.opacity(0.14),
-                                lineWidth: isCurrentlyFocused ? 1.5 : 0.75
-                            )
-                        )
-                } else {
-                    Capsule()
-                        .fill(WeaveColorToken.surfaceCard.color)
-                        .overlay(
-                            Capsule().strokeBorder(
-                                isCurrentlyFocused ? WeaveColorToken.borderJadeFocus.color : WeaveColorToken.borderSoft.color,
-                                lineWidth: isCurrentlyFocused ? 1.5 : 0.75
-                            )
-                        )
-                }
-            }
-        }
-        .contentShape(Capsule())
-        .onTapGesture {
-            isFocusedBinding.wrappedValue = true
-        }
-        .jadeCursor(.text)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: isCurrentlyFocused)
     }
 }
 #endif
 
 /// One visual treatment for the SwiftUI search editor and the toolbar's AppKit responder.
 public struct JadeSearchCapsule<Editor: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.jadeSurfacePalette) private var surfacePalette
     @Environment(\.jadeAccentMaterial) private var accentMaterial
+    @Environment(\.islandSurfaceStyle) private var islandSurfaceStyle
     @Environment(\.jadeAppearance) private var appearance
     @Environment(\.jadeForceOpaqueFallback) private var forceOpaqueFallback
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -206,43 +128,47 @@ public struct JadeSearchCapsule<Editor: View>: View {
         let flat = forceOpaqueFallback || reduceTransparency || highContrast
         let isObsidianGold = surfacePalette == .obsidianGold
         let effectivelyFocused = focused || appKitFocused
-        let radius: CGFloat = 17
-        let obsidianFocusColor = accentMaterial == .obsidianGold
-            ? JadeObsidianPalette.champagne
-            : JadeObsidianPalette.accentColor(for: accentMaterial)
+        let radius: CGFloat = isObsidianGold ? 16 : 17
+        let deckPalette = JadeDeckPalette.resolve(
+            surfacePalette: surfacePalette,
+            colorScheme: colorScheme,
+            accentMaterial: accentMaterial,
+            reduceTransparency: reduceTransparency,
+            islandSurfaceStyle: islandSurfaceStyle
+        )
+        let obsidianFocusColor = deckPalette.accent
 
-        HStack(spacing: 7) {
+        HStack(spacing: isObsidianGold ? 8 : 7) {
             if isObsidianGold {
                 JadeIcon(
                     name: .search,
-                    size: 16.5,
+                    size: 14.5,
                     style: .engraved,
                     monochromeColor: effectivelyFocused
                         ? obsidianFocusColor
-                        : JadeObsidianPalette.secondaryInk.opacity(0.82)
+                        : deckPalette.secondaryInk.opacity(0.76)
                 )
             } else {
                 JadeIcon(name: .search, size: 19, style: .duoJade, active: effectivelyFocused)
             }
             editor()
             if hasQuery {
-                JadeIconButton(icon: .xmark, title: clearLabel, size: 24, standAlone: false, action: clear)
+                JadeIconButton(icon: .xmark, title: clearLabel, size: 22, standAlone: false, action: clear)
             } else if let shortcut, !effectivelyFocused {
                 JadeKeycapBadge(shortcut)
             }
         }
-        .padding(.horizontal, 11)
-        .frame(minHeight: 35)
+        .padding(.horizontal, isObsidianGold ? 12 : 11)
+        .frame(minHeight: isObsidianGold ? 32 : 35)
         .background {
             ZStack {
                 JadeTextFocusTracker(isFocused: $appKitFocused)
                 if isObsidianGold {
-                    let cornerRadius = min(20, max(6, radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
-                    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    let fill: Color = flat
-                        ? (effectivelyFocused ? JadeObsidianPalette.tile : JadeObsidianPalette.wellTop)
-                        : (effectivelyFocused ? JadeObsidianPalette.tileTranslucentHover : JadeObsidianPalette.wellTranslucent)
-                    shape.fill(fill)
+                    obsidianSearchFill(
+                        flat: flat,
+                        focused: effectivelyFocused,
+                        palette: deckPalette
+                    )
                 }
             }
         }
@@ -259,7 +185,6 @@ public struct JadeSearchCapsule<Editor: View>: View {
         .overlay {
             if isObsidianGold {
                 obsidianGoldBorder(
-                    radius: radius,
                     highContrast: highContrast,
                     flat: flat,
                     focused: effectivelyFocused,
@@ -269,32 +194,89 @@ public struct JadeSearchCapsule<Editor: View>: View {
         }
     }
 
+    @ViewBuilder
+    private func obsidianSearchFill(
+        flat: Bool,
+        focused: Bool,
+        palette: JadeDeckPalette
+    ) -> some View {
+        let shape = Capsule(style: .continuous)
+        if flat {
+            shape.fill(focused ? Color(red: 0.12, green: 0.125, blue: 0.132) : palette.wellTop)
+        } else {
+            switch islandSurfaceStyle {
+            case .obsidianGlass:
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            Color.black.opacity(focused ? 0.36 : 0.24),
+                            Color.white.opacity(focused ? 0.085 : 0.048)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            case .pureObsidian:
+                shape.fill(
+                    focused
+                        ? Color(red: 0.095, green: 0.100, blue: 0.108)
+                        : Color(red: 0.068, green: 0.072, blue: 0.078)
+                )
+            case .celadonLustre:
+                shape.fill(
+                    LinearGradient(
+                        colors: [
+                            Color(red: 0.055, green: 0.135, blue: 0.122).opacity(focused ? 0.56 : 0.42),
+                            Color(red: 0.075, green: 0.165, blue: 0.148).opacity(focused ? 0.44 : 0.30)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            }
+        }
+    }
+
     private func obsidianGoldBorder(
-        radius: CGFloat,
         highContrast: Bool,
         flat: Bool,
         focused: Bool,
         accentColor: Color
     ) -> some View {
-        let cornerRadius = min(20, max(6, radius * CGFloat(appearance.cornerSoftness.radiusMultiplier)))
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let rimColor: Color = if focused {
-            accentColor.opacity(highContrast ? 1.0 : 0.92)
-        } else if flat {
-            JadeObsidianPalette.flatOpaqueBorder.opacity(highContrast ? 0.96 : 0.82)
-        } else {
-            JadeObsidianPalette.specularRim
-        }
+        let shape = Capsule(style: .continuous)
         let lineWidth: CGFloat = if focused {
-            highContrast ? 2.0 : 1.15
+            highContrast ? 1.8 : 1.05
         } else {
-            flat ? 1.0 : 0.75
+            flat ? 0.95 : 0.72
         }
 
-        return shape
-            .strokeBorder(rimColor, lineWidth: lineWidth)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        return Group {
+            if focused {
+                shape.strokeBorder(accentColor.opacity(highContrast ? 1.0 : 0.84), lineWidth: lineWidth)
+            } else if flat {
+                shape.strokeBorder(
+                    JadeObsidianPalette.flatOpaqueBorder.opacity(highContrast ? 0.96 : 0.78),
+                    lineWidth: lineWidth
+                )
+            } else {
+                let topColor: Color = islandSurfaceStyle == .celadonLustre
+                    ? accentColor.opacity(0.28)
+                    : Color.white.opacity(islandSurfaceStyle == .pureObsidian ? 0.10 : 0.16)
+                let bottomColor: Color = islandSurfaceStyle == .celadonLustre
+                    ? Color.white.opacity(0.10)
+                    : Color.white.opacity(islandSurfaceStyle == .pureObsidian ? 0.04 : 0.065)
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [topColor, bottomColor],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: lineWidth
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -314,35 +296,13 @@ private struct JadeSearchCapsuleSurfaceModifier: ViewModifier {
 }
 
 #if DEBUG || WEAVE_DEV_UI
-public struct BatchActionItem: Identifiable, Sendable {
+public struct JadeBatchActionItem: Identifiable, Sendable {
     public let id: String
     public let title: String
-    #if DEBUG || WEAVE_DEV_UI
-    public let systemIcon: WeaveSystemIcon
-    #endif
-    let jadeIcon: JadeIconName
+    public let jadeIcon: JadeIconName
     public let variant: JadeButton.Variant
     public let isEnabled: Bool
     public let action: @MainActor () -> Void
-
-    #if DEBUG || WEAVE_DEV_UI
-    public init(
-        id: String,
-        title: String,
-        systemIcon: WeaveSystemIcon,
-        variant: JadeButton.Variant = .secondary,
-        isEnabled: Bool = true,
-        action: @escaping @MainActor () -> Void
-    ) {
-        self.id = id
-        self.title = title
-        self.systemIcon = systemIcon
-        self.jadeIcon = systemIcon.jadeIcon
-        self.variant = variant
-        self.isEnabled = isEnabled
-        self.action = action
-    }
-    #endif
 
     public init(
         id: String,
@@ -354,9 +314,6 @@ public struct BatchActionItem: Identifiable, Sendable {
     ) {
         self.id = id
         self.title = title
-        #if DEBUG || WEAVE_DEV_UI
-        self.systemIcon = .clipboardCopy
-        #endif
         self.jadeIcon = jadeIcon
         self.variant = variant
         self.isEnabled = isEnabled
@@ -364,65 +321,32 @@ public struct BatchActionItem: Identifiable, Sendable {
     }
 }
 
-public struct BatchActionMenu: Sendable {
+public struct JadeBatchActionMenu: Sendable {
     let title: String
-    #if DEBUG || WEAVE_DEV_UI
-    let systemIcon: WeaveSystemIcon
-    #endif
-    let jadeIconOverride: JadeIconName?
-    let choices: [BatchActionItem]
+    let jadeIcon: JadeIconName
+    let choices: [JadeBatchActionItem]
 
-    #if DEBUG || WEAVE_DEV_UI
-    public init(title: String, systemIcon: WeaveSystemIcon, choices: [BatchActionItem]) {
+    public init(title: String, jadeIcon: JadeIconName, choices: [JadeBatchActionItem]) {
         self.title = title
-        self.systemIcon = systemIcon
-        self.jadeIconOverride = nil
+        self.jadeIcon = jadeIcon
         self.choices = choices
-    }
-    #endif
-
-    public init(title: String, jadeIcon: JadeIconName, choices: [BatchActionItem]) {
-        self.title = title
-        #if DEBUG || WEAVE_DEV_UI
-        self.systemIcon = .clipboardCopy
-        #endif
-        self.jadeIconOverride = jadeIcon
-        self.choices = choices
-    }
-
-    var resolvedJadeIcon: JadeIconName {
-        if let jadeIconOverride { return jadeIconOverride }
-        #if DEBUG || WEAVE_DEV_UI
-        return systemIcon.jadeIcon
-        #else
-        return .clipboard
-        #endif
     }
 }
 
-/// Layer 1 bottom floating Liquid Glass batch action island.
-public struct BatchActionBar: View {
+/// Layer 1 floating Liquid Celadon Glass batch action bar (`JadeFloatingBar`).
+public struct JadeBatchActionBar: View {
     private let selectedCount: Int
     private let selectedLabel: String
-    private let actions: [BatchActionItem]
-    private let additionalMenu: BatchActionMenu?
-    private let overflowTitle: String?
+    private let actions: [JadeBatchActionItem]
+    private let additionalMenu: JadeBatchActionMenu?
+    private let overflowTitle: String
     private let showsWhenEmpty: Bool
-
-    public init(selectedCount: Int, selectedLabel: String, actions: [BatchActionItem]) {
-        self.selectedCount = selectedCount
-        self.selectedLabel = selectedLabel
-        self.actions = actions
-        self.additionalMenu = nil
-        self.overflowTitle = nil
-        self.showsWhenEmpty = false
-    }
 
     public init(
         selectedCount: Int,
         selectedLabel: String,
-        actions: [BatchActionItem],
-        additionalMenu: BatchActionMenu? = nil,
+        actions: [JadeBatchActionItem],
+        additionalMenu: JadeBatchActionMenu? = nil,
         overflowTitle: String,
         showsWhenEmpty: Bool = false
     ) {
@@ -435,31 +359,44 @@ public struct BatchActionBar: View {
     }
 
     public var body: some View {
-        if let overflowTitle, selectedCount > 0 || showsWhenEmpty {
+        if selectedCount > 0 || showsWhenEmpty {
             JadeFloatingBar {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         selectionLabel
                         ForEach(actions) { item in
-                            JadePill(item.title, icon: item.jadeIcon, emphasis: .regular, height: 30,
-                                     horizontalPadding: 10, action: item.action)
-                                .disabled(!item.isEnabled)
+                            JadePill(
+                                item.title,
+                                icon: item.jadeIcon,
+                                emphasis: .regular,
+                                height: 30,
+                                horizontalPadding: 10,
+                                action: item.action
+                            )
+                            .disabled(!item.isEnabled)
                         }
                         if let additionalMenu {
-                            JadeCommandMenu(title: additionalMenu.title, icon: additionalMenu.resolvedJadeIcon, height: 30) {
+                            JadeCommandMenu(title: additionalMenu.title, icon: additionalMenu.jadeIcon, height: 30) {
                                 menuEntries(additionalMenu.choices)
                             }
                             .disabled(!additionalMenu.choices.contains(where: \.isEnabled))
                         }
-                    }.fixedSize()
+                    }
+                    .fixedSize()
+
                     HStack {
                         selectionLabel
                         Spacer(minLength: 4)
                         if let primary = actions.first {
-                            JadeIconButton(icon: primary.jadeIcon, title: primary.title,
-                                           size: 30, standAlone: false, action: primary.action)
-                                .disabled(!primary.isEnabled)
-                                .accessibilityIdentifier("batchAction.primary." + primary.id)
+                            JadeIconButton(
+                                icon: primary.jadeIcon,
+                                title: primary.title,
+                                size: 30,
+                                standAlone: false,
+                                action: primary.action
+                            )
+                            .disabled(!primary.isEnabled)
+                            .accessibilityIdentifier("batchAction.primary." + primary.id)
                         }
                         if actions.count > 1 || additionalMenu != nil {
                             JadeCommandMenu(title: overflowTitle, icon: .more, height: 30) {
@@ -469,7 +406,7 @@ public struct BatchActionBar: View {
                                     JadeMenuEntry.submenu(
                                         additionalMenu.title,
                                         id: "batch.additional.\(additionalMenu.title)",
-                                        icon: additionalMenu.resolvedJadeIcon,
+                                        icon: additionalMenu.jadeIcon,
                                         enabled: additionalMenu.choices.contains(where: \.isEnabled),
                                         items: menuEntries(additionalMenu.choices)
                                     )
@@ -479,35 +416,6 @@ public struct BatchActionBar: View {
                         }
                     }
                 }
-            }
-        } else if selectedCount > 0 {
-            WeaveGlassGroup(spacing: 8) {
-                HStack(spacing: CGFloat(WeaveSpacing.sm.rawValue)) {
-                    HStack(spacing: 6) {
-                        JadeCheckBadge(selected: true, size: 16)
-                        Text(selectedLabel)
-                            .font(WeaveTypography.caption.monospacedDigitFont.weight(.semibold))
-                            .foregroundStyle(JadePalette.ink)
-                    }
-
-                    JadeDivider(orientation: .vertical)
-                        .frame(height: 18)
-
-                    ForEach(actions) { item in
-                        JadeButton(
-                            item.title,
-                            jadeIcon: item.jadeIcon,
-                            variant: item.variant,
-                            surfaceStyle: .solid,
-                            action: item.action
-                        )
-                        .disabled(!item.isEnabled)
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .weaveGlassSurface(in: Capsule(), tinted: true, interactive: true)
-                .shadow(color: Color.black.opacity(0.12), radius: 18, x: 0, y: 8)
             }
         }
     }
@@ -519,11 +427,11 @@ public struct BatchActionBar: View {
                 .lineLimit(1)
                 .fixedSize()
         }
-            .font(JadeTypography.captionMedium)
-            .accessibilityElement(children: .combine)
+        .font(JadeTypography.captionMedium)
+        .accessibilityElement(children: .combine)
     }
 
-    private func menuEntries(_ items: [BatchActionItem]) -> [JadeMenuEntry] {
+    private func menuEntries(_ items: [JadeBatchActionItem]) -> [JadeMenuEntry] {
         items.map { item in
             JadeMenuEntry.item(
                 item.title,

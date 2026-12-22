@@ -46,6 +46,8 @@ struct CaptureCanvasContentState: Equatable, Sendable {
     let cropSession: CaptureCropSessionState
     let precisionMode: CapturePrecisionToolMode?
     let activeRulerMeasurement: CapturePixelRulerMeasurement?
+    let showsInPlaceTranslationOverlay: Bool
+    let inPlaceTranslatedBlocks: [TranslatedImageTextBlock]
 }
 
 struct CaptureFramedPreview: Equatable {
@@ -133,9 +135,15 @@ public struct CaptureHubView: View {
     @State var isAnalyzingVision = false
     @State var isExtractingForeground = false
     @State var isTranslatingOffline = false
+    @State var isTranslatingInPlace = false
     @State var visionResult: CaptureVisionAnalysisResult?
+    @State var selectedTranslationEngineID: TranslationEngineID = TranslationServiceRegistry.shared.activePrimaryEngineID
     @State var offlineTranslationOutcome: CaptureOfflineTranslationOutcome?
-    @State var translationGeneration: UInt64 = 0
+    @State var inPlaceTranslatedBlocks: [TranslatedImageTextBlock] = []
+    @State var inPlaceTranslationPair: String?
+    @State var showsInPlaceTranslationOverlay = false
+    @State var offlineTranslationGeneration: UInt64 = 0
+    @State var inPlaceTranslationGeneration: UInt64 = 0
     @State var showingTranslationSheet = false
     @State var translationSourceText = ""
     @State var precisionMode: CapturePrecisionToolMode? = nil
@@ -296,6 +304,13 @@ public struct CaptureHubView: View {
                 resetProjectState()
             }
         }
+        .onChange(of: workingDocument.transform) { _, _ in
+            if !inPlaceTranslatedBlocks.isEmpty || showsInPlaceTranslationOverlay {
+                inPlaceTranslatedBlocks = []
+                inPlaceTranslationPair = nil
+                showsInPlaceTranslationOverlay = false
+            }
+        }
         .task(id: transformTaskKey) {
             guard let project = loadedProject,
                   project.assetID == selectedCapture?.id,
@@ -367,8 +382,14 @@ public struct CaptureHubView: View {
             translationSourceText = ""
         }) {
             CaptureTranslationDialog(
-                text: translationSourceText, initialOutcome: offlineTranslationOutcome,
-                localize: localize, onClose: { showingTranslationSheet = false }
+                text: translationSourceText,
+                initialOutcome: offlineTranslationOutcome,
+                initialEngineID: selectedTranslationEngineID,
+                localize: localize,
+                onSaveToDesk: { translated in
+                    await deskStore.saveTextToDesk(translated, title: localize("capture.vision.translate")) != nil
+                },
+                onClose: { showingTranslationSheet = false }
             )
         }
         .onChange(of: deskStore.mistEnabled) { _, active in

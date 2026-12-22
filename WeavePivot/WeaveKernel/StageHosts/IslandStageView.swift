@@ -315,6 +315,7 @@ struct IslandStageView: View {
         .environment(\.jadeTooltipActiveAlways, true)
         .environment(\.jadeTooltipVisualStyle, .obsidianGold)
         .environment(\.jadeSurfacePalette, .obsidianGold)
+        .environment(\.islandSurfaceStyle, host.islandPreferences.surfaceStyle)
         .environment(
             \.jadeAccentMaterial,
             host.islandPreferences.rimPalette == .goldenWeft ? .obsidianGold : host.accentMaterial
@@ -574,6 +575,7 @@ private struct IslandWarmCompartmentDeckContainer: View {
     @State private var hubSlotActivity = JadeWarmTabSlotActivity(isActive: false)
     @State private var shelfSlotActivity = JadeWarmTabSlotActivity(isActive: false)
     @State private var activitySlotActivity = JadeWarmTabSlotActivity(isActive: false)
+    @State private var pluginSlotActivity = JadeWarmTabSlotActivity(isActive: false)
 
     private static let builtInOrder: [IslandCompartment] = [.hub, .shelf, .activity]
 
@@ -590,6 +592,13 @@ private struct IslandWarmCompartmentDeckContainer: View {
             let active = isDeckVisible && activeKey == .builtIn(compartment)
             slotActivity(for: compartment).setActive(active)
         }
+        let isPluginVisible: Bool
+        if case .plugin = activeKey {
+            isPluginVisible = isDeckVisible
+        } else {
+            isPluginVisible = false
+        }
+        pluginSlotActivity.setActive(isPluginVisible)
     }
 
     private func builtInIndex(for compartment: IslandCompartment) -> Int {
@@ -684,6 +693,7 @@ private struct IslandWarmCompartmentDeckContainer: View {
                 IslandNonAnimatingWidthBox(width: containerWidth) {
                     IslandPluginCompartmentView(host: host, widgetID: widgetID, optics: optics)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .environment(\.jadeWarmTabActivity, pluginSlotActivity)
                 }
                 .id(widgetID)
                 .transition(
@@ -1183,9 +1193,24 @@ private struct IslandNonAnimatingWidthBox: Layout {
     ) -> CGSize {
         let childWidth = max(0, width)
         let boxWidth = max(0, reportedWidth ?? childWidth)
-        let resolvedHeight = proposal.height ?? subviews.first?.sizeThatFits(
-            ProposedViewSize(width: childWidth, height: nil)
-        ).height ?? 0
+        let resolvedHeight: CGFloat
+        if let proposedHeight = proposal.height {
+            // For active non-frozen slots (`reportedWidth == nil`, e.g. plugin compartments),
+            // propagate the concrete width proposal through `sizeThatFits` as well as `placeSubviews`
+            // so AppKit-backed `ScrollView` hosts resize deterministically on macOS 26 even during
+            // width-only updates where height stays constant. Frozen warm slots (`reportedWidth != nil`)
+            // intentionally skip child probing so hidden decks never reflow.
+            if reportedWidth == nil {
+                _ = subviews.first?.sizeThatFits(
+                    ProposedViewSize(width: childWidth, height: proposedHeight)
+                )
+            }
+            resolvedHeight = proposedHeight
+        } else {
+            resolvedHeight = subviews.first?.sizeThatFits(
+                ProposedViewSize(width: childWidth, height: nil)
+            ).height ?? 0
+        }
         return CGSize(width: boxWidth, height: max(0, resolvedHeight))
     }
 

@@ -322,6 +322,10 @@ public enum FlowPromptToWorkflowCompiler {
                 appendUniqueTemplate(.cleanText, clause: clause)
                 matchedClause = true
             }
+            if containsAny(cLower, ["翻译", "译成", "译为", "双语", "中译英", "英译中", "translate", "bilingual"]) {
+                appendUniqueTemplate(.translateText, clause: clause)
+                matchedClause = true
+            }
             if containsAny(cLower, ["重命名", "改名", "rename"]) && !cLower.contains("智能命名") {
                 appendUniqueTemplate(.renamePattern, clause: clause)
                 matchedClause = true
@@ -364,6 +368,24 @@ public enum FlowPromptToWorkflowCompiler {
             return WorkflowStep(
                 timeoutSeconds: defaultTimeout,
                 kind: .convertImage(format: fmt, compressionQuality: 0.85, maxPixelDimension: maxDim, stripMetadata: strip)
+            )
+        case .translateText:
+            let mode: OfflineTranslationOutputMode = (lower.contains("双语") || lower.contains("bilingual")) ? .bilingual : .translatedOnly
+            let target: String
+            if lower.contains("中译英") || lower.contains("译成英") || lower.contains("译为英") || lower.contains("to english") || lower.contains("英文") {
+                target = "en"
+            } else if lower.contains("英译中") || lower.contains("译成中") || lower.contains("译为中") || lower.contains("to chinese") || lower.contains("中文") {
+                target = "zh-Hans"
+            } else if lower.contains("日文") || lower.contains("日语") || lower.contains("japanese") {
+                target = "ja"
+            } else if lower.contains("韩文") || lower.contains("韩语") || lower.contains("korean") {
+                target = "ko"
+            } else {
+                target = "auto"
+            }
+            return WorkflowStep(
+                timeoutSeconds: max(defaultTimeout, 30),
+                kind: .translateText(sourceLanguage: "auto", targetLanguage: target, outputMode: mode)
             )
         case .onDeviceAI:
             let task: FlowAITaskKind

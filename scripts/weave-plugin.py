@@ -38,7 +38,7 @@ EXTENSION_POINT_ID = "com.willxue.pw.weavepivot.extension"
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 ALLOWED_CAPABILITIES_BY_TIER: dict[str, set[str]] = {
-    "jscScript": {"localProcessStatus", "networkOutbound"},
+    "jscScript": {"localProcessStatus", "networkOutbound", "locationRead"},
     "extensionKit": {
         "assetStoreReadWrite",
         "pasteboardWrite",
@@ -46,6 +46,7 @@ ALLOWED_CAPABILITIES_BY_TIER: dict[str, set[str]] = {
         "localTranslation",
         "localProcessStatus",
         "networkOutbound",
+        "locationRead",
     },
 }
 

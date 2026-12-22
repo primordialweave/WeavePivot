@@ -16,6 +16,7 @@ struct ShellControlCenterView: View {
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var isEditing: Bool
     @State private var activeDrillDownDescriptor: ControlCenterControlDescriptor?
@@ -231,14 +232,14 @@ struct ShellControlCenterView: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4.5)
                 .background {
-                    JadeStoneSurface(
-                        shape: Capsule(style: .continuous),
-                        material: .muttonFatWhite,
-                        hovered: isProfilePillHovered,
-                        elevation: 0.56
+                    JadeInstrumentCeladonShell(
+                        shape: Capsule(style: .circular),
+                        palette: .celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency),
+                        isHighlighted: isProfilePillHovered,
+                        rimThickness: 3.0
                     )
                 }
-                .contentShape(Capsule(style: .continuous))
+                .contentShape(Capsule(style: .circular))
             }
             .buttonStyle(.plain)
             .onHover { isProfilePillHovered = $0 }
@@ -434,11 +435,122 @@ struct ShellControlCenterView: View {
             }
 
         case .widgetCard:
+            let cardCornerRadius: CGFloat = (size == .pill2x1 || size == .bar4x1) ? 32 : 20
+            let isYujianMistShutter = mistRedacted && descriptor.id == ControlCenterBuiltInID.quickNoteCard
+            let isYuelingMistShutter = mistRedacted && descriptor.id == ControlCenterBuiltInID.calendarAgenda
+            let isZhiweiMistShutter = mistRedacted && descriptor.id == ControlCenterBuiltInID.zhiweiLivePulse
+            let isLianxingMistShutter = mistRedacted && descriptor.id == ControlCenterBuiltInID.menuBarDrawer
+            let isZhiliuMistShutter = mistRedacted && descriptor.id == ControlCenterBuiltInID.flowCard
+            let isYishuMistShutter = mistRedacted && descriptor.id == ControlCenterBuiltInID.translateCard
             JadeControlCardContainer(
-                isMistRedacted: mistRedacted,
+                cornerRadius: cardCornerRadius,
+                isMistRedacted: mistRedacted && !isYujianMistShutter && !isYuelingMistShutter && !isZhiweiMistShutter && !isLianxingMistShutter && !isZhiliuMistShutter && !isYishuMistShutter,
                 mistTitle: controller.text("island.action.mist")
             ) {
-                if let snapshot = state.cardSnapshot {
+                if isYujianMistShutter {
+                    JadeObsidianNoteDeckView(
+                        pluginID: descriptor.pluginID,
+                        surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                        model: JadeNoteDeckModel(
+                            layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                            status: .mistRedacted,
+                            title: descriptor.titleKey,
+                            controlCenterTileSize: size
+                        ),
+                        compactControlCenterCard: true,
+                        resolveText: { key in
+                            controller.localizedPluginText(key, pluginID: descriptor.pluginID)
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if isYuelingMistShutter {
+                    JadeObsidianCalendarDeckView(
+                        pluginID: descriptor.pluginID,
+                        surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                        model: JadeCalendarDeckModel(
+                            layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                            status: .mistRedacted,
+                            title: descriptor.titleKey,
+                            todayDayNumber: "\(Calendar.current.component(.day, from: Date()))",
+                            controlCenterTileSize: size
+                        ),
+                        compactControlCenterCard: true,
+                        resolveText: { key in
+                            controller.localizedPluginText(key, pluginID: descriptor.pluginID)
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if isZhiweiMistShutter {
+                    JadeObsidianLivePulseDeckView(
+                        pluginID: descriptor.pluginID,
+                        surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                        model: JadeLivePulseDeckModel(
+                            layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                            status: .mistRedacted,
+                            title: descriptor.titleKey,
+                            controlCenterTileSize: size
+                        ),
+                        compactControlCenterCard: true,
+                        resolveText: { key in
+                            controller.localizedPluginText(key, pluginID: descriptor.pluginID)
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if isLianxingMistShutter {
+                    JadeObsidianMenuBarDeckView(
+                        pluginID: descriptor.pluginID,
+                        surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                        model: JadeMenuBarDeckModel(
+                            status: .mistRedacted,
+                            titleKey: descriptor.titleKey,
+                            layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                            controlCenterTileSize: size
+                        ),
+                        compactControlCenterCard: true,
+                        resolveText: { key in
+                            controller.localizedPluginText(key, pluginID: descriptor.pluginID)
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if isZhiliuMistShutter {
+                    JadeObsidianFlowDeckView(
+                        pluginID: descriptor.pluginID,
+                        surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                        model: JadeFlowDeckModel(
+                            layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                            status: .mistRedacted,
+                            title: descriptor.titleKey,
+                            controlCenterTileSize: size
+                        ),
+                        compactControlCenterCard: true,
+                        resolveText: { key in
+                            controller.localizedPluginText(key, pluginID: descriptor.pluginID)
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if isYishuMistShutter {
+                    JadeObsidianTranslateDeckView(
+                        pluginID: descriptor.pluginID,
+                        surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                        model: JadeTranslateDeckModel(
+                            layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                            status: .mistRedacted,
+                            title: descriptor.titleKey,
+                            controlCenterTileSize: size
+                        ),
+                        compactControlCenterCard: true,
+                        resolveText: { key in
+                            controller.localizedPluginText(key, pluginID: descriptor.pluginID)
+                        },
+                        onAction: { _ in }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let snapshot = state.cardSnapshot {
                     JadeDeclarativeViewRenderer(
                         pluginID: descriptor.pluginID,
                         surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
@@ -455,6 +567,21 @@ struct ShellControlCenterView: View {
                                     size: size
                                 ) {
                                     statesByControlID[descriptor.id] = updated
+                                    if let deferredActionID = updated.cardSnapshot?.deferredActionID,
+                                       !deferredActionID.isEmpty {
+                                        let deferredEvent = JadeDeclarativeActionEvent(
+                                            pluginID: descriptor.pluginID,
+                                            surfaceID: descriptor.linkedIslandWidgetID ?? descriptor.id,
+                                            actionID: deferredActionID
+                                        )
+                                        if let settled = await controller.performControlCenterAction(
+                                            .declarativeEvent(deferredEvent),
+                                            descriptor: descriptor,
+                                            size: size
+                                        ) {
+                                            statesByControlID[descriptor.id] = settled
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -473,45 +600,238 @@ struct ShellControlCenterView: View {
             }
 
         case .toggle, .action, .menuModule:
-            let hasDrillDown = descriptor.kind == .menuModule && !mistRedacted
-            let drillHandler: (@MainActor () -> Void)? = hasDrillDown
-                ? { @MainActor in openDrillDown(for: descriptor) }
-                : nil
-            JadeControlTileButton(
-                title: title,
-                subtitle: mistRedacted ? controller.text("island.action.mist") : state.subtitle,
-                iconName: iconName,
-                size: size,
-                isActive: state.isActive && !mistRedacted,
-                tintShellWhenActive: descriptor.id == ControlCenterBuiltInID.mistShield,
-                isEnabled: state.isEnabled && !mistRedacted,
-                showsChevron: hasDrillDown && !isEditing,
-                isMistRedacted: mistRedacted,
-                activeMaterial: resolvedMaterial,
-                action: {
-                    if descriptor.kind == .menuModule && descriptor.id == ControlCenterBuiltInID.workspaceProfile {
-                        openDrillDown(for: descriptor)
-                        return
-                    }
-                    if descriptor.dismissesOnTrigger {
-                        onDismiss()
-                    }
-                    Task { @MainActor in
-                        if let updated = await controller.performControlCenterAction(
-                            .trigger,
-                            descriptor: descriptor,
-                            size: size
-                        ) {
-                            statesByControlID[descriptor.id] = updated
+            let zhiweiToggleKind: ZhiweiControlCenterToggleKind? = {
+                guard descriptor.kind == .toggle, !mistRedacted else { return nil }
+                switch descriptor.id {
+                case ControlCenterBuiltInID.zhiweiMicMute: return .micMute
+                case ControlCenterBuiltInID.zhiweiFocusQuiet: return .focusQuiet
+                case ControlCenterBuiltInID.zhiweiTimer: return .pomodoro
+                default: return nil
+                }
+            }()
+            let lianxingTileKind: LianxingControlCenterTileKind? = {
+                guard !mistRedacted else { return nil }
+                switch descriptor.id {
+                case ControlCenterBuiltInID.menuBarReveal: return .revealIris
+                case ControlCenterBuiltInID.menuBarScan: return .scanDial
+                default: return nil
+                }
+            }()
+            let systemInstrumentKind: JadeSystemMicroInstrumentKind? = {
+                switch descriptor.id {
+                case ControlCenterBuiltInID.mistShield: return .mistShield
+                case ControlCenterBuiltInID.themeToggle: return .themeToggle
+                case ControlCenterBuiltInID.island: return .island
+                case ControlCenterBuiltInID.weft: return .weft
+                case ControlCenterBuiltInID.openDesk: return .openDesk
+                case ControlCenterBuiltInID.workspaceProfile: return .workspaceProfile
+                default: return nil
+                }
+            }()
+            let pluginInstrumentKind: JadePluginMicroInstrumentKind? = {
+                switch descriptor.id {
+                case ControlCenterBuiltInID.captureModule: return .captureAperture
+                case ControlCenterBuiltInID.captureScroll: return .captureScroll
+                case ControlCenterBuiltInID.captureRecord: return .captureRecord
+                case ControlCenterBuiltInID.clipboardModule: return .clipboardLedger
+                case ControlCenterBuiltInID.clipboardSkipNext: return .clipboardSkipNext
+                case ControlCenterBuiltInID.toolboxOpen: return .toolboxCasket
+                case ControlCenterBuiltInID.toolboxOCR: return .toolboxOCR
+                default: return nil
+                }
+            }()
+            if let systemInstrumentKind {
+                let hasDrillDown = descriptor.kind == .menuModule && !mistRedacted && !isEditing
+                JadeSystemControlInstrumentTile(
+                    kind: systemInstrumentKind,
+                    title: title,
+                    subtitle: mistRedacted ? controller.text("island.action.mist") : state.subtitle,
+                    iconOverride: state.iconOverride,
+                    size: size,
+                    isActive: state.isActive && !mistRedacted,
+                    isEnabled: state.isEnabled && !mistRedacted,
+                    action: {
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
                         }
-                        if descriptor.id == ControlCenterBuiltInID.mistShield
-                            || descriptor.id == ControlCenterBuiltInID.themeToggle {
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
                             refreshGeneration &+= 1
                         }
+                    },
+                    onDrillDown: hasDrillDown ? { @MainActor in openDrillDown(for: descriptor) } : nil
+                )
+            } else if let pluginInstrumentKind {
+                let hasDrillDown = descriptor.kind == .menuModule && !mistRedacted && !isEditing
+                JadePluginControlCenterInstrumentTile(
+                    kind: pluginInstrumentKind,
+                    title: title,
+                    subtitle: mistRedacted ? controller.text("island.action.mist") : state.subtitle,
+                    size: size,
+                    isActive: state.isActive && !mistRedacted,
+                    isEnabled: state.isEnabled && !mistRedacted,
+                    isMistRedacted: mistRedacted,
+                    action: {
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
+                        }
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
+                            refreshGeneration &+= 1
+                        }
+                    },
+                    onDrillDown: hasDrillDown ? { @MainActor in openDrillDown(for: descriptor) } : nil
+                )
+            } else if let zhiweiToggleKind {
+                ZhiweiControlCenterToggleTile(
+                    kind: zhiweiToggleKind,
+                    title: title,
+                    subtitle: state.subtitle,
+                    size: size,
+                    isActive: state.isActive,
+                    isEnabled: state.isEnabled,
+                    action: {
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
+                        }
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
+                        }
                     }
-                },
-                onDrillDown: drillHandler
-            )
+                )
+            } else if let lianxingTileKind {
+                LianxingControlCenterTile(
+                    kind: lianxingTileKind,
+                    title: title,
+                    subtitle: state.subtitle,
+                    size: size,
+                    isActive: state.isActive,
+                    isEnabled: state.isEnabled,
+                    action: {
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
+                        }
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
+                        }
+                    }
+                )
+            } else if descriptor.id == ControlCenterBuiltInID.flowQuickRun {
+                let hasDrillDown = descriptor.kind == .menuModule && !mistRedacted && !isEditing
+                ZhiliuControlCenterTile(
+                    title: title,
+                    subtitle: mistRedacted ? controller.text("island.action.mist") : state.subtitle,
+                    size: size,
+                    isActive: state.isActive && !mistRedacted,
+                    isEnabled: state.isEnabled && !mistRedacted,
+                    isMistRedacted: mistRedacted,
+                    action: {
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
+                        }
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
+                        }
+                    },
+                    onDrillDown: hasDrillDown ? { @MainActor in openDrillDown(for: descriptor) } : nil
+                )
+            } else if descriptor.id == ControlCenterBuiltInID.translateQuick {
+                let hasDrillDown = descriptor.kind == .menuModule && !mistRedacted && !isEditing
+                YishuControlCenterTile(
+                    title: title,
+                    subtitle: mistRedacted ? controller.text("island.action.mist") : state.subtitle,
+                    engineIconName: state.iconOverride ?? descriptor.iconName,
+                    size: size,
+                    isActive: state.isActive && !mistRedacted,
+                    isEnabled: state.isEnabled && !mistRedacted,
+                    isMistRedacted: mistRedacted,
+                    action: {
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
+                        }
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
+                        }
+                    },
+                    onDrillDown: hasDrillDown ? { @MainActor in openDrillDown(for: descriptor) } : nil
+                )
+            } else {
+                let hasDrillDown = descriptor.kind == .menuModule && !mistRedacted
+                let drillHandler: (@MainActor () -> Void)? = hasDrillDown
+                    ? { @MainActor in openDrillDown(for: descriptor) }
+                    : nil
+                JadeControlTileButton(
+                    title: title,
+                    subtitle: mistRedacted ? controller.text("island.action.mist") : state.subtitle,
+                    iconName: iconName,
+                    size: size,
+                    isActive: state.isActive && !mistRedacted,
+                    tintShellWhenActive: descriptor.id == ControlCenterBuiltInID.mistShield,
+                    isEnabled: state.isEnabled && !mistRedacted,
+                    showsChevron: hasDrillDown && !isEditing,
+                    isMistRedacted: mistRedacted,
+                    activeMaterial: resolvedMaterial,
+                    action: {
+                        if descriptor.kind == .menuModule && descriptor.id == ControlCenterBuiltInID.workspaceProfile {
+                            openDrillDown(for: descriptor)
+                            return
+                        }
+                        if descriptor.dismissesOnTrigger {
+                            onDismiss()
+                        }
+                        Task { @MainActor in
+                            if let updated = await controller.performControlCenterAction(
+                                .trigger,
+                                descriptor: descriptor,
+                                size: size
+                            ) {
+                                statesByControlID[descriptor.id] = updated
+                            }
+                            if descriptor.id == ControlCenterBuiltInID.mistShield
+                                || descriptor.id == ControlCenterBuiltInID.themeToggle {
+                                refreshGeneration &+= 1
+                            }
+                        }
+                    },
+                    onDrillDown: drillHandler
+                )
+            }
         }
     }
 
@@ -560,15 +880,16 @@ struct ShellControlCenterView: View {
                 dropdownOptionsStack(for: descriptor, options: state.detailOptions)
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
-            JadeStoneSurface(
+            JadeInstrumentCeladonShell(
                 shape: cardShape,
-                material: .muttonFatWhite,
-                hovered: false,
-                pressed: false,
-                elevation: 1.05
+                palette: .celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency),
+                isHighlighted: true,
+                showsCornerBolts: true,
+                boltDiameter: 5.0,
+                rimThickness: 4.4
             )
         }
     }
@@ -862,7 +1183,7 @@ struct ShellControlCenterView: View {
 
     private func isSelfFramedDeckNode(_ node: JadeDeclarativeNode) -> Bool {
         switch node {
-        case .mediaDeck, .noteDeck, .menuBarDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .flowDeck:
+        case .mediaDeck, .noteDeck, .menuBarDeck, .calendarDeck, .weatherDeck, .livePulseDeck, .flowDeck, .translateDeck:
             return true
         default:
             return false

@@ -3,35 +3,6 @@ import SwiftUI
 import WeavePluginKit
 #endif
 
-#if DEBUG || WEAVE_DEV_UI
-/// Legacy dev/gallery press-scale button style; production views use `JadePressableStyle`.
-public struct WeavePressableButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.isEnabled) private var isEnabled
-
-    private let pressedScale: CGFloat
-
-    public init(pressedScale: CGFloat = 0.97) {
-        self.pressedScale = pressedScale
-    }
-
-    public func makeBody(configuration: Configuration) -> some View {
-        let shouldScale = isEnabled && !reduceMotion && configuration.isPressed
-        let shouldDim = isEnabled && reduceMotion && configuration.isPressed
-        configuration.label
-            .scaleEffect(shouldScale ? pressedScale : 1.0)
-            .opacity(shouldDim ? 0.84 : 1.0)
-            .animation(
-                reduceMotion ? nil : .easeOut(duration: 0.12),
-                value: configuration.isPressed
-            )
-    }
-}
-
-/// Legacy dev/gallery alias; production views use `JadeKeycapBadge`.
-public typealias WeaveKeycapBadge = JadeKeycapBadge
-#endif
-
 /// Capsule actions sculpted in the Liquid Celadon Jade & Obsidian Gold stone system
 /// (`primary` / `secondary` / `quiet` / `destructive`) with adaptive `.regular`, `.compact`, and `.micro` sizes.
 public struct JadeButton: View {
@@ -90,30 +61,6 @@ public struct JadeButton: View {
         self.isLoading = isLoading
         self.action = action
     }
-
-    #if DEBUG || WEAVE_DEV_UI
-    public init(
-        _ title: String,
-        systemIcon: WeaveSystemIcon,
-        shortcutHint: String? = nil,
-        variant: Variant = .secondary,
-        surfaceStyle: SurfaceStyle = .solid,
-        size: ControlSize = .regular,
-        tint: JadeMaterial? = nil,
-        isLoading: Bool = false,
-        action: @escaping @MainActor () -> Void
-    ) {
-        self.title = title
-        self.iconName = systemIcon.jadeIcon
-        self.shortcutHint = shortcutHint
-        self.variant = variant
-        self.surfaceStyle = surfaceStyle
-        self.controlSize = size
-        self.tintMaterial = tint
-        self.isLoading = isLoading
-        self.action = action
-    }
-    #endif
 
     public init(
         _ title: String,
@@ -360,44 +307,7 @@ public struct StatusBadge: View {
         case missingSource
         case info
 
-        #if DEBUG || WEAVE_DEV_UI
-        public var symbolName: String {
-            switch self {
-            case .running: WeaveSystemIcon.flowStart.preferredSymbolName
-            case .paused: WeaveSystemIcon.flowPause.preferredSymbolName
-            case .succeeded: WeaveSystemIcon.flowSuccess.preferredSymbolName
-            case .warning: WeaveSystemIcon.flowFailure.preferredSymbolName
-            case .error: "xmark.octagon"
-            case .missingSource: WeaveSystemIcon.flowFailure.preferredSymbolName
-            case .info: "info.circle"
-            }
-        }
-
-        public var fallbackSymbolName: String {
-            switch self {
-            case .running: WeaveSystemIcon.flowStart.fallbackSymbolName
-            case .paused: WeaveSystemIcon.flowPause.fallbackSymbolName
-            case .succeeded: WeaveSystemIcon.flowSuccess.fallbackSymbolName
-            case .warning: WeaveSystemIcon.flowFailure.fallbackSymbolName
-            case .error: "exclamationmark.circle"
-            case .missingSource: WeaveSystemIcon.flowFailure.fallbackSymbolName
-            case .info: "circle"
-            }
-        }
-
-        public var colorToken: WeaveColorToken {
-            switch self {
-            case .running: .jadeDeep
-            case .paused: .stateWarning
-            case .succeeded: .stateSuccess
-            case .warning, .missingSource: .stateWarning
-            case .error: .stateError
-            case .info: .stateInfo
-            }
-        }
-        #endif
-
-        var jadeIcon: JadeIconName {
+        public var jadeIcon: JadeIconName {
             switch self {
             case .running: .play
             case .paused: .pause
@@ -409,7 +319,7 @@ public struct StatusBadge: View {
             }
         }
 
-        var jadeMaterial: JadeMaterial {
+        public var jadeMaterial: JadeMaterial {
             switch self {
             case .running, .succeeded: .imperialEmerald
             case .paused, .warning, .missingSource: .amberHoney
@@ -466,7 +376,7 @@ public struct StatusBadge: View {
 }
 
 #if DEBUG || WEAVE_DEV_UI
-public struct FilterChipItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+public struct JadeFilterChipItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: String
     public let count: Int?
@@ -478,20 +388,16 @@ public struct FilterChipItem<ID: Hashable & Sendable>: Identifiable, Equatable, 
     }
 }
 
-/// Liquid Glass filter pill group (`GlassEffectContainer`):
-/// Active chip uses celadon-tinted Liquid Glass while all text strictly follows `Color.primary` / `Color.secondary`.
-public struct FilterChipBar<ID: Hashable & Sendable>: View {
+/// Pure Jade celadon/obsidian filter chip rail backed by `JadeSelectionLozenge` and `JadePressableStyle`.
+public struct JadeFilterChipBar<ID: Hashable & Sendable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.jadeSurfacePalette) private var surfacePalette
-    @Namespace private var chipNamespace
     @State private var hoveredID: ID?
 
-    private let items: [FilterChipItem<ID>]
-    private let jadeStyle: Bool
+    private let items: [JadeFilterChipItem<ID>]
     @Binding private var selection: ID
 
-    public init(items: [FilterChipItem<ID>], selection: Binding<ID>, jadeStyle: Bool = false) {
-        self.jadeStyle = jadeStyle
+    public init(items: [JadeFilterChipItem<ID>], selection: Binding<ID>) {
         self.items = items
         self._selection = selection
     }
@@ -513,7 +419,7 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                 } label: {
                     HStack(spacing: 5) {
                         Text(item.title)
-                            .font(WeaveTypography.caption.font.weight(isSelected ? .semibold : .regular))
+                            .font(isSelected ? JadeTypography.captionMedium : JadeTypography.caption)
                             .foregroundStyle(
                                 isSelected
                                     ? (isObsidian ? JadeObsidianPalette.champagneBright : JadePalette.ink)
@@ -522,7 +428,7 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                             .lineLimit(1)
                         if let count = item.count {
                             Text("\(count)")
-                                .font(WeaveTypography.compactLabel.monospacedDigitFont)
+                                .font(JadeTypography.micro.monospacedDigit())
                                 .foregroundStyle(JadePalette.secondaryInk(for: surfacePalette))
                         }
                     }
@@ -530,31 +436,23 @@ public struct FilterChipBar<ID: Hashable & Sendable>: View {
                     .frame(minHeight: 28)
                     .background {
                         if isSelected {
-                            Group {
-                                if jadeStyle {
-                                    JadeSelectionLozenge(radius: 14, hovered: isHovered)
-                                } else {
-                                    Capsule().fill(WeaveColorToken.surfacePanelSubtle.color)
-                                }
-                            }
+                            JadeSelectionLozenge(radius: 14, hovered: isHovered)
                         } else if isHovered {
                             Capsule()
                                 .fill(isObsidian ? JadeObsidianPalette.warmWashHover : JadePalette.ink.opacity(0.05))
                         }
                     }
                 }
-                .buttonStyle(WeavePressableButtonStyle(pressedScale: 0.96))
+                .buttonStyle(JadePressableStyle(scale: 0.96))
                 .focusEffectDisabled()
                 .onHover { hoveredID = $0 ? item.id : (hoveredID == item.id ? nil : hoveredID) }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(jadeStyle ? 3 : 0)
+        .padding(3)
         .background {
-            if jadeStyle {
-                Color.clear.jadeSurface(.inset, radius: 18)
-                    .accessibilityHidden(true)
-            }
+            Color.clear.jadeSurface(.inset, radius: 18)
+                .accessibilityHidden(true)
         }
     }
 }

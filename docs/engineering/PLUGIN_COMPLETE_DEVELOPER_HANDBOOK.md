@@ -968,7 +968,7 @@ module.exports = {
 
 ### 13.5 官方参考示范插件与 `weave-plugin` 开发者 CLI
 
-- **可安装全能力参考插件（晴岚 · Qinglan Weather v2.0.0）**：仓库内 [examples/weave-weather.weaveplugin](../../examples/weave-weather.weaveplugin) 提供完整的全栈参考实现——包含四尺寸动态天象 `weatherDeck` 织岛微件（`1×1` / `2×1` / `1×2` / `2×2`）与独立舱观象台、静默/活跃织岛侧翼、独立矢量菜单栏图标（`icon-template.pdf` + `supportsMenuBarPin`，左键直开实时浮窗 / 右键命令菜单）、主窗观象台、离线工具箱体感换算、双织流步骤、织台右键与金纬转换、织岛拖放、全局检索、`mistSafeDeepLinkActions` 深链、`ADR-026` 可选联网（Open-Meteo + 自定义端点）与钥匙串 `{{secret:api_key}}` 宿主侧注入，可在「设置 → 插件 → 安装本地插件包」中直接安装体验。
+- **可安装全能力参考插件（万象 · Wanxiang v2.0.0）**：仓库内 [examples/weave-weather.weaveplugin](../../examples/weave-weather.weaveplugin) 提供完整的全栈参考实现——包含四尺寸天象 `weatherDeck` 织岛微件（`1×1` / `2×1` / `1×2` / `2×2`）与独立舱观象台、静默/活跃织岛侧翼、独立矢量菜单栏图标（`icon-template.pdf` + `supportsMenuBarPin`，左键直开实时浮窗 / 右键命令菜单）、主窗观象台、离线工具箱体感换算、双织流步骤、织台右键与金纬转换、织岛拖放、全局检索、`mistSafeDeepLinkActions` 深链、`ADR-026` 可选联网（Open-Meteo + 自定义端点）与钥匙串 `{{secret:api_key}}` 宿主侧注入，可在「设置 → 插件 → 安装本地插件包」中直接安装体验。
 - **零依赖开发者 CLI**（[scripts/weave-plugin.py](../../scripts/weave-plugin.py)）：
 
 ```bash

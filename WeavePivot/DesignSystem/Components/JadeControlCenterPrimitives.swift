@@ -22,6 +22,7 @@ public struct JadeControlTileSurface<TileShape: InsettableShape>: View {
     public let elevation: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(
         shape: TileShape,
@@ -44,37 +45,20 @@ public struct JadeControlTileSurface<TileShape: InsettableShape>: View {
     }
 
     public var body: some View {
-        let resolvedMaterial: JadeMaterial = activeMaterial == .obsidianGold ? .imperialEmerald : activeMaterial
-        if isActive && tintShellWhenActive {
-            if prominentActiveGem {
-                JadeGemSurface(
-                    shape: shape,
-                    material: resolvedMaterial,
-                    hovered: isHovered,
-                    pressed: isPressed
-                )
-            } else {
-                JadeStoneSurface(
-                    shape: shape,
-                    spec: resolvedMaterial.resolvedSoftSelectionSpec(for: colorScheme),
-                    hovered: isHovered,
-                    pressed: isPressed,
-                    elevation: elevation + 0.08
-                )
-            }
-        } else {
-            JadeStoneSurface(
-                shape: shape,
-                material: .muttonFatWhite,
-                hovered: isHovered,
-                pressed: isPressed,
-                elevation: elevation
-            )
-        }
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
+        let activeHighlight = isActive && (tintShellWhenActive || prominentActiveGem)
+        JadeInstrumentCeladonShell(
+            shape: shape,
+            palette: palette,
+            isHighlighted: isHovered || activeHighlight,
+            brushedGoldOutline: activeHighlight || isHovered,
+            rimThickness: 4.0
+        )
+        .scaleEffect(isPressed ? 0.985 : 1.0)
     }
 }
 
-// MARK: - Circular Jade Icon Orb (`38 pt` inside `2×1` pills)
+// MARK: - Circular Song Celadon Icon Medallion (`38 pt` inside `2×1` pills)
 
 public struct JadeControlIconOrb: View {
     public let iconName: JadeIconName
@@ -84,6 +68,7 @@ public struct JadeControlIconOrb: View {
     public let iconSize: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(
         iconName: JadeIconName,
@@ -100,40 +85,37 @@ public struct JadeControlIconOrb: View {
     }
 
     public var body: some View {
-        let resolvedMaterial: JadeMaterial = material == .obsidianGold ? .imperialEmerald : material
-        let isDark = colorScheme == .dark
-        let activeSpec = resolvedMaterial.resolvedSpec(for: colorScheme)
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
 
         ZStack {
             if isActive {
-                JadeGemSurface(shape: Circle(), material: resolvedMaterial)
-                    .shadow(color: activeSpec.body.opacity(isDark ? 0.34 : 0.22), radius: 4, y: 1.5)
-            } else {
                 Circle()
                     .fill(
-                        LinearGradient(
-                            colors: isDark
-                                ? [Color.white.opacity(0.11), Color.white.opacity(0.055)]
-                                : [JadePalette.deep.opacity(0.10), JadePalette.deep.opacity(0.055)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
+                        RadialGradient(
+                            stops: [
+                                .init(color: palette.goldCream, location: 0.00),
+                                .init(color: palette.goldLight, location: 0.45),
+                                .init(color: palette.goldMid, location: 0.85),
+                                .init(color: palette.goldDeep, location: 1.00)
+                            ],
+                            center: UnitPoint(x: 0.30, y: 0.25),
+                            startRadius: 1,
+                            endRadius: diameter * 0.62
                         )
                     )
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                isDark ? Color.white.opacity(0.12) : JadePalette.deep.opacity(0.14),
-                                lineWidth: 0.75
-                            )
-                    )
+                    .overlay(Circle().strokeBorder(palette.goldBronzeShadow.opacity(0.65), lineWidth: 0.8))
+                    .shadow(color: palette.dropShadow.opacity(0.50), radius: 3.0, y: 1.5)
+            } else {
+                JadeInstrumentRecessedWell(shape: Circle(), palette: palette, overhangHeight: 5)
             }
 
             JadeIcon(
                 name: iconName,
                 size: iconSize,
-                style: isActive ? .engraved : .duoJade,
-                material: resolvedMaterial,
-                monochromeColor: isActive ? activeSpec.foreground : nil,
+                style: .engraved,
+                monochromeColor: isActive
+                    ? Color(red: 0.14, green: 0.10, blue: 0.04)
+                    : (palette.isDark ? palette.primaryInk.opacity(0.90) : palette.primaryInk.opacity(0.84)),
                 active: isActive
             )
         }
@@ -207,13 +189,11 @@ public struct JadeControlTileButton: View {
         .environment(\.jadeIconSuppressLocalHover, true)
     }
 
-    /// Pure sculpted `64 pt` icon-only Liquid Celadon circle (`方案 A`, matching macOS 26 Control Center).
+    /// Pure sculpted `64 pt` icon-only Song Celadon circular orb (`HOROLOGY_INSTRUMENT_STANDARD`, ZERO text inside `1×1`).
     /// Full title and live status surface cleanly via the Jade hover tooltip and VoiceOver.
     private var compact1x1Tile: some View {
         let shape = Circle()
-        let resolvedMaterial: JadeMaterial = activeMaterial == .obsidianGold ? .imperialEmerald : activeMaterial
-        let activeSpec = resolvedMaterial.resolvedSpec(for: colorScheme)
-        let isDark = colorScheme == .dark
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme)
         let tooltipText: String = {
             if let subtitle, !subtitle.isEmpty {
                 return "\(title) · \(subtitle)"
@@ -224,34 +204,48 @@ public struct JadeControlTileButton: View {
         return ZStack {
             Button(action: {
                 guard isEnabled else { return }
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 action()
             }) {
                 ZStack {
-                    JadeControlTileSurface(
+                    JadeInstrumentCeladonShell(
                         shape: shape,
-                        isActive: isActive,
-                        tintShellWhenActive: true,
-                        prominentActiveGem: true,
-                        activeMaterial: resolvedMaterial,
-                        isHovered: isHovered,
-                        isPressed: isPressed,
-                        elevation: 0.72
+                        palette: palette,
+                        isHighlighted: isHovered || isActive,
+                        brushedGoldOutline: isActive || isHovered,
+                        rimThickness: 3.8
                     )
+
+                    // Concave recessed porcelain center dish cradling the engraved instrument glyph
+                    JadeInstrumentRecessedWell(shape: Circle(), palette: palette, overhangHeight: 5)
+                        .frame(width: 44, height: 44)
+                        .opacity(isActive ? 0.45 : 0.85)
 
                     JadeIcon(
                         name: isMistRedacted ? .mistVeil : iconName,
-                        size: 24,
-                        style: isActive ? .engraved : .duoJade,
-                        material: resolvedMaterial,
-                        monochromeColor: isActive ? activeSpec.foreground : nil,
+                        size: 21,
+                        style: .engraved,
+                        monochromeColor: isActive
+                            ? (palette.isDark ? palette.goldCream : palette.warmGoldInk)
+                            : palette.primaryInk.opacity(0.86),
                         active: isActive
                     )
+
+                    // Tactile cabochon emerald micro-jewel at 6 o'clock when active (zero text!)
+                    if isActive && !isMistRedacted {
+                        VStack {
+                            Spacer(minLength: 0)
+                            JadeInstrumentJewel(tone: .emerald, palette: palette, diameter: 5.2, lit: true, colletRing: false)
+                                .padding(.bottom, 5.5)
+                        }
+                    }
                 }
                 .frame(width: 64, height: 64)
                 .contentShape(shape)
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            .jadeCursor(.pointer)
             .onHover { isHovered = $0 }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 0)
@@ -266,12 +260,12 @@ public struct JadeControlTileButton: View {
                 if showsChevron && onDrillDown != nil && isEnabled {
                     Button(action: { onDrillDown?() }) {
                         ZStack {
-                            JadeStoneSurface(shape: Circle(), material: .muttonFatWhite, elevation: 0.45)
+                            JadeInstrumentCeladonShell(shape: Circle(), palette: palette, brushedGoldOutline: true, rimThickness: 2.0)
                             JadeIcon(
                                 name: .chevronRight,
                                 size: 8.5,
                                 style: .engraved,
-                                monochromeColor: isDark ? JadePalette.ink : JadePalette.deep
+                                monochromeColor: palette.isDark ? palette.goldCream : palette.warmGoldInk
                             )
                         }
                         .frame(width: 18, height: 18)
@@ -287,18 +281,17 @@ public struct JadeControlTileButton: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Sleek `158 × 64 pt` Liquid Celadon capsule pill.
-    /// When `showsChevron` + `onDrillDown` are present, tapping the left circular orb runs the instant primary action
-    /// while tapping the text area smoothly opens the inline drill-down sub-panel (maximizing readable text width).
+    /// Sleek `158 × 64 pt` Song Celadon capsule pill with recessed porcelain/gold circular icon medallion.
     private var pill2x1Tile: some View {
         let shape = Capsule(style: .continuous)
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme)
         let resolvedMaterial: JadeMaterial = activeMaterial == .obsidianGold ? .imperialEmerald : activeMaterial
-        let isDark = colorScheme == .dark
         let hasBodyDrillDown = showsChevron && onDrillDown != nil
 
         return HStack(spacing: 9) {
             Button(action: {
                 guard isEnabled else { return }
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 action()
             }) {
                 JadeControlIconOrb(
@@ -314,6 +307,7 @@ public struct JadeControlTileButton: View {
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            .jadeCursor(.pointer)
             .onHover { isOrbHovered = $0 }
             .accessibilityLabel(title)
 
@@ -328,14 +322,14 @@ public struct JadeControlTileButton: View {
                 HStack(spacing: 4) {
                     VStack(alignment: .leading, spacing: 1.5) {
                         Text(title)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(JadePalette.ink)
+                            .font(.system(size: 12.2, weight: .semibold, design: .rounded))
+                            .foregroundStyle(palette.primaryInk)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         if let subtitle, !subtitle.isEmpty {
                             Text(subtitle)
-                                .font(.system(size: 10.5, weight: .regular))
-                                .foregroundStyle(isActive ? JadePalette.deep : JadePalette.secondaryInk)
+                                .font(.system(size: 10.2, weight: .medium, design: .rounded))
+                                .foregroundStyle(isActive ? palette.warmGoldInk : palette.secondaryInk)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                         }
@@ -346,9 +340,7 @@ public struct JadeControlTileButton: View {
                             name: .chevronRight,
                             size: 9.5,
                             style: .engraved,
-                            monochromeColor: isHovered
-                                ? (isDark ? JadePalette.ink : JadePalette.deep)
-                                : JadePalette.muted.opacity(0.75)
+                            monochromeColor: isHovered ? palette.warmGoldInk : palette.secondaryInk.opacity(0.75)
                         )
                     }
                 }
@@ -357,6 +349,7 @@ public struct JadeControlTileButton: View {
             }
             .buttonStyle(.plain)
             .disabled(!isEnabled)
+            .jadeCursor(.pointer)
         }
         .padding(.leading, 10)
         .padding(.trailing, hasBodyDrillDown ? 11 : 13)
@@ -424,107 +417,54 @@ public struct JadeControlSliderTile: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        let isDark = colorScheme == .dark
-        let resolvedMaterial: JadeMaterial = activeMaterial == .obsidianGold ? .imperialEmerald : activeMaterial
-        let activeSpec = resolvedMaterial.resolvedSpec(for: colorScheme)
-        let percentLabel = displayValue ?? "\(Int((effectiveValue * 100).rounded()))%"
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
+        let percentLabel = displayValue ?? (isEnabled ? "\(Int((effectiveValue * 100).rounded()))%" : "—")
 
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(JadePalette.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text(percentLabel)
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                    .foregroundStyle(JadePalette.secondaryInk)
-            }
-
-            GeometryReader { proxy in
-                let trackHeight: CGFloat = 22
-                let width = max(trackHeight, proxy.size.width)
-                let fillWidth = max(trackHeight, width * CGFloat(effectiveValue))
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(
-                            isDark
-                                ? Color.black.opacity(reduceTransparency ? 0.55 : 0.34)
-                                : JadePalette.deep.opacity(0.11)
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(
-                                    isDark ? Color.white.opacity(0.10) : JadePalette.deep.opacity(0.14),
-                                    lineWidth: 0.7
-                                )
-                        )
-
-                    JadeGemSurface(shape: Capsule(style: .continuous), material: resolvedMaterial)
-                        .frame(width: fillWidth, height: trackHeight)
-
-                    // Sculpted mutton-fat jade cabochon thumb anchored at fill edge
-                    Circle()
-                        .fill(Color.white.opacity(isDark ? 0.94 : 0.99))
-                        .overlay(Circle().strokeBorder(JadePalette.deep.opacity(0.16), lineWidth: 0.6))
-                        .shadow(color: Color.black.opacity(0.18), radius: 2, y: 1)
-                        .frame(width: trackHeight - 4, height: trackHeight - 4)
-                        .offset(x: fillWidth - trackHeight + 2)
-
-                    HStack {
-                        JadeIcon(
-                            name: minIcon,
-                            size: 11.5,
-                            style: .engraved,
-                            monochromeColor: effectiveValue > 0.14 ? activeSpec.foreground : JadePalette.secondaryInk
-                        )
-                        .padding(.leading, 6.5)
-                        Spacer(minLength: 0)
-                        JadeIcon(
-                            name: maxIcon,
-                            size: 11.5,
-                            style: .engraved,
-                            monochromeColor: effectiveValue > 0.86 ? activeSpec.foreground : JadePalette.secondaryInk
-                        )
-                        .padding(.trailing, 6.5)
-                    }
-                    .allowsHitTesting(false)
-                }
-                .frame(height: trackHeight)
-                .contentShape(Capsule(style: .continuous))
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { gesture in
-                            guard isEnabled else { return }
-                            let fraction = min(1.0, max(0.0, Double(gesture.location.x / width)))
-                            localDragValue = fraction
-                            onChanged(fraction)
-                        }
-                        .onEnded { gesture in
-                            guard isEnabled else { return }
-                            let fraction = min(1.0, max(0.0, Double(gesture.location.x / width)))
-                            localDragValue = nil
-                            onChanged(fraction)
-                        }
-                )
-            }
-            .frame(height: 22)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            JadeControlTileSurface(
-                shape: shape,
-                isActive: false,
-                activeMaterial: resolvedMaterial,
-                isHovered: isHovered,
-                elevation: 0.72
+        ZStack {
+            JadeInstrumentCeladonShell(
+                shape: RoundedRectangle(cornerRadius: 18, style: .continuous),
+                palette: palette,
+                isHighlighted: isHovered,
+                brushedGoldOutline: isHovered,
+                rimThickness: 4.2
             )
+
+            VStack(alignment: .leading, spacing: 3.5) {
+                HStack(spacing: 6) {
+                    Text(title.uppercased())
+                        .font(.system(size: 9.8, weight: .semibold, design: .rounded))
+                        .tracking(0.55)
+                        .foregroundStyle(palette.primaryInk.opacity(0.92))
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(percentLabel)
+                        .font(.system(size: 9.6, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.secondaryInk)
+                }
+
+                JadeInstrumentCounterweightSlider(
+                    value: effectiveValue,
+                    isEnabled: isEnabled,
+                    palette: palette,
+                    trackHeight: 11,
+                    knobWidth: 34,
+                    knobHeight: 16.5,
+                    accessibilityLabel: title
+                ) { next in
+                    localDragValue = next
+                    onChanged(next)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
         }
-        .opacity(isEnabled ? 1.0 : 0.54)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .opacity(isEnabled ? 1.0 : 0.56)
         .onHover { isHovered = $0 }
+        .onChange(of: value) { _, _ in
+            localDragValue = nil
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(percentLabel)
@@ -539,25 +479,31 @@ public struct JadeControlSliderTile: View {
 // MARK: - Rich Card Tile Container (`2×2` / `4×2`)
 
 public struct JadeControlCardContainer<Content: View>: View {
+    public let cornerRadius: CGFloat
     public let isMistRedacted: Bool
     public let mistTitle: String
     @ViewBuilder public let content: () -> Content
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.jadeAccentMaterial) private var accentMaterial
     @State private var isHovered = false
 
     public init(
+        cornerRadius: CGFloat = 20,
         isMistRedacted: Bool = false,
         mistTitle: String = "",
         @ViewBuilder content: @escaping () -> Content
     ) {
+        self.cornerRadius = cornerRadius
         self.isMistRedacted = isMistRedacted
         self.mistTitle = mistTitle
         self.content = content
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: cornerRadius >= 28 ? .circular : .continuous)
+        let palette = JadeInstrumentPalette.celadon(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
         Color.clear
             .background {
                 JadeControlTileSurface(
@@ -571,16 +517,12 @@ public struct JadeControlCardContainer<Content: View>: View {
             .overlay {
                 Group {
                     if isMistRedacted {
-                        VStack(spacing: 6) {
-                            JadeIcon(name: .mistVeil, size: 22, style: .duoJade, material: .blueWater)
-                            if !mistTitle.isEmpty {
-                                Text(mistTitle)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(JadePalette.secondaryInk)
-                                    .lineLimit(1)
-                            }
-                        }
-                        .padding(12)
+                        JadeInstrumentMistShutter(
+                            style: .iris,
+                            palette: palette,
+                            cornerRadius: cornerRadius,
+                            caption: mistTitle
+                        )
                     } else {
                         content()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)

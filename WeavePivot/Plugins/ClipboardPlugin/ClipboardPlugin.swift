@@ -170,6 +170,13 @@ public final class ClipboardPlugin: @unchecked Sendable,
             titleKey: "plugin.clipboard.transform.stripMarkdown",
             iconName: "fileMarkdown",
             supportedKinds: [.text]
+        ),
+        PluginAssetTransformDescriptor(
+            id: "clipboard.transform.translateOffline",
+            pluginID: ClipboardPlugin.pluginID,
+            titleKey: "plugin.clipboard.transform.translateOffline",
+            iconName: "translateText",
+            supportedKinds: [.text]
         )
     ]
     public let settingsDescriptor = PluginSettingsDescriptor(
@@ -187,8 +194,14 @@ public final class ClipboardPlugin: @unchecked Sendable,
     public let liveMonitoring: Bool
     private let stateLock = NSLock()
     private var _hostActions: ClipboardPluginHostActions
+    private var _translationService: any OfflineTranslationProviding = RoutedTranslationService()
     private var _activeContext: PluginContext?
     private var _eventStreamTask: Task<Void, Never>?
+
+    public var translationService: any OfflineTranslationProviding {
+        get { stateLock.withLock { _translationService } }
+        set { stateLock.withLock { _translationService = newValue } }
+    }
 
     public var hostActions: ClipboardPluginHostActions {
         get { stateLock.withLock { _hostActions } }
@@ -217,7 +230,7 @@ public final class ClipboardPlugin: @unchecked Sendable,
             minKernelVersion: "0.1.0",
             tier: .builtInCore,
             requiredCapabilities: [.pasteboardObserve, .pasteboardWrite, .assetStoreReadWrite, .localVision],
-            optionalCapabilities: [.accessibilityEventPost],
+            optionalCapabilities: [.accessibilityEventPost, .localTranslation],
             activationEvents: [.onLaunch],
             canDisable: true
         )
@@ -391,6 +404,27 @@ public final class ClipboardPlugin: @unchecked Sendable,
         case "clipboard.transform.stripMarkdown":
             let stripped = AssetContextDetector.transform(source, using: .stripMarkdown) ?? source
             return .text(stripped)
+        case "clipboard.transform.translateOffline":
+            let mistActive = await MainActor.run { store.mistEnabled }
+            guard !mistActive else {
+                throw OfflineTranslationTransformError.failed("Mist Shield active")
+            }
+            let outcome = await translationService.translateStrictlyOffline(
+                source,
+                sourceCode: nil,
+                targetCode: OfflineTranslationPreferences.preferredTargetCode,
+                outputMode: .translatedOnly
+            )
+            switch outcome {
+            case .translated(let translated, _, _):
+                return .text(translated)
+            case .languagePackNotInstalled(let src, let dst):
+                throw OfflineTranslationTransformError.languagePackNotInstalled(sourceCode: src, targetCode: dst)
+            case .unsupportedLanguagePair(let src, let dst):
+                throw OfflineTranslationTransformError.unsupportedLanguagePair(sourceCode: src, targetCode: dst)
+            case .failed(let message):
+                throw OfflineTranslationTransformError.failed(message)
+            }
         default:
             return .text(source)
         }

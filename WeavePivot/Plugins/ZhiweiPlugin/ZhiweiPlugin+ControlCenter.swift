@@ -192,17 +192,18 @@ extension WeaveZhiweiPlugin: ControlCenterContributing {
             )
 
         case ControlCenterBuiltInID.zhiweiLivePulse:
+            let layout: JadeLivePulseDeckLayout = size == .card2x2 ? .compact1x1 : .wide2x1
             if mistEnabled {
-                return .mistRedacted(controlID: controlID)
+                let mistSnap = makeLiveSnapshot(layout: layout, isMist: true, controlCenterTileSize: size)
+                return ControlCenterControlState(
+                    controlID: controlID,
+                    isActive: false,
+                    isEnabled: true,
+                    cardSnapshot: mistSnap,
+                    isMistRedacted: true
+                )
             }
-            let widgetSize: IslandWidgetSize = size == .card2x2 ? .small1x1 : .wide2x1
-            let snapshot = await renderIslandWidget(
-                widgetID: Self.widgetID,
-                size: widgetSize,
-                mode: .live,
-                isCompartment: false,
-                fieldValues: [:]
-            )
+            let snapshot = makeLiveSnapshot(layout: layout, isMist: false, controlCenterTileSize: size)
             return ControlCenterControlState(
                 controlID: controlID,
                 isActive: true,
@@ -268,19 +269,13 @@ extension WeaveZhiweiPlugin: ControlCenterContributing {
 
         case (ControlCenterBuiltInID.zhiweiLivePulse, .declarativeEvent(let event)):
             let widgetSize: IslandWidgetSize = size == .card2x2 ? .small1x1 : .wide2x1
-            if let updated = await handleIslandWidgetAction(
+            _ = await handleIslandWidgetAction(
                 event,
                 widgetID: Self.widgetID,
                 size: widgetSize,
                 isCompartment: false
-            ) {
-                return ControlCenterControlState(
-                    controlID: controlID,
-                    isActive: true,
-                    isEnabled: true,
-                    cardSnapshot: updated
-                )
-            }
+            )
+            return await controlCenterState(for: controlID, size: size, mistEnabled: hostActions.isMistEnabled())
 
         default:
             break

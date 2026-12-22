@@ -1334,6 +1334,7 @@ private struct DynamicPluginHubPane: View {
     let searchQuery: String
 
     @State private var snapshot: JadeDeclarativeViewSnapshot?
+    @State private var deferredActionTask: Task<Void, Never>?
 
     private var title: String {
         if let title = snapshot?.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1440,11 +1441,33 @@ private struct DynamicPluginHubPane: View {
                         snapshot: snapshot,
                         resolveText: { controller.localizedPluginText($0, pluginID: pluginID) }
                     ) { event in
+                        deferredActionTask?.cancel()
+                        deferredActionTask = nil
                         Task { @MainActor in
                             if let next = await controller.handleDeclarativeHubAction(event) {
                                 self.snapshot = next
+                                if let deferredID = next.deferredActionID, !deferredID.isEmpty {
+                                    let deferredEvent = JadeDeclarativeActionEvent(
+                                        pluginID: event.pluginID,
+                                        surfaceID: event.surfaceID,
+                                        actionID: deferredID
+                                    )
+                                    deferredActionTask?.cancel()
+                                    deferredActionTask = Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(160))
+                                        guard !Task.isCancelled else { return }
+                                        if let updated = await controller.handleDeclarativeHubAction(deferredEvent),
+                                           !Task.isCancelled {
+                                            self.snapshot = updated
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
+                    .onDisappear {
+                        deferredActionTask?.cancel()
+                        deferredActionTask = nil
                     }
                     .padding(18)
                 } else {

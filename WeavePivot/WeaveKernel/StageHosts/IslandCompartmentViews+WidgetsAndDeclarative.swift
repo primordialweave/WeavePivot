@@ -74,6 +74,18 @@ struct IslandPluginCompartmentView: View {
                 return true
             case .weatherDeck(_, let model):
                 return model.layout == .compartment || model.showsCardFrame
+            case .mediaDeck(_, let model):
+                return model.layout == .compartment
+            case .noteDeck(_, let model):
+                return model.layout == .compartment
+            case .calendarDeck(_, let model):
+                return model.layout == .compartment
+            case .livePulseDeck(_, let model):
+                return model.layout == .compartment
+            case .flowDeck(_, let model):
+                return model.layout == .compartment
+            case .translateDeck(_, let model):
+                return model.layout == .compartment
             default:
                 return false
             }
@@ -82,7 +94,7 @@ struct IslandPluginCompartmentView: View {
         let isDynamicHeightSelfFramedDeck: Bool = {
             guard let snapshot, snapshot.nodes.count == 1 else { return false }
             switch snapshot.nodes[0] {
-            case .weatherDeck, .menuBarDeck:
+            case .weatherDeck, .menuBarDeck, .mediaDeck, .noteDeck, .calendarDeck, .livePulseDeck, .flowDeck, .translateDeck:
                 return true
             default:
                 return false
@@ -90,15 +102,7 @@ struct IslandPluginCompartmentView: View {
         }()
 
         let isInsetHeaderlessDeck: Bool = {
-            guard let snapshot, snapshot.nodes.count == 1 else { return false }
-            switch snapshot.nodes[0] {
-            case .noteDeck, .mediaDeck, .livePulseDeck, .flowDeck:
-                return true
-            case .calendarDeck(_, let model):
-                return model.layout == .compartment
-            default:
-                return false
-            }
+            return false
         }()
 
         Group {
@@ -285,6 +289,7 @@ struct IslandObsidianDeclarativeView: View {
                 .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
                 .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else if snapshot.nodes.count == 1, case .menuBarDeck(_, let model) = snapshot.nodes[0] {
+                let isComp = (model.layout ?? .compartment) == .compartment
                 JadeObsidianMenuBarDeckView(
                     pluginID: pluginID,
                     surfaceID: surfaceID,
@@ -293,8 +298,8 @@ struct IslandObsidianDeclarativeView: View {
                     resolveText: resolveText,
                     onAction: onAction
                 )
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, maxHeight: isComp ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: isComp)
             } else if snapshot.nodes.count == 1, case .calendarDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianCalendarDeckView(
                     pluginID: pluginID,
@@ -330,6 +335,17 @@ struct IslandObsidianDeclarativeView: View {
                 .fixedSize(horizontal: false, vertical: model.layout == .compartment)
             } else if snapshot.nodes.count == 1, case .flowDeck(_, let model) = snapshot.nodes[0] {
                 JadeObsidianFlowDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+                .frame(maxWidth: .infinity, maxHeight: model.layout == .compartment ? nil : .infinity)
+                .fixedSize(horizontal: false, vertical: model.layout == .compartment)
+            } else if snapshot.nodes.count == 1, case .translateDeck(_, let model) = snapshot.nodes[0] {
+                JadeObsidianTranslateDeckView(
                     pluginID: pluginID,
                     surfaceID: surfaceID,
                     model: model,
@@ -803,6 +819,17 @@ struct IslandObsidianDeclarativeView: View {
         case .flowDeck(_, let model):
             return AnyView(
                 JadeObsidianFlowDeckView(
+                    pluginID: pluginID,
+                    surfaceID: surfaceID,
+                    model: model,
+                    crownColor: optics.crown,
+                    resolveText: resolveText,
+                    onAction: onAction
+                )
+            )
+        case .translateDeck(_, let model):
+            return AnyView(
+                JadeObsidianTranslateDeckView(
                     pluginID: pluginID,
                     surfaceID: surfaceID,
                     model: model,

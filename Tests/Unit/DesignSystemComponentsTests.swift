@@ -128,7 +128,7 @@ final class DesignSystemComponentsTests: XCTestCase {
 
     @MainActor
     func testSearchDebouncerCoalescesRapidInputAndFlushesCleanly() async {
-        let debouncer = WeaveSearchDebouncer(delayMilliseconds: 60)
+        let debouncer = JadeSearchDebouncer(delayMilliseconds: 60)
         var committed: [String] = []
 
         debouncer.submit("w") { committed.append($0) }
@@ -153,12 +153,10 @@ final class DesignSystemComponentsTests: XCTestCase {
     }
 
     @MainActor
-    func testStatusBadgeKindsAllHaveValidSymbolsAndDistinctDualEncoding() {
+    func testStatusBadgeKindsAllHaveValidJadeIconsAndMaterials() {
         for kind in StatusBadge.Kind.allCases {
-            XCTAssertTrue(
-                WeaveIcons.systemSymbolExists(kind.symbolName) || WeaveIcons.systemSymbolExists(kind.fallbackSymbolName),
-                "Missing symbol for StatusBadge.Kind.\(kind.rawValue)"
-            )
+            XCTAssertTrue(JadeIconName.allCases.contains(kind.jadeIcon))
+            XCTAssertTrue(JadeMaterial.allCases.contains(kind.jadeMaterial))
             _ = StatusBadge(kind: kind, text: kind.rawValue)
         }
     }
@@ -204,20 +202,7 @@ final class DesignSystemComponentsTests: XCTestCase {
         XCTAssertEqual(tile.visibleSummary(isPeeking: true), "top-secret-password-value")
         XCTAssertEqual(tile.visibleMetadata(isPeeking: false), MistShieldMask.fixedPlaceholder)
         XCTAssertEqual(tile.visibleMetadata(isPeeking: true), "25 chars")
-        XCTAssertEqual(tile.systemIcon, .clipboardPaste)
-
-        let clip = ClipRowModel(
-            id: id,
-            kind: .link,
-            summary: "https://example.com/private",
-            relativeTimeText: "1m",
-            sizeText: "27 B",
-            mistEnabled: true
-        )
-        XCTAssertEqual(clip.visibleSummary(isPeeking: false), MistShieldMask.fixedPlaceholder)
-        XCTAssertEqual(clip.visibleSummary(isPeeking: true), "https://example.com/private")
-        XCTAssertEqual(clip.visibleSizeText(isPeeking: false), MistShieldMask.fixedPlaceholder)
-        XCTAssertEqual(clip.visibleSizeText(isPeeking: true), "27 B")
+        XCTAssertEqual(tile.jadeIcon, .text)
 
         let undetermined = PermissionExplainerModel(
             permissionTitle: "Screen Recording",
@@ -239,32 +224,27 @@ final class DesignSystemComponentsTests: XCTestCase {
     }
 
     @MainActor
-    func testAllTwelveComponentViewsInstantiateCleanly() {
+    func testCanonicalJadeComponentViewsInstantiateCleanly() {
         var selection = "all"
         let binding = Binding(get: { selection }, set: { selection = $0 })
         var query = ""
         let queryBinding = Binding(get: { query }, set: { query = $0 })
 
-        _ = WeaveGlassGroup {
-            JadeButton("Primary", systemIcon: .clipboardCopy, variant: .primary, surfaceStyle: .glass) {}
-        }
-        _ = FilterChipBar(items: [FilterChipItem(id: "all", title: "All", count: 3)], selection: binding)
-        _ = WeaveSearchField(query: queryBinding, placeholder: "Search", clearAccessibilityLabel: "Clear")
-        _ = BatchActionBar(
+        _ = JadeButton("Primary", jadeIcon: .copy, variant: .primary, surfaceStyle: .glass) {}
+        _ = JadeFilterChipBar(items: [JadeFilterChipItem(id: "all", title: "All", count: 3)], selection: binding)
+        _ = JadeSearchField(query: queryBinding, placeholder: "Search", clearAccessibilityLabel: "Clear")
+        _ = JadeBatchActionBar(
             selectedCount: 2,
             selectedLabel: "2 selected",
-            actions: [BatchActionItem(id: "copy", title: "Copy", systemIcon: .clipboardCopy) {}]
+            actions: [JadeBatchActionItem(id: "copy", title: "Copy", jadeIcon: .copy) {}],
+            overflowTitle: "More"
         )
-        _ = AssetTile(model: AssetTileModel(id: UUID(), kind: .image, title: "Shot", summary: "100x100", metadataText: "1 KB"))
-        _ = ClipRow(model: ClipRowModel(id: UUID(), kind: .text, summary: "Hello", relativeTimeText: "now", sizeText: "5 B"))
-        _ = IslandActionTile(title: "Desk", jadeIcon: .desk, shortcutHint: "⇧⌘D") {}
         _ = TaskProgressRow(
             model: TaskProgressDisplayModel(id: UUID(), title: "Export", state: .running, progress: 0.5),
             statusText: "Running",
             cancelTitle: "Cancel",
             retryTitle: "Retry"
         )
-        _ = EmptyStateView(title: "Empty", subtitle: "Drop files", jadeIcon: .desk)
         _ = PermissionExplainer(
             model: PermissionExplainerModel(permissionTitle: "Screen", purposeText: "Why", dataScopeText: "Scope", state: .denied),
             statusText: "Denied",
@@ -286,5 +266,43 @@ final class DesignSystemComponentsTests: XCTestCase {
             onCancel: {},
             onConfirm: {}
         )
+    }
+
+    func testJadeBeadMotionDefaultsAndClamping() {
+        XCTAssertFalse(JadeBeadMotion.static.isBreathing)
+        XCTAssertNil(JadeBeadMotion.static.cycleDuration)
+
+        XCTAssertTrue(JadeBeadMotion.breathing.isBreathing)
+        XCTAssertEqual(JadeBeadMotion.breathing.cycleDuration, 2.4)
+
+        let custom = JadeBeadMotion.breathing(period: 3.2)
+        XCTAssertTrue(custom.isBreathing)
+        XCTAssertEqual(custom.cycleDuration, 3.2)
+
+        let clamped = JadeBeadMotion.breathing(period: 0.1)
+        XCTAssertTrue(clamped.isBreathing)
+        XCTAssertEqual(clamped.cycleDuration, 0.8)
+    }
+
+    @MainActor
+    func testJadeBeadAndSwatchesInstantiateAcrossMaterialsColorsAndMotions() {
+        let accentStatic = JadeBead(size: 7)
+        let accentBreathing = JadeBead(size: 8, motion: .breathing)
+        _ = (accentStatic, accentBreathing)
+
+        for material in JadeMaterial.allCases {
+            _ = JadeBead(material: material, size: 6)
+            _ = JadeBead(material: material, size: 10, motion: .breathing(period: 2.0), highlighted: true, elevation: 1.15)
+            _ = JadeColorSwatch(material: material, selected: true) {}
+            _ = JadeColorSwatch(material: material, selected: false) {}
+        }
+
+        let customSpec = JadeBead.opticalSpec(for: .orange)
+        XCTAssertFalse(customSpec.isLight)
+        _ = JadeBead(color: .orange, size: 7, motion: .breathing(period: 1.8))
+
+        _ = JadeStatusPill(text: "Active", active: true)
+        _ = JadeStatusPill(text: "Live", active: true, breathing: true)
+        _ = JadeStatusPill(text: "Idle", active: false)
     }
 }

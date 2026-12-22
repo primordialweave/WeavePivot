@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import CoreImage
 import Foundation
-import Translation
 import Vision
 import WeavePluginKit
 import WeaveKernelCore
@@ -326,84 +325,54 @@ public enum CaptureHistorySearchFilter {
 }
 
 /// Result of a strictly on-device offline translation attempt (`CAP-P2-05`, `F-03`).
-public enum CaptureOfflineTranslationOutcome: Equatable, Sendable {
-    case translated(text: String, sourceCode: String, targetCode: String)
-    case languagePackNotInstalled(sourceCode: String, targetCode: String)
-    case unsupportedLanguagePair(sourceCode: String, targetCode: String)
-    case failed(String)
-}
+/// Typealiased to the shared `WeavePluginKit.OfflineTranslationOutcome` single source of truth.
+public typealias CaptureOfflineTranslationOutcome = OfflineTranslationOutcome
 
-/// Strictly on-device translation engine powered by macOS 26+ `LanguageAvailability` & `TranslationSession(installedSource:target:)`.
-/// Guarantees zero cloud upload: if the required offline language pack is not locally installed, blocks translation instead of triggering Apple's online consent dialog (`F-03`, ADR-006).
+/// Thin `CapturePlugin` facade over the shared `WeaveServices.LiveOfflineTranslationService` (`CAP-P2-05`, `ADR-006`).
 public enum CaptureOfflineTranslationEngine {
+    private static var sharedService: any OfflineTranslationProviding {
+        TranslationServiceRegistry.shared.current
+    }
+
     static func supportedLanguageCodes() async -> [String] {
-        await LanguageAvailability().supportedLanguages.map(\.minimalIdentifier)
+        await sharedService.supportedLanguageCodes()
     }
 
-    /// Deterministic local language-pair inference (`zh-Hans ↔ en`) requiring zero network calls.
-    public static func inferLanguagePair(for text: String) -> (sourceCode: String, targetCode: String) {
-        var cjkCount = 0
-        var latinCount = 0
-        for scalar in text.unicodeScalars {
-            let v = scalar.value
-            if (0x4E00...0x9FFF).contains(v) || (0x3400...0x4DBF).contains(v) {
-                cjkCount += 1
-            } else if (0x41...0x5A).contains(v) || (0x61...0x7A).contains(v) {
-                latinCount += 1
-            }
-        }
-        let total = cjkCount + latinCount
-        if cjkCount >= 2 && (total == 0 || Double(cjkCount) / Double(total) >= 0.25) {
-            return ("zh-Hans", "en")
-        }
-        return ("en", "zh-Hans")
+    /// Deterministic local language-pair inference requiring zero network calls.
+    public static func inferLanguagePair(
+        for text: String,
+        preferredTargetCode: String? = nil
+    ) -> (sourceCode: String, targetCode: String) {
+        sharedService.inferLanguagePair(for: text, preferredTargetCode: preferredTargetCode)
     }
 
-    /// Translates `text` strictly on-device when the language pack is `.installed`; never uploads to Apple servers.
-    public static func translateStrictlyOffline(_ text: String) async -> CaptureOfflineTranslationOutcome {
-        let pair = inferLanguagePair(for: text)
-        return await translateStrictlyOffline(text, sourceCode: pair.sourceCode, targetCode: pair.targetCode)
+    /// Translates `text` via the active translation service (or explicit `engineOverride`), strictly offline when Apple Local is active.
+    public static func translateStrictlyOffline(
+        _ text: String,
+        targetCode: String? = nil,
+        outputMode: OfflineTranslationOutputMode = .translatedOnly,
+        engineOverride: TranslationEngineID? = nil
+    ) async -> CaptureOfflineTranslationOutcome {
+        await sharedService.translateWithEngine(
+            text,
+            sourceCode: nil,
+            targetCode: targetCode,
+            outputMode: outputMode,
+            engineOverride: engineOverride
+        )
     }
 
     static func translateStrictlyOffline(
         _ text: String,
         sourceCode: String,
-        targetCode: String
+        targetCode: String,
+        outputMode: OfflineTranslationOutputMode = .translatedOnly
     ) async -> CaptureOfflineTranslationOutcome {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return .failed("Empty text")
-        }
-        guard sourceCode != targetCode else {
-            return .unsupportedLanguagePair(sourceCode: sourceCode, targetCode: targetCode)
-        }
-        let source = Locale.Language(identifier: sourceCode)
-        let target = Locale.Language(identifier: targetCode)
-        let availability = LanguageAvailability()
-        let status = await availability.status(from: source, to: target)
-
-        switch status {
-        case .installed:
-            do {
-                let session = TranslationSession(installedSource: source, target: target)
-                let response = try await session.translate(trimmed)
-                return .translated(
-                    text: response.targetText,
-                    sourceCode: sourceCode,
-                    targetCode: targetCode
-                )
-            } catch {
-                return .failed(LogRedactor.redact(error.localizedDescription))
-            }
-
-        case .supported:
-            return .languagePackNotInstalled(sourceCode: sourceCode, targetCode: targetCode)
-
-        case .unsupported:
-            return .unsupportedLanguagePair(sourceCode: sourceCode, targetCode: targetCode)
-
-        @unknown default:
-            return .languagePackNotInstalled(sourceCode: sourceCode, targetCode: targetCode)
-        }
+        await sharedService.translateStrictlyOffline(
+            text,
+            sourceCode: sourceCode,
+            targetCode: targetCode,
+            outputMode: outputMode
+        )
     }
 }

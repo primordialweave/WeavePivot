@@ -268,6 +268,17 @@ extension ClipboardHubView {
                     }
                 }
 
+                JadePill(
+                    localize("capture.vision.translate"),
+                    icon: .translateText,
+                    emphasis: .soft,
+                    height: 30,
+                    fullWidth: true
+                ) {
+                    guard !store.mistEnabled else { return }
+                    translationSourceText = text
+                }
+
                 if store.settings.clipboardPrefersPlainText, asset.isRichText || asset.kind == .link {
                     JadePill(
                         localize("clipboard.action.copyOriginalFormat"),

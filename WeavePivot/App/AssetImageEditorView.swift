@@ -137,6 +137,8 @@ struct AssetImageEditorView: View {
         let precisionMode: PrecisionMode?
         let rulerMeasurement: CapturePixelRulerMeasurement?
         let selectsText: Bool
+        let showsTranslationOverlay: Bool
+        let translatedBlocks: [TranslatedImageTextBlock]
     }
 
     let image: CGImage
@@ -164,6 +166,12 @@ struct AssetImageEditorView: View {
     @State private var transformedBase: CapturePretransformedBaseImage?
     @State private var textImage: CGImage?
     @State private var selectsText = false
+    @State private var isTranslatingImage = false
+    @State private var selectedTranslationEngineID: TranslationEngineID = TranslationServiceRegistry.shared.activePrimaryEngineID
+    @State private var translatedBlocks: [TranslatedImageTextBlock] = []
+    @State private var translationPairLabel: String?
+    @State private var showsTranslationOverlay = false
+    @State private var imageTranslationTask: Task<Void, Never>?
     @State private var fitRequest = 0
     private enum PrecisionInspectionResult: Sendable {
         case eyedropper(WeaveRGBA)
@@ -197,11 +205,20 @@ struct AssetImageEditorView: View {
             saveTask = nil
             inspectTask?.cancel()
             inspectTask = nil
+            imageTranslationTask?.cancel()
+            imageTranslationTask = nil
+            isTranslatingImage = false
             activeSaveDialog?.cancel()
             activeSaveDialog = nil
             isSaving = false
         }
         .task(id: TransformTaskKey(baseImageID: ObjectIdentifier(image), transform: document.transform)) {
+            imageTranslationTask?.cancel()
+            imageTranslationTask = nil
+            isTranslatingImage = false
+            translatedBlocks = []
+            translationPairLabel = nil
+            showsTranslationOverlay = false
             if document.transform.isIdentity {
                 transformedBase = nil
                 fitRequest += 1
@@ -282,7 +299,9 @@ struct AssetImageEditorView: View {
             cropSession: cropSession,
             precisionMode: precisionMode,
             rulerMeasurement: rulerMeasurement,
-            selectsText: selectsText
+            selectsText: selectsText,
+            showsTranslationOverlay: showsTranslationOverlay,
+            translatedBlocks: translatedBlocks
         ))
     }
 
@@ -298,7 +317,71 @@ struct AssetImageEditorView: View {
             },
             onCopyText: onCopyText
         ) {
-            editingCanvas
+            ZStack {
+                editingCanvas
+                if showsTranslationOverlay,
+                   !translatedBlocks.isEmpty,
+                   !isMistEnabled() {
+                    JadeImageTranslationOverlayView(blocks: translatedBlocks) { block in
+                        onCopyText(block.translatedText)
+                    }
+                }
+            }
+        }
+        .overlay {
+            if isTranslatingImage {
+                HStack(spacing: 6) {
+                    JadeSpinner(size: 14)
+                    Text(localize("capture.vision.translating"))
+                        .font(JadeTypography.caption)
+                        .foregroundStyle(JadePalette.ink)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .nativeJadeGlass(in: Capsule(), tint: nil, interactive: false)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if !translatedBlocks.isEmpty, !isMistEnabled() {
+                HStack(spacing: 6) {
+                    if let pair = translationPairLabel {
+                        JadeTagPill(title: pair, icon: .translateText, material: .celadonJade, emphasis: .soft)
+                    }
+                    JadeTranslationEngineMenu(
+                        selection: $selectedTranslationEngineID,
+                        height: 24,
+                        localize: localize
+                    ) { picked in
+                        retranslateImage(using: picked)
+                    }
+                    JadePill(
+                        localize(showsTranslationOverlay ? "capture.vision.inPlace.showOriginal" : "capture.vision.inPlace.showTranslated"),
+                        icon: showsTranslationOverlay ? .eye : .translateText,
+                        emphasis: showsTranslationOverlay ? .prominent : .soft,
+                        height: 24,
+                        horizontalPadding: 9
+                    ) {
+                        showsTranslationOverlay.toggle()
+                        if showsTranslationOverlay {
+                            selectsText = false
+                        }
+                    }
+                    JadeIconButton(icon: .copy, title: localize("capture.action.copy"), size: 24, standAlone: false) {
+                        let all = translatedBlocks.map(\.translatedText).joined(separator: "\n")
+                        guard !all.isEmpty else { return }
+                        onCopyText(all)
+                    }
+                    JadeIconButton(icon: .xmark, title: localize("component.action.close"), size: 24, standAlone: false) {
+                        translatedBlocks = []
+                        translationPairLabel = nil
+                        showsTranslationOverlay = false
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .nativeJadeGlass(in: Capsule(), tint: nil, interactive: true)
+                .padding(.bottom, 10)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(.rect(cornerRadius: 14))
@@ -386,9 +469,20 @@ struct AssetImageEditorView: View {
                 ) {
                     let enable = !selectsText
                     activateTool(nil)
+                    if enable { showsTranslationOverlay = false }
                     selectsText = enable
                 }
             }
+
+            JadeIconButton(
+                icon: .translateText,
+                title: localize(showsTranslationOverlay ? "capture.vision.inPlace.showOriginal" : "capture.vision.inPlaceTranslate"),
+                selected: showsTranslationOverlay,
+                size: 32
+            ) {
+                toggleImageTranslation()
+            }
+            .disabled(isTranslatingImage)
         }
     }
 
@@ -509,6 +603,87 @@ struct AssetImageEditorView: View {
         textImage = nil
         activeTool = tool
         selectedItemID = nil
+    }
+
+    private func toggleImageTranslation() {
+        guard !isMistEnabled(), !isTranslatingImage else { return }
+        if showsTranslationOverlay {
+            showsTranslationOverlay = false
+            return
+        }
+        if !translatedBlocks.isEmpty {
+            activateTool(nil)
+            selectsText = false
+            showsTranslationOverlay = true
+            return
+        }
+        runImageTranslation(engine: selectedTranslationEngineID, reuseCachedBlocks: false)
+    }
+
+    private func retranslateImage(using engine: TranslationEngineID) {
+        selectedTranslationEngineID = engine
+        guard !isMistEnabled(), !isTranslatingImage else { return }
+        runImageTranslation(engine: engine, reuseCachedBlocks: !translatedBlocks.isEmpty)
+    }
+
+    private func runImageTranslation(engine: TranslationEngineID, reuseCachedBlocks: Bool) {
+        activateTool(nil)
+        selectsText = false
+        isTranslatingImage = true
+        let targetImage = matchingTransformedImage ?? image
+        let preferredTarget = OfflineTranslationPreferences.preferredTargetCode
+        let cachedOCRBlocks: [ImageOCRTextBlock] = reuseCachedBlocks
+            ? translatedBlocks.map {
+                ImageOCRTextBlock(
+                    id: $0.id,
+                    text: $0.sourceText,
+                    normalizedRect: $0.normalizedRect,
+                    backgroundRGBA: $0.backgroundRGBA,
+                    isDarkBackground: $0.isDarkBackground
+                )
+            }
+            : []
+        imageTranslationTask?.cancel()
+        imageTranslationTask = Task { @MainActor in
+            let outcome: ImageBlockTranslationOutcome
+            if !cachedOCRBlocks.isEmpty {
+                outcome = await ImageBlockTranslationEngine.translateBlocks(
+                    cachedOCRBlocks,
+                    sourceCode: nil,
+                    targetCode: preferredTarget,
+                    engineOverride: engine
+                )
+            } else {
+                outcome = await ImageBlockTranslationEngine.translateImage(
+                    targetImage,
+                    sourceCode: nil,
+                    targetCode: preferredTarget,
+                    engineOverride: engine
+                )
+            }
+            guard !Task.isCancelled else { return }
+            isTranslatingImage = false
+            imageTranslationTask = nil
+            guard !isMistEnabled() else { return }
+            switch outcome {
+            case .translated(let blocks, let src, let dst):
+                translatedBlocks = blocks
+                translationPairLabel = OfflineTranslationFormatter.pairDisplayLabel(
+                    source: src,
+                    target: dst,
+                    localize: localize
+                )
+                showsTranslationOverlay = true
+            case .noTextDetected:
+                JadeToastPresenter.shared.show(localize("capture.vision.empty"), tone: .info, in: hostWindowBox.window)
+            case .languagePackNotInstalled:
+                JadeToastPresenter.shared.show(localize("capture.vision.translation.packMissing"), tone: .warning, in: hostWindowBox.window)
+            case .unsupportedLanguagePair:
+                JadeToastPresenter.shared.show(localize("capture.vision.translation.unsupported"), tone: .warning, in: hostWindowBox.window)
+            case .failed(let msg):
+                JadeToastPresenter.shared.show(msg.isEmpty ? localize("capture.vision.translation.failed") : msg, tone: .warning, in: hostWindowBox.window)
+            }
+        }
     }
 
     private func toggleFoldCut(_ axis: CaptureFoldAxis) {

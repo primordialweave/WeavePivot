@@ -66,6 +66,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
         public static let volumeUp = "zhiwei.volume.up"
         public static let volumeToggleMute = "zhiwei.volume.toggleMute"
         public static let volumeSetPrefix = "zhiwei.volume.set:"
+        public static let brightnessSetPrefix = "zhiwei.brightness.set:"
         public static let selectAudioOutputPrefix = "zhiwei.audio.select:"
         public static let downloadOpenPrefix = "zhiwei.download.open:"
         public static let downloadRevealPrefix = "zhiwei.download.reveal:"
@@ -98,7 +99,7 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
             placement: .both,
             supportsDormantLiveWing: true,
             preferredCompartmentWidth: 648,
-            preferredCompartmentHeight: 304,
+            preferredCompartmentHeight: 186,
             order: 15
         )
     ]
@@ -921,6 +922,13 @@ public final class WeaveZhiweiPlugin: @unchecked Sendable,
                     }
                     let next = audioProvider.setOutputVolume(clamped)
                     handleAudioChange(next, allowPulse: false)
+                }
+            } else if actionID.hasPrefix(ActionID.brightnessSetPrefix) {
+                let raw = String(actionID.dropFirst(ActionID.brightnessSetPrefix.count))
+                if let level = Double(raw), level.isFinite, brightnessProvider.canControlDisplay {
+                    let clamped = min(1.0, max(0.0, level))
+                    let updated = brightnessProvider.setDisplayBrightness(clamped)
+                    handleBrightnessChange(updated, allowPulse: false)
                 }
             } else if actionID.hasPrefix(ActionID.selectAudioOutputPrefix) {
                 let deviceID = String(actionID.dropFirst(ActionID.selectAudioOutputPrefix.count))

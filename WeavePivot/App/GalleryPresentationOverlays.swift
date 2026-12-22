@@ -138,7 +138,7 @@ private struct GalleryPreviewExample: View {
         JadeSelectableRow("Weave.txt", selected: true, height: 40, radius: 10, action: openPreview) {
             JadeIcon(name: .document, size: 24, style: .relief)
         } trailing: {
-            WeaveKeycapBadge("Space")
+            JadeKeycapBadge("Space")
         }
         .focusable()
         .focused($trigger)

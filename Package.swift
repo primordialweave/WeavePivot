@@ -2,8 +2,8 @@
 import PackageDescription
 
 /// Local SwiftPM architectural boundary manifest for WeavePivot (`ADR-016`, `ADR-027`).
-/// Enforces unidirectional compile-time module DAG across 16 SwiftPM library modules
-/// (6 core layers + 10 isolated built-in plugins, plus 3 isolated Objective-C helper targets):
+/// Enforces unidirectional compile-time module DAG across 17 SwiftPM library modules
+/// (6 core layers + 11 isolated built-in plugins, plus 3 isolated Objective-C helper targets):
 ///
 ///   Layer 0:  WeavePluginKit     (Foundation-only contracts & shared primitives; zero UI)
 ///   Layer 1:  WeaveKernelCore    (Storage, Security, Network, Shortcuts, Registry, Utilities -> WeavePluginKit; zero UI)
@@ -11,15 +11,15 @@ import PackageDescription
 ///   Layer 2b: WeaveDesignSystem  (Liquid Celadon Glass & Jade UI -> WeavePluginKit ONLY)
 ///   Layer 3a: WeaveFlowEngine    (Flow orchestration & TaskEngine -> WeavePluginKit, WeaveKernelCore, WeaveServices)
 ///   Layer 3b: WeaveMediaUI       (Shared Rich Preview & Vector Annotation UI -> WeavePluginKit, WeaveKernelCore, WeaveServices, WeaveDesignSystem)
-///   Layer 4:  10 Built-In Plugins (WeaveArchiveConvertPlugin, WeaveCalendarPlugin, WeaveCapturePlugin,
+///   Layer 4:  11 Built-In Plugins (WeaveArchiveConvertPlugin, WeaveCalendarPlugin, WeaveCapturePlugin,
 ///                                  WeaveClipboardPlugin, WeaveDeskPlugin, WeaveFlowPlugin,
 ///                                  WeaveMediaControlPlugin, WeaveMenuBarPlugin, WeaveQuickNotePlugin,
-///                                  WeaveZhiweiPlugin)
+///                                  WeaveTranslatePlugin, WeaveZhiweiPlugin)
 ///                                 -> Core layers (+ isolated ObjC helper targets) ONLY;
 ///                                    ZERO cross-plugin dependencies enforced by the Swift 6 compiler.
 ///
 /// `swift build` verifies zero reverse dependencies, zero cross-plugin coupling, and zero Swift 6 strict-concurrency
-/// warnings across all 16 modules; `swift test` runs headless `WeaveCoreTests` without requiring Xcode.
+/// warnings across all 17 modules; `swift test` runs headless `WeaveCoreTests` without requiring Xcode.
 let package = Package(
     name: "WeavePivotCore",
     platforms: [
@@ -43,6 +43,7 @@ let package = Package(
         .library(name: "WeaveMediaControlPlugin", targets: ["WeaveMediaControlPlugin"]),
         .library(name: "WeaveMenuBarPlugin", targets: ["WeaveMenuBarPlugin"]),
         .library(name: "WeaveQuickNotePlugin", targets: ["WeaveQuickNotePlugin"]),
+        .library(name: "WeaveTranslatePlugin", targets: ["WeaveTranslatePlugin"]),
         .library(name: "WeaveZhiweiPlugin", targets: ["WeaveZhiweiPlugin"]),
     ],
     targets: [
@@ -211,6 +212,15 @@ let package = Package(
                 "WeaveMediaUI",
             ],
             path: "WeavePivot/Plugins/QuickNotePlugin"
+        ),
+        .target(
+            name: "WeaveTranslatePlugin",
+            dependencies: [
+                "WeavePluginKit",
+                "WeaveKernelCore",
+                "WeaveServices",
+            ],
+            path: "WeavePivot/Plugins/TranslatePlugin"
         ),
         .target(
             name: "WeaveDisplayBrightnessBridge",

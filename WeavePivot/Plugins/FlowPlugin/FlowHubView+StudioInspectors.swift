@@ -438,6 +438,158 @@ extension FlowHubView {
 
     // MARK: - Step Parameters Inspector Extensions (`FLOW-P3-01`, `FLOW-P3-04`)
 
+    func translateTextInspector(
+        step: WorkflowStep,
+        sourceLanguage: String,
+        targetLanguage: String,
+        outputMode: OfflineTranslationOutputMode,
+        engineID: TranslationEngineID?
+    ) -> some View {
+        let autoLabel = localize("flow.translate.auto")
+        let preferZH = OfflineTranslationFormatter.prefersChineseUI(localize: localize)
+        let presets = OfflineTranslationLanguagePreset.allCases
+        let optionLabels = presets.map {
+            OfflineTranslationFormatter.localizedLanguageName(for: $0.rawValue, preferChinese: preferZH, autoLabel: autoLabel)
+        }
+        let followDefaultLabel = localize("flow.translate.engineFollowDefault")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(localize("flow.translate.engine"))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.secondaryInk)
+                Spacer()
+                JadeTranslationEngineMenu(
+                    optionalSelection: engineID,
+                    followDefaultTitle: followDefaultLabel,
+                    height: 30,
+                    localize: localize
+                ) { chosen in
+                    updateStepKind(
+                        step,
+                        to: .translateText(
+                            sourceLanguage: sourceLanguage,
+                            targetLanguage: targetLanguage,
+                            outputMode: outputMode,
+                            engineID: chosen
+                        )
+                    )
+                }
+            }
+
+            HStack {
+                Text(localize("capture.vision.translation.source"))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.secondaryInk)
+                Spacer()
+                JadeDropdown(
+                    label: localize("capture.vision.translation.source"),
+                    value: Binding(
+                        get: {
+                            OfflineTranslationFormatter.localizedLanguageName(
+                                for: sourceLanguage,
+                                preferChinese: preferZH,
+                                autoLabel: autoLabel
+                            )
+                        },
+                        set: { picked in
+                            if let match = presets.first(where: {
+                                OfflineTranslationFormatter.localizedLanguageName(
+                                    for: $0.rawValue,
+                                    preferChinese: preferZH,
+                                    autoLabel: autoLabel
+                                ) == picked
+                            }) {
+                                updateStepKind(
+                                    step,
+                                    to: .translateText(
+                                        sourceLanguage: match.rawValue,
+                                        targetLanguage: targetLanguage,
+                                        outputMode: outputMode,
+                                        engineID: engineID
+                                    )
+                                )
+                            }
+                        }
+                    ),
+                    options: optionLabels,
+                    height: 32,
+                    radius: 16,
+                    fontSize: 12.5,
+                    fixedWidth: 156
+                )
+            }
+
+            HStack {
+                Text(localize("capture.vision.translation.target"))
+                    .font(JadeTypography.caption)
+                    .foregroundStyle(JadePalette.secondaryInk)
+                Spacer()
+                JadeDropdown(
+                    label: localize("capture.vision.translation.target"),
+                    value: Binding(
+                        get: {
+                            OfflineTranslationFormatter.localizedLanguageName(
+                                for: targetLanguage,
+                                preferChinese: preferZH,
+                                autoLabel: autoLabel
+                            )
+                        },
+                        set: { picked in
+                            if let match = presets.first(where: {
+                                OfflineTranslationFormatter.localizedLanguageName(
+                                    for: $0.rawValue,
+                                    preferChinese: preferZH,
+                                    autoLabel: autoLabel
+                                ) == picked
+                            }) {
+                                updateStepKind(
+                                    step,
+                                    to: .translateText(
+                                        sourceLanguage: sourceLanguage,
+                                        targetLanguage: match.rawValue,
+                                        outputMode: outputMode,
+                                        engineID: engineID
+                                    )
+                                )
+                            }
+                        }
+                    ),
+                    options: optionLabels,
+                    height: 32,
+                    radius: 16,
+                    fontSize: 12.5,
+                    fixedWidth: 156
+                )
+            }
+
+            JadeSegmentedControl(
+                titles: [
+                    localize(OfflineTranslationOutputMode.translatedOnly.localizationKey),
+                    localize(OfflineTranslationOutputMode.bilingual.localizationKey)
+                ],
+                selection: Binding(
+                    get: { outputMode == .bilingual ? 1 : 0 },
+                    set: { idx in
+                        let nextMode: OfflineTranslationOutputMode = idx == 1 ? .bilingual : .translatedOnly
+                        updateStepKind(
+                            step,
+                            to: .translateText(
+                                sourceLanguage: sourceLanguage,
+                                targetLanguage: targetLanguage,
+                                outputMode: nextMode,
+                                engineID: engineID
+                            )
+                        )
+                    }
+                ),
+                style: .gem,
+                height: 30,
+                fontSize: 12,
+                maxWidth: 224
+            )
+        }
+    }
+
     func onDeviceAIInspector(
         step: WorkflowStep,
         task: FlowAITaskKind,

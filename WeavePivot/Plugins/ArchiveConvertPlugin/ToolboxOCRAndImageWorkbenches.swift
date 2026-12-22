@@ -17,6 +17,7 @@ struct ToolboxOCRWorkbenchView: View {
     @State private var outputTab = 0
     @State private var isDropTargeted = false
     @State private var showAllInputs = false
+    @State private var showingTranslationSheet = false
 
     private var activeOutputText: String {
         guard let res = store.ocrResult else { return "" }
@@ -164,6 +165,10 @@ struct ToolboxOCRWorkbenchView: View {
                                 JadeTagPill(title: "\(res.sourceCount) · \(res.blockCount)", icon: .text)
                             }
                             Spacer()
+                            JadePill(localize("toolbox.ocr.translate"), icon: .translateText, emphasis: .soft, height: 32, horizontalPadding: 11) {
+                                showingTranslationSheet = true
+                            }
+                            .disabled(activeOutputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             JadePill(localize("capture.action.copy"), icon: .copy, emphasis: .soft, height: 32, horizontalPadding: 11) {
                                 bridge.copyText(activeOutputText)
                             }
@@ -191,6 +196,20 @@ struct ToolboxOCRWorkbenchView: View {
         .scrollIndicators(.hidden)
         .scrollClipDisabled(false)
         .clipped()
+        .jadeModal(isPresented: $showingTranslationSheet) {
+            JadeOfflineTranslationDialog(
+                text: activeOutputText,
+                autoTranslateOnAppear: true,
+                localize: localize,
+                onCopy: { translated in
+                    bridge.copyText(translated)
+                },
+                onSaveToDesk: { translated in
+                    await store.publishTextToDesk(translated, title: localize("toolbox.ocr.translate")) != nil
+                },
+                onClose: { showingTranslationSheet = false }
+            )
+        }
     }
 }
 

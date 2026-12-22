@@ -783,7 +783,7 @@ extension JadeDesignSystemAndIconsTests {
 
         func expectSource() async throws {
             for _ in 0..<100 {
-                if sourceText(in: host)?.string == bundleSource { break }
+                if sourceText(in: host)?.string == bundleSource && preview(in: host) == nil { break }
                 try await Task.sleep(for: .milliseconds(20))
             }
             XCTAssertEqual(sourceText(in: host)?.string, bundleSource)

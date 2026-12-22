@@ -18,11 +18,11 @@ import XCTest
 
 @MainActor
 final class JadeDesignSystemAndIconsTests: XCTestCase {
-    // MARK: - 1. Complete 218-Icon Geometry, Centering, Keyframes & Atlas Verification
+    // MARK: - 1. Complete 247-Icon Geometry, Centering, Keyframes & Atlas Verification
 
     func testJadeIconSystemCoversAllCatalogIconsWithCenteredGeometryKeyframesAndAtlas() throws {
-        XCTAssertEqual(JadeIconName.allCases.count, 242)
-        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 242)
+        XCTAssertEqual(JadeIconName.allCases.count, 247)
+        XCTAssertEqual(Set(JadeIconName.allCases.map(\.rawValue)).count, 247)
 
         let realTimeKeyframes: [CGFloat] = [0.0, 0.10, 0.20, 0.35, 0.50, 0.70, 0.85, 1.0]
         let halfSpan: CGFloat = 14.5 // Matches JadeIconRenderer.logicalSpan / 2 (29.0 / 2)
@@ -1514,5 +1514,25 @@ final class JadeDesignSystemAndIconsTests: XCTestCase {
                 XCTAssertGreaterThan(cg.height, 30)
             }
         }
+    }
+
+    func testTranslationEngineIDIconsResolveToUniqueDedicatedJadeIcons() {
+        var resolved: Set<JadeIconName> = []
+        for engine in TranslationEngineID.allCases {
+            let icon = JadeIconName(rawValue: engine.iconName)
+            XCTAssertNotNil(
+                icon,
+                "TranslationEngineID.\(engine.rawValue) iconName '\(engine.iconName)' must match a canonical JadeIconName (JUI-15)"
+            )
+            if let icon {
+                XCTAssertTrue(
+                    resolved.insert(icon).inserted,
+                    "TranslationEngineID.\(engine.rawValue) reuses duplicate icon .\(icon.rawValue) (JUI-15)"
+                )
+                let scene = JadeIconScene.forIcon(icon, progress: 0.0)
+                XCTAssertFalse(scene.layers.isEmpty, "Dedicated engine icon .\(icon.rawValue) must draw layers")
+            }
+        }
+        XCTAssertEqual(resolved.count, TranslationEngineID.allCases.count)
     }
 }

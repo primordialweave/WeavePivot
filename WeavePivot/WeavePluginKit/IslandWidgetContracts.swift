@@ -59,6 +59,11 @@ public enum IslandWidgetSize: String, Codable, CaseIterable, Sendable, Equatable
         case .canvas2x2: "2×2"
         }
     }
+
+    /// Preserves all four interactive Bento sizes (`1×1`, `2×1`, `1×2`, `2×2`) while retaining API compatibility.
+    public var normalizedInteractiveSize: IslandWidgetSize {
+        self
+    }
 }
 
 /// Distinguishes live Bento rendering from below-Island gallery thumbnail preview rendering
@@ -124,6 +129,11 @@ public struct IslandWidgetDescriptor: Codable, Sendable, Equatable, Identifiable
     public let preferredCompartmentHeight: Double
     public let order: Int
     public let familySpecs: [IslandWidgetSize: IslandWidgetFamilySpec]
+
+    /// Interactive Bento sizes exposed in the below-Island gallery and resize cycle (`1×1`, `2×1`, `1×2`, `2×2`).
+    public var interactiveSupportedSizes: [IslandWidgetSize] {
+        supportedSizes.isEmpty ? [defaultSize] : supportedSizes
+    }
 
     public init(
         id: String,
@@ -669,6 +679,10 @@ public struct IslandBentoGridSolution: Sendable, Equatable {
     public let overflowWidgetIDs: [String]
     public let suggestedBodyWidth: Double
     public let gridHeight: Double
+    /// Resolved isotropic `1 × 1` square cell edge length in points (`width == height`).
+    public let unitCellSize: Double
+    /// Resolved inter-cell gap in points (shared horizontally and vertically).
+    public let cellSpacing: Double
 
     public static let empty = IslandBentoGridSolution(
         placements: [],
@@ -678,7 +692,9 @@ public struct IslandBentoGridSolution: Sendable, Equatable {
         occupiedCells: 0,
         overflowWidgetIDs: [],
         suggestedBodyWidth: 436,
-        gridHeight: 0
+        gridHeight: 0,
+        unitCellSize: IslandBentoGridSolver.unitCellWidth,
+        cellSpacing: IslandBentoGridSolver.columnSpacing
     )
 
     public init(
@@ -689,7 +705,9 @@ public struct IslandBentoGridSolution: Sendable, Equatable {
         occupiedCells: Int,
         overflowWidgetIDs: [String] = [],
         suggestedBodyWidth: Double,
-        gridHeight: Double
+        gridHeight: Double,
+        unitCellSize: Double = IslandBentoGridSolver.unitCellWidth,
+        cellSpacing: Double = IslandBentoGridSolver.columnSpacing
     ) {
         self.placements = placements
         self.usedColumns = usedColumns
@@ -699,6 +717,8 @@ public struct IslandBentoGridSolution: Sendable, Equatable {
         self.overflowWidgetIDs = overflowWidgetIDs
         self.suggestedBodyWidth = suggestedBodyWidth
         self.gridHeight = gridHeight
+        self.unitCellSize = unitCellSize
+        self.cellSpacing = cellSpacing
     }
 
     public var isEmpty: Bool { placements.isEmpty }
@@ -706,19 +726,31 @@ public struct IslandBentoGridSolution: Sendable, Equatable {
 
 /// Deterministic, zero-UI 2D horizontal bin-packing solver inspired by iPhone Home Screen / StandBy widgets (`ADR-025`).
 /// Strict capacity: max height = `2` rows, max width = `4` columns (`8` cells total = up to `4` width-2 plugins side-by-side).
+/// Every `1 × 1` cell is strictly 1:1 square (`unitCellWidth == unitCellHeight`) and scales isotropically with `IslandSizePreset`.
 public enum IslandBentoGridSolver {
     public static let maxColumns: Int = 4
     public static let maxRows: Int = 2
     public static let maxCells: Int = maxColumns * maxRows
-    public static let unitCellWidth: Double = 148
-    public static let unitCellHeight: Double = 100
-    public static let rowSpacing: Double = 10
-    public static let columnSpacing: Double = 10
+    public static let unitCellWidth: Double = 136
+    public static let unitCellHeight: Double = 136
+    public static let rowSpacing: Double = 12
+    public static let columnSpacing: Double = 12
     public static let horizontalPadding: Double = 28
+
+    /// Isotropic 1:1 square cell edge length and inter-cell gap for each `IslandSizePreset`.
+    public static func cellMetrics(for sizePreset: IslandSizePreset) -> (cellSize: Double, spacing: Double) {
+        switch sizePreset {
+        case .compact: (124, 10)
+        case .standard: (136, 12)
+        case .spacious: (148, 12)
+        }
+    }
 
     public static func solve(
         widgets: [IslandWidgetPlacementConfig],
-        maxCanvasWidth: Double = 676
+        maxCanvasWidth: Double = 696,
+        sizePreset: IslandSizePreset = .standard,
+        maxGridHeight: Double? = nil
     ) -> IslandBentoGridSolution {
         let active = widgets.filter { $0.enabled && $0.showInHub }
         guard !active.isEmpty else { return .empty }
@@ -782,19 +814,36 @@ public enum IslandBentoGridSolver {
         let usedRows = placed.map { $0.row + $0.rowSpan }.max() ?? 0
         let columnBudget = max(2, min(maxColumns, usedColumns))
         let occupiedCells = placed.reduce(0) { $0 + ($1.columnSpan * $1.rowSpan) }
-        let gridHeight = Double(usedRows) * unitCellHeight + Double(max(0, usedRows - 1)) * rowSpacing
 
-        // Proportioned Bento widths scaling smoothly by horizontal column count (2 → 488, 3 → 544, 4 → 650).
+        let metrics = cellMetrics(for: sizePreset)
+        let spacing = metrics.spacing
+        let effectiveMaxCanvasWidth = max(436, maxCanvasWidth)
+        let maxCellFromWidth = floor(
+            (effectiveMaxCanvasWidth - horizontalPadding - Double(columnBudget - 1) * spacing) / Double(columnBudget)
+        )
+        var effectiveCell = min(metrics.cellSize, maxCellFromWidth)
+        if let maxGridHeight, usedRows > 0 {
+            let maxCellFromHeight = floor(
+                (max(100, maxGridHeight) - Double(max(0, usedRows - 1)) * spacing) / Double(usedRows)
+            )
+            effectiveCell = min(effectiveCell, maxCellFromHeight)
+        }
+        effectiveCell = max(92, effectiveCell)
+
+        let gridHeight = Double(usedRows) * effectiveCell + Double(max(0, usedRows - 1)) * spacing
+        let naturalWidth = horizontalPadding + Double(columnBudget) * effectiveCell + Double(columnBudget - 1) * spacing
+
+        // Proportioned Bento widths scaling smoothly by horizontal column count while preserving strict 1:1 cells.
         let rawWidth: Double
         switch columnBudget {
         case ...2:
-            rawWidth = 488
+            rawWidth = max(488, naturalWidth)
         case 3:
-            rawWidth = 544
+            rawWidth = max(544, naturalWidth)
         default:
-            rawWidth = horizontalPadding + Double(columnBudget) * unitCellWidth + Double(columnBudget - 1) * columnSpacing
+            rawWidth = naturalWidth
         }
-        let clampedWidth = min(max(436, rawWidth), max(436, maxCanvasWidth))
+        let clampedWidth = min(max(436, rawWidth), effectiveMaxCanvasWidth)
 
         return IslandBentoGridSolution(
             placements: placed,
@@ -804,7 +853,9 @@ public enum IslandBentoGridSolver {
             occupiedCells: occupiedCells,
             overflowWidgetIDs: overflowIDs,
             suggestedBodyWidth: clampedWidth,
-            gridHeight: gridHeight
+            gridHeight: gridHeight,
+            unitCellSize: effectiveCell,
+            cellSpacing: spacing
         )
     }
 }
@@ -832,7 +883,7 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
                 pluginID: "builtin.system",
                 displayNameKey: "island.v4.widget.clipboard",
                 iconName: "clipboard",
-                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
+                supportedSizes: [.small1x1, .wide2x1, .canvas2x2],
                 defaultSize: .wide2x1,
                 placement: .hubGrid,
                 order: 10
@@ -843,7 +894,7 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
                 pluginID: "builtin.system",
                 displayNameKey: "island.v4.widget.captureCluster",
                 iconName: "capture",
-                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
+                supportedSizes: [.small1x1, .wide2x1, .canvas2x2],
                 defaultSize: .small1x1,
                 placement: .hubGrid,
                 order: 15
@@ -854,7 +905,7 @@ public enum IslandSystemWidgetID: String, Codable, CaseIterable, Sendable, Equat
                 pluginID: "builtin.system",
                 displayNameKey: "island.v4.widget.trayMini",
                 iconName: "desk",
-                supportedSizes: [.small1x1, .wide2x1, .tall1x2, .canvas2x2],
+                supportedSizes: [.small1x1, .wide2x1, .canvas2x2],
                 defaultSize: .small1x1,
                 placement: .hubGrid,
                 order: 20
@@ -941,7 +992,7 @@ public struct IslandBentoSlotConfig: Codable, Sendable, Equatable, Identifiable 
     }
 
     /// Out-of-the-box `4 × 2` Obsidian-Gold Bento layout (`4 + 2 + 1 + 1 = 8` cells, zero holes):
-    /// Left `2×2` Media (`清音`), Middle `1×2` Calendar (`月令`), Top-Right `1×1` Wukong (`灵猴化身`), Bottom-Right `1×1` QuickNote (`玉笺`).
+    /// Left `2×2` Media (`清音`), Top-Right `2×1` Calendar (`月令`), Bottom-Right `1×1` Wukong (`灵猴化身`) + `1×1` QuickNote (`玉笺`).
     public static let defaultBlackGoldLayout: [IslandBentoSlotConfig] = [
         IslandBentoSlotConfig(
             id: "slot.media",
@@ -950,7 +1001,7 @@ public struct IslandBentoSlotConfig: Codable, Sendable, Equatable, Identifiable 
         ),
         IslandBentoSlotConfig(
             id: "slot.calendar",
-            size: .tall1x2,
+            size: .wide2x1,
             stackWidgetIDs: ["builtin.calendar.agenda"]
         ),
         IslandBentoSlotConfig(
@@ -1039,7 +1090,7 @@ public enum IslandBentoDeckReducer {
             clean.append(
                 IslandBentoSlotConfig(
                     id: slotID,
-                    size: rawSlot.size,
+                    size: rawSlot.size.normalizedInteractiveSize,
                     stackWidgetIDs: capped,
                     activeStackIndex: clampedIdx
                 )
@@ -1051,7 +1102,9 @@ public enum IslandBentoDeckReducer {
     public static func solve(
         slots: [IslandBentoSlotConfig],
         availableWidgetIDs: Set<String>? = nil,
-        maxCanvasWidth: Double = 676
+        maxCanvasWidth: Double = 696,
+        sizePreset: IslandSizePreset = .standard,
+        maxGridHeight: Double? = nil
     ) -> IslandBentoDeckSolution {
         var normalizedSlots: [IslandBentoSlotConfig] = []
         for slot in sanitizeDeck(slots) {
@@ -1085,7 +1138,12 @@ public enum IslandBentoDeckReducer {
                 showAsCompartment: false
             )
         }
-        let grid = IslandBentoGridSolver.solve(widgets: syntheticPlacements, maxCanvasWidth: maxCanvasWidth)
+        let grid = IslandBentoGridSolver.solve(
+            widgets: syntheticPlacements,
+            maxCanvasWidth: maxCanvasWidth,
+            sizePreset: sizePreset,
+            maxGridHeight: maxGridHeight
+        )
         let slotByID = Dictionary(uniqueKeysWithValues: normalizedSlots.map { ($0.id, $0) })
 
         var placedSlots: [IslandBentoPlacedSlot] = []
@@ -1239,13 +1297,14 @@ public enum IslandBentoDeckReducer {
     ) -> [IslandBentoSlotConfig] {
         let trimmed = widgetID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return sanitizeDeck(slots) }
+        let normalizedSize = preferredSize.normalizedInteractiveSize
         var next = sanitizeDeck(slots)
         if let existingIdx = next.firstIndex(where: { $0.stackWidgetIDs.contains(trimmed) }) {
             if let stackPos = next[existingIdx].stackWidgetIDs.firstIndex(of: trimmed) {
                 next[existingIdx].activeStackIndex = stackPos
             }
             if updateExistingSize {
-                next[existingIdx].size = preferredSize
+                next[existingIdx].size = normalizedSize
             }
             return next
         }
@@ -1253,7 +1312,7 @@ public enum IslandBentoDeckReducer {
         // First try appending directly as a fresh slot if it fits in the `4 × 2` grid without overflow.
         let candidateSlot = IslandBentoSlotConfig(
             id: "slot.\(trimmed)",
-            size: preferredSize,
+            size: normalizedSize,
             stackWidgetIDs: [trimmed]
         )
         let candidateDeck = next + [candidateSlot]
@@ -1264,7 +1323,7 @@ public enum IslandBentoDeckReducer {
 
         // If `4 × 2` cells are full, try stacking into a same-size slot with spare Smart Stack capacity (`< 3`).
         if let stackTargetIdx = next.lastIndex(where: {
-            $0.size == preferredSize && $0.stackWidgetIDs.count < IslandBentoSlotConfig.maxStackDepth
+            $0.size == normalizedSize && $0.stackWidgetIDs.count < IslandBentoSlotConfig.maxStackDepth
         }) {
             next[stackTargetIdx].stackWidgetIDs.append(trimmed)
             next[stackTargetIdx].activeStackIndex = next[stackTargetIdx].stackWidgetIDs.count - 1
@@ -1344,11 +1403,12 @@ public enum IslandBentoDeckReducer {
             }
         }
 
+        let normalizedSize = preferredSize.normalizedInteractiveSize
         if let existingIdx = next.firstIndex(where: { $0.stackWidgetIDs.contains(trimmed) }) {
             if let pos = next[existingIdx].stackWidgetIDs.firstIndex(of: trimmed) {
                 next[existingIdx].activeStackIndex = pos
             }
-            next[existingIdx].size = preferredSize
+            next[existingIdx].size = normalizedSize
             let movingID = next[existingIdx].id
             if movingID != targetSlotID {
                 next = reorder(
@@ -1363,7 +1423,7 @@ public enum IslandBentoDeckReducer {
 
         let candidateSlot = IslandBentoSlotConfig(
             id: "slot.\(trimmed)",
-            size: preferredSize,
+            size: normalizedSize,
             stackWidgetIDs: [trimmed]
         )
         let insertionIndex = min(next.count, insertAfter ? targetIdx + 1 : targetIdx)

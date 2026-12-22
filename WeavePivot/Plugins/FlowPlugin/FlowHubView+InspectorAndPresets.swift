@@ -425,6 +425,15 @@ extension FlowHubView {
                 .font(JadeTypography.label)
             }
 
+        case .translateText(let sourceLanguage, let targetLanguage, let outputMode, let engineID):
+            translateTextInspector(
+                step: step,
+                sourceLanguage: sourceLanguage,
+                targetLanguage: targetLanguage,
+                outputMode: outputMode,
+                engineID: engineID
+            )
+
         case .onDeviceAI(let task, let instruction, let outputFormat):
             onDeviceAIInspector(step: step, task: task, instruction: instruction, outputFormat: outputFormat)
 

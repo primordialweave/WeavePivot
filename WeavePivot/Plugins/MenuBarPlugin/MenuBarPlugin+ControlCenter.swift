@@ -77,17 +77,43 @@ extension WeaveMenuBarPlugin: ControlCenterContributing {
             )
 
         case ControlCenterBuiltInID.menuBarScan:
-            return ControlCenterControlState(controlID: controlID, isActive: false, isEnabled: true)
+            let scanSubtitle = await MainActor.run {
+                self.hostActions.localize("plugin.menubar.label.scanActive", "SCAN · ACTIVE")
+            }
+            return ControlCenterControlState(
+                controlID: controlID,
+                subtitle: scanSubtitle,
+                isActive: false,
+                isEnabled: true
+            )
 
         case ControlCenterBuiltInID.menuBarDrawer:
             if mistEnabled {
-                return .mistRedacted(controlID: controlID)
+                let mistModel = JadeMenuBarDeckModel(
+                    status: .mistRedacted,
+                    titleKey: "plugin.menubar.widget.title",
+                    layout: size == .card2x2 ? .compact1x1 : .wide2x1,
+                    controlCenterTileSize: size
+                )
+                return ControlCenterControlState(
+                    controlID: controlID,
+                    isActive: false,
+                    isEnabled: true,
+                    cardSnapshot: JadeDeclarativeViewSnapshot(
+                        title: "plugin.menubar.widget.title",
+                        iconName: "menuBarStars",
+                        nodes: [.menuBarDeck(id: "menubar.deck", model: mistModel)],
+                        revision: 0
+                    ),
+                    isMistRedacted: true
+                )
             }
-            let snapshot = await renderIslandWidget(
+            let snapshot = await renderMenuBarDeckSnapshot(
                 widgetID: Self.widgetID,
                 size: size.correspondingIslandWidgetSize,
                 mode: .live,
                 isCompartment: false,
+                controlCenterTileSize: size,
                 fieldValues: [:]
             )
             return ControlCenterControlState(
@@ -124,18 +150,14 @@ extension WeaveMenuBarPlugin: ControlCenterContributing {
             try await executeQuickCommand(commandID: ActionID.scan)
         case ControlCenterBuiltInID.menuBarDrawer:
             if case .declarativeEvent(let event) = action {
-                if let updated = await handleIslandWidgetAction(
+                if await handleIslandWidgetAction(
                     event,
                     widgetID: Self.widgetID,
                     size: size.correspondingIslandWidgetSize,
                     isCompartment: false
-                ) {
-                    return ControlCenterControlState(
-                        controlID: controlID,
-                        isActive: true,
-                        isEnabled: true,
-                        cardSnapshot: updated
-                    )
+                ) != nil {
+                    let mist = await MainActor.run { self.hostActions.isMistEnabled() }
+                    return await controlCenterState(for: controlID, size: size, mistEnabled: mist)
                 }
             }
         default:

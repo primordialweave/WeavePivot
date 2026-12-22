@@ -71,10 +71,13 @@ extension FlowPlugin: ControlCenterContributing {
                     }
                 }
             }
+            let isRunning = await MainActor.run {
+                orchestrator.activeRun?.state == .running
+            }
             return ControlCenterControlState(
                 controlID: controlID,
                 subtitle: mistEnabled ? nil : "\(menuBarItems.count)",
-                isActive: false,
+                isActive: isRunning && !mistEnabled,
                 isEnabled: true,
                 detailOptions: options
             )
@@ -84,13 +87,14 @@ extension FlowPlugin: ControlCenterContributing {
                 return .mistRedacted(controlID: controlID)
             }
             let widgetSize: IslandWidgetSize = size == .card2x2 ? .small1x1 : .wide2x1
-            let snapshot = await renderIslandWidget(
+            let rawSnapshot = await renderIslandWidget(
                 widgetID: "builtin.flow.quickRuns",
                 size: widgetSize,
                 mode: .live,
                 isCompartment: false,
                 fieldValues: [:]
             )
+            let snapshot = Self.attachingControlCenterTileSize(size, to: rawSnapshot)
             return ControlCenterControlState(
                 controlID: controlID,
                 isActive: true,
@@ -125,12 +129,48 @@ extension FlowPlugin: ControlCenterContributing {
                     controlID: controlID,
                     isActive: true,
                     isEnabled: true,
-                    cardSnapshot: updated
+                    cardSnapshot: Self.attachingControlCenterTileSize(size, to: updated)
                 )
             }
         default:
             break
         }
         return nil
+    }
+
+    private static func attachingControlCenterTileSize(
+        _ size: ControlCenterTileSize,
+        to snapshot: JadeDeclarativeViewSnapshot
+    ) -> JadeDeclarativeViewSnapshot {
+        let updatedNodes: [JadeDeclarativeNode] = snapshot.nodes.map { node in
+            guard case .flowDeck(let id, let model) = node else { return node }
+            return .flowDeck(
+                id: id,
+                model: JadeFlowDeckModel(
+                    layout: model.layout,
+                    status: model.status,
+                    title: model.title,
+                    items: model.items,
+                    totalCount: model.totalCount,
+                    runningWorkflowName: model.runningWorkflowName,
+                    lastRunSummary: model.lastRunSummary,
+                    openStudioActionID: model.openStudioActionID,
+                    isPreviewMode: model.isPreviewMode,
+                    activeWorkflowID: model.activeWorkflowID,
+                    activeStepIndex: model.activeStepIndex,
+                    activeStepTotal: model.activeStepTotal,
+                    activeStepIcons: model.activeStepIcons,
+                    cancelRunActionID: model.cancelRunActionID,
+                    controlCenterTileSize: size
+                )
+            )
+        }
+        return JadeDeclarativeViewSnapshot(
+            title: snapshot.title,
+            subtitle: snapshot.subtitle,
+            iconName: snapshot.iconName,
+            nodes: updatedNodes,
+            revision: snapshot.revision
+        )
     }
 }

@@ -447,9 +447,7 @@ public struct JadeReorderInsertionBar: View {
     public var body: some View {
         let tint = accentMaterial.spec.body
         HStack(spacing: 0) {
-            Circle()
-                .fill(tint)
-                .frame(width: 7, height: 7)
+            JadeBead(material: accentMaterial, size: 7)
             Rectangle()
                 .fill(
                     LinearGradient(
@@ -459,9 +457,7 @@ public struct JadeReorderInsertionBar: View {
                     )
                 )
                 .frame(height: 2.2)
-            Circle()
-                .fill(tint)
-                .frame(width: 7, height: 7)
+            JadeBead(material: accentMaterial, size: 7)
         }
         .frame(maxWidth: width ?? .infinity)
         .allowsHitTesting(false)

@@ -93,6 +93,17 @@ extension DeskHubView {
                         }
 
                         if !store.mistEnabled {
+                            if !isInspectorMasked, let readable = asset.readableText, !readable.isEmpty {
+                                JadePill(
+                                    localize("capture.vision.translate"),
+                                    icon: .translateText,
+                                    emphasis: .soft,
+                                    height: 30,
+                                    fullWidth: true
+                                ) {
+                                    translationSourceText = readable
+                                }
+                            }
                             inspectorAliasAndTags(for: asset)
                         }
 
@@ -547,10 +558,14 @@ extension DeskHubView {
                         statusText: localize(taskStatusKey(for: record.state)),
                         cancelTitle: localize("component.action.cancel"),
                         retryTitle: localize("component.action.retry"),
-                        onCancel: { Task { await store.cancelTask(id: record.id) } }
+                        cancelAction: { Task { await store.cancelTask(id: record.id) } },
+                        retryAction: nil,
+                        dismissTitle: localize("component.action.dismiss"),
+                        dismissAction: { store.dismissTask(id: record.id) }
                     )
                 }
             }
+            .transition(JadeMotion.revealTransition(reduceMotion: reduceMotion, offsetY: -6))
         }
     }
 
@@ -629,6 +644,12 @@ extension DeskHubView {
             }
             JadeMenuEntry.item(localize("desk.action.preview"), icon: .eye) {
                 openQuickLook(for: asset)
+            }
+            if let readable = asset.readableText, !readable.isEmpty {
+                JadeMenuEntry.item(localize("capture.vision.translate"), icon: .translateText) {
+                    guard !store.mistEnabled else { return }
+                    translationSourceText = readable
+                }
             }
             if let url = store.resolveExternalFileURL(for: asset) {
                 JadeMenuEntry.item(localize("desk.preview.revealInFinder"), icon: .folderOpen) {

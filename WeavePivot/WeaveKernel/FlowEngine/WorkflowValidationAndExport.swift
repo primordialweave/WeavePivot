@@ -216,6 +216,11 @@ public struct WeaveFlowExportDocument: Codable, Sendable, Equatable {
                 switch step.kind {
                 case .ocrExtract, .captureSmartRedact:
                     capabilities.insert(PluginCapability.localVision.rawValue)
+                case .translateText(_, _, _, let engineID):
+                    capabilities.insert(PluginCapability.localTranslation.rawValue)
+                    if engineID?.requiresNetwork == true {
+                        capabilities.insert(PluginCapability.networkOutbound.rawValue)
+                    }
                 case .onDeviceAI:
                     usesAI = true
                     capabilities.insert("onDeviceAI")
@@ -363,6 +368,7 @@ public enum WorkflowValidationIssue: Equatable, Sendable, Identifiable {
     case nestedControlFlowNotSupported(stepID: UUID, stepIndex: Int)
     case externalToolCommandRequired(stepID: UUID, stepIndex: Int)
     case externalExtensionDisabled(stepID: UUID, stepIndex: Int)
+    case invalidTranslationLanguages(stepID: UUID, stepIndex: Int)
 
     public var id: String {
         switch self {
@@ -380,6 +386,7 @@ public enum WorkflowValidationIssue: Equatable, Sendable, Identifiable {
         case .nestedControlFlowNotSupported(let id, _): "nestedControlFlowNotSupported-\(id.uuidString)"
         case .externalToolCommandRequired(let id, _): "externalToolCommandRequired-\(id.uuidString)"
         case .externalExtensionDisabled(let id, _): "externalExtensionDisabled-\(id.uuidString)"
+        case .invalidTranslationLanguages(let id, _): "invalidTranslationLanguages-\(id.uuidString)"
         }
     }
 
@@ -399,6 +406,7 @@ public enum WorkflowValidationIssue: Equatable, Sendable, Identifiable {
         case .nestedControlFlowNotSupported: "flow.validation.nestedControlFlow"
         case .externalToolCommandRequired: "flow.validation.externalCommandRequired"
         case .externalExtensionDisabled: "flow.validation.externalDisabled"
+        case .invalidTranslationLanguages: "flow.validation.invalidTranslationLanguages"
         }
     }
 }
@@ -497,6 +505,12 @@ public enum WorkflowValidator {
                 }
             case .cleanText, .onDeviceAI:
                 break
+            case .translateText(let sourceLanguage, let targetLanguage, _, _):
+                let src = OfflineTranslationFormatter.normalizedCode(sourceLanguage)
+                let dst = OfflineTranslationFormatter.normalizedCode(targetLanguage)
+                if let src, let dst, src == dst {
+                    issues.append(.invalidTranslationLanguages(stepID: step.id, stepIndex: index))
+                }
             case .convertImage(_, let quality, let maxDim, _):
                 let qualityOK = (0.1...1.0).contains(quality) && !quality.isNaN
                 let dimOK = maxDim.map { (64...16_384).contains($0) } ?? true

@@ -50,12 +50,15 @@ public struct JadeDeckPalette: Sendable {
     /// Material passed to `JadeIcon` when tinting decorative/active glyphs.
     public let iconAccentMaterial: JadeMaterial
     public let iconNeutralMaterial: JadeMaterial
+    /// Multiplier for decorative ambient color washes (1.0 on Glass/Lustre, 0.45 on Pure Obsidian, 0.0 when Reduce Transparency is on).
+    public let ambientWashMultiplier: Double
 
     public static func resolve(
         surfacePalette: JadeSurfacePalette,
         colorScheme: ColorScheme,
         accentMaterial: JadeMaterial,
-        reduceTransparency: Bool = false
+        reduceTransparency: Bool = false,
+        islandSurfaceStyle: IslandSurfaceStyle = .obsidianGlass
     ) -> JadeDeckPalette {
         if surfacePalette == .obsidianGold {
             let followsCustomAccent = accentMaterial != .obsidianGold
@@ -69,6 +72,26 @@ public struct JadeDeckPalette: Sendable {
             let resolvedBurnished = customSpec?.body ?? JadeObsidianPalette.burnishedGold
             let resolvedOnAccent = customSpec?.foreground ?? JadeObsidianPalette.obsidianGlyph
             let resolvedIconAccent: JadeMaterial = followsCustomAccent ? accentMaterial : .obsidianGold
+            let celadonSubtleAccent = accentMaterial == .obsidianGold
+                ? Color(red: 108.0 / 255.0, green: 214.0 / 255.0, blue: 178.0 / 255.0)
+                : resolvedAccent
+            let subtleStroke: Color = switch islandSurfaceStyle {
+            case .celadonLustre: celadonSubtleAccent.opacity(0.24)
+            case .pureObsidian: Color.white.opacity(0.08)
+            case .obsidianGlass: Color(red: 0.82, green: 0.90, blue: 1.0).opacity(0.15)
+            }
+            let subtleFill: Color = switch islandSurfaceStyle {
+            case .celadonLustre: celadonSubtleAccent.opacity(0.075)
+            case .pureObsidian: Color.white.opacity(0.030)
+            case .obsidianGlass: Color(red: 0.88, green: 0.94, blue: 1.0).opacity(0.055)
+            }
+            let ambientMultiplier: Double = if reduceTransparency {
+                0.0
+            } else if islandSurfaceStyle == .pureObsidian {
+                0.40
+            } else {
+                1.0
+            }
 
             return JadeDeckPalette(
                 isObsidianGold: true,
@@ -88,14 +111,17 @@ public struct JadeDeckPalette: Sendable {
                 tileFill: JadeObsidianPalette.tile,
                 wellTop: JadeObsidianPalette.wellTop,
                 wellBottom: JadeObsidianPalette.wellBottom,
-                subtleCellFill: Color(red: 0.925, green: 0.961, blue: 0.945).opacity(0.036),
-                subtleCellStroke: JadeObsidianPalette.specularRim,
-                hoverCellFill: resolvedAccent.opacity(0.10),
-                hoverCellStroke: resolvedAccent.opacity(0.28),
-                hairline: Color(red: 0.925, green: 0.961, blue: 0.945).opacity(0.09),
+                subtleCellFill: subtleFill,
+                subtleCellStroke: subtleStroke,
+                hoverCellFill: resolvedAccent.opacity(0.11),
+                hoverCellStroke: resolvedAccent.opacity(0.30),
+                hairline: islandSurfaceStyle == .celadonLustre
+                    ? celadonSubtleAccent.opacity(0.22)
+                    : Color(red: 0.925, green: 0.961, blue: 0.945).opacity(0.11),
                 glassOverlayFill: reduceTransparency ? JadeObsidianPalette.tile.opacity(0.96) : Color.black.opacity(0.30),
                 iconAccentMaterial: resolvedIconAccent,
-                iconNeutralMaterial: .muttonFatWhite
+                iconNeutralMaterial: .muttonFatWhite,
+                ambientWashMultiplier: ambientMultiplier
             )
         }
 
@@ -148,7 +174,8 @@ public struct JadeDeckPalette: Sendable {
                 ? JadePalette.milky.opacity(reduceTransparency ? 0.94 : 0.72)
                 : JadePalette.milky.opacity(reduceTransparency ? 0.95 : 0.78),
             iconAccentMaterial: effectiveAccent,
-            iconNeutralMaterial: isDark ? .celadonJade : .imperialEmerald
+            iconNeutralMaterial: isDark ? .celadonJade : .imperialEmerald,
+            ambientWashMultiplier: reduceTransparency ? 0.0 : 1.0
         )
     }
 }

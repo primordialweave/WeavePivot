@@ -845,15 +845,37 @@ extension IslandStageTests {
                 let bitmap = NSBitmapImageRep(cgImage: cgImage)
 
                 // Hardware collar center (y = 8 pt -> px = 16) must stay strictly pure black (ADR-015).
-                if let collarColor = bitmap.colorAt(x: 294 * 2, y: 16)?.usingColorSpace(.sRGB) {
+                let collarColor = bitmap.colorAt(x: 294 * 2, y: 16)?.usingColorSpace(.sRGB)
+                if let collarColor {
                     XCTAssertLessThan(collarColor.redComponent, 0.04)
                     XCTAssertLessThan(collarColor.greenComponent, 0.04)
                     XCTAssertLessThan(collarColor.blueComponent, 0.04)
                 }
-                // Body center (y = 130 pt -> px = 260) must stay deep obsidian (never white-washed to #FFFFFF).
-                if let bodyColor = bitmap.colorAt(x: 294 * 2, y: 260)?.usingColorSpace(.sRGB) {
-                    XCTAssertLessThan(bodyColor.redComponent, 0.35, "Expected dark obsidian interior for \(style.rawValue) flat=\(flat)")
-                    XCTAssertLessThan(bodyColor.greenComponent, 0.45)
+                // Body center (y = 130 pt -> px = 260) preserves persona separation and never white-washes to #FFFFFF:
+                // - pureObsidian / flat fallback: strictly darkroom opaque (< 0.20)
+                // - obsidianGlass (live): airy smoked glass melting down over the 0.86 bright backdrop (< 0.56 across macOS 26/27)
+                // - celadonLustre (live): translucent celadon kiln glaze with green > red chroma (< 0.38)
+                let bodyColor = bitmap.colorAt(x: 294 * 2, y: 260)?.usingColorSpace(.sRGB)
+                if let bodyColor {
+                    if flat || style == .pureObsidian {
+                        XCTAssertLessThan(bodyColor.redComponent, 0.20, "Expected darkroom opaque interior for \(style.rawValue) flat=\(flat)")
+                        XCTAssertLessThan(bodyColor.greenComponent, 0.25)
+                    } else if style == .obsidianGlass {
+                        XCTAssertLessThan(bodyColor.redComponent, 0.56, "Expected smoked glass interior (not white-washed) for obsidianGlass")
+                        XCTAssertLessThan(bodyColor.greenComponent, 0.58)
+                        // Verify monotonic top-black -> bottom-translucent optical melt over the bright backdrop.
+                        if let collarColor, let lowerColor = bitmap.colorAt(x: 294 * 2, y: 392)?.usingColorSpace(.sRGB) {
+                            XCTAssertGreaterThan(bodyColor.redComponent, collarColor.redComponent + 0.12)
+                            XCTAssertGreaterThan(lowerColor.redComponent, bodyColor.redComponent + 0.04)
+                        }
+                    } else {
+                        XCTAssertLessThan(bodyColor.redComponent, 0.52, "Expected translucent celadon glaze interior (not white-washed) for celadonLustre")
+                        XCTAssertLessThan(bodyColor.greenComponent, 0.62)
+                        XCTAssertGreaterThan(bodyColor.greenComponent, bodyColor.redComponent + 0.04)
+                        if let collarColor {
+                            XCTAssertGreaterThan(bodyColor.greenComponent, collarColor.greenComponent + 0.12)
+                        }
+                    }
                 }
 
                 if let proofDir, !proofDir.isEmpty, let pngData = bitmap.representation(using: .png, properties: [:]) {

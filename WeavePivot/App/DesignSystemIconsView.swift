@@ -274,12 +274,11 @@ struct DesignSystemIconsView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 12) {
-                    WeaveSearchField(
+                    JadeSearchField(
                         query: $query,
                         placeholder: text("designSystem.iconSearch"),
                         clearAccessibilityLabel: text("component.search.clear"),
-                        noResultsMessage: nil,
-                        presentation: .jade
+                        noResultsMessage: nil
                     ) {
                         filter.query = $0
                     }
@@ -1121,7 +1120,7 @@ private enum DesignSystemBadge: String, CaseIterable {
         case .file: "JadeFileBadge · PDF"
         case .archive: "JadeArchiveBadge · ZIP"
         case .check: "JadeCheckBadge"
-        case .seal: "CinnabarSealBadge"
+        case .seal: "JadeGlyph · brand"
         }
     }
 
@@ -1130,7 +1129,8 @@ private enum DesignSystemBadge: String, CaseIterable {
         case .file: JadeFileBadge(code: "PDF", material: .cinnabarRed, size: 40)
         case .archive: JadeArchiveBadge(width: 38, height: 40)
         case .check: JadeCheckBadge(selected: true, size: 31)
-        case .seal: CinnabarSealBadge(size: 34)
+        case .seal:
+            JadeGlyph(.brand, size: 34, material: .cinnabarRed)
         }
     }
 }

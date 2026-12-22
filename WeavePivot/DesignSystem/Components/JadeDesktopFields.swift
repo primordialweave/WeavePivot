@@ -158,7 +158,7 @@ public struct JadeShortcutRecorder: View {
         if isRecording {
             JadeTagPill(title: text("settings.shortcuts.recording"), icon: .command, material: .celadonJade)
         } else if let combination = draft.combination {
-            WeaveKeycapBadge(combination.displayString)
+            JadeKeycapBadge(combination.displayString)
                 .accessibilityLabel(label)
                 .accessibilityValue(combination.displayString)
                 .accessibilityIdentifier("gallery.library.shortcut.value")

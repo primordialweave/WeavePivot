@@ -177,6 +177,9 @@ public final class DeskStore: CaptureDeskBacking {
     public private(set) var totalDeskCount: Int = 0
     public private(set) var pinnedDeskCount: Int = 0
     public private(set) var tasks: [TaskRecord] = []
+    private var dismissedTaskIDs: Set<UUID> = []
+    public static let deskExportTaskKind = "desk.export"
+    @ObservationIgnored public var completedTaskAutoDismissDuration: TimeInterval = 3.5
     public var viewMode: DeskViewMode = .list {
         didSet {
             guard viewMode != oldValue, !suppressViewPreferenceCallback else { return }
@@ -258,6 +261,7 @@ public final class DeskStore: CaptureDeskBacking {
     }
     @ObservationIgnored private let localize: (String) -> String
     @ObservationIgnored private var taskStreamTask: Task<Void, Never>?
+    @ObservationIgnored private var taskAutoDismissTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var thumbnailLoadsInFlight: Set<UUID> = []
     @ObservationIgnored var reloadGeneration: UInt64 = 0
     @ObservationIgnored var mistReloadTask: Task<Void, Never>?
@@ -323,6 +327,10 @@ public final class DeskStore: CaptureDeskBacking {
     isolated deinit {
         taskStreamTask?.cancel()
         taskStreamTask = nil
+        for dismissTask in taskAutoDismissTasks.values {
+            dismissTask.cancel()
+        }
+        taskAutoDismissTasks.removeAll()
         mistReloadTask?.cancel()
         mistReloadTask = nil
     }
@@ -455,7 +463,12 @@ public final class DeskStore: CaptureDeskBacking {
     }
 
     public var visibleTaskRecords: [TaskRecord] {
-        Array(tasks.prefix(3))
+        Array(tasks.filter { !dismissedTaskIDs.contains($0.id) }.prefix(3))
+    }
+
+    public func dismissTask(id: UUID) {
+        taskAutoDismissTasks.removeValue(forKey: id)?.cancel()
+        dismissedTaskIDs.insert(id)
     }
 
     public func observeTasks() {
@@ -464,7 +477,7 @@ public final class DeskStore: CaptureDeskBacking {
         taskStreamTask = Task { [weak self] in
             for await snapshot in stream {
                 guard !Task.isCancelled, let self else { break }
-                self.tasks = snapshot
+                self.applyTaskSnapshot(snapshot)
             }
         }
     }
@@ -472,6 +485,53 @@ public final class DeskStore: CaptureDeskBacking {
     public func stopObservingTasks() {
         taskStreamTask?.cancel()
         taskStreamTask = nil
+        for dismissTask in taskAutoDismissTasks.values {
+            dismissTask.cancel()
+        }
+        taskAutoDismissTasks.removeAll()
+    }
+
+    private func applyTaskSnapshot(_ snapshot: [TaskRecord]) {
+        let deskTasks = snapshot.filter { $0.kind == Self.deskExportTaskKind }
+        tasks = deskTasks
+
+        let liveIDs = Set(deskTasks.map(\.id))
+        dismissedTaskIDs = dismissedTaskIDs.intersection(liveIDs)
+
+        let now = Date()
+        for record in deskTasks {
+            switch record.state {
+            case .queued, .running, .failed:
+                taskAutoDismissTasks.removeValue(forKey: record.id)?.cancel()
+            case .succeeded, .cancelled:
+                guard !dismissedTaskIDs.contains(record.id) else {
+                    taskAutoDismissTasks.removeValue(forKey: record.id)?.cancel()
+                    continue
+                }
+                let elapsed = max(0, now.timeIntervalSince(record.updatedAt))
+                let remaining = completedTaskAutoDismissDuration - elapsed
+                if remaining <= 0 {
+                    dismissTask(id: record.id)
+                } else if taskAutoDismissTasks[record.id] == nil {
+                    let taskID = record.id
+                    let tolerance = Duration.seconds(min(0.2, max(0.005, remaining * 0.1)))
+                    taskAutoDismissTasks[taskID] = Task { @MainActor [weak self] in
+                        do {
+                            try await Task.sleep(for: .seconds(remaining), tolerance: tolerance)
+                        } catch {
+                            return
+                        }
+                        guard !Task.isCancelled, let self else { return }
+                        self.dismissTask(id: taskID)
+                    }
+                }
+            }
+        }
+
+        let staleTimerIDs = taskAutoDismissTasks.keys.filter { !liveIDs.contains($0) || dismissedTaskIDs.contains($0) }
+        for id in staleTimerIDs {
+            taskAutoDismissTasks.removeValue(forKey: id)?.cancel()
+        }
     }
 
     public func reload() async {
@@ -584,6 +644,26 @@ public final class DeskStore: CaptureDeskBacking {
             currentHostOnly: true,
             canWrite: { !self.mistEnabled && !Task.isCancelled }
         )) != nil
+    }
+
+    @discardableResult
+    public func copyTextToPasteboard(_ text: String, board: NSPasteboard = .general) async -> Bool {
+        guard !mistEnabled else { return false }
+        let data = Data(text.utf8)
+        let fingerprint = ParsedPasteboardPayload.computeFingerprint(
+            kind: .text,
+            contentType: "public.utf8-plain-text",
+            data: data
+        )
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText(text),
+            plainText: text,
+            contentFingerprint: fingerprint,
+            byteCount: Int64(data.count)
+        )
+        return await copyToPasteboard(asset, board: board)
     }
 
     /// Reads the current system pasteboard on explicit user click (`⌘V`) and collects into Weave Desk.
@@ -1073,6 +1153,50 @@ public final class DeskStore: CaptureDeskBacking {
         }
     }
 
+    /// Saves a new managed plain-text artifact directly to Weave Desk (used by offline translation & Capture/Desk dialogs).
+    @discardableResult
+    public func saveTextToDesk(_ text: String, title: String? = nil) async -> WeaveAsset? {
+        guard !mistEnabled else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let data = Data(text.utf8)
+        let fingerprint = ParsedPasteboardPayload.computeFingerprint(
+            kind: .text,
+            contentType: "public.utf8-plain-text",
+            data: data
+        )
+        let now = Date()
+        let cleanedAlias = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText(text),
+            plainText: text,
+            contentFingerprint: fingerprint,
+            sourceBundleID: Bundle.main.bundleIdentifier,
+            isPinned: false,
+            sourceAvailability: .available,
+            byteCount: Int64(data.count),
+            createdAt: now,
+            updatedAt: now,
+            customAlias: (cleanedAlias?.isEmpty == false) ? cleanedAlias : nil
+        )
+        let draft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: asset,
+            title: asset.preferredDisplayTitle,
+            searchText: asset.defaultSearchableText,
+            blobData: nil
+        )
+        let targetRepo = self.repository
+        let writeToken = beginRepositoryWrite(on: targetRepo)
+        let saved = try? await targetRepo.publishManagedAssets([draft]).first
+        endRepositoryWrite(writeToken)
+        if let saved {
+            await finishImport([saved])
+        }
+        return saved
+    }
+
     /// Remove only the capture membership. Keep Desk and Clipboard references intact.
     public func removeCaptures(ids: Set<UUID>) async {
         guard !ids.isEmpty else { return }
@@ -1138,7 +1262,7 @@ public final class DeskStore: CaptureDeskBacking {
         let repository = self.repository
         let inputIDs = assets.map(\.id)
         let submission = TaskSubmission(
-            kind: "desk.export",
+            kind: Self.deskExportTaskKind,
             inputAssetIDs: inputIDs,
             isCancellable: true
         )

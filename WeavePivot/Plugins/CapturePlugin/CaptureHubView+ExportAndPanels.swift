@@ -461,6 +461,36 @@ extension CaptureHubView {
                     .disabled(isExtractingForeground)
                 }
 
+                HStack(spacing: 5) {
+                    JadePill(
+                        localize(
+                            isTranslatingInPlace
+                                ? "capture.vision.translating"
+                                : (showsInPlaceTranslationOverlay ? "capture.vision.inPlace.showOriginal" : "capture.vision.inPlaceTranslate")
+                        ),
+                        icon: .translateText,
+                        emphasis: showsInPlaceTranslationOverlay ? .prominent : .soft,
+                        height: 28,
+                        fullWidth: true
+                    ) {
+                        runInPlaceImageTranslation(for: image)
+                    }
+                    .disabled(isTranslatingInPlace)
+
+                    JadeTranslationEngineMenu(
+                        selection: $selectedTranslationEngineID,
+                        height: 28,
+                        iconOnly: true,
+                        localize: localize
+                    ) { picked in
+                        retranslateActiveCapture(using: picked)
+                    }
+                }
+
+                if visionResult == nil, let outcome = offlineTranslationOutcome {
+                    offlineTranslationOutcomeCard(outcome, sourceText: outcome.translatedText ?? "")
+                }
+
                 if let result = visionResult {
                     if !result.cleanedFullText.isEmpty {
                         HStack(spacing: 5) {

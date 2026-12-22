@@ -970,7 +970,8 @@ public final class PluginSettingsStore: @unchecked Sendable {
         _ value: PluginSettingValue?,
         forKey key: String,
         pluginID: String,
-        schemaVersion: Int = 1
+        schemaVersion: Int = 1,
+        notifyExternalHandler: Bool = true
     ) throws {
         let change = try updateValue(value, forKey: key, pluginID: pluginID, schemaVersion: schemaVersion)
         let (listeners, handler) = lock.withLock {
@@ -979,7 +980,9 @@ public final class PluginSettingsStore: @unchecked Sendable {
         for continuation in listeners {
             continuation.yield(change)
         }
-        handler?(change)
+        if notifyExternalHandler {
+            handler?(change)
+        }
     }
 
     private func updateValue(
@@ -1048,7 +1051,7 @@ private struct ScopedPluginSettingsBroker: PluginSettingsBroker {
     }
 
     func setValue(_ value: PluginSettingValue?, forKey key: String) async throws {
-        try store.setValue(value, forKey: key, pluginID: pluginID)
+        try store.setValue(value, forKey: key, pluginID: pluginID, notifyExternalHandler: false)
     }
 
     func changes() -> AsyncStream<PluginSettingChange> {

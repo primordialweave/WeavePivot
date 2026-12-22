@@ -311,10 +311,11 @@ struct AboutSettingsView: View {
     private func versionBadge(_ label: String) -> some View {
         let tap = developerModeTap
         let badge = HStack(spacing: 6) {
-            Circle()
-                .fill(controller.appearanceState.accentMaterial.resolvedSpec(for: colorScheme).body)
-                .frame(width: 6.5, height: 6.5)
-                .accessibilityHidden(true)
+            JadeBead(
+                material: controller.appearanceState.accentMaterial,
+                size: 6.5
+            )
+            .accessibilityHidden(true)
 
             if tap == nil {
                 Text(label)
@@ -457,9 +458,7 @@ struct AboutSettingsView: View {
 
             HStack(spacing: 6) {
                 if let swatchColor {
-                    Circle()
-                        .fill(swatchColor)
-                        .frame(width: 8, height: 8)
+                    JadeBead(color: swatchColor, size: 8)
                         .accessibilityHidden(true)
                 }
                 Text(value)

@@ -192,6 +192,58 @@ extension ClipboardStore {
         }
     }
 
+    @discardableResult
+    public func saveTextToDesk(_ text: String, title: String? = nil) async -> WeaveAsset? {
+        guard !mistEnabled else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let data = Data(text.utf8)
+        let fingerprint = ParsedPasteboardPayload.computeFingerprint(
+            kind: .text,
+            contentType: "public.utf8-plain-text",
+            data: data
+        )
+        let now = Date()
+        let cleanedAlias = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let asset = WeaveAsset(
+            kind: .text,
+            scopes: [.deskResident],
+            payloadLocation: .inlineText(text),
+            plainText: text,
+            contentFingerprint: fingerprint,
+            sourceBundleID: Bundle.main.bundleIdentifier,
+            isPinned: false,
+            sourceAvailability: .available,
+            byteCount: Int64(data.count),
+            createdAt: now,
+            updatedAt: now,
+            customAlias: (cleanedAlias?.isEmpty == false) ? cleanedAlias : nil
+        )
+        let draft = SQLiteAssetRepository.ManagedAssetDraft(
+            asset: asset,
+            title: asset.preferredDisplayTitle,
+            searchText: asset.defaultSearchableText,
+            blobData: nil
+        )
+        do {
+            let targetRepo = deskRepository
+            let saved: WeaveAsset?
+            do {
+                let writeToken = beginRepositoryWrite(on: targetRepo)
+                defer { endRepositoryWrite(writeToken) }
+                saved = try await targetRepo.publishManagedAssets([draft]).first
+            }
+            if let saved {
+                await reload()
+                onDeliberateCollect?(saved.preferredDisplayTitle)
+            }
+            return saved
+        } catch {
+            lastErrorSummary = LogRedactor.redact(error.localizedDescription)
+            return nil
+        }
+    }
+
     func saveToDesk(id: UUID, source: SQLiteAssetRepository) async throws -> WeaveAsset? {
         let desk = deskRepository
         if source === desk {

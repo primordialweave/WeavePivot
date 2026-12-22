@@ -58,7 +58,7 @@ struct IslandWingHeaderView: View {
             let statusReserved: CGFloat = hasStatus ? 34 : 0
             let plan = IslandCompartmentSwitcher.overflowPlan(
                 builtInCount: host.availableCompartments.count,
-                pluginCount: host.activePluginCompartmentDescriptors.count,
+                pluginCount: host.displayedPluginCompartmentDescriptors.count,
                 availableWidth: max(0, availableWidth - utility - statusReserved)
             )
             return utility + plan.requiredWidth + 8
@@ -167,7 +167,7 @@ struct IslandWingHeaderView: View {
                 .foregroundStyle(optics.crown)
                 .lineLimit(1)
         } else {
-            Circle().fill(optics.crown).frame(width: 6.5, height: 6.5)
+            JadeBead(color: optics.crown, size: 6.5)
         }
     }
 }
@@ -423,7 +423,7 @@ struct IslandCompartmentSwitcher: View {
 
     var body: some View {
         let compartments = host.availableCompartments
-        let pluginCompartments = host.activePluginCompartmentDescriptors
+        let pluginCompartments = host.displayedPluginCompartmentDescriptors
         let totalTabs = compartments.count + pluginCompartments.count
         let plan: IslandCompartmentOverflowPlan = {
             if let availableWidth {
@@ -706,9 +706,7 @@ private struct IslandCompartmentBeadButton: View {
             )
             .overlay(alignment: .topTrailing) {
                 if showsDot {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 4.5, height: 4.5)
+                    JadeBead(color: dotColor, size: 4.5)
                         .offset(x: 4, y: -2)
                 }
             }
@@ -770,9 +768,7 @@ private struct IslandCompartmentOverflowTriggerButton: View {
             )
             .overlay(alignment: .topTrailing) {
                 if showsActivityDot {
-                    Circle()
-                        .fill(dotColor)
-                        .frame(width: 4.5, height: 4.5)
+                    JadeBead(color: dotColor, size: 4.5)
                         .offset(x: 4, y: -2)
                 }
             }
@@ -885,9 +881,7 @@ private struct IslandCompartmentOverflowMenuList: View {
                 Spacer(minLength: 10)
 
                 if showsDot {
-                    Circle()
-                        .fill(optics.crown)
-                        .frame(width: 5.5, height: 5.5)
+                    JadeBead(color: optics.crown, size: 5.5)
                 } else if isActive {
                     JadeIcon(
                         name: .check,

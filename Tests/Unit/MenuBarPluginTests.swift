@@ -312,9 +312,10 @@ final class MenuBarPluginTests: XCTestCase {
         XCTAssertTrue(plugin.manifest.canDisable)
         XCTAssertTrue(plugin.manifest.requiredCapabilities.isEmpty)
         XCTAssertFalse(plugin.manifest.declaresNetworkCapability)
-        XCTAssertEqual(plugin.islandWidgets.first?.placement, .dedicatedCompartment)
-        XCTAssertEqual(plugin.islandWidgets.first?.placement.allowsHubGrid, false)
+        XCTAssertEqual(plugin.islandWidgets.first?.placement, .both)
+        XCTAssertEqual(plugin.islandWidgets.first?.placement.allowsHubGrid, true)
         XCTAssertEqual(plugin.islandWidgets.first?.placement.allowsDedicatedCompartment, true)
+        XCTAssertEqual(plugin.islandWidgets.first?.supportedSizes, [.small1x1, .wide2x1, .tall1x2, .canvas2x2])
 
         try await plugin.activate(context: makePluginContext())
         // Default OFF: neither assessment nor spacer activates on launch.

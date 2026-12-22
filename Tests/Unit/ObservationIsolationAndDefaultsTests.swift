@@ -577,7 +577,7 @@ final class ObservationIsolationAndDefaultsTests: XCTestCase {
         XCTAssertEqual(try catalogValue(catalog: "Localizable.xcstrings", key: "nav.plugin.openSettings", locale: "zh-Hans"), "插件设置")
         XCTAssertEqual(try catalogValue(catalog: "Localizable.xcstrings", key: "nav.plugin.openSettings", locale: "en"), "Plugin Settings")
         XCTAssertEqual(try catalogValue(catalog: "Localizable.xcstrings", key: "safemode.banner.notice", locale: "zh-Hans"), "安全模式已开启：仅保留核心功能，其他插件已暂停。")
-        XCTAssertEqual(try catalogValue(catalog: "Plugins.xcstrings", key: "capture.search.placeholder", locale: "zh-Hans"), "搜索截图文字、应用或二维码…")
+        XCTAssertEqual(try catalogValue(catalog: "Capture.xcstrings", key: "capture.search.placeholder", locale: "zh-Hans"), "搜索截图文字、应用或二维码…")
         XCTAssertEqual(try catalogValue(catalog: "Plugins.xcstrings", key: "clipboard.search.placeholder", locale: "en"), "Search clipboard history…")
         XCTAssertEqual(try catalogValue(catalog: "Toolbox.xcstrings", key: "toolbox.search.placeholder", locale: "zh-Hans"), "搜索工具或格式…")
 

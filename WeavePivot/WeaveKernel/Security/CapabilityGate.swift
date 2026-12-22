@@ -25,10 +25,12 @@ public struct CapabilityPolicy: Sendable, Equatable {
             .localTranslation,
             .localProcessStatus,
             .networkOutbound,
+            .locationRead,
         ],
         .jscScript: [
             .localProcessStatus,
             .networkOutbound,
+            .locationRead,
         ],
     ])
 }

@@ -76,13 +76,24 @@ public struct MediaRemoteBridgeSnapshot: Sendable, Equatable {
 
     /// Computes live elapsed playback time at `now` using MediaRemote's `elapsed + (now - timestamp) * rate` clock,
     /// clamped to `[0, duration]` so waveform progress and `MM:SS` match macOS Control Center accurately.
-    public func liveElapsedSeconds(at now: Date = Date()) -> Double? {
+    /// When `assumingPlaying` is `true` (for example CoreAudio confirms active output while MediaRemote transiently
+    /// reports `isPlaying == false`), extrapolation continues at the active rate (defaulting to `1.0`) rather than
+    /// snapping the lyric clock backward to a stale track-start `elapsedTime`.
+    public func liveElapsedSeconds(at now: Date = Date(), assumingPlaying: Bool = false) -> Double? {
         guard let baseElapsed = elapsedTime, baseElapsed.isFinite, baseElapsed >= 0 else {
             return nil
         }
         var current = baseElapsed
-        let rate = playbackRate ?? (isPlaying ? 1.0 : 0.0)
-        if isPlaying, rate > 0 {
+        let effectivelyPlaying = isPlaying || assumingPlaying
+        let rate: Double
+        if let playbackRate, playbackRate > 0 {
+            rate = playbackRate
+        } else if effectivelyPlaying {
+            rate = (isPlaying && playbackRate == 0) ? 0.0 : 1.0
+        } else {
+            rate = 0.0
+        }
+        if effectivelyPlaying, rate > 0 {
             if let anchor = timestampEpoch ?? emittedAtEpoch, anchor.isFinite {
                 let delta = max(0, now.timeIntervalSince1970 - anchor)
                 current += delta * rate
@@ -406,9 +417,6 @@ public actor MediaRemoteBridgeClient: MediaRemoteBridgeServing {
             if matches {
                 cachedSnapshot = nil
             }
-        }
-        if let proc = process, proc.isRunning {
-            _ = writeStdin("get\n")
         }
     }
 

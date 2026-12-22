@@ -204,6 +204,9 @@ extension CapturePlugin {
         case "capture.desk.extractOCR":
             _ = await coordinator.extractText(from: first)
             await activeContext?.services?.feedback?.performHaptic(.confirmation)
+        case "capture.desk.ocrAndTranslate":
+            _ = await coordinator.extractAndTranslateText(from: first)
+            await activeContext?.services?.feedback?.performHaptic(.confirmation)
         default:
             break
         }
@@ -224,6 +227,32 @@ extension CapturePlugin {
             )
             let cleaned = OCRTextCleaner.clean(text)
             return .text(cleaned.isEmpty ? text : cleaned)
+
+        case "capture.transform.ocrAndTranslate":
+            let rawText = try await coordinator.textRecognizer.recognizeText(
+                in: cgImage,
+                languages: ["zh-Hans", "zh-Hant", "en-US", "ja-JP"]
+            )
+            let cleaned = OCRTextCleaner.clean(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else {
+                throw OfflineTranslationTransformError.emptyInput
+            }
+            let outcome = await coordinator.translationService.translateStrictlyOffline(
+                cleaned,
+                sourceCode: nil,
+                targetCode: OfflineTranslationPreferences.preferredTargetCode,
+                outputMode: .translatedOnly
+            )
+            switch outcome {
+            case .translated(let translated, _, _):
+                return .text(translated)
+            case .languagePackNotInstalled(let src, let dst):
+                throw OfflineTranslationTransformError.languagePackNotInstalled(sourceCode: src, targetCode: dst)
+            case .unsupportedLanguagePair(let src, let dst):
+                throw OfflineTranslationTransformError.unsupportedLanguagePair(sourceCode: src, targetCode: dst)
+            case .failed(let message):
+                throw OfflineTranslationTransformError.failed(message)
+            }
 
         case "capture.transform.smartRedact":
             guard let redacted = await flowOperatorProvider.applySmartRedact(

@@ -75,7 +75,7 @@ public enum JadeIconMotionKind: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// Complete semantic catalog of 214 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
+/// Complete semantic catalog of 247 custom animated Liquid-Glass Jade icons with traditional Chinese motifs.
 public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     // MARK: - Core Navigation & Workspace Modules (16)
     case brand
@@ -255,6 +255,11 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
     case clickThrough
     case dockToEdge
     case translateText
+    case engineAppleLocal
+    case engineGoogle
+    case engineMicrosoft
+    case engineOpenAI
+    case engineCustomHTTP
     case flowInput
     case flowBranch
     case flowFork
@@ -372,6 +377,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .jsonBraces, .regexSparkles, .base64, .base64Decode, .jwtToken, .hashChecksum, .timestampCron,
              .iconSlicer, .batchRename, .exifScrub, .mediaTranscode, .pdfToImage, .videoToGif,
              .screenRecord, .videoTrim, .clickRipple, .clickThrough, .dockToEdge, .translateText,
+             .engineAppleLocal, .engineGoogle, .engineMicrosoft, .engineOpenAI, .engineCustomHTTP,
              .flowInput, .flowBranch, .flowFork, .folderWatch, .aiSpark, .promptFlow, .recipeAudit, .terminalBridge, .runHistory, .broom, .power, .command, .bolt, .laptop,
              .queue, .presets, .actualSize,
              .rotateClockwise, .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
@@ -411,7 +417,8 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .revertOriginal, .swapHorizontal, .hourglass, .clock, .stopwatch, .sketchGem, .cameraLens,
              .highContrast, .jadeMaterial, .convert, .dataConvert, .regexSparkles, .command,
              .rotateClockwise, .timestampCron, .mediaTranscode, .runHistory,
-             .globe, .permissionKey, .lightbulbHint, .eyedropper, .numberHash, .inputMethod, .brightness:
+             .globe, .permissionKey, .lightbulbHint, .eyedropper, .numberHash, .inputMethod, .brightness,
+             .engineGoogle, .engineOpenAI:
             return .revolve
         case .plugins, .capture, .designSystem, .menuBarStars, .minus, .pause, .stop, .expand, .merge,
              .mergeComma, .mergeSpace, .resetTransform, .fileSize, .accessibility, .reduceMotion,
@@ -419,7 +426,8 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .flipHorizontal, .flipVertical, .foldCutHorizontal, .foldCutVertical,
              .imageStitch, .minifyCode, .iconSlicer, .hashChecksum, .videoTrim, .compactLines,
              .componentBlock, .rectShape, .ovalShape,
-             .stepBadge, .gaussianBlur, .spotlight, .loupeMagnifier, .galleryFrame, .recipeAudit:
+             .stepBadge, .gaussianBlur, .spotlight, .loupeMagnifier, .galleryFrame, .recipeAudit,
+             .engineAppleLocal, .engineMicrosoft:
             return .converge
         case .flow, .clipboard, .list, .check, .checkCircle, .eyeSlash, .clearRecent, .clearUnpinned,
              .batteryCharge, .volumeMuted, .microphoneMuted, .wifiOffline,
@@ -433,7 +441,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .arrowLeft, .arrowRight, .arrowUp, .arrowDown, .chevronRight, .chevronDown, .save, .locateFile,
              .text, .archive, .unarchive, .desktop, .download, .music, .flask, .sourceApp, .islandDrop,
              .power, .bolt, .queue, .pixelRuler, .scrollCapture, .subjectCutout,
-             .clickThrough, .dockToEdge, .flowInput, .flowBranch, .terminalBridge,
+             .clickThrough, .dockToEdge, .flowInput, .flowBranch, .terminalBridge, .engineCustomHTTP,
              .sliders, .layoutSplit, .cloudSync, .sunHorizon, .bookmark, .iconAtlas, .overlayLayers, .formLab,
              .cursor, .arrowDiagonal, .capsLock:
             return .translate
@@ -613,6 +621,11 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .clickThrough: "鼠标穿透"
         case .dockToEdge: "贴边收起"
         case .translateText: "离线翻译"
+        case .engineAppleLocal: "Apple 本地"
+        case .engineGoogle: "Google 翻译"
+        case .engineMicrosoft: "微软翻译"
+        case .engineOpenAI: "OpenAI / LLM"
+        case .engineCustomHTTP: "自定义 HTTP"
         case .flowInput: "织流输入"
         case .flowBranch: "条件分流"
         case .flowFork: "多路分发"
@@ -853,6 +866,11 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .clickThrough: "透屏飞矢 · 悬停穿幕"
         case .dockToEdge: "玉片归缘 · 悬停靠边"
         case .translateText: "双文玉笺 · 悬停互译"
+        case .engineAppleLocal: "青玉端核芯片 · 悬停脉启"
+        case .engineGoogle: "晴蓝玉环译徽 · 悬停转枢"
+        case .engineMicrosoft: "四格玉棂窗 · 悬停启扉"
+        case .engineOpenAI: "六瓣盘长智玉 · 悬停旋华"
+        case .engineCustomHTTP: "金玉双环通桥 · 悬停传讯"
         case .flowInput: "纳流玉斗 · 悬停入流"
         case .flowBranch: "玉岐分脉 · 悬停分流"
         case .flowFork: "玉杈并行 · 悬停展支"
@@ -936,14 +954,14 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
              .gaussianBlur, .loupeMagnifier, .imageStitch,
              .copyRichFormat, .copyPath, .fileSize, .cameraLens, .accessibility,
              .urlEncode, .urlDecode, .iconSlicer, .mediaTranscode, .clickRipple, .translateText, .terminalBridge, .volume,
-             .headphones, .wifi, .inputMethod, .externalDrive:
+             .headphones, .wifi, .inputMethod, .externalDrive, .engineGoogle, .engineMicrosoft:
             return .blueWater
         case .archive, .unarchive, .starFilled, .bolt, .sketchGem, .highlighter, .sunHorizon, .bell,
              .pause, .warning, .missingFile, .permissionKey, .queue, .lightbulbHint,
              .filePresentation, .fileArchive, .spotlight, .textRedact,
              .revertOriginal, .clearRecent, .hourglass, .skipPrevious, .skipNext, .goldenWeft, .activityPulse,
              .returnFlight, .highContrast, .timestampCron, .exifScrub, .videoTrim, .recipeAudit,
-             .batteryCharge, .stopwatch, .capsLock, .brightness, .keyboardBacklight:
+             .batteryCharge, .stopwatch, .capsLock, .brightness, .keyboardBacklight, .engineCustomHTTP:
             return .amberHoney
         case .palette, .music, .sticker, .designTokens, .fileAudio, .fileFont,
              .eraser, .subjectCutout, .pinOnScreen, .videoToGif, .microphone:
@@ -951,7 +969,7 @@ public enum JadeIconName: String, CaseIterable, Identifiable, Sendable {
         case .code, .jsonBraces, .regexSparkles, .base64, .flask, .presets,
              .fileJSON, .fileCode, .fileDatabase, .minifyCode,
              .eyeSlash, .reduceMotion, .base64Decode, .jwtToken, .hashChecksum, .dataConvert, .clickThrough, .aiSpark,
-             .volumeMuted, .focusQuiet, .agentBot:
+             .volumeMuted, .focusQuiet, .agentBot, .engineOpenAI:
             return .lavenderViolet
         case .bookmark, .pinFilled, .stop, .errorCircle, .filePDF,
              .clearUnpinned, .locationPin, .pdfToImage, .screenRecord, .microphoneMuted, .wifiOffline:
@@ -1301,7 +1319,7 @@ public struct JadeIcon: View {
     static let motionCurve = enterCurve
     /// Crisp 260 ms hover-out settle curve for active luminescence (`cubic-bezier(0.32, 0, 0.22, 1)`).
     static let retreatCurve = Animation.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.26)
-    /// Unified 460 ms linear clock for live icon geometry so all 242 icons share one smooth tempo
+    /// Unified 460 ms linear clock for live icon geometry so all 247 icons share one smooth tempo
     /// via `sceneProgress(for:linearTime:)` without front-loaded `4.55×` snapping or retreat cliffs.
     static let liveEnterCurve = Animation.linear(duration: 0.46)
     /// Unified 280 ms linear clock for live persistent icon hover-out settle.
@@ -1312,8 +1330,9 @@ public struct JadeIcon: View {
     /// Icons whose persistent path builders internally invert `rease` via `unease` helpers
     /// (`span`, `bump`, `springSettle`, `dampedCosine`, `dampedWave`, `rattle`).
     nonisolated static let persistentLinearHelperIcons: Set<JadeIconName> = [
-        .batteryCharge, .brightness, .calendar, .capsLock, .externalDrive,
-        .fileCode, .flask, .flow, .flowBranch, .flowFork, .focusQuiet,
+        .batteryCharge, .brightness, .calendar, .capsLock,
+        .engineAppleLocal, .engineCustomHTTP, .engineGoogle, .engineMicrosoft, .engineOpenAI,
+        .externalDrive, .fileCode, .flask, .flow, .flowBranch, .flowFork, .focusQuiet,
         .inputMethod, .list, .menuBarStars, .ocr, .quickNote, .sortFilter,
         .stopwatch, .weaveIsland,
     ]

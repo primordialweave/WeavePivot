@@ -448,13 +448,13 @@ final class WukongIslandPhysicsTests: XCTestCase {
         XCTAssertEqual(defaultInitial.placedSlots[0].column, 0)
         XCTAssertEqual(defaultInitial.placedSlots[0].row, 0)
         XCTAssertEqual(defaultInitial.placedSlots[1].activeWidgetID, "builtin.calendar.agenda")
-        XCTAssertEqual(defaultInitial.placedSlots[1].slot.size, .tall1x2)
+        XCTAssertEqual(defaultInitial.placedSlots[1].slot.size, .wide2x1)
         XCTAssertEqual(defaultInitial.placedSlots[1].column, 2)
         XCTAssertEqual(defaultInitial.placedSlots[1].row, 0)
         XCTAssertEqual(defaultInitial.placedSlots[2].activeWidgetID, IslandSystemWidgetID.wukongStage.rawValue)
         XCTAssertEqual(defaultInitial.placedSlots[2].slot.size, .small1x1)
-        XCTAssertEqual(defaultInitial.placedSlots[2].column, 3)
-        XCTAssertEqual(defaultInitial.placedSlots[2].row, 0)
+        XCTAssertEqual(defaultInitial.placedSlots[2].column, 2)
+        XCTAssertEqual(defaultInitial.placedSlots[2].row, 1)
         XCTAssertEqual(defaultInitial.placedSlots[3].activeWidgetID, "builtin.quicknote.scratchpad")
         XCTAssertEqual(defaultInitial.placedSlots[3].slot.size, .small1x1)
         XCTAssertEqual(defaultInitial.placedSlots[3].column, 3)
@@ -599,16 +599,38 @@ final class WukongIslandPhysicsTests: XCTestCase {
     }
 
     func testBentoDeckFourSizeCycleSingleInstanceResizeAndNewDeclarativeNodes() throws {
-        // 1. Cycle order covers all 4 WidgetKit-style families including tall1x2.
+        // 1. Interactive cycle covers all four Bento sizes (1×1, 2×1, 1×2, 2×2).
         XCTAssertEqual(
             IslandBentoDeckReducer.interactiveCycleSizes,
             [.small1x1, .wide2x1, .tall1x2, .canvas2x2]
         )
         XCTAssertEqual(IslandWidgetSize.tall1x2.shortGridLabel, "1×2")
+        XCTAssertEqual(IslandWidgetSize.tall1x2.normalizedInteractiveSize, .tall1x2)
         XCTAssertEqual(IslandWidgetSize.canvas2x2.shortGridLabel, "2×2")
 
+        // Persisted decks preserve 1×2 tall slots cleanly across sanitize.
+        let tallDeck: [IslandBentoSlotConfig] = [
+            IslandBentoSlotConfig(
+                id: "slot.tall",
+                size: .tall1x2,
+                stackWidgetIDs: ["builtin.media.nowPlaying"]
+            )
+        ]
+        XCTAssertEqual(IslandBentoDeckReducer.sanitizeDeck(tallDeck).first?.size, .tall1x2)
+
+        // Descriptors declaring tall1x2 expose it directly in interactiveSupportedSizes.
+        let fourSizeDescriptor = IslandWidgetDescriptor(
+            id: "thirdparty.sample",
+            pluginID: "thirdparty",
+            displayNameKey: "sample",
+            iconName: "sparkle",
+            supportedSizes: [.small1x1, .tall1x2, .canvas2x2],
+            defaultSize: .tall1x2
+        )
+        XCTAssertEqual(fourSizeDescriptor.interactiveSupportedSizes, [.small1x1, .tall1x2, .canvas2x2])
+
         // 2. Single-instance in-place resize: mounting an already-mounted widget with updateExistingSize: true
-        //    updates its slot size without duplicating the widget.
+        //    updates its slot size cleanly to 1×2 without duplicating the widget.
         let initial: [IslandBentoSlotConfig] = [
             IslandBentoSlotConfig(
                 id: "slot.clip",
@@ -704,7 +726,7 @@ final class WukongIslandPhysicsTests: XCTestCase {
         ])
         XCTAssertEqual(merged[1].activeWidgetID, IslandSystemWidgetID.wukongStage.rawValue)
 
-        // 3. Dropping an already-mounted widget after slot.b repositions it and updates its size without duplicating.
+        // 3. Dropping an already-mounted widget after slot.b repositions it and updates its size to tall1x2 without duplicating.
         let repositioned = IslandBentoDeckReducer.mountWidgetAtTarget(
             slots: base,
             widgetID: IslandSystemWidgetID.clipboardVault.rawValue,

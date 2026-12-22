@@ -539,6 +539,7 @@ public struct MenuBarPluginHostActions: Sendable {
     public let refreshIslandWidgets: @MainActor @Sendable () -> Void
     public let openCompartment: @MainActor @Sendable () -> Void
     public let openQuickSearch: @MainActor @Sendable () -> Void
+    public let openDropdown: @MainActor @Sendable () -> Void
     public let onGestureRevealConfigChanged: @MainActor @Sendable (_ hoverRevealPopover: Bool, _ scrollRevealTopBar: Bool) -> Void
     public let onSettingsChanged: @MainActor @Sendable () -> Void
 
@@ -551,6 +552,7 @@ public struct MenuBarPluginHostActions: Sendable {
         refreshIslandWidgets: @escaping @MainActor @Sendable () -> Void = {},
         openCompartment: @escaping @MainActor @Sendable () -> Void = {},
         openQuickSearch: @escaping @MainActor @Sendable () -> Void = {},
+        openDropdown: @escaping @MainActor @Sendable () -> Void = {},
         onGestureRevealConfigChanged: @escaping @MainActor @Sendable (_ hoverRevealPopover: Bool, _ scrollRevealTopBar: Bool) -> Void = { _, _ in },
         onSettingsChanged: @escaping @MainActor @Sendable () -> Void = {}
     ) {
@@ -562,6 +564,7 @@ public struct MenuBarPluginHostActions: Sendable {
         self.refreshIslandWidgets = refreshIslandWidgets
         self.openCompartment = openCompartment
         self.openQuickSearch = openQuickSearch
+        self.openDropdown = openDropdown
         self.onGestureRevealConfigChanged = onGestureRevealConfigChanged
         self.onSettingsChanged = onSettingsChanged
     }

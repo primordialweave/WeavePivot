@@ -429,6 +429,9 @@ extension ApplicationController {
         hasCleanedUpSync = true
         _ = state.apply(.quit)
         appUpdater.stop()
+        if TranslationServiceRegistry.shared.current as AnyObject === translationRouter {
+            TranslationServiceRegistry.shared.resetToDefault()
+        }
         storageBootstrapGeneration &+= 1
         storageBootstrapTask?.cancel()
         storageBootstrapTask = nil

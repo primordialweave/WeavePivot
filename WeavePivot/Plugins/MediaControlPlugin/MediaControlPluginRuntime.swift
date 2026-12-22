@@ -265,6 +265,8 @@ public final class MediaControlPlugin: @unchecked Sendable,
     private let onlineEnricher: QingyinOnlineMetadataEnricher
     private let contextLock = NSLock()
     private var activeContext: PluginContext?
+    private var latestObservationTask: Task<Void, Never>?
+    private var observationGeneration: UInt64 = 0
 
     public let islandWidgets: [IslandWidgetDescriptor] = [
         IslandWidgetDescriptor(
@@ -277,7 +279,7 @@ public final class MediaControlPlugin: @unchecked Sendable,
             placement: .both,
             supportsDormantLiveWing: true,
             preferredCompartmentWidth: 548,
-            preferredCompartmentHeight: 196,
+            preferredCompartmentHeight: 152,
             order: 5
         )
     ]
@@ -366,19 +368,30 @@ public final class MediaControlPlugin: @unchecked Sendable,
         )
         await provider.startObserving { [weak self] snapshot in
             guard let self else { return }
-            Task {
-                let preferred = await self.stateActor.preferredTarget()
-                let effectiveRaw: MediaPlaybackSnapshot
-                if let preferred, !Self.matchesPreferredTarget(snapshot, preferred: preferred) {
-                    effectiveRaw = await self.provider.currentSnapshot(preferredPlayer: preferred)
-                } else {
-                    effectiveRaw = snapshot
+            let generation: UInt64 = self.contextLock.withLock {
+                self.latestObservationTask?.cancel()
+                self.observationGeneration &+= 1
+                let nextGen = self.observationGeneration
+                self.latestObservationTask = Task { [weak self] in
+                    guard let self, !Task.isCancelled else { return }
+                    let preferred = await self.stateActor.preferredTarget()
+                    let effectiveRaw: MediaPlaybackSnapshot
+                    if let preferred, !Self.matchesPreferredTarget(snapshot, preferred: preferred) {
+                        effectiveRaw = await self.provider.currentSnapshot(preferredPlayer: preferred)
+                    } else {
+                        effectiveRaw = snapshot
+                    }
+                    guard !Task.isCancelled, self.isCurrentObservation(generation: nextGen) else { return }
+                    let enriched = await self.onlineEnricher.applyCachedEnrichment(to: effectiveRaw)
+                    guard !Task.isCancelled, self.isCurrentObservation(generation: nextGen) else { return }
+                    await self.stateActor.update(snapshot: enriched)
+                    await self.onlineEnricher.scheduleEnrichmentIfNeeded(for: enriched, isUserInitiated: false)
+                    guard !Task.isCancelled, self.isCurrentObservation(generation: nextGen) else { return }
+                    self.hostActions.onPlaybackStateChanged?()
                 }
-                let enriched = await self.onlineEnricher.applyCachedEnrichment(to: effectiveRaw)
-                await self.stateActor.update(snapshot: enriched)
-                await self.onlineEnricher.scheduleEnrichmentIfNeeded(for: enriched, isUserInitiated: false)
-                self.hostActions.onPlaybackStateChanged?()
+                return nextGen
             }
+            _ = generation
         }
         let rawInitial = await provider.currentSnapshot(preferredPlayer: await stateActor.preferredTarget())
         let initial = await onlineEnricher.applyCachedEnrichment(to: rawInitial)
@@ -389,11 +402,22 @@ public final class MediaControlPlugin: @unchecked Sendable,
         }
     }
 
+    private func isCurrentObservation(generation: UInt64) -> Bool {
+        contextLock.withLock {
+            activeContext != nil && observationGeneration == generation
+        }
+    }
+
     public func deactivate() async {
+        contextLock.withLock {
+            latestObservationTask?.cancel()
+            latestObservationTask = nil
+            observationGeneration &+= 1
+            activeContext = nil
+        }
         await provider.stopObserving()
         await onlineEnricher.resetForDeactivation()
         await stateActor.resetTransientSessionState()
-        contextLock.withLock { activeContext = nil }
     }
 
     /// Called by host settings when the user toggles Qingyin's opt-in outbound network authorization (`ADR-031`).
@@ -516,11 +540,13 @@ public final class MediaControlPlugin: @unchecked Sendable,
 
         let showsLyrics = await stateActor.effectiveShowsLyrics()
         let playbackMode = await stateActor.currentPlaybackMode()
+        let onlineLyricsAuthorized = (mode == .preview) ? true : await onlineEnricher.isOnlineLyricsAuthorized()
         let deckModel = buildMediaDeckModel(
             snapshot: snap,
             layout: deckLayout,
             showsLyricsMode: showsLyrics,
-            playbackMode: playbackMode
+            playbackMode: playbackMode,
+            onlineLyricsAuthorized: onlineLyricsAuthorized
         )
 
         let subtitle: String? = snap.effectiveSourceName.isEmpty ? nil : snap.effectiveSourceName
@@ -571,6 +597,9 @@ public final class MediaControlPlugin: @unchecked Sendable,
             return nil
         case "media.openSettings":
             await context?.services?.permissions?.openSystemSettings(for: .automation)
+            return nil
+        case "media.openNetworkSettings":
+            hostActions.openNetworkSettings?()
             return nil
         default:
             return nil
@@ -627,11 +656,68 @@ public final class MediaControlPlugin: @unchecked Sendable,
 
     // MARK: - Declarative Media Deck Builder
 
+    internal func renderControlCenterDeckSnapshot(
+        size: ControlCenterTileSize,
+        mistEnabled: Bool
+    ) async -> JadeDeclarativeViewSnapshot {
+        let widgetSize: IslandWidgetSize = switch size {
+        case .card2x2: .small1x1
+        case .pill2x1, .bar4x1: .wide2x1
+        case .wide4x2: .canvas2x2
+        default: .small1x1
+        }
+        let deckLayout = Self.deckLayout(for: widgetSize, isCompartment: false)
+        let revision = await stateActor.nextRevision()
+        if mistEnabled || hostActions.isMistEnabled() {
+            let model = JadeMediaDeckModel(
+                layout: deckLayout,
+                status: .mistRedacted,
+                title: "media.widget.title",
+                subtitle: "island.action.mist",
+                supportsSeek: false,
+                supportsTransport: false,
+                controlCenterTileSize: size
+            )
+            return JadeDeclarativeViewSnapshot(
+                title: model.title,
+                subtitle: model.subtitle,
+                iconName: "mistVeil",
+                nodes: [.mediaDeck(id: "media.deck.mist", model: model)],
+                revision: revision
+            )
+        }
+        let preferred = await stateActor.preferredTarget()
+        let rawSnap = await provider.currentSnapshot(preferredPlayer: preferred)
+        let snap = await onlineEnricher.applyCachedEnrichment(to: rawSnap)
+        await stateActor.update(snapshot: snap)
+        await onlineEnricher.scheduleEnrichmentIfNeeded(for: snap, isUserInitiated: false)
+        let showsLyrics = await stateActor.effectiveShowsLyrics()
+        let playbackMode = await stateActor.currentPlaybackMode()
+        let onlineLyricsAuthorized = await onlineEnricher.isOnlineLyricsAuthorized()
+        let deckModel = buildMediaDeckModel(
+            snapshot: snap,
+            layout: deckLayout,
+            showsLyricsMode: showsLyrics,
+            playbackMode: playbackMode,
+            onlineLyricsAuthorized: onlineLyricsAuthorized,
+            controlCenterTileSize: size
+        )
+        return JadeDeclarativeViewSnapshot(
+            title: "media.widget.title",
+            subtitle: snap.effectiveSourceName.isEmpty ? nil : snap.effectiveSourceName,
+            iconName: "music",
+            nodes: [.mediaDeck(id: "media.deck.cc.\(size.rawValue)", model: deckModel)],
+            revision: revision
+        )
+    }
+
     private func buildMediaDeckModel(
         snapshot: MediaPlaybackSnapshot,
         layout: JadeMediaDeckLayout,
         showsLyricsMode: Bool,
-        playbackMode: JadeMediaPlaybackMode
+        playbackMode: JadeMediaPlaybackMode,
+        onlineLyricsAuthorized: Bool,
+        controlCenterTileSize: ControlCenterTileSize? = nil
     ) -> JadeMediaDeckModel {
         // Automation permission guidance when a scriptable music player is running without consent
         if snapshot.automationState == .denied || snapshot.automationState == .notDetermined {
@@ -641,7 +727,8 @@ public final class MediaControlPlugin: @unchecked Sendable,
                 title: snapshot.automationState == .denied ? "media.access.deniedTitle" : "media.access.neededTitle",
                 subtitle: "media.access.neededSubtitle",
                 sourceName: snapshot.effectiveSourceName.isEmpty ? nil : snapshot.effectiveSourceName,
-                artworkAppPath: snapshot.sourceAppPath
+                artworkAppPath: snapshot.sourceAppPath,
+                controlCenterTileSize: controlCenterTileSize
             )
         }
 
@@ -667,7 +754,8 @@ public final class MediaControlPlugin: @unchecked Sendable,
                 playPauseActionIconName: "play",
                 nextActionID: "media.next",
                 nextActionTitle: "media.action.next",
-                nextActionIconName: "skipNext"
+                nextActionIconName: "skipNext",
+                controlCenterTileSize: controlCenterTileSize
             )
         }
 
@@ -709,7 +797,9 @@ public final class MediaControlPlugin: @unchecked Sendable,
             nextActionID: "media.next",
             nextActionTitle: "media.action.next",
             nextActionIconName: "skipNext",
-            playbackMode: playbackMode
+            playbackMode: playbackMode,
+            onlineLyricsAuthorized: onlineLyricsAuthorized,
+            controlCenterTileSize: controlCenterTileSize
         )
     }
 

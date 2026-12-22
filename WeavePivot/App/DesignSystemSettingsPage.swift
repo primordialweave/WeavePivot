@@ -291,12 +291,11 @@ struct DesignSystemFieldsView: View {
                 ), options: Item.allCases.map { text($0.key) }, maxWidth: 210)
             }
             row("filter") {
-                FilterChipBar(
+                JadeFilterChipBar(
                     items: ([nil] + Item.allCases.map(Optional.some)).map { item in
-                        FilterChipItem(id: item, title: text(item?.key ?? "clipboard.filter.all"))
+                        JadeFilterChipItem(id: item, title: text(item?.key ?? "clipboard.filter.all"))
                     },
-                    selection: $filter,
-                    jadeStyle: true
+                    selection: $filter
                 )
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -325,8 +324,8 @@ struct DesignSystemFieldsView: View {
                 .accessibilityLabel(text("designSystem.field.text"))
             }
             row("search") {
-                WeaveSearchField(query: $query, placeholder: text("designSystem.field.searchPlaceholder"),
-                                 clearAccessibilityLabel: text("component.search.clear"), presentation: .jade)
+                JadeSearchField(query: $query, placeholder: text("designSystem.field.searchPlaceholder"),
+                                clearAccessibilityLabel: text("component.search.clear"))
             }
             row("toolbarSearch") {
                 ShellWorkspaceSearchField(prompt: text("designSystem.field.searchPlaceholder"),
@@ -407,7 +406,7 @@ struct DesignSystemFieldsView: View {
             readout("status") {
                 JadeStatusPill(text: text(enabled ? "designSystem.field.on" : "designSystem.field.off"), active: enabled)
             }
-            readout("keycap") { WeaveKeycapBadge("⌘K") }
+            readout("keycap") { JadeKeycapBadge("⌘K") }
             JadeDetailRow(title: text("designSystem.field.detail"), value: text("jade.material.\(material.rawValue)"))
                 .accessibilityIdentifier("designSystem.field.detail")
         }
@@ -420,23 +419,6 @@ struct DesignSystemFieldsView: View {
             value().accessibilityIdentifier("designSystem.field.\(field)")
         }
         .frame(minHeight: 29)
-    }
-}
-
-private struct JadeEditorWell: ViewModifier {
-    let focused: Bool
-    let radius: CGFloat
-
-    func body(content: Content) -> some View {
-        content.jadeSurface(.inset, radius: radius)
-            .overlay {
-                if focused {
-                    RoundedRectangle(cornerRadius: radius)
-                        .strokeBorder(WeaveColorToken.borderJadeFocus.color, lineWidth: 1.5)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
     }
 }
 #endif

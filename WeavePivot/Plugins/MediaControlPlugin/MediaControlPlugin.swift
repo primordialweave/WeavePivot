@@ -11,15 +11,18 @@ public struct MediaControlPluginHostActions: Sendable {
     public let isMistEnabled: @Sendable () -> Bool
     public let localize: @Sendable (String) -> String
     public let onPlaybackStateChanged: (@Sendable () -> Void)?
+    public let openNetworkSettings: (@Sendable () -> Void)?
 
     public init(
         isMistEnabled: @escaping @Sendable () -> Bool = { false },
         localize: @escaping @Sendable (String) -> String = { $0 },
-        onPlaybackStateChanged: (@Sendable () -> Void)? = nil
+        onPlaybackStateChanged: (@Sendable () -> Void)? = nil,
+        openNetworkSettings: (@Sendable () -> Void)? = nil
     ) {
         self.isMistEnabled = isMistEnabled
         self.localize = localize
         self.onPlaybackStateChanged = onPlaybackStateChanged
+        self.openNetworkSettings = openNetworkSettings
     }
 }
 
@@ -187,6 +190,56 @@ public struct MediaPlaybackSnapshot: Codable, Sendable, Equatable {
     }
 
     public static let idle = MediaPlaybackSnapshot()
+
+    /// Semantic equality that ignores fresh `positionCapturedAt` timestamps and minor continuous playback drift
+    /// (< 0.35s) on an otherwise unchanged track so identical snapshots never trigger redundant Bento re-renders
+    /// while any real seek, buffer stall, or player clock resync immediately snaps synced lyrics back on beat.
+    public func isSemanticallyEquivalent(to other: MediaPlaybackSnapshot) -> Bool {
+        guard player == other.player,
+              state == other.state,
+              trackTitle == other.trackTitle,
+              artist == other.artist,
+              album == other.album,
+              automationState == other.automationState,
+              sourceBundleID == other.sourceBundleID,
+              sourceAppName == other.sourceAppName,
+              sourceAppPath == other.sourceAppPath,
+              artworkBase64 == other.artworkBase64,
+              artworkDominantHex == other.artworkDominantHex,
+              isAppIconFallback == other.isAppIconFallback,
+              lyrics == other.lyrics,
+              supportsSeek == other.supportsSeek,
+              supportsTransport == other.supportsTransport,
+              playbackMode == other.playbackMode else {
+            return false
+        }
+
+        switch (duration, other.duration) {
+        case (nil, nil):
+            break
+        case let (lhs?, rhs?):
+            guard abs(lhs - rhs) < 0.5 else { return false }
+        default:
+            return false
+        }
+
+        switch (position, other.position) {
+        case (nil, nil):
+            return true
+        case let (lhs?, rhs?):
+            if state == .playing,
+               let lhsAt = positionCapturedAt,
+               let rhsAt = other.positionCapturedAt {
+                let ref = max(lhsAt, rhsAt)
+                let projectedLHS = lhs + max(0, ref.timeIntervalSince(lhsAt))
+                let projectedRHS = rhs + max(0, ref.timeIntervalSince(rhsAt))
+                return abs(projectedLHS - projectedRHS) < 0.35
+            }
+            return abs(lhs - rhs) < 0.35
+        default:
+            return false
+        }
+    }
 }
 
 public enum MediaTransportCommand: String, Codable, Sendable, Equatable {
@@ -266,6 +319,7 @@ public actor SystemMediaControlProvider: MediaControlProviding {
     var fallbackClockBaseSeconds: Double = 0
     var fallbackClockAnchorDate: Date?
     var fallbackClockWasPlaying: Bool = false
+    var snapshotGeneration: UInt64 = 0
 
     public init(
         mediaRemoteBridge: any MediaRemoteBridgeServing = MediaRemoteBridgeClient(),
@@ -542,7 +596,8 @@ public actor SystemMediaControlProvider: MediaControlProviding {
                mr.hasUsableTrackMetadata,
                !preferred.bundleIdentifier.isEmpty,
                mr.bundleIdentifier == preferred.bundleIdentifier {
-                let built = await buildSnapshot(fromMediaRemote: mr)
+                let isCoreAudioActive = isBundleActiveInCoreAudio(mr.bundleIdentifier, activeCoreSources: activeCoreSources)
+                let built = await buildSnapshot(fromMediaRemote: mr, overridePlaying: isCoreAudioActive)
                 return storeAndReturn(built)
             }
             if let snap = await querySpecificPlayer(preferred, activeCoreSources: activeCoreSources) {
@@ -553,9 +608,15 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         // 2. Primary universal NowPlaying source (`ADR-032`): zero-TCC MediaRemote bridge gives exact
         //    title, artist, album, native artwork, exact duration, live elapsed clock, and seek across
         //    NetEase Cloud Music, QQ Music, Apple Music, Spotify, browsers (`ego lite`/Chrome/Safari), IINA, etc.
-        if let mr = mrSnapshot, mr.hasUsableTrackMetadata, mr.isPlaying {
-            let built = await buildSnapshot(fromMediaRemote: mr)
-            return storeAndReturn(built)
+        //    When the same bundle is actively outputting audio in CoreAudio (e.g. NetEase briefly reporting
+        //    `playbackRate == 0` during track transitions/buffering), keep its rich metadata as `.playing`
+        //    instead of downgrading to Step 4's bare CoreAudio app-name fallback.
+        if let mr = mrSnapshot, mr.hasUsableTrackMetadata {
+            let isCoreAudioActive = isBundleActiveInCoreAudio(mr.bundleIdentifier, activeCoreSources: activeCoreSources)
+            if mr.isPlaying || isCoreAudioActive {
+                let built = await buildSnapshot(fromMediaRemote: mr, overridePlaying: isCoreAudioActive)
+                return storeAndReturn(built)
+            }
         }
 
         // 3. Public AppleScript fallback for scriptable players currently PLAYING (when bridge is unavailable/blocked).
@@ -879,7 +940,7 @@ public actor SystemMediaControlProvider: MediaControlProviding {
 
         let previous = cachedSnapshot
         let updated = await currentSnapshot(preferredPlayer: nil)
-        if updated != previous || !sources.isEmpty {
+        if !updated.isSemanticallyEquivalent(to: previous) {
             changeHandler?(updated)
         }
 
@@ -911,6 +972,18 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         }
     }
 
+    func isBundleActiveInCoreAudio(
+        _ bundleID: String,
+        activeCoreSources: [CoreAudioActiveSource]
+    ) -> Bool {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let normalized = CoreAudioProcessResolver.normalizedBundleID(trimmed)
+        return activeCoreSources.contains {
+            $0.bundleID == trimmed || CoreAudioProcessResolver.normalizedBundleID($0.bundleID) == normalized
+        }
+    }
+
     func isMediaRemoteSnapshotAlive(
         _ mr: MediaRemoteBridgeSnapshot,
         activeCoreSources: [CoreAudioActiveSource]
@@ -922,10 +995,7 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         if runningBundleChecker(bid) {
             return true
         }
-        let normalized = CoreAudioProcessResolver.normalizedBundleID(bid)
-        return activeCoreSources.contains {
-            $0.bundleID == bid || CoreAudioProcessResolver.normalizedBundleID($0.bundleID) == normalized
-        }
+        return isBundleActiveInCoreAudio(bid, activeCoreSources: activeCoreSources)
     }
 
     public func handleApplicationTerminated(bundleIdentifier: String) async {
@@ -943,6 +1013,10 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         await mediaRemoteBridge.invalidateCachedSnapshot(forBundleIdentifier: trimmed)
         guard matchesCached || cachedSnapshot.isPlaying else { return }
 
+        if matchesCached {
+            await mediaRemoteBridge.requestSnapshotRefresh()
+        }
+
         axSettleTask?.cancel()
         axSettleTask = nil
         silenceVerifyTask?.cancel()
@@ -950,13 +1024,14 @@ public actor SystemMediaControlProvider: MediaControlProviding {
 
         let previous = cachedSnapshot
         if matchesCached {
+            snapshotGeneration &+= 1
             cachedSnapshot = .idle
         }
         let refreshed = await currentSnapshot(preferredPlayer: nil)
         if !refreshed.isPlaying && resolvedActiveCoreSources().isEmpty {
             await mediaRemoteBridge.scheduleIdleTeardown(afterSeconds: 15.0)
         }
-        if refreshed != previous {
+        if !refreshed.isSemanticallyEquivalent(to: previous) {
             changeHandler?(refreshed)
         }
     }
@@ -969,14 +1044,18 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         guard !Task.isCancelled, resolvedActiveCoreSources().isEmpty else { return }
         let previous = cachedSnapshot
         let refreshed = await currentSnapshot(preferredPlayer: nil)
-        if refreshed != previous {
+        if !refreshed.isSemanticallyEquivalent(to: previous) {
             changeHandler?(refreshed)
         }
     }
 
     func handleMediaRemoteSnapshot(_ mrSnapshot: MediaRemoteBridgeSnapshot) async {
         let activeCoreSources = resolvedActiveCoreSources()
-        if mrSnapshot.isPlaying
+        let isCoreAudioActive = isBundleActiveInCoreAudio(
+            mrSnapshot.bundleIdentifier,
+            activeCoreSources: activeCoreSources
+        )
+        if (mrSnapshot.isPlaying || isCoreAudioActive)
             && mrSnapshot.hasUsableTrackMetadata
             && isMediaRemoteSnapshotAlive(mrSnapshot, activeCoreSources: activeCoreSources) {
             silenceVerifyTask?.cancel()
@@ -987,26 +1066,45 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         }
 
         if mrSnapshot.hasUsableTrackMetadata && isMediaRemoteSnapshotAlive(mrSnapshot, activeCoreSources: activeCoreSources) {
-            let built = await buildSnapshot(fromMediaRemote: mrSnapshot)
+            let entryGeneration = snapshotGeneration
+            let built = await buildSnapshot(fromMediaRemote: mrSnapshot, overridePlaying: isCoreAudioActive)
+            // Discard stale snapshot if an application termination or newer state transition raced
+            // while `buildSnapshot` suspended across actor hops.
+            guard snapshotGeneration == entryGeneration,
+                  isMediaRemoteSnapshotAlive(mrSnapshot, activeCoreSources: resolvedActiveCoreSources()) else {
+                return
+            }
             let previous = cachedSnapshot
             let stored = storeAndReturn(built)
-            if stored != previous {
+            if !stored.isSemanticallyEquivalent(to: previous) {
                 changeHandler?(stored)
             }
         } else {
+            // Do not immediately downgrade a playing track with rich metadata into a bare CoreAudio app-name
+            // fallback ("网易云音乐" / "0:00") during brief empty MediaRemote gaps while the same app still outputs audio.
+            if cachedSnapshot.isPlaying,
+               !cachedSnapshot.trackTitle.isEmpty,
+               cachedSnapshot.trackTitle != cachedSnapshot.effectiveSourceName,
+               let cachedBID = cachedSnapshot.sourceBundleID,
+               isBundleActiveInCoreAudio(cachedBID, activeCoreSources: activeCoreSources) {
+                return
+            }
+
             let previous = cachedSnapshot
             if let bid = mrSnapshot.bundleIdentifier.isEmpty ? nil : mrSnapshot.bundleIdentifier {
                 await mediaRemoteBridge.invalidateCachedSnapshot(forBundleIdentifier: bid)
             }
             let refreshed = await currentSnapshot(preferredPlayer: nil)
-            if refreshed != previous {
+            if !refreshed.isSemanticallyEquivalent(to: previous) {
                 changeHandler?(refreshed)
             }
         }
     }
 
-    func buildSnapshot(fromMediaRemote mr: MediaRemoteBridgeSnapshot) async -> MediaPlaybackSnapshot {
-        let now = Date()
+    func buildSnapshot(
+        fromMediaRemote mr: MediaRemoteBridgeSnapshot,
+        overridePlaying: Bool = false
+    ) async -> MediaPlaybackSnapshot {
         let bundleID = mr.bundleIdentifier
         let mappedTarget = MediaPlayerTarget.from(bundleIdentifier: bundleID)
         let runningApp = bundleID.isEmpty
@@ -1019,7 +1117,8 @@ public actor SystemMediaControlProvider: MediaControlProviding {
             return ""
         }()
         let appPath = runningApp?.bundleURL?.path ?? Self.appPath(forBundleID: bundleID)
-        let state: MediaPlaybackState = mr.isPlaying ? .playing : (mr.hasUsableTrackMetadata ? .paused : .idle)
+        let effectivePlaying = mr.isPlaying || overridePlaying
+        let state: MediaPlaybackState = effectivePlaying ? .playing : (mr.hasUsableTrackMetadata ? .paused : .idle)
         let title = mr.title
         let artist = mr.artist
         let album = mr.album
@@ -1064,12 +1163,14 @@ public actor SystemMediaControlProvider: MediaControlProviding {
                 bundleID: bundleID.isEmpty ? nil : bundleID
             )
 
-        let livePosition = mr.liveElapsedSeconds(at: now)
+        let positionNow = Date()
+        let livePosition = mr.liveElapsedSeconds(at: positionNow, assumingPlaying: overridePlaying)
         let timing = resolvePlaybackPosition(
             trackKey: trackKey,
-            isPlaying: mr.isPlaying,
+            isPlaying: effectivePlaying,
             explicitPosition: livePosition,
-            duration: mr.duration
+            duration: mr.duration,
+            now: positionNow
         )
 
         let defaultAccent: String? = switch mappedTarget {
@@ -1116,7 +1217,7 @@ public actor SystemMediaControlProvider: MediaControlProviding {
     func performSecondaryMetadataSettle() async {
         let previous = cachedSnapshot
         let refreshed = await currentSnapshot(preferredPlayer: nil)
-        if refreshed != previous {
+        if !refreshed.isSemanticallyEquivalent(to: previous) {
             changeHandler?(refreshed)
         }
     }
@@ -1127,9 +1228,9 @@ public actor SystemMediaControlProvider: MediaControlProviding {
         trackKey: String,
         isPlaying: Bool,
         explicitPosition: Double?,
-        duration: Double?
+        duration: Double?,
+        now: Date = Date()
     ) -> (position: Double?, capturedAt: Date?) {
-        let now = Date()
         if let explicit = explicitPosition, explicit.isFinite, explicit >= 0 {
             let clamped = duration.map { min(explicit, $0) } ?? explicit
             fallbackClockTrackKey = trackKey
@@ -1166,6 +1267,7 @@ public actor SystemMediaControlProvider: MediaControlProviding {
     }
 
     func storeAndReturn(_ snapshot: MediaPlaybackSnapshot) -> MediaPlaybackSnapshot {
+        snapshotGeneration &+= 1
         cachedSnapshot = snapshot
         if let bid = snapshot.sourceBundleID, !bid.isEmpty {
             lastActiveBundleID = bid

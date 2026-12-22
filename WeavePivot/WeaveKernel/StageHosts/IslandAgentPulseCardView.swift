@@ -54,11 +54,13 @@ struct IslandAgentPulseCardView: View {
 
     @ViewBuilder
     private func headerRow(project: String, isRedacted: Bool) -> some View {
+        let isLivePhase = card.phase == .thinking || card.phase == .tool || card.phase == .waitingApproval
         HStack(spacing: 7) {
-            Circle()
-                .fill(phaseAccentColor)
-                .frame(width: 7, height: 7)
-                .shadow(color: phaseAccentColor.opacity(0.65), radius: 3)
+            JadeBead(
+                color: phaseAccentColor,
+                size: 7,
+                motion: isLivePhase ? .breathing : .static
+            )
 
             Text(project)
                 .font(.system(size: 13.5, weight: .semibold))

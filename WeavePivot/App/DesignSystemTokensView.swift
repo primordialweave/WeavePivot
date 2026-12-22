@@ -31,6 +31,29 @@ enum DesignSystemTokenCatalog {
         ("micro", JadeTypography.micro), ("code", JadeTypography.code)
     ]
 
+    static let obsidianTokens: [(name: String, srgb: JadePalette.SRGB)] = [
+        ("champagneBright", JadeObsidianPalette.champagneBrightSRGB),
+        ("champagne", JadeObsidianPalette.champagneSRGB),
+        ("burnishedGold", JadeObsidianPalette.burnishedGoldSRGB),
+        ("primaryInk", JadeObsidianPalette.primaryInkSRGB),
+        ("secondaryInk", JadeObsidianPalette.secondaryInkSRGB),
+        ("shell", JadeObsidianPalette.shellSRGB),
+        ("tile", JadeObsidianPalette.tileSRGB),
+        ("wellTop", JadeObsidianPalette.wellTopSRGB),
+        ("emeraldGlow", JadeObsidianPalette.emeraldGlowSRGB),
+        ("amberGlow", JadeObsidianPalette.amberGlowSRGB),
+        ("cinnabar", JadeObsidianPalette.cinnabarSRGB),
+    ]
+
+    static let spacing: [(name: String, value: CGFloat)] = [
+        ("xxs", JadeSpacing.xxs), ("xs", JadeSpacing.xs), ("sm", JadeSpacing.sm),
+        ("md", JadeSpacing.md), ("lg", JadeSpacing.lg), ("xl", JadeSpacing.xl)
+    ]
+
+    static let radii: [(name: String, value: CGFloat)] = [
+        ("xs", JadeRadius.xs), ("sm", JadeRadius.sm), ("md", JadeRadius.md), ("lg", JadeRadius.lg)
+    ]
+
     static let layoutPoints: [(name: String, value: CGFloat)] = [
         ("windowDefaultWidth", JadeLayout.windowDefaultWidth), ("windowDefaultHeight", JadeLayout.windowDefaultHeight),
         ("windowMinWidth", JadeLayout.windowMinWidth), ("windowMinHeight", JadeLayout.windowMinHeight),
@@ -50,14 +73,14 @@ struct DesignSystemTokensView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.jadeLanguage) private var language
-    @State private var appearance: WeaveAppearance = .light
+    @State private var previewScheme: ColorScheme = .light
     @State private var previewsIncreasedContrast = false
     @State private var query = ""
     @State private var filter = ""
     @State private var catalogCache = TokenCatalogCache()
 
     private struct CatalogCacheKey: Equatable {
-        let appearance: WeaveAppearance
+        let previewScheme: ColorScheme
         let highContrast: Bool
         let reduceTransparency: Bool
         let language: ShellLanguage
@@ -107,13 +130,12 @@ struct DesignSystemTokensView: View {
 
     var body: some View {
         let groups = matchingGroups
-        VStack(alignment: .leading, spacing: WeaveSpacing.lg.rawValue) {
-            WeaveSearchField(
+        VStack(alignment: .leading, spacing: JadeSpacing.lg) {
+            JadeSearchField(
                 query: $query,
                 placeholder: text("design.tokens.search"),
                 clearAccessibilityLabel: text("component.search.clear"),
-                noResultsMessage: groups.isEmpty ? text("design.tokens.search.empty") : nil,
-                presentation: .jade
+                noResultsMessage: groups.isEmpty ? text("design.tokens.search.empty") : nil
             ) { filter = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .accessibilityIdentifier("designSystem.tokenSearch")
 
@@ -127,7 +149,7 @@ struct DesignSystemTokensView: View {
 
     private var cachedGroups: [TokenGroup] {
         let key = CatalogCacheKey(
-            appearance: appearance,
+            previewScheme: previewScheme,
             highContrast: contrast == .increased || previewsIncreasedContrast,
             reduceTransparency: reduceTransparency,
             language: language
@@ -154,40 +176,79 @@ struct DesignSystemTokensView: View {
     }
 
     private func buildGroups() -> [TokenGroup] {
+        let isDark = previewScheme == .dark
+        let highContrast = contrast == .increased || previewsIncreasedContrast
+        let backdrop = JadePalette.resolvedColor(.milky, isDark: isDark, highContrast: highContrast)
+
+        let adaptiveColors = JadePalette.AdaptiveToken.allCases.map { token -> Entry in
+            let srgb = JadePalette.resolvedSRGB(for: token, isDark: isDark, highContrast: highContrast)
+            let hex = String(
+                format: "#%02X%02X%02X",
+                Int((srgb.red * 255).rounded()),
+                Int((srgb.green * 255).rounded()),
+                Int((srgb.blue * 255).rounded())
+            )
+            return Entry(
+                "JadePalette.\(token.rawValue)",
+                name: token.rawValue,
+                value: hex,
+                sample: .swatch(srgb.color, border: nil, backdrop: backdrop)
+            )
+        }
+
         let palette = DesignSystemTokenCatalog.palette.map { name, color in
             Entry("JadePalette.\(name)", name: name, value: color.designSystemHex(in: EnvironmentValues()),
                   sample: .swatch(color, border: nil, backdrop: .clear))
+        } + DesignSystemTokenCatalog.obsidianTokens.map { name, srgb in
+            let hex = String(
+                format: "#%02X%02X%02X",
+                Int((srgb.red * 255).rounded()),
+                Int((srgb.green * 255).rounded()),
+                Int((srgb.blue * 255).rounded())
+            )
+            return Entry("JadeObsidianPalette.\(name)", name: "obsidian.\(name)", value: hex,
+                         sample: .swatch(srgb.color, border: nil, backdrop: JadeObsidianPalette.shell))
         }
-        let semanticType = WeaveTypography.allCases.map { token in
-            typeEntry(token.rawValue, font: token.font, lineHeight: token.metrics.lineHeight)
-        }
+
+        let islandType: [Entry] = [
+            typeEntry("JadeTypography.islandCaption", name: "islandCaption", font: JadeTypography.islandCaption),
+            typeEntry("JadeTypography.islandCompact", name: "islandCompact", font: JadeTypography.islandCompact),
+            typeEntry("JadeTypography.islandCompactDigits", name: "islandCompactDigits", font: JadeTypography.islandCompactDigits)
+        ]
+
         let jadeType = DesignSystemTokenCatalog.typography.map { name, font in
             typeEntry("JadeTypography.\(name)", name: name, font: font)
         }
-        let spacing = WeaveSpacing.allCases.map { token in
-            Entry("spacing.\(token)", value: "\(token.rawValue.formatted()) pt", sample: .gap(token.rawValue))
+
+        let spacing = DesignSystemTokenCatalog.spacing.map { name, value in
+            Entry("JadeSpacing.\(name)", name: "spacing.\(name)", value: "\(Double(value).formatted()) pt", sample: .gap(Double(value)))
         }
-        let radii = WeaveRadius.allCases.map { token in
-            Entry("radius.\(token)", value: "\(token.value.formatted()) pt", sample: .radius(token.value))
-        } + [Entry("radius.pill", value: text("design.tokens.capsule"), sample: .capsule)]
+
+        let radii = DesignSystemTokenCatalog.radii.map { name, value in
+            Entry("JadeRadius.\(name)", name: "radius.\(name)", value: "\(Double(value).formatted()) pt", sample: .radius(Double(value)))
+        } + [Entry("JadeRadius.pill", name: "radius.pill", value: text("design.tokens.capsule"), sample: .capsule)]
+
         let layout = DesignSystemTokenCatalog.layoutPoints.map { name, value in
             Entry("JadeLayout.\(name)", name: name, value: "\(value.formatted()) pt")
         } + DesignSystemTokenCatalog.layoutRatios.map { name, value in
             Entry("JadeLayout.\(name)", name: name, value: Double(value).formatted(.percent.precision(.fractionLength(1))))
         }
+
         let motion = WeaveMotion.allCases.map { token in
             motionEntry(token.rawValue, duration: token.milliseconds, reduced: token.reducedMotionMilliseconds, curve: token.curve)
         } + JadeMotion.Preset.allCases.map { preset in
             motionEntry("JadeMotion.\(preset.rawValue)", name: preset.rawValue, duration: preset.milliseconds,
                         reduced: 0, curve: .spring(bounce: preset.bounce))
         }
+
         let surfaces = JadeSurfaceTier.allCases.map { tier in
             Entry("JadeSurfaceTier.\(tier.rawValue)", name: tier.rawValue, value: "", sample: .surface(tier))
         }
+
         return [
-            TokenGroup("colors", WeaveColorToken.allCases.map(semanticColor), width: 150),
+            TokenGroup("colors", adaptiveColors, width: 150),
             TokenGroup("jadePalette", palette, width: 150),
-            TokenGroup("type", semanticType, width: 188),
+            TokenGroup("type", islandType, width: 188),
             TokenGroup("jadeType", jadeType, width: 188),
             TokenGroup("spacing", spacing, width: 150),
             TokenGroup("radii", radii, width: 150),
@@ -195,21 +256,6 @@ struct DesignSystemTokensView: View {
             TokenGroup("motion", motion, width: 188),
             TokenGroup("surfaces", surfaces, width: 150)
         ]
-    }
-
-    private func semanticColor(_ token: WeaveColorToken) -> Entry {
-        let contrast: WeaveContrast = self.contrast == .increased || previewsIncreasedContrast ? .increased : .standard
-        let fallback = WeaveColorToken.glassSurfaceFallback(reduceTransparency: reduceTransparency, contrast: contrast)
-        let fill = token == .jadeGlassTint ? fallback.fill : token
-        let rgba = fill.value(appearance, contrast: contrast)
-        let focusRing = token.increasedContrastRule == .systemFocusIndicator && contrast == .increased
-        let hex = String(format: "#%06X", rgba.hex)
-        let value = focusRing ? text("design.tokens.systemFocus")
-            : (rgba.alpha == 1 ? hex : "\(hex) · \(rgba.alpha.formatted(.percent))")
-        let border = token == .jadeGlassTint ? fallback.border?.value(appearance, contrast: contrast).swiftUIColor : nil
-        let backdrop = WeaveColorToken.surfaceCanvas.value(appearance, contrast: contrast).swiftUIColor
-        return Entry(token.rawValue, value: value, sample: .swatch(Color(nsColor: fill.nsColor(appearance, contrast: contrast)),
-                                                                  border: border, backdrop: backdrop))
     }
 
     private func typeEntry(_ id: String, name: String? = nil, font: Font, lineHeight: Double? = nil) -> Entry {
@@ -274,7 +320,7 @@ struct DesignSystemTokensView: View {
     }
 
     private var colorOptions: some View {
-        HStack(spacing: WeaveSpacing.sm.rawValue) {
+        HStack(spacing: JadeSpacing.sm) {
             Toggle(text("design.tokens.highContrast"), isOn: Binding(
                 get: { previewsIncreasedContrast || contrast == .increased },
                 set: { previewsIncreasedContrast = $0 }
@@ -287,7 +333,7 @@ struct DesignSystemTokensView: View {
 
             JadeSegmentedControl(
                 titles: [text("design.tokens.light"), text("design.tokens.dark")],
-                selection: Binding(get: { appearance == .light ? 0 : 1 }, set: { appearance = $0 == 0 ? .light : .dark }),
+                selection: Binding(get: { previewScheme == .light ? 0 : 1 }, set: { previewScheme = $0 == 0 ? .light : .dark }),
                 style: .celadon, height: 27, fontSize: 13
             )
             .frame(width: 120)
@@ -302,12 +348,12 @@ struct DesignSystemTokensView: View {
         switch entry.sample {
         case .swatch(let color, let border, let backdrop):
             VStack(alignment: .leading, spacing: 7) {
-                let shape = RoundedRectangle(cornerRadius: WeaveRadius.xs.value)
+                let shape = RoundedRectangle(cornerRadius: JadeRadius.xs, style: .continuous)
                 shape.fill(color)
                     .background(backdrop, in: shape)
                     .overlay { shape.strokeBorder(border ?? JadePalette.muted.opacity(0.36), lineWidth: 1) }
                     .frame(height: 32)
-                    .environment(\.colorScheme, appearance == .dark ? .dark : .light)
+                    .environment(\.colorScheme, previewScheme)
                 keyValue(entry)
             }
         case .typography(let font):
@@ -331,20 +377,20 @@ struct DesignSystemTokensView: View {
                 keyValue(entry)
             }
         case .radius(let value):
-            radius(entry, shape: RoundedRectangle(cornerRadius: value))
+            radius(entry, shape: RoundedRectangle(cornerRadius: value, style: .continuous))
         case .capsule:
             radius(entry, shape: Capsule())
         case .surface(let tier):
             ZStack {
                 if tier == .floatingGlass {
                     JadeWallpaper()
-                        .clipShape(RoundedRectangle(cornerRadius: WeaveRadius.sm.value, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: JadeRadius.sm, style: .continuous))
                 }
                 Text(verbatim: entry.name)
                     .font(JadeTypography.controlCompact)
                     .foregroundStyle(JadePalette.ink)
                     .frame(maxWidth: .infinity, minHeight: 48)
-                    .jadeSurface(tier, radius: WeaveRadius.sm.value)
+                    .jadeSurface(tier, radius: JadeRadius.sm)
                     .padding(tier == .floatingGlass ? 6 : 0)
             }
         case .metric:
@@ -367,7 +413,7 @@ struct DesignSystemTokensView: View {
                 .font(JadeTypography.micro)
                 .foregroundStyle(JadePalette.ink)
             Text(verbatim: entry.value)
-                .font(WeaveTypography.caption.monospacedDigitFont)
+                .font(JadeTypography.caption.monospacedDigit())
                 .foregroundStyle(JadePalette.muted)
         }
         .fixedSize(horizontal: false, vertical: true)

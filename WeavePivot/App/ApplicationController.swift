@@ -20,6 +20,7 @@ import WeaveFlowPlugin
 import WeaveMediaControlPlugin
 import WeaveMenuBarPlugin
 import WeaveQuickNotePlugin
+import WeaveTranslatePlugin
 import WeaveZhiweiPlugin
 
 struct AppBuildInfo {
@@ -516,6 +517,7 @@ final class ApplicationController: NSObject {
 
     @ObservationIgnored let pluginLanguageBox = PluginLanguageBox()
     @ObservationIgnored let pluginMistStateBox = PluginMistStateBox()
+    @ObservationIgnored let pluginSensitiveFilterBox = PluginSensitiveFilterBox()
     @ObservationIgnored lazy var clipboardPlugin = ClipboardPlugin(
         store: clipboardStore,
         liveMonitoring: !automated,
@@ -648,6 +650,10 @@ final class ApplicationController: NSObject {
     )
     @ObservationIgnored lazy var quickNotePlugin = QuickNotePlugin(
         hostActions: makeQuickNoteHostActions()
+    )
+    @ObservationIgnored lazy var translationRouter: TranslationRouter = makeTranslationRouter()
+    @ObservationIgnored lazy var translatePlugin = WeaveTranslatePlugin(
+        hostActions: makeTranslateHostActions()
     )
     @ObservationIgnored lazy var smokeMockCalendarProvider: MockCalendarEventProvider? = automated
         ? MockCalendarEventProvider(state: .notDetermined)

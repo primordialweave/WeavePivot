@@ -767,6 +767,8 @@ public enum JadePluginTagPalette {
             return .lavenderViolet
         case BuiltInPluginID.menuBar:
             return .obsidianInk
+        case BuiltInPluginID.translate:
+            return .blueWater
         default:
             var hash: UInt64 = 14_695_981_039_346_656_037
             for byte in pluginID.utf8 {
@@ -808,6 +810,8 @@ public enum JadePluginTagPalette {
             return .roseHibiscus
         case .localProcessStatus:
             return .obsidianInk
+        case .locationRead:
+            return .blueWater
         }
     }
 }
@@ -820,23 +824,30 @@ public struct JadeStatusPill: View {
     public let text: String
     public var active = true
     public var tint: JadeMaterial? = nil
+    public var breathing = false
 
-    public init(text: String, active: Bool = true, tint: JadeMaterial? = nil) {
+    public init(text: String, active: Bool = true, tint: JadeMaterial? = nil, breathing: Bool = false) {
         self.text = text
         self.active = active
         self.tint = tint
+        self.breathing = breathing
     }
 
     public var body: some View {
         let isObsidianGold = surfacePalette == .obsidianGold
         HStack(spacing: 6.5) {
             if active {
-                JadeGemSurface(shape: Circle(), material: tint)
-                    .frame(width: 8.5, height: 8.5)
+                JadeBead(
+                    material: tint,
+                    size: 8.5,
+                    motion: breathing ? .breathing : .static
+                )
             } else {
-                Circle()
-                    .fill(JadePalette.muted(for: surfacePalette))
-                    .frame(width: 7.5, height: 7.5)
+                JadeBead(
+                    color: JadePalette.muted(for: surfacePalette),
+                    size: 7.5,
+                    elevation: 0.55
+                )
             }
             Text(text)
                 .font(JadeTypography.micro.monospacedDigit())
@@ -893,32 +904,14 @@ public struct JadeColorSwatch: View {
             }
             return material.spec.body
         }()
-        let orbRimColor: Color = {
-            if material == .muttonFatWhite && !isDark {
-                return Color(red: 0.42, green: 0.62, blue: 0.55).opacity(0.36)
-            }
-            if material == .obsidianInk && isDark {
-                return Color(red: 0.62, green: 0.84, blue: 0.78).opacity(0.42)
-            }
-            if material == .obsidianGold {
-                return Color(red: 0.96, green: 0.82, blue: 0.50).opacity(isDark ? 0.58 : 0.46)
-            }
-            return .clear
-        }()
 
         Button(action: action) {
-            // Render authentic mineral color (`material.spec`) so Mutton-Fat White & Obsidian Ink remain recognizable in both Light & Dark themes.
-            JadeStoneSurface(
-                shape: Circle(),
-                spec: material.spec,
-                hovered: selected,
+            JadeBead(
+                material: material,
+                size: 28,
+                highlighted: selected,
                 elevation: selected ? 1.15 : 0.85
             )
-            .overlay {
-                Circle()
-                    .strokeBorder(orbRimColor, lineWidth: 0.9)
-            }
-            .frame(width: 28, height: 28)
             .padding(3.5)
             .overlay {
                 Circle()

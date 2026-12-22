@@ -26,6 +26,8 @@ public protocol CaptureDeskBacking: AnyObject {
     func copyToPasteboard(_ asset: WeaveAsset, board: NSPasteboard) async -> Bool
     @discardableResult
     func promoteCaptureToDesk(_ asset: WeaveAsset) async -> WeaveAsset?
+    @discardableResult
+    func saveTextToDesk(_ text: String, title: String?) async -> WeaveAsset?
 }
 
 public extension CaptureDeskBacking {
@@ -36,4 +38,7 @@ public extension CaptureDeskBacking {
     func copyToPasteboard(_ asset: WeaveAsset) async -> Bool {
         await copyToPasteboard(asset, board: .general)
     }
+
+    @discardableResult
+    func saveTextToDesk(_ text: String, title: String? = nil) async -> WeaveAsset? { nil }
 }

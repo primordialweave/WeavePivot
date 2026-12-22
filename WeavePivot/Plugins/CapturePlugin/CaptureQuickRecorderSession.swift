@@ -508,9 +508,11 @@ private struct CaptureRecordingHUDView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(state.isPaused ? JadePalette.starGold : JadePalette.pdfRed)
-                .frame(width: 9, height: 9)
+            JadeBead(
+                material: state.isPaused ? .amberHoney : .cinnabarRed,
+                size: 9,
+                motion: state.isPaused ? .static : .breathing
+            )
 
             Text(state.formattedElapsed)
                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
